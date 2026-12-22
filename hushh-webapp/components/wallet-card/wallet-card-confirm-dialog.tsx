@@ -1,14 +1,11 @@
 "use client";
 
-import profileStyles from "@/components/profile/profile-your-account.module.css";
-import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
-import { cn } from "@/lib/utils";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 
 import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -47,15 +44,15 @@ export function WalletCardConfirmDialog({
         if (!busy) onOpenChange(next);
       }}
     >
-      <AlertDialogContent className={cn(profileStyles.accountDialog, destructive && profileStyles.dangerDialog, presentationStyles.walletDialog)}>
+      <TaskAlertDialogContent taskSize="confirm">
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{body}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel size="sm" disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel size="action" disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            size="sm"
+            size="flow"
             variant={destructive ? "destructive" : "default"}
             disabled={busy}
             onClick={(event) => {
@@ -66,7 +63,7 @@ export function WalletCardConfirmDialog({
             {busy ? "Working…" : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
-      </AlertDialogContent>
+      </TaskAlertDialogContent>
     </AlertDialog>
   );
 }

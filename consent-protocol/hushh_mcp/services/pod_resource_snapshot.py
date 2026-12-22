@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 
 _CGROUP = Path("/sys/fs/cgroup")
+_PROC_SELF_STATUS = Path("/proc/self/status")
 _CPU = ("usage_usec", "user_usec", "system_usec", "nr_periods", "nr_throttled", "throttled_usec")
 _EVENTS = ("low", "high", "max", "oom", "oom_kill")
 
@@ -77,8 +78,59 @@ def _shared_memory() -> SharedMemorySnapshot | None:
     return None
 
 
+def _read_proc_vmrss_bytes() -> int | None:
+    """Read current process resident memory (VmRSS) from /proc/self/status in bytes."""
+    try:
+        with _PROC_SELF_STATUS.open(encoding="utf-8", errors="ignore") as source:
+            content = source.read(32769)
+    except OSError:
+        return None
+    if len(content) > 32768:
+        return None
+    for line in content.splitlines():
+        if not line.startswith("VmRSS:"):
+            continue
+        parts = line.split()
+        if len(parts) < 2 or len(parts) > 3:
+            return None
+        if len(parts) == 3 and parts[2].lower() != "kb":
+            return None
+        kib = _integer(parts[1])
+        if kib is None or kib > (2**64 - 1) // 1024:
+            return None
+        return kib * 1024
+    return None
+
+
+def _current_memory_bytes() -> int | None:
+    """Container memory bytes: cgroup v2 -> cgroup v1 -> /proc/self/status VmRSS."""
+    current = _integer(_read("memory.current"))
+    if current is not None:
+        return current
+    v1_current = _integer(_read("memory/memory.usage_in_bytes"))
+    if v1_current is not None:
+        return v1_current
+    return _read_proc_vmrss_bytes()
+
+
+def current_memory_mb() -> int | None:
+    """This container's memory usage in MiB, else None.
+
+    Logged as ``container_mem_mb``. Prefers cgroup v2 ``memory.current``
+    (whole-container charge including page cache), falls back to cgroup v1
+    ``memory/memory.usage_in_bytes`` and ``/proc/self/status`` ``VmRSS`` when
+    running on gVisor containers where cgroup v2 is not mounted. Small numeric
+    read only, cheap enough for every request and turn log. None off Linux or
+    when all sources are unreadable.
+    """
+    if sys.platform != "linux":
+        return None
+    current = _current_memory_bytes()
+    return None if current is None else current // (1024 * 1024)
+
+
 def resource_snapshot() -> ResourceSnapshot:
-    """Cumulative cgroup-v2 counters and whole /dev/shm usage, sampled non-atomically."""
+    """Cumulative cgroup counters (with Linux memory fallback) and /dev/shm usage."""
     result: ResourceSnapshot = {
         "status": "unavailable",
         "observedAtMs": int(time.time() * 1000),
@@ -95,7 +147,7 @@ def resource_snapshot() -> ResourceSnapshot:
     if sys.platform != "linux":
         return result
     memory = result["memory"]
-    memory["currentBytes"] = _integer(_read("memory.current"))
+    memory["currentBytes"] = _current_memory_bytes()
     memory["peakBytes"] = _integer(_read("memory.peak"))
     maximum = _read("memory.max")
     memory["limitBytes"] = _integer(maximum)

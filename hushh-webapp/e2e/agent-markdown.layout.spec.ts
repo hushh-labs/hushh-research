@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +27,7 @@ import {
  */
 
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 let outDir: string;
 
 test.beforeAll(async () => {
@@ -53,7 +54,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...[
-          /^@\/lib\/firebase$/,
+          /^@\/lib\/firebase(?:\/(?:auth-context|config))?$/,
           /^@\/lib\/services\/auth-service$/,
           /^@\/lib\/services\/api-service$/,
           /^@\/lib\/hermes\/use-puppy-link$/,
@@ -69,7 +70,7 @@ test.beforeAll(async () => {
           find: /^next\/navigation$/,
           replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts"),
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -82,12 +83,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/agent-markdown.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -123,7 +124,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
         weight: style.fontWeight, tracking: style.letterSpacing };
     };
     const openingCopy = await opening.locator("p").first().evaluate(typeMetrics);
-    expect(openingCopy.family).toContain("Plus Jakarta Sans");
+    expect(openingCopy.family).toContain("Google Sans Flex");
     expect(openingCopy.size).toBe(width < 640 ? "16px" : "17px");
     expect(openingCopy.line).toBe("28px");
     expect(await puppy.getByText("A local model on your trusted machine.", { exact: false }).evaluate(typeMetrics)).toEqual(openingCopy);
@@ -175,7 +176,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
 async function mount(
   page: Page,
   width: number,
-  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean } = {},
+  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -191,8 +192,8 @@ async function mount(
   page.on("request", (request) => {
     if (!request.url().startsWith("http://localhost/")) remoteRequests.push(request.url());
   });
-  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : ""}`);
-  await page.addScriptTag({ content: script });
+  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : ""}`);
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript"), JSON.stringify(errors)).toBeVisible();
   return { errors, remoteRequests };
@@ -215,7 +216,7 @@ for (const width of [375, 1440]) {
           bodyInk: style.color, bulletGap: parseFloat(bullet.marginBottom),
           scrollWidth: window.document.documentElement.scrollWidth };
       });
-      expect(metrics.font).toContain("Plus Jakarta Sans");
+      expect(metrics.font).toContain("Google Sans Flex");
       expect(metrics.bodySize).toBe(17);
       expect(metrics.lineHeight).toBe(22);
       expect(metrics.headingSize).toBe(17);
@@ -401,17 +402,20 @@ test("footnote citations link to the source list of their own answer", async ({ 
   await expect(flights.locator(`[id="${target!.slice(1)}"]`)).toHaveCount(1);
 });
 
-/** Composite a CSS colour onto an opaque background, as the screen does. */
+/** Composite a CSS colour onto the actual opaque surface behind the bubble. */
 async function contrastOfLinkOnBubble(page: Page): Promise<number> {
   return page.evaluate(() => {
     const link = document.querySelector<HTMLElement>("[data-testid=message-contact] a[href^='http']")!;
     const bubble = link.closest<HTMLElement>(".agent-markdown")!.parentElement!;
+    const surface = bubble.closest<HTMLElement>("[data-one-chat-surface]") ?? document.body;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d")!;
     const rgb = (color: string) => {
       context.clearRect(0, 0, 1, 1);
-      context.fillStyle = "#fff";
+      context.fillStyle = document.documentElement.classList.contains("dark") ? "#000" : "#fff";
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(surface).backgroundColor;
       context.fillRect(0, 0, 1, 1);
       context.fillStyle = getComputedStyle(bubble).backgroundColor;
       context.fillRect(0, 0, 1, 1);
@@ -634,6 +638,115 @@ for (const width of [320, 393, 1440]) {
     expect(report.citationCentres.length).toBe(2);
     for (const citation of report.citationCentres) {
       expect(Math.abs(citation.delta), `citation ${citation.citation} centred on the x-height`).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+const SHOWCASE_RENDERS_DIR = process.env.SHOWCASE_RENDERS_DIR;
+
+for (const [label, width, theme] of [
+  ["desktop", 1280, "light"],
+  ["desktop", 1280, "dark"],
+  ["mobile", 390, "light"],
+  ["mobile", 390, "dark"],
+] as const) {
+  test(`rich markdown showcase renders all GFM and extended blocks cleanly on ${label} (${width}px) in ${theme}`, async ({
+    page,
+    browserName,
+  }) => {
+    const { errors, remoteRequests } = await mount(page, width, { theme, showcase: true });
+    const full = page.getByTestId("message-showcase-full");
+    const streamingInline = page.getByTestId("message-showcase-streaming-inline");
+    const streaming = page.getByTestId("message-showcase-streaming");
+
+    // Wait for lazy KaTeX MathML and Mermaid SVG to render locally.
+    await expect(full.locator('[data-agent-math-rendered="block"] math')).toBeVisible({ timeout: 10000 });
+    await expect(full.locator('[data-agent-mermaid-canvas] svg')).toBeVisible({ timeout: 10000 });
+
+    // H1 through H6 hierarchy with descending sizes and 4px-grid line heights.
+    const headingSizes = await full.evaluate((el) =>
+      [1, 2, 3, 4, 5, 6].map((level) => {
+        const node = el.querySelector<HTMLElement>(`[data-md-heading-level="${level}"]`)!;
+        const style = getComputedStyle(node);
+        return {
+          level,
+          fontSize: parseFloat(style.fontSize),
+          lineHeight: parseFloat(style.lineHeight),
+        };
+      }),
+    );
+    for (let i = 0; i < headingSizes.length; i += 1) {
+      expect(headingSizes[i]!.lineHeight % 4, `H${i + 1} line-height on 4px grid`).toBe(0);
+      if (i > 0) {
+        expect(headingSizes[i - 1]!.fontSize, `H${i} larger than H${i + 1}`).toBeGreaterThan(
+          headingSizes[i]!.fontSize,
+        );
+      }
+    }
+
+    // Multi-line wrapped H2 heading stretches its left accent bar cleanly across all wrapped lines.
+    const wrappedHeading = full.getByRole("heading", {
+      name: /Multi-Account Rebalancing Strategy/,
+    });
+    const wrappedMetrics = await wrappedHeading.evaluate((heading) => {
+      const bar = heading.querySelector<HTMLElement>("[data-md-heading-accent]")!;
+      const hBox = heading.getBoundingClientRect();
+      const bBox = bar.getBoundingClientRect();
+      return { headingHeight: hBox.height, barHeight: bBox.height };
+    });
+    expect(wrappedMetrics.barHeight).toBeCloseTo(wrappedMetrics.headingHeight - 8, 1);
+    if (width === 390) {
+      expect(wrappedMetrics.headingHeight).toBeGreaterThanOrEqual(48);
+      expect(wrappedMetrics.barHeight).toBeGreaterThanOrEqual(40);
+    }
+
+    // Explicit GFM table column alignment (`:---`, `:---:`, `---:`, `---:`).
+    const cellAlignments = await full.locator("tbody tr").first().locator("td").evaluateAll((cells) =>
+      cells.map((cell) => getComputedStyle(cell).textAlign),
+    );
+    expect(cellAlignments).toEqual(["left", "center", "right", "right"]);
+
+    // Callouts, collapsibles, syntax tokens, inline/display math, currency safety, soft line break.
+    await expect(full.locator('[data-agent-callout="note"]')).toBeVisible();
+    await expect(full.locator('[data-agent-callout="tip"]')).toBeVisible();
+    await expect(full.locator('[data-agent-callout="warning"]')).toBeVisible();
+    await expect(full.locator("details[data-agent-details]")).toHaveCount(2);
+    await expect(full.locator("p br")).toHaveCount(1);
+    await expect(full.locator("del")).toHaveText("legacy sweeps");
+    expect(await full.locator(".agent-md-tok-keyword").count()).toBeGreaterThan(2);
+    expect(await full.locator('[data-agent-math-rendered="inline"] math').count()).toBe(3);
+    await expect(full).toContainText("$842.60");
+    await expect(full).toContainText("$796.10");
+
+    // Collapsible toggles open smoothly.
+    const firstDetails = full.locator("details[data-agent-details]").first();
+    await expect(firstDetails).not.toHaveAttribute("open", "");
+    await firstDetails.locator("summary").click();
+    await expect(firstDetails).toHaveAttribute("open", "");
+    await expect(firstDetails).toContainText("sha256:9f84a2c1");
+
+    // Streaming partial inline formatting closes nested bold + inline code cleanly without raw markers.
+    await expect(streamingInline.locator("strong")).toBeVisible();
+    await expect(streamingInline.locator("code")).toHaveText("inline_code");
+    await expect(streamingInline).not.toContainText("**");
+
+    // Streaming partial turn keeps open Mermaid in calm placeholder (no broken SVG) & balances table.
+    await expect(streaming.locator('[data-agent-mermaid-state="streaming"]')).toBeVisible();
+    await expect(streaming.locator("[data-agent-mermaid-placeholder]")).toBeVisible();
+    await expect(streaming.locator("[data-agent-table-scroll]")).toBeVisible();
+
+    // Zero horizontal overflow, zero page errors, zero remote requests.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+    expect(remoteRequests).toEqual([]);
+
+    if (SHOWCASE_RENDERS_DIR && browserName === "chromium") {
+      fs.mkdirSync(SHOWCASE_RENDERS_DIR, { recursive: true });
+      await page.screenshot({
+        path: path.join(SHOWCASE_RENDERS_DIR, `showcase-${label}-${theme}.png`),
+        fullPage: true,
+        animations: "disabled",
+      });
     }
   });
 }

@@ -3,11 +3,10 @@
 import type { ReactNode } from "react";
 import { ConnectorVectorGlyph } from "@/components/agent/connector-brand-mark";
 import { GeminiLogo } from "@/components/brand/gemini-logo";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import {
   ProfilePaneAccountIcon,
   ProfilePaneAppearanceIcon,
-  ProfilePaneCardIcon,
-  ProfilePaneConnectorsIcon,
   ProfilePaneDevicesIcon,
   ProfilePaneGlobeIcon,
   ProfilePaneHelpIcon,
@@ -22,7 +21,6 @@ import {
   ProfilePaneWalletIcon,
   ProfilePrivacyPolicyIcon,
 } from "@/components/profile/profile-pane-icons";
-import { Mail, Phone, RefreshCw, Brain } from "@/components/icons";
 import type { ProfilePaneLocation } from "@/lib/navigation/profile-pane";
 
 const KNOWN_CONNECTOR_BRANDS = new Set([
@@ -49,6 +47,12 @@ export function resolveProfilePaneHeaderIcon(
   location: ProfilePaneLocation,
 ): ReactNode | null {
   const detail = location.detail?.trim().toLowerCase() ?? null;
+  const ConnectorsIcon = PROFILE_ICONS.connectors;
+  const PhoneIcon = PROFILE_ICONS.phone;
+  const RefreshIcon = PROFILE_ICONS.refresh;
+  const PayoutsIcon = PROFILE_ICONS.payouts;
+  const PricingIcon = PROFILE_ICONS.pricing;
+  const MailIcon = PROFILE_ICONS.mail;
   if (detail) {
     const connectorId = detail.startsWith("connector:")
       ? detail.slice("connector:".length)
@@ -75,13 +79,13 @@ export function resolveProfilePaneHeaderIcon(
       return <ProfilePaneMicrophoneIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
     if (detail === "phone") {
-      return <Phone className="size-5 shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <PhoneIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
     if (detail === "hosting-details") {
       return <ProfilePaneHostingIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
     if (detail === "update-details") {
-      return <RefreshCw className="size-[19px] shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <RefreshIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
     if (detail === "sharing") {
       return <ProfilePaneShareIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
@@ -112,20 +116,20 @@ export function resolveProfilePaneHeaderIcon(
       return <ProfilePrivacyPolicyIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
     if (location.panel === "connectors") {
-      return <ProfilePaneConnectorsIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <ConnectorsIcon width={20} height={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     }
   }
 
   switch (location.panel) {
     case "connectors":
     case "connected-systems":
-      return <ProfilePaneConnectorsIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <ConnectorsIcon width={20} height={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "account":
       return <ProfilePaneAccountIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "hosting":
       return <ProfilePaneHostingIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "software-updates":
-      return <RefreshCw className="size-[19px] shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <RefreshIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "preferences":
       return <ProfilePaneAppearanceIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "security":
@@ -137,16 +141,17 @@ export function resolveProfilePaneHeaderIcon(
     case "support":
       return <ProfilePaneHelpIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "payouts":
+      return <PayoutsIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "request-pricing":
-      return <ProfilePaneCardIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <PricingIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "net-worth-score":
       return <ProfilePaneWalletIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "my-data":
-      return <Brain className="size-5 shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <ProfilePaneWalletIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "world-model":
       return <ProfilePaneGlobeIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     case "gmail":
-      return <Mail className="size-5 shrink-0 text-foreground/85" aria-hidden="true" />;
+      return <MailIcon size={20} className="shrink-0 text-foreground/85" aria-hidden="true" />;
     default:
       return null;
   }

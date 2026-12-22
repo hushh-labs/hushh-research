@@ -385,7 +385,7 @@ only the Needs you section. [Fonts](./typography.md) resolves the cascade.
 
 Sources: [metadata](../../components/feed/feed-row-metadata.tsx),
 [row](../../components/feed/feed-row.tsx), [actions](../../components/feed/feed-actionable-row.tsx),
-[task surfaces](../../lib/morphy-ux/ui/task-surfaces.module.css),
+[task surfaces](../../packages/morphy/src/ui/task-surfaces.module.css),
 [shared surface](../../components/app-ui/settings-ui.tsx),
 [AlertDialog](../../components/ui/alert-dialog.tsx), [layers](../../app/globals.css).
 
@@ -457,7 +457,7 @@ Backend: [feed](../../../consent-protocol/api/routes/one/feed.py),
 [consent](../../../consent-protocol/api/routes/consent.py),
 [Location](../../../consent-protocol/api/routes/one/location.py),
 [Calendar](../../../consent-protocol/api/routes/one/calendar.py),
-[Gmail](../../../consent-protocol/api/routes/kai/gmail.py).
+[Gmail](../../../consent-protocol/api/routes/finance/gmail.py).
 
 ## Every mutation, negative branch, and Undo wire
 

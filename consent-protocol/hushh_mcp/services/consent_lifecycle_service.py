@@ -73,6 +73,11 @@ def _clean(value: Any) -> str:
     return str(value or "").strip()
 
 
+# Consent Center pending entries that are not ledger consent requests, so no
+# pending-lookup card exists for them in chat.
+_NO_CARD_KINDS = frozenset({"answer_request", "connection_request"})
+
+
 class ConsentLifecycleService:
     def __init__(
         self,
@@ -141,12 +146,15 @@ class ConsentLifecycleService:
                 .lower()
             )
             request_id = _clean(entry.get("request_id") or entry.get("id"))
-            # Open-ended answer requests are fulfilled through the answer-request lane rather than
-            # /api/consent/pending-lookup; omit them from pendingRequestIds so One never claims
-            # an inline Allow / Don't allow scope card rendered below the reply when none can load.
+            # Only a ledger consent request opens as a card from
+            # /api/consent/pending/lookup. Open-ended answer requests use the
+            # answer-request lane, and a connection request (its id is a
+            # connection_requests uuid, UAT QA 2026-12-18) is accepted or
+            # declined through Connect. Neither may become a card id, or One
+            # promises a card below the reply that can never load.
             request_ids = (
                 [request_id]
-                if request_id and ":" not in request_id and item_kind != "answer_request"
+                if request_id and ":" not in request_id and item_kind not in _NO_CARD_KINDS
                 else []
             )
             description = _clean(entry.get("scope_description") or entry.get("reason"))
@@ -302,14 +310,27 @@ class ConsentLifecycleService:
         all_active_tokens = [*internal_tokens, *active_tokens]
         logger.info("consent.revoke_active_token_count=%s", len(all_active_tokens))
 
-        token_to_revoke = None
-        for token in all_active_tokens:
-            if scope and token.get("scope") != scope:
-                continue
-            if request_id and token.get("request_id") != request_id:
-                continue
-            token_to_revoke = token
-            break
+        matches = [
+            token
+            for token in all_active_tokens
+            if (not scope or token.get("scope") == scope)
+            and (not request_id or token.get("request_id") == request_id)
+        ]
+        if not request_id and len(matches) > 1:
+            # Live tokens are one per holder and scope, so several matches on a
+            # bare scope mean several people hold this access. Taking the first
+            # could end someone else's sharing and leave the intended one live.
+            holders = {
+                str(token.get("agent_id") or token.get("request_id") or token.get("id") or "")
+                for token in matches
+            }
+            if len(holders) > 1:
+                raise ConsentLifecycleError(
+                    "CONSENT_GRANT_AMBIGUOUS",
+                    "More than one person has this access. Choose which one to stop.",
+                    status_code=409,
+                )
+        token_to_revoke = matches[0] if matches else None
         if not token_to_revoke:
             raise ConsentLifecycleError(
                 "CONSENT_GRANT_NOT_FOUND",

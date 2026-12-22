@@ -16,6 +16,7 @@ vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.
 const conversations: AgentChatConversation[] = [
   {
     id: "conv_1",
+    is_main_chat: false,
     title: "What needs a reply today?",
     status: "active",
     message_count: 2,
@@ -37,13 +38,70 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
       onToggleCollapsed={vi.fn()}
       onCreateNew={vi.fn()}
       onSelectConversation={vi.fn()}
-      onRenameConversation={vi.fn()}
+      onRenameConversation={extra.onRenameConversation ?? vi.fn()}
       onDeleteConversation={vi.fn()}
     />
   );
 }
 
 describe("AgentHistorySidebar", () => {
+  it("keeps conflicting Main roles readable by ID without choosing or mutating either row", async () => {
+    const select = vi.fn(), selectMain = vi.fn();
+    const rows = ["older", "newer"].map(id => ({ ...conversations[0], id, title: id, is_main_chat: true }));
+    const props = { conversations: rows, activeConversationId: "older", mode: "mobile" as const,
+      pinnedOneConversationId: "newer", onSelectOneStream: selectMain, onCreateNew: vi.fn(),
+      onSelectConversation: select, onRenameConversation: vi.fn(), onDeleteConversation: vi.fn() };
+    const view = render(<AgentHistorySidebar {...props} />);
+    expect(screen.getByTestId("agent-history-pinned-one")).toBeDisabled();
+    const target = screen.getByRole("button", { name: /^Newer/ });
+    fireEvent.click(target);
+    expect(select).toHaveBeenCalledWith("newer");
+    view.rerender(<AgentHistorySidebar {...props} activeConversationId="newer" />);
+    expect(target).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByLabelText("Loading chats")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open actions/ })).toBeNull();
+
+    const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
+      surface: "one", conversations: rows, selected: "newer", pending: null, loading: false,
+      pinnedOne: { id: "newer", selected: true, waiting: 0, select: selectMain },
+      select, create: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    expect(projection.actions.rows.has("one-stream")).toBe(false);
+    const nativeRows = projection.sections.filter(section => section.id.startsWith("group-")).flatMap(section => section.rows);
+    expect(nativeRows).toHaveLength(2);
+    expect(nativeRows.every(row => !row.deleteActionId && !row.renameActionId)).toBe(true);
+    await projection.actions.rows.get(nativeRows.find(row => row.label === "Older")!.id)?.({} as never);
+    expect(select).toHaveBeenLastCalledWith("older");
+    expect(selectMain).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a mobile delete when the row role becomes unresolved before the tap", async () => {
+    const remove = vi.fn();
+    const props = { conversations, activeConversationId: null, mode: "mobile" as const,
+      onCreateNew: vi.fn(), onSelectConversation: vi.fn(), onRenameConversation: vi.fn(), onDeleteConversation: remove };
+    const view = render(<AgentHistorySidebar {...props} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /Open actions/ }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    view.rerender(<AgentHistorySidebar {...props} conversations={[{ ...conversations[0], is_main_chat: null }]} />);
+    const stale = screen.queryByRole("button", { name: "Delete" });
+    if (stale) fireEvent.click(stale);
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("projects native message search without reading offscreen history timestamps", () => {
+    let reads = 0;
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ...conversations[0], id: String(i),
+      get last_message_at() { reads++; return i + 1; } }));
+    const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
+      surface: "one", conversations: rows, selected: null, pending: null, loading: false,
+      search: { query: "apple", pending: false, results: [{ conversation: rows[0], messageId: "m", excerpt: "apple", createdAt: null }],
+        error: false, incomplete: false, hasMore: false, limited: false, setQuery: vi.fn(), more: vi.fn(), retry: vi.fn() },
+      select: vi.fn(), create: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    expect(projection.sections.find(section => section.id === "search-results")?.rows[0].label).toBe("apple");
+    expect(reads).toBe(0);
+  });
+
   it("never retargets native actions when activity order or the agent surface changes", async () => {
     const handles = new Map<string, string>();
     const rename = vi.fn(), remove = vi.fn();
@@ -64,7 +122,7 @@ describe("AgentHistorySidebar", () => {
   it("pins the main stream and keeps focused One chats chronological without smart category pills", async () => {
     const selectMain = vi.fn();
     const port = { owner: "test-owner", vaultEpoch: 1, ready: true, open: true, surface: "one" as const,
-      conversations: [{ ...conversations[0], id: "pinned" }, { ...conversations[0], id: "legacy", title: "One" },
+      conversations: [{ ...conversations[0], id: "pinned", is_main_chat: true }, { ...conversations[0], id: "legacy", title: "One", is_main_chat: null },
         { ...conversations[0], category: "Travel", category_source: "custom" as const }], selected: null, pending: null, loading: false,
       create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn(),
       pinnedOne: { id: "pinned", selected: true, waiting: 2, select: selectMain } };
@@ -77,6 +135,10 @@ describe("AgentHistorySidebar", () => {
     const pin = sections[0].rows[0];
     expect(pin).toMatchObject({ label: "One", selected: true, trailing: "2" });
     expect(pin.deleteActionId).toBeUndefined();
+    const legacy = sections.flatMap(section => section.rows).find(row => row !== pin && row.label === "One");
+    expect(legacy).toBeDefined();
+    expect(legacy?.deleteActionId).toBeUndefined();
+    expect(legacy?.renameActionId).toBeUndefined();
     await actions.rows.get(pin.id)?.({ ...event, rowId: pin.id });
     expect(selectMain).toHaveBeenCalledOnce();
     expect(nativeHistoryProjection({ ...port, conversations: [] }).sections[0].rows[0].id).toBe(pin.id);
@@ -217,6 +279,25 @@ describe("AgentHistorySidebar", () => {
     expect(actions.parentElement).not.toHaveClass("opacity-0");
     expect(actions.parentElement!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
     expect(actions).toHaveClass("h-11", "w-11");
+  });
+
+  it("skips unchanged names even on form submit and sends a real edit once", async () => {
+    const rename = vi.fn();
+    renderSidebar({ onRenameConversation: rename });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Open actions for What needs a reply today?" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    const save = screen.getByRole("button", { name: "Save chat name" });
+    expect(save).toBeDisabled();
+    fireEvent.change(input, { target: { value: " What  needs a reply today? " } });
+    expect(save).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    expect(rename).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "  New  title " } });
+    expect(save).toBeEnabled();
+    await act(async () => { fireEvent.click(save); });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("conv_1", "New title");
   });
 
   it("keeps the row menu on the shared transient tier, above the phone drawer", async () => {
@@ -433,7 +514,8 @@ describe("AgentHistorySidebar", () => {
         conversations={[
           {
             id: "conv_one",
-            title: "One",
+            is_main_chat: true,
+            title: "Home",
             status: "active",
             message_count: 4,
             created_at: new Date().toISOString(),
@@ -441,6 +523,8 @@ describe("AgentHistorySidebar", () => {
             last_message_at: new Date().toISOString(),
           },
           ...conversations,
+          { ...conversations[0], id: "secondary", title: "  oNe " },
+          { ...conversations[0], id: "legacy", title: "One", is_main_chat: null },
         ]}
         activeConversationId="conv_one"
         pinnedOneConversationId="conv_one"
@@ -473,7 +557,11 @@ describe("AgentHistorySidebar", () => {
     expect(pinnedOne.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pinnedOne.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(todayList.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(todayList).queryByText("One")).toBeNull();
+    expect(within(todayList).getByText("One")).toBeInTheDocument();
+    expect(within(todayList).getByText("ONe")).toBeInTheDocument();
+    expect(within(todayList).getByRole("button", { name: "Open actions for ONe" })).toBeEnabled();
+    expect(within(todayList).queryByRole("button", { name: "Open actions for One" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open actions for Main chat" })).toBeNull();
     expect(within(todayList).getByText("What needs a reply today?")).toBeInTheDocument();
 
     const rowActions = within(todayList).getByRole("button", { name: "Open actions for What needs a reply today?" });
@@ -641,5 +729,147 @@ describe("predecessor search compatibility", () => {
     expect(hook.result.current.error).toBe(true);
     expect(hook.result.current.results).toEqual([]);
     hook.unmount();
+  });
+});
+
+describe("Puppy chats sidebar visual parity", () => {
+  it("renders a pinned Puppy One + On-device card with horizontal gutter symmetry across mobile drawer and desktop sidebar", () => {
+    const onSelect = vi.fn();
+    const onCreate = vi.fn();
+    const onClose = vi.fn();
+    const view = render(
+      <AgentHistorySidebar
+        conversations={conversations}
+        activeConversationId="conv_1"
+        mode="mobile"
+        surface="puppy"
+        onClose={onClose}
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+
+    const pinned = screen.getByTestId("agent-history-pinned-puppy");
+    expect(pinned).toHaveTextContent("Puppy One");
+    expect(pinned).toHaveTextContent("On-device");
+    const subtitle = screen.getByTestId("agent-history-puppy-subtitle");
+    expect(subtitle).toHaveTextContent("Chats stay on your device.");
+    expect(subtitle.closest("[data-agent-history-controls]")).toHaveClass(
+      "px-[var(--page-inline-gutter-standard)]",
+    );
+
+    fireEvent.click(pinned);
+    expect(onSelect).toHaveBeenCalledWith("conv_1");
+    expect(onClose).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={[]}
+        activeConversationId={null}
+        mode="desktop"
+        surface="puppy"
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("agent-history-pinned-puppy")).toHaveTextContent("On-device");
+    expect(screen.getByTestId("agent-history-puppy-subtitle")).toHaveTextContent(
+      "Chats stay on your device.",
+    );
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(onCreate).toHaveBeenCalledOnce();
+  });
+
+  it("restores the Main chat 3-dot Clear chat menu with Clear main chat confirmation", async () => {
+    const onClearMainChat = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <AgentHistorySidebar
+        conversations={[
+          {
+            id: "conv_main",
+            title: "One",
+            is_main_chat: true,
+            status: "active",
+            message_count: 4,
+            updated_at: new Date().toISOString(),
+          },
+          {
+            id: "conv_other",
+            title: "Trip planning",
+            is_main_chat: false,
+            status: "active",
+            message_count: 2,
+            updated_at: new Date().toISOString(),
+          },
+        ]}
+        activeConversationId="conv_main"
+        pinnedOneConversationId="conv_main"
+        oneStreamActive
+        mode="mobile"
+        surface="one"
+        onSelectOneStream={vi.fn()}
+        onClearMainChat={onClearMainChat}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={onDelete}
+      />,
+    );
+
+    const menuTrigger = screen.getByTestId("agent-history-pinned-one-menu");
+    fireEvent.keyDown(menuTrigger, { key: "Enter" });
+    const clearItem = await screen.findByTestId("agent-history-clear-main-chat");
+    expect(clearItem).toHaveTextContent("Clear chat");
+    fireEvent.click(clearItem);
+
+    expect(await screen.findByText("Clear main chat?")).toBeVisible();
+    expect(screen.getByText(/Your saved Memory and other chats stay untouched/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+    expect(onClearMainChat).toHaveBeenCalledWith("conv_main");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("displays totalFocusedCount beyond a capped 19-row focused page in the mobile Chats badge", () => {
+    const nineteenFocused = Array.from({ length: 19 }, (_, idx) => ({
+      id: `conv_${idx + 1}`,
+      title: `Chat ${idx + 1}`,
+      is_main_chat: false,
+      status: "active",
+      message_count: 2,
+      updated_at: new Date().toISOString(),
+    }));
+    render(
+      <AgentHistorySidebar
+        conversations={[
+          {
+            id: "conv_main",
+            title: "One",
+            is_main_chat: true,
+            status: "active",
+            message_count: 4,
+            updated_at: new Date().toISOString(),
+          },
+          ...nineteenFocused,
+        ]}
+        totalFocusedCount={20}
+        activeConversationId="conv_main"
+        pinnedOneConversationId="conv_main"
+        oneStreamActive
+        mode="mobile"
+        surface="one"
+        onSelectOneStream={vi.fn()}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("agent-history-chat-count")).toHaveTextContent("20");
   });
 });

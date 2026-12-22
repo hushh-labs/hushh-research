@@ -7,7 +7,7 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { ProfileAccountBankIcon } from "@/components/profile/profile-your-account-icons";
 import { ProfileInnerReviewIcon } from "@/components/profile/profile-inner-icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { isNative } from "@/lib/capacitor/platform";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { resolveProfileRouteState } from "@/lib/navigation/profile-routes";

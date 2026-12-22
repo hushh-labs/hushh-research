@@ -31,9 +31,10 @@ def test_catalog_comes_from_the_registry_not_the_environment(
     monkeypatch.delenv("HUSSH_GEMINI_TEXT_MODEL", raising=False)
     monkeypatch.setattr(constants, "GEMINI_MODEL", "gemini-4-hydrogen")
     choices = model_catalog.selectable_text_models()
-    assert [choice.model_id for choice in choices] == [
-        "gemini-4-hydrogen",
-    ], "one registry-backed release and no choice (owner decision 2026-11-14)"
+    assert [(choice.model_id, choice.label, choice.is_default) for choice in choices] == [
+        ("gemini-helium", "Gemini Helium", False),
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen", True),
+    ], "both registry-backed releases, lane default marked (owner decision 2026-12-20)"
     assert all(choice.label.startswith("Gemini ") for choice in choices)
     assert model_catalog.is_selectable_text_model("gemini-4-hydrogen")
     # Stored prior choices are no longer selectable, so they resolve to the lane default.

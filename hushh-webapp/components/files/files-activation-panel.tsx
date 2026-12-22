@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 
@@ -58,7 +58,7 @@ export function FilesActivationPanel({ disabled, onScheduled }: {
   }
 
   return <section className="space-y-3 text-sm" aria-label="Enable Files">
-    <h3 className="font-medium">Your private Files library</h3>
+    <h3 className="font-medium" data-one-type-role="heading">Your private Files library</h3>
     {offer ? <>
       <p className="text-muted-foreground">{offer.summary}</p>
       <ul className="list-disc space-y-1 pl-5 text-muted-foreground">

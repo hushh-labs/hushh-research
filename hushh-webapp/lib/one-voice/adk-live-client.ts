@@ -36,14 +36,23 @@ import {
   INPUT_MIME,
   ONE_VOICE_PROTOCOL_VERSION,
   OUTPUT_MIME,
+  type EntityCardPayload,
   type PerfFrame,
   type ServerFrame,
+  type ToolResultPublic,
+  type UiDirectiveKind,
 } from "@/lib/one-voice/protocol";
+import {
+  AgentWakeTimeoutError,
+  sendWhileAgentWakes,
+} from "@/lib/agent/owner-pod-wake";
 import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
 import type { VoiceLiveClientLike } from "@/components/one-voice/voice-session-provider";
 
 const SOCKET_OPEN = 1;
 const DEFAULT_CONNECT_TIMEOUT_MS = 18_000;
+/** How long an error waits for the close event that says why, before reporting on its own. */
+const SOCKET_ERROR_CLOSE_GRACE_MS = 500;
 const BACKLOG_RECOVER_BYTES = BACKLOG_DROP_BYTES / 2;
 
 // Memory-only opaque sealed resumption refs keyed by `<uid>::<podBaseUrl>`.
@@ -105,6 +114,240 @@ function normalizeAdkAppContext(
   };
 }
 
+type TrackedPodDirective = {
+  directiveId: string;
+  actionId: string;
+  contextRevision: string;
+  tool: string;
+  summary: string;
+  slots: Record<string, unknown>;
+  expiresAt: string | null;
+  requiresTap: boolean;
+  needsConfirmation: boolean;
+  receipt: string | null;
+};
+
+const DIRECT_UI_DIRECTIVE_KINDS = new Set<UiDirectiveKind>([
+  "navigate",
+  "refresh",
+  "publish_location_envelopes",
+  "request_os_permission",
+  "open_share_sheet",
+  "focus_pending_action",
+  "open_mail",
+  "open_draft",
+]);
+
+const GATEWAY_ACTION_TOOL_MAP: Readonly<Record<string, string>> = {
+  "location.share_selected": "share_with",
+  "location.stop_share": "stop_share",
+  "location.create_circle": "create_circle",
+  "location.rename_circle": "rename_circle",
+  "location.delete_circle": "delete_circle",
+  "location.add_circle_member": "add_circle_member",
+  "location.remove_circle_member": "remove_circle_member",
+  "location.create_public_link": "create_public_link",
+  "location.revoke_public_link": "revoke_public_link",
+  "location.trigger_sos": "trigger_save_my_soul",
+  "location.stop_sos": "stop_save_my_soul",
+  "location.enable_sharing": "turn_sharing_on",
+  "location.disable_sharing": "turn_sharing_off",
+  "location.set_precision": "set_precision",
+  "location.check_in": "create_check_in",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function cleanText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function humanizeSlug(value: string): string {
+  const spaced = value
+    .replace(/[._-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return spaced ? `${spaced[0]!.toUpperCase()}${spaced.slice(1)}` : "Action";
+}
+
+function mapGatewayActionToVoiceTool(actionId: string): string {
+  const clean = cleanText(actionId);
+  if (!clean) return "app_action";
+  if (clean.startsWith("route.")) return "open_screen";
+  const mapped = GATEWAY_ACTION_TOOL_MAP[clean];
+  if (mapped) return mapped;
+  const tail = clean.split(".").pop();
+  return tail || clean;
+}
+
+function extractSpokenFacts(
+  primary: Record<string, unknown>,
+  secondary: Record<string, unknown>,
+): string[] {
+  const raw = Array.isArray(primary.spoken_facts)
+    ? primary.spoken_facts
+    : Array.isArray(secondary.spoken_facts)
+      ? secondary.spoken_facts
+      : [];
+  const facts = raw
+    .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    .map((item) => item.trim());
+  if (facts.length > 0) return facts;
+  const fallback =
+    cleanText(primary.message) ||
+    cleanText(secondary.message) ||
+    cleanText(secondary.heading) ||
+    cleanText(secondary.label);
+  return fallback ? [fallback] : [];
+}
+
+function buildToolResultFromTrace(
+  trace: Record<string, unknown>,
+  callId: string,
+  turnId: string,
+): ServerFrame | null {
+  const kind = cleanText(trace.kind);
+  const payload = isRecord(trace.payload) ? trace.payload : {};
+
+  if (kind === "people_list") {
+    const rawItems = Array.isArray(payload.items) ? payload.items : [];
+    const connected = rawItems
+      .filter(isRecord)
+      .map((item) => {
+        const displayName = cleanText(item.name) || cleanText(item.display_name);
+        if (!displayName) return null;
+        const detail = cleanText(item.detail).toLowerCase();
+        const relationship = detail.includes("asked") || detail.includes("incoming")
+          ? "pending_incoming"
+          : detail.includes("pending") || detail.includes("request")
+            ? "pending_outgoing"
+            : "connected";
+        return {
+          user_id: cleanText(item.id) || cleanText(item.user_id) || undefined,
+          display_name: displayName,
+          photo_url: cleanText(item.photoUrl) || cleanText(item.photo_url) || null,
+          relationship,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const heading = cleanText(payload.heading) || "People";
+    const status = connected.length > 0 ? "ok" : "empty";
+    return {
+      type: "tool.result",
+      call_id: callId,
+      turn_id: turnId,
+      tool: cleanText(trace.tool) || "list_people",
+      status,
+      ok: true,
+      result_public: {
+        status,
+        spoken_facts: [heading],
+        connected,
+      },
+    };
+  }
+
+  if (kind === "circles_list") {
+    const rawItems = Array.isArray(payload.items) ? payload.items : [];
+    const circles = rawItems
+      .filter(isRecord)
+      .map((item) => {
+        const name = cleanText(item.name);
+        if (!name) return null;
+        const detail = cleanText(item.detail);
+        const countMatch = /(\d+)\s+member/i.exec(detail);
+        const memberCount = countMatch ? Number(countMatch[1]) : undefined;
+        const isOwner = /\bowner\b/i.test(detail);
+        return {
+          circle_id: cleanText(item.id) || cleanText(item.circle_id) || undefined,
+          name,
+          ...(memberCount !== undefined ? { member_count: memberCount } : {}),
+          ...(isOwner ? { is_owner: true } : {}),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const heading = cleanText(payload.heading) || "Your circles";
+    const status = circles.length > 0 ? "ok" : "empty";
+    return {
+      type: "tool.result",
+      call_id: callId,
+      turn_id: turnId,
+      tool: cleanText(trace.tool) || "list_circles",
+      status,
+      ok: true,
+      result_public: {
+        status,
+        spoken_facts: [heading],
+        circles,
+      },
+    };
+  }
+
+  if (kind === "pkm_domain_summary") {
+    const label = cleanText(payload.label) || cleanText(payload.domain) || "Your info";
+    const summary = isRecord(payload.summary) ? payload.summary : {};
+    const summaryLines = Object.entries(summary)
+      .filter(
+        ([, value]) =>
+          typeof value === "string" ||
+          typeof value === "number" ||
+          typeof value === "boolean",
+      )
+      .slice(0, 6)
+      .map(([key, value]) => `${humanizeSlug(key)}: ${String(value)}`);
+    const spokenFacts = summaryLines.length > 0 ? [label, ...summaryLines] : [label];
+    return {
+      type: "tool.result",
+      call_id: callId,
+      turn_id: turnId,
+      tool: cleanText(trace.tool) || "pkm_domain_summary",
+      status: "ok",
+      ok: true,
+      result_public: {
+        status: "ok",
+        spoken_facts: spokenFacts,
+        domain: payload.domain,
+        label,
+        summary,
+      },
+    };
+  }
+
+  const tool =
+    cleanText(trace.tool) ||
+    cleanText(trace.name) ||
+    cleanText(payload.tool) ||
+    kind;
+  const resultBase = isRecord(trace.result_public)
+    ? trace.result_public
+    : isRecord(trace.result)
+      ? trace.result
+      : payload;
+  if (!tool && Object.keys(resultBase).length === 0) return null;
+  const status = cleanText(trace.status) || cleanText(resultBase.status) || "ok";
+  const ok =
+    typeof trace.ok === "boolean"
+      ? trace.ok
+      : !["failed", "rejected", "error", "blocked"].includes(status);
+  const spokenFacts = extractSpokenFacts(trace, resultBase);
+  const resultPublic: ToolResultPublic = {
+    ...resultBase,
+    status,
+    ...(spokenFacts.length > 0 ? { spoken_facts: spokenFacts } : {}),
+  };
+  return {
+    type: "tool.result",
+    call_id: callId,
+    turn_id: turnId,
+    tool: tool || "tool_trace",
+    status,
+    ok,
+    result_public: resultPublic,
+  };
+}
+
 export class PodAdkLiveClient implements VoiceLiveClientLike {
   private readonly options: OneLiveClientOptions;
   private readonly podBaseUrl: string;
@@ -113,6 +356,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private readonly fallbackModel: string;
   private readonly voiceName: string;
   private readonly mintPodSessionOverride?: () => Promise<PodLiveSessionMintResponse>;
+  /** Stops waiting for a sleeping agent to wake when voice is closed first. */
+  private readonly mintAbort = new AbortController();
 
   private socket: LiveSocket | null = null;
   private ready = false;
@@ -127,11 +372,14 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private activeModel = "";
   private conversationId = "";
   private turnSeq = 0;
+  private traceSeq = 0;
   private activeTurnId = "pod_turn_1";
   private turnStarted = false;
   private latestAppContext: AppContextInput | null = null;
   private onsetQueue: Uint8Array[] = [];
   private onsetMs = 0;
+  private pendingDirectives = new Map<string, TrackedPodDirective>();
+  private activeUiDirectives = new Map<string, TrackedPodDirective>();
 
   constructor(config: PodAdkLiveClientConfig) {
     this.options = config.options;
@@ -231,27 +479,37 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
         this.handleRawMessage(event.data);
       };
 
+      // An error always precedes the close event, which carries the reason (1008 refused, 1013
+      // updating). Classify there; fall back here only if no close event follows.
+      let socketErrored = false;
       socket.onerror = () => {
-        if (!this.ready) {
+        if (this.ready) return;
+        socketErrored = true;
+        setTimeout(() => {
           this.failConnect(
             new VoiceUnavailableError("network", {
               message: "Could not reach live voice on your pod.",
             }),
           );
-        }
+        }, SOCKET_ERROR_CLOSE_GRACE_MS);
       };
 
       socket.onclose = (event: CloseEvent) => {
         const code = typeof event?.code === "number" ? event.code : 1006;
         const reason = describeCloseCode(code, event?.reason);
         if (!this.ready) {
+          const unreached = code === 1006 && socketErrored;
           this.failConnect(
             new VoiceUnavailableError(
               code === 1008 || code === 4003
                 ? "unauthorized"
-                : "provider_unavailable",
+                : unreached
+                  ? "network"
+                  : "provider_unavailable",
               {
-                message: reason || "Live voice closed before setup completed.",
+                message: unreached
+                  ? "Could not reach live voice on your pod."
+                  : reason || "Live voice closed before setup completed.",
               },
             ),
           );
@@ -269,10 +527,13 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   close(reason = "client_close"): void {
     if (this.closed) return;
     this.closed = true;
+    this.mintAbort.abort();
     this.ready = false;
     this.clearConnectTimer();
     this.onsetQueue = [];
     this.onsetMs = 0;
+    this.pendingDirectives.clear();
+    this.activeUiDirectives.clear();
     const ws = this.socket;
     this.socket = null;
     if (ws) {
@@ -361,19 +622,32 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     });
   }
 
-  pendingShown(_pendingActionId: string): boolean {
-    return false;
+  pendingShown(pendingActionId: string): boolean {
+    if (!this.isReady) return false;
+    return this.pendingDirectives.has(pendingActionId);
   }
 
   confirm(
-    _pendingActionId: string,
-    _options: {
+    pendingActionId: string,
+    options: {
       receiptToken: string | null;
       firebaseIdToken?: string | null;
       consentVersion?: string | null;
     },
   ): boolean {
-    return false;
+    if (!this.isReady) return false;
+    const tracked = this.pendingDirectives.get(pendingActionId);
+    if (!tracked) return false;
+    return this.sendRaw({
+      type: "action_confirm",
+      actionConfirmation: {
+        directiveId: tracked.directiveId,
+        actionId: tracked.actionId,
+        contextRevision: tracked.contextRevision,
+        ...(options.receiptToken ? { receiptToken: options.receiptToken } : {}),
+        ...(options.consentVersion ? { consentVersion: options.consentVersion } : {}),
+      },
+    });
   }
 
   cancel(options: {
@@ -387,7 +661,32 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     if (options.scope === "turn") {
       return this.interrupt();
     }
-    return false;
+    if (!this.isReady) return false;
+    const directiveId =
+      cleanText(options.pendingActionId) ||
+      this.pendingDirectives.keys().next().value ||
+      "";
+    const tracked = directiveId ? this.pendingDirectives.get(directiveId) : undefined;
+    if (!tracked) return false;
+    this.pendingDirectives.delete(tracked.directiveId);
+    const sent = this.sendRaw({
+      type: "action_settled",
+      actionSettlement: {
+        directiveId: tracked.directiveId,
+        actionId: tracked.actionId,
+        contextRevision: tracked.contextRevision,
+        status: "blocked",
+        reason: "cancelled",
+        summary: "Cancelled by user.",
+      },
+    });
+    this.emitFrame({
+      type: "pending_action.resolved",
+      pending_action_id: tracked.directiveId,
+      status: "cancelled",
+      result_public: null,
+    });
+    return sent;
   }
 
   chooseCandidate(_options: {
@@ -407,10 +706,39 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   }
 
   uiSettled(
-    _directiveId: string,
-    _status: "opened" | "failed" | "ignored",
+    directiveId: string,
+    status: "opened" | "failed" | "ignored",
   ): boolean {
-    return false;
+    if (!this.isReady) return false;
+    const tracked = this.activeUiDirectives.get(directiveId);
+    if (!tracked) return false;
+    this.activeUiDirectives.delete(directiveId);
+    const settlementStatus =
+      status === "opened" ? "succeeded" : status === "failed" ? "failed" : "blocked";
+    const sent = this.sendRaw({
+      type: "action_settled",
+      actionSettlement: {
+        directiveId: tracked.directiveId,
+        actionId: tracked.actionId,
+        contextRevision: tracked.contextRevision,
+        status: settlementStatus,
+        reason: status,
+        summary: status === "opened" ? tracked.summary : `Directive ${status}.`,
+        ...(tracked.receipt ? { receipt: tracked.receipt } : {}),
+      },
+    });
+    if (tracked.needsConfirmation) {
+      this.emitFrame({
+        type: "pending_action.resolved",
+        pending_action_id: tracked.directiveId,
+        status: status === "opened" ? "executed" : "failed",
+        result_public:
+          status === "opened"
+            ? { status: "executed", spoken_facts: [tracked.summary], action_id: tracked.actionId }
+            : { status: "failed", reason_code: status, spoken_facts: ["That didn't go through."] },
+      });
+    }
+    return sent;
   }
 
   interrupt(): boolean {
@@ -434,13 +762,29 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     } else {
       const { ApiService } = await import("@/lib/services/api-service");
       try {
-        response = await ApiService.ownerPodRequest("live/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
+        // Voice is offered while the agent sleeps; this tap is what wakes it.
+        response = await sendWhileAgentWakes(
+          () =>
+            ApiService.ownerPodRequest("live/session", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({}),
+              signal: this.mintAbort.signal,
+            }),
+          {
+            onWaking: () => undefined,
+            isOwnerAgent: async () => true,
+            signal: this.mintAbort.signal,
+          },
+        );
       } catch (error) {
         if (error instanceof VoiceUnavailableError) throw error;
+        if (error instanceof AgentWakeTimeoutError) {
+          throw new VoiceUnavailableError("timeout", {
+            message: "Your agent took too long to wake for voice.",
+            cause: error,
+          });
+        }
         const code =
           error && typeof error === "object" && "code" in error
             ? String((error as { code?: unknown }).code || "")
@@ -597,6 +941,27 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       });
     }
 
+    if (isRecord(msg.toolTrace)) {
+      this.handleToolTrace(msg.toolTrace);
+    }
+
+    const rawDirective = isRecord(msg.actionDirective)
+      ? msg.actionDirective
+      : isRecord(msg.clientDirective)
+        ? msg.clientDirective
+        : null;
+    if (rawDirective) {
+      this.handleActionDirective(rawDirective);
+    }
+
+    if (isRecord(msg.actionConfirmationAccepted)) {
+      this.handleConfirmationAccepted(msg.actionConfirmationAccepted);
+    }
+
+    if (isRecord(msg.actionConfirmationRejected)) {
+      this.handleConfirmationRejected(msg.actionConfirmationRejected);
+    }
+
     const serverContent = msg.serverContent as
       | {
           interrupted?: unknown;
@@ -645,6 +1010,259 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       this.emitFrame({ type: "state", state: "listening", turn_id: turnId });
       this.nextTurnId();
     }
+  }
+
+  private handleToolTrace(trace: Record<string, unknown>): void {
+    const callId =
+      cleanText(trace.call_id) ||
+      cleanText(trace.callId) ||
+      `pod_trace_${++this.traceSeq}`;
+    const frame = buildToolResultFromTrace(trace, callId, this.activeTurnId);
+    if (frame) {
+      this.emitFrame(frame);
+    }
+  }
+
+  private handleActionDirective(directive: Record<string, unknown>): void {
+    const kind = cleanText(directive.kind);
+    const payload = isRecord(directive.payload) ? directive.payload : directive;
+
+    if (kind === "action_result") {
+      const actionId = cleanText(payload.actionId) || cleanText(payload.action_id);
+      const status = cleanText(payload.status) || "ok";
+      const message = cleanText(payload.message) || cleanText(payload.summary);
+      const subject = cleanText(payload.subject);
+      const ok = ["succeeded", "ok", "completed", "started", "created", "updated", "deleted", "stopped"].includes(
+        status,
+      );
+      this.emitFrame({
+        type: "tool.result",
+        call_id: `pod_action_${++this.traceSeq}`,
+        turn_id: this.activeTurnId,
+        tool: mapGatewayActionToVoiceTool(actionId),
+        status,
+        ok,
+        result_public: {
+          status,
+          spoken_facts: message ? [message] : [],
+          ...(subject ? { display_name: subject } : {}),
+          ...(actionId ? { action_id: actionId } : {}),
+        },
+      });
+      return;
+    }
+
+    if (DIRECT_UI_DIRECTIVE_KINDS.has(kind as UiDirectiveKind)) {
+      const directiveId =
+        cleanText(payload.directiveId) ||
+        cleanText(payload.directive_id) ||
+        `pod_dir_${++this.traceSeq}`;
+      const actionId =
+        cleanText(payload.actionId) ||
+        cleanText(payload.gateway_action_id) ||
+        "";
+      if (actionId) {
+        this.activeUiDirectives.set(directiveId, {
+          directiveId,
+          actionId,
+          contextRevision:
+            cleanText(payload.contextRevision) ||
+            cleanText(payload.context_revision) ||
+            `session:${this.sessionId || "pod"}`,
+          tool: mapGatewayActionToVoiceTool(actionId),
+          summary: cleanText(payload.summary) || humanizeSlug(actionId),
+          slots: isRecord(payload.slots) ? payload.slots : {},
+          expiresAt: cleanText(payload.expiresAt) || null,
+          requiresTap: false,
+          needsConfirmation: false,
+          receipt: null,
+        });
+      }
+      this.emitFrame({
+        type: "ui_directive",
+        directive_id: directiveId,
+        turn_id: this.activeTurnId,
+        kind: kind as UiDirectiveKind,
+        payload,
+      });
+      return;
+    }
+
+    const actionId =
+      cleanText(payload.actionId) || cleanText(payload.gateway_action_id);
+    if (!actionId) return;
+
+    const directiveId =
+      cleanText(payload.directiveId) ||
+      cleanText(payload.pending_action_id) ||
+      `pod_dir_${++this.traceSeq}`;
+    const contextRevision =
+      cleanText(payload.contextRevision) ||
+      cleanText(payload.context_revision) ||
+      `session:${this.sessionId || "pod"}`;
+    const slots = isRecord(payload.slots)
+      ? payload.slots
+      : isRecord(payload.args)
+        ? payload.args
+        : {};
+    const requiresTap =
+      payload.trustedActivationRequired === true ||
+      payload.requires_tap === true ||
+      payload.tier === "tap";
+    const needsConfirmation =
+      payload.needsConfirmation === false && !requiresTap ? false : true;
+    const tool = cleanText(payload.tool) || mapGatewayActionToVoiceTool(actionId);
+    const summary =
+      cleanText(payload.summary) ||
+      cleanText(payload.label) ||
+      cleanText(payload.title) ||
+      cleanText(payload.description) ||
+      humanizeSlug(actionId);
+    const expiresAt =
+      cleanText(payload.expiresAt) || cleanText(payload.expires_at) || null;
+    const riskLevel =
+      payload.risk_level === "high" ||
+      payload.riskLevel === "high" ||
+      requiresTap
+        ? "high"
+        : payload.risk_level === "low" || payload.riskLevel === "low"
+          ? "low"
+          : "medium";
+    const entities = Array.isArray(payload.entities)
+      ? (payload.entities.filter(isRecord) as EntityCardPayload[])
+      : [];
+
+    const tracked: TrackedPodDirective = {
+      directiveId,
+      actionId,
+      contextRevision,
+      tool,
+      summary,
+      slots,
+      expiresAt,
+      requiresTap,
+      needsConfirmation,
+      receipt: null,
+    };
+
+    if (needsConfirmation) {
+      this.pendingDirectives.set(directiveId, tracked);
+      const receiptToken = cleanText(payload.receipt_token) || undefined;
+      this.emitFrame({
+        type: "pending_action",
+        pending_action_id: directiveId,
+        origin_turn_id: this.activeTurnId,
+        turn_id: this.activeTurnId,
+        tool,
+        gateway_action_id: actionId,
+        tier: requiresTap ? "tap" : "voice",
+        summary,
+        args: slots,
+        status: "pending",
+        shown_at: null,
+        expires_at: expiresAt,
+        result: null,
+        risk_level: riskLevel,
+        requires_tap: requiresTap,
+        entities,
+        ...(receiptToken ? { receipt_token: receiptToken } : {}),
+      });
+      return;
+    }
+
+    // Non-confirm direct-run directives execute via ui_directive and settle back via uiSettled().
+    this.activeUiDirectives.set(directiveId, tracked);
+    if (actionId.startsWith("route.")) {
+      this.emitFrame({
+        type: "ui_directive",
+        directive_id: directiveId,
+        turn_id: this.activeTurnId,
+        kind: "navigate",
+        payload: {
+          gateway_action_id: actionId,
+          ...slots,
+        },
+      });
+      return;
+    }
+    const domain = actionId.split(".")[0] || "location";
+    this.emitFrame({
+      type: "ui_directive",
+      directive_id: directiveId,
+      turn_id: this.activeTurnId,
+      kind: "refresh",
+      payload: {
+        gateway_action_id: actionId,
+        ui_refresh: [domain],
+        ...slots,
+      },
+    });
+  }
+
+  private handleConfirmationAccepted(accepted: Record<string, unknown>): void {
+    const directiveId = cleanText(accepted.directiveId);
+    if (!directiveId) return;
+    const tracked = this.pendingDirectives.get(directiveId);
+    if (!tracked) return;
+    this.pendingDirectives.delete(directiveId);
+    tracked.receipt = cleanText(accepted.receipt) || null;
+
+    if (tracked.actionId.startsWith("route.")) {
+      this.activeUiDirectives.set(directiveId, tracked);
+      this.emitFrame({
+        type: "ui_directive",
+        directive_id: directiveId,
+        turn_id: this.activeTurnId,
+        kind: "navigate",
+        payload: {
+          gateway_action_id: tracked.actionId,
+          ...tracked.slots,
+        },
+      });
+      return;
+    }
+
+    this.sendRaw({
+      type: "action_settled",
+      actionSettlement: {
+        directiveId: tracked.directiveId,
+        actionId: tracked.actionId,
+        contextRevision: tracked.contextRevision,
+        status: "succeeded",
+        reason: "confirmed",
+        summary: tracked.summary,
+        ...(tracked.receipt ? { receipt: tracked.receipt } : {}),
+      },
+    });
+    this.emitFrame({
+      type: "pending_action.resolved",
+      pending_action_id: directiveId,
+      status: "executed",
+      result_public: {
+        status: "executed",
+        spoken_facts: [tracked.summary],
+        action_id: tracked.actionId,
+      },
+    });
+  }
+
+  private handleConfirmationRejected(rejected: Record<string, unknown>): void {
+    const directiveId = cleanText(rejected.directiveId);
+    if (!directiveId) return;
+    const tracked = this.pendingDirectives.get(directiveId);
+    if (!tracked) return;
+    this.pendingDirectives.delete(directiveId);
+    const code = cleanText(rejected.code) || "confirmation_rejected";
+    this.emitFrame({
+      type: "pending_action.resolved",
+      pending_action_id: directiveId,
+      status: code === "stale_or_replayed" ? "expired" : "failed",
+      result_public: {
+        status: "rejected",
+        reason_code: code,
+        spoken_facts: ["That confirmation expired or could not be verified. Please try again."],
+      },
+    });
   }
 
   private ensureModelTurnStarted(): void {

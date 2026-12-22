@@ -24,11 +24,13 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import {
   buildOneSetupCloudRoute,
   buildOneSetupRoute,
+  buildWelcomeRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
   KAI_MARKET_PATH,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { isByocSelectableOnBuild, isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -325,6 +327,48 @@ export function PhoneMandatePageContent() {
     }
   }, [signOut]);
 
+  // Back must land somewhere. The welcome route sends a signed-in person who
+  // still owes a number straight back here, so leave for a screen they are
+  // already allowed to open, and sign out when there is none.
+  const leavingRef = useRef(false);
+  const leaveVerification = useCallback(async () => {
+    if (leavingRef.current || !ownerId) return;
+    leavingRef.current = true;
+    const go = (href: string) => requestInternalAppNavigation({
+      href, scroll: false, source: "back", transitionMode: "full", feedback: "light",
+    });
+    try {
+      const welcome = buildWelcomeRoute(redirectPath);
+      // An invitation preview is public, so it really is the previous screen.
+      if (welcome !== ROUTES.HOME && !welcome.startsWith(`${ROUTES.HOME}?`)) {
+        go(welcome);
+        return;
+      }
+      const returnTo = new URL(redirectPath ?? ROUTES.HOME, window.location.origin)
+        .searchParams.get("return_to");
+      const exit = await PostAuthRouteService.resolveAfterLogin({
+        userId: ownerId,
+        redirectPath: returnTo ?? ROUTES.HOME,
+        phoneNumber,
+        hostname: window.location.hostname,
+        allowNativeRouteAuditBypass: false,
+      });
+      const exitPath = new URL(exit, window.location.origin).pathname;
+      if (normalizeStaticExportPathname(exitPath) !== ROUTES.PHONE_MANDATE) {
+        go(exit);
+        return;
+      }
+      setOnboardingRequiredCookie(false);
+      setOnboardingFlowActiveCookie(false);
+      await signOut({ redirectTo: welcome });
+    } catch (error) {
+      console.error("[RegisterPhonePage] Failed to leave phone verification:", error);
+      toast.error("Couldn't go back. Please retry.");
+    } finally {
+      leavingRef.current = false;
+    }
+  }, [ownerId, phoneNumber, redirectPath, signOut]);
+
   usePhoneMandateMetadata(!loading && !!user && !recoveryId, verificationStep);
 
   // Gate on identity, never on `loading`.
@@ -382,7 +426,10 @@ export function PhoneMandatePageContent() {
       <button
         type="button"
         aria-label="Go back"
-        onClick={() => { if (!returnFromCode()) router.back(); }}
+        onClick={() => {
+          if (returnFromCode()) return;
+          void leaveVerification();
+        }}
         className={styles.backButton}
       >
         <ChevronLeft className="h-[18px] w-[18px]" weight="bold" />

@@ -35,23 +35,18 @@ import {
 } from "@/lib/files/service";
 import { isPreviewableTextFilename } from "@/lib/files/files-cache";
 import type { FilesAction } from "./files-settings-panel";
+import { DeleteForeverDialog } from "./files-delete-forever";
+import { FilesShareAccessDialog } from "./files-share-access-dialog";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
+import { formatFileDate, formatFileSize } from "@/lib/files/file-details";
+import { classifyMediaPreviewKind } from "./files-media-preview-sheet";
 export type FileEdit = {
   entry?: FileEntry;
   operation: "rename" | "move" | "create";
   value: string;
 };
 
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
 export function FilesEntryRow({
   entry,
   busy,
@@ -95,7 +90,9 @@ export function FilesEntryRow({
     );
   }, [renaming, entry.id, entry.kind, entry.name]);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [shareAccessOpen, setShareAccessOpen] = useState(false);
   const [downloads, setDownloads] = useState<
     Record<string, DownloadCheckpoint>
   >({});
@@ -106,6 +103,13 @@ export function FilesEntryRow({
   );
   const actions: ActionMenuItem[] = [];
   if (!trash) {
+    if (entry.kind === "file" && entry.state === "ready") {
+      actions.push({
+        id: "share-access",
+        label: "Share & access",
+        onSelect: () => setShareAccessOpen(true),
+      });
+    }
     actions.push(
       {
         id: "rename",
@@ -197,8 +201,26 @@ export function FilesEntryRow({
       );
     },
   });
+  if (trash) {
+    actions.push({
+      id: "delete-forever",
+      label: "Delete forever",
+      onSelect: () => setConfirmPurge(true),
+    });
+  }
   const sizeOrTypeLabel =
     entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
+  const updatedLabel =
+    entry.kind === "file" ? formatFileDate(entry.updatedAt) : null;
+  const canOpenFile =
+    entry.kind === "file" &&
+    entry.state === "ready" &&
+    (isPreviewableTextFilename(entry.name) ||
+      Boolean(
+        classifyMediaPreviewKind(entry.name, undefined, {
+          includeTextAndBinary: true,
+        }),
+      ));
   const statusSuffix = [
     entry.state !== "ready" ? entry.state : null,
     entry.organization &&
@@ -206,6 +228,12 @@ export function FilesEntryRow({
       ? "Organizing"
       : null,
   ]
+    .filter(Boolean)
+    .join(" · ");
+  const mobileMeta = [sizeOrTypeLabel, updatedLabel, statusSuffix]
+    .filter(Boolean)
+    .join(" · ");
+  const desktopSubMeta = [updatedLabel, statusSuffix]
     .filter(Boolean)
     .join(" · ");
 
@@ -269,31 +297,36 @@ export function FilesEntryRow({
           </form>
         ) : (
           <div className="min-w-0 flex-1">
-            {((entry.kind === "folder") ||
-              (entry.kind === "file" &&
-                entry.state === "ready" &&
-                isPreviewableTextFilename(entry.name))) &&
-            !trash ? (
+            {(entry.kind === "folder" || canOpenFile) && !trash ? (
               <button
                 type="button"
-                className="block max-w-full truncate text-left text-[14.5px] font-medium leading-5 text-foreground hover:underline"
+                data-one-type-role="label"
+                className="block max-w-full truncate text-left text-one-label font-medium leading-5 text-foreground hover:underline"
                 disabled={busy}
                 onClick={() => onOpen(entry)}
               >
                 {entry.name}
               </button>
             ) : (
-              <p className="truncate text-[14.5px] font-medium leading-5 text-foreground">
+              <p
+                data-one-type-role="label"
+                className="truncate text-one-label font-medium leading-5 text-foreground"
+              >
                 {entry.name}
               </p>
             )}
-            <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground sm:hidden">
-              {sizeOrTypeLabel}
-              {statusSuffix ? ` · ${statusSuffix}` : ""}
+            <p
+              data-one-type-role="caption"
+              className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground sm:hidden"
+            >
+              {mobileMeta}
             </p>
-            {statusSuffix ? (
-              <p className="mt-0.5 hidden truncate text-[12px] leading-4 text-muted-foreground sm:block">
-                {statusSuffix}
+            {desktopSubMeta ? (
+              <p
+                data-one-type-role="caption"
+                className="mt-0.5 hidden truncate text-one-caption leading-4 text-muted-foreground sm:block"
+              >
+                {desktopSubMeta}
               </p>
             ) : null}
           </div>
@@ -301,7 +334,10 @@ export function FilesEntryRow({
       </div>
 
       {!renaming ? (
-        <span className="hidden text-right text-[12.5px] font-medium tabular-nums text-muted-foreground sm:block">
+        <span
+          data-one-type-role="caption"
+          className="hidden text-right text-one-action font-medium tabular-nums text-muted-foreground sm:block"
+        >
           {sizeOrTypeLabel}
         </span>
       ) : (
@@ -390,8 +426,25 @@ export function FilesEntryRow({
           onOpenChange={setScheduleOpen}
         />
       )}
+      {shareAccessOpen && entry.kind === "file" && !trash && (
+        <FilesShareAccessDialog
+          entry={entry}
+          open={shareAccessOpen}
+          onOpenChange={setShareAccessOpen}
+        />
+      )}
+      <DeleteForeverDialog
+        open={confirmPurge}
+        onOpenChange={setConfirmPurge}
+        subject={`“${entry.name}”`}
+        includesFolder={entry.kind === "folder"}
+        busy={busy}
+        onConfirm={() =>
+          void act(() => FilesService.purge(entry, signal), "Deleted forever")
+        }
+      />
       <AlertDialog open={confirmTrash} onOpenChange={setConfirmTrash}>
-        <AlertDialogContent>
+        <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
             <AlertDialogTitle>Move to Trash?</AlertDialogTitle>
             <AlertDialogDescription>

@@ -96,9 +96,10 @@ describe("pasted text travels as an attachment part, not as message text", () =>
 describe("history keeps a pasted attachment as a chip", () => {
   it("restores user attachments with sizes recomputed from the text, and ignores them elsewhere", async () => {
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+      conversation_id: "c1",
       messages: [
         {
-          id: "u1", role: "user", content: "Summarize this",
+          id: "u1", conversation_id: "c1", role: "user", content: "Summarize this",
           metadata: { attachments: [
             { name: "Pasted text", mimeType: "text/plain", text: PASTE, byteSize: 1, lineCount: 1 },
             { name: "Not text", mimeType: "image/png", text: "x" },
@@ -106,7 +107,7 @@ describe("history keeps a pasted attachment as a chip", () => {
           ] },
         },
         {
-          id: "a1", role: "assistant", content: "Summary",
+          id: "a1", conversation_id: "c1", role: "assistant", content: "Summary",
           metadata: { attachments: [{ name: "Pasted text", mimeType: "text/plain", text: "PRIVATE" }] },
         },
       ],
@@ -171,8 +172,9 @@ describe("a secret never reaches the chat request or the history it is sealed in
     const storedText = parts.find((part) => part.type === "text")?.text ?? "";
     const storedPaste = decodeBase64Utf8(parts.find((part) => part.type === "document")!.source!.value);
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+      conversation_id: "c1",
       messages: [{
-        id: "u1", role: "user", content: storedText,
+        id: "u1", conversation_id: "c1", role: "user", content: storedText,
         metadata: { attachments: [{ name: "Pasted text", mimeType: "text/plain", text: storedPaste }] },
       }],
     })));

@@ -1,0 +1,332 @@
+"use client";
+
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ExternalLink, FileText, Image as ImageIcon, Link2, Star } from "@/components/icons";
+import { cn } from "@/lib/utils";
+import { connectPersonName } from "@/lib/connections/person-label";
+import { formatMessageTime } from "@/lib/direct-messages/message-timestamps";
+import { extractCircleThreadMediaLinksDocs } from "@/lib/circle-chat/circle-media-links-docs";
+import type { OpenChatMessage } from "./circle-chat-message";
+
+export type CircleGalleryTab = "media" | "links" | "docs" | "starred";
+
+const TABS: ReadonlyArray<{ id: CircleGalleryTab; label: string }> = [
+  { id: "media", label: "Media" },
+  { id: "links", label: "Links" },
+  { id: "docs", label: "Docs" },
+  { id: "starred", label: "Starred" },
+];
+
+export function CircleMediaGalleryDialog({
+  open,
+  onOpenChange,
+  circleName,
+  viewerUserId,
+  messages,
+  starredMessageIds,
+  onJumpToMessage,
+  onToggleStar,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  circleName: string;
+  viewerUserId: string;
+  messages: readonly OpenChatMessage[];
+  starredMessageIds: readonly string[];
+  onJumpToMessage: (message: OpenChatMessage) => void;
+  onToggleStar: (messageId: string) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<CircleGalleryTab>("media");
+  const jumpingRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      setActiveTab("media");
+      jumpingRef.current = false;
+    }
+  }, [open]);
+  const { media, links, docs } = useMemo(
+    () => extractCircleThreadMediaLinksDocs(messages),
+    [messages],
+  );
+  const messageById = useMemo(
+    () => new Map(messages.map((item) => [item.id, item])),
+    [messages],
+  );
+  const starredSet = useMemo(() => new Set(starredMessageIds), [starredMessageIds]);
+  const starredMessages = useMemo(
+    () =>
+      messages
+        .filter((item) => !item.deletedForEveryoneAt && !item.failed && starredSet.has(item.id))
+        .slice()
+        .reverse(),
+    [messages, starredSet],
+  );
+
+  const counts: Record<CircleGalleryTab, number> = {
+    media: media.length,
+    links: links.length,
+    docs: docs.length,
+    starred: starredMessages.length,
+  };
+  const activeIndex = Math.max(0, TABS.findIndex((tab) => tab.id === activeTab));
+
+  const senderLabel = (userId: string, name: string | null | undefined) =>
+    userId === viewerUserId ? "You" : connectPersonName({ displayName: name });
+
+  const jumpById = (messageId: string) => {
+    const target = messageById.get(messageId);
+    if (!target) return;
+    jumpingRef.current = true;
+    onOpenChange(false);
+    onJumpToMessage(target);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const idx = TABS.findIndex((tab) => tab.id === activeTab);
+    if (idx < 0) return;
+    let next = -1;
+    if (event.key === "ArrowRight") next = (idx + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    const nextTab = TABS[next];
+    if (!nextTab) return;
+    setActiveTab(nextTab.id);
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons[next]?.focus();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        onCloseAutoFocus={(event) => {
+          if (jumpingRef.current) {
+            event.preventDefault();
+            jumpingRef.current = false;
+          }
+        }}
+      >
+        <DialogHeader className="gap-1 text-left">
+          <DialogTitle className="text-[17px] font-semibold tracking-tight">
+            {circleName}
+          </DialogTitle>
+          <DialogDescription className="text-[13px] text-muted-foreground">
+            Media, links, documents, and starred messages from loaded circle history.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div
+          role="tablist"
+          aria-label="Circle shared items"
+          onKeyDown={handleTabKeyDown}
+          className="relative grid h-9 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-[3px] left-[3px] w-[calc((100%-6px)/4)] rounded-[8px] bg-background shadow-sm transition-transform duration-180 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{ transform: `translate3d(${activeIndex * 100}%, 0, 0)` }}
+          />
+          {TABS.map((tab) => {
+            const selected = tab.id === activeTab;
+            const count = counts[tab.id];
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "relative z-10 flex items-center justify-center gap-1 rounded-[8px] px-2 text-[13px] font-medium transition-colors duration-150",
+                  selected
+                    ? "text-[color:var(--app-accent)]"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>{tab.label}</span>
+                {count > 0 ? (
+                  <span className="text-[11px] tabular-nums opacity-75">{count}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="min-h-[220px] flex-1 overflow-y-auto pr-0.5">
+          {activeTab === "media" ? (
+            media.length ? (
+              <ul className="space-y-1.5" aria-label="Circle shared media">
+                {media.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => jumpById(item.messageId)}
+                      className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                        <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-foreground">
+                          {item.name}
+                        </span>
+                        <span className="block truncate text-[12px] text-muted-foreground">
+                          {senderLabel(item.senderUserId, item.senderName)} · {formatMessageTime(item.createdAt)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
+                        View
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState title="No media yet" description="Photos and videos shared in this circle appear here." />
+            )
+          ) : null}
+
+          {activeTab === "links" ? (
+            links.length ? (
+              <ul className="space-y-1.5" aria-label="Circle shared links">
+                {links.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => jumpById(item.messageId)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                        <Link2 className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-foreground">
+                          {item.host}
+                        </span>
+                        <span className="block truncate text-[12px] text-muted-foreground">
+                          {item.displayUrl}
+                        </span>
+                      </span>
+                    </button>
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open ${item.host}`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState title="No links yet" description="Web links shared in this circle appear here." />
+            )
+          ) : null}
+
+          {activeTab === "docs" ? (
+            docs.length ? (
+              <ul className="space-y-1.5" aria-label="Circle shared documents">
+                {docs.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => jumpById(item.messageId)}
+                      className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
+                        <FileText className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-foreground">
+                          {item.name}
+                        </span>
+                        <span className="block truncate text-[12px] text-muted-foreground">
+                          {senderLabel(item.senderUserId, item.senderName)} · {formatMessageTime(item.createdAt)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
+                        View
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState title="No documents yet" description="Files shared in this circle appear here." />
+            )
+          ) : null}
+
+          {activeTab === "starred" ? (
+            starredMessages.length ? (
+              <ul className="space-y-1.5" aria-label="Circle starred messages">
+                {starredMessages.map((message) => {
+                  const preview =
+                    message.content?.text?.trim() ||
+                    message.content?.attachment?.name ||
+                    message.content?.image?.name ||
+                    "Attachment";
+                  return (
+                    <li
+                      key={message.id}
+                      className="flex items-center gap-2 rounded-[12px] p-2.5 transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenChange(false);
+                          onJumpToMessage(message);
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                          <span className="font-medium text-foreground">
+                            {senderLabel(message.senderUserId, message.senderName)}
+                          </span>
+                          <span>·</span>
+                          <span>{formatMessageTime(message.createdAt)}</span>
+                        </span>
+                        <span className="mt-0.5 block truncate text-[14px] text-foreground">
+                          {preview}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Unstar message"
+                        onClick={() => onToggleStar(message.id)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[color:var(--app-accent)] transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
+                      >
+                        <Star weight="fill" className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <EmptyState title="No starred messages" description="Star any circle message to keep it handy here." />
+            )
+          ) : null}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EmptyState({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+      <p className="text-[14px] font-medium text-foreground">{title}</p>
+      <p className="max-w-xs text-[13px] text-muted-foreground">{description}</p>
+    </div>
+  );
+}

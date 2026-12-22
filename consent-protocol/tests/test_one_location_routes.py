@@ -108,6 +108,30 @@ def _register_key(client: TestClient, user: dict[str, str], user_id: str) -> Non
     assert response.status_code == 200
 
 
+def test_named_circle_description_patch_distinguishes_omission_from_clear(monkeypatch):
+    calls = []
+
+    class CircleWriter:
+        def update_circle(self, **kwargs):
+            calls.append(kwargs)
+            return {"id": kwargs["circle_id"], "description": kwargs.get("description")}
+
+    monkeypatch.setattr(one_location, "_circle_service", lambda: CircleWriter())
+    client = _client(FourUserMemoryService(), {"user_id": "owner"}, monkeypatch)
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    path = f"/api/one/location/circles/{circle_id}"
+    for payload in ({"name": "Planning"}, {"description": "Plans"}, {"description": None}):
+        response = client.patch(path, json=payload)
+        assert response.status_code == 200
+        assert "no-store" in response.headers["cache-control"]
+    assert "description" not in calls[0]
+    assert calls[1]["description"] == "Plans"
+    assert calls[2]["description"] is None
+    assert all(call["owner_user_id"] == "owner" for call in calls)
+    assert client.patch(path, json={"description": "x" * 501}).status_code == 422
+    assert len(calls) == 3
+
+
 def test_sms_contacts_api_is_owner_scoped_and_idempotent(monkeypatch) -> None:
     service = FourUserMemoryService()
     current_user = {"user_id": "user_a"}

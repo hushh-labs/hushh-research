@@ -139,7 +139,7 @@ function cancelled(signal?: AbortSignal | null): unknown {
   return signal?.reason ?? new DOMException("Agent turn cancelled", "AbortError");
 }
 
-function defaultWait(ms: number, signal?: AbortSignal | null): Promise<void> {
+export function waitForOwnerPod(ms: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(cancelled(signal));
     const timer = setTimeout(() => {
@@ -174,7 +174,7 @@ export async function sendWhileAgentWakes(
   ports: AgentWakePorts,
 ): Promise<Response> {
   const now = ports.now ?? Date.now;
-  const wait = ports.wait ?? defaultWait;
+  const wait = ports.wait ?? waitForOwnerPod;
   const deadline = now() + (ports.budgetMs ?? WAKE_BUDGET_MS);
   let ownerAgent: Promise<boolean> | null = null;
   const isOwnerAgent = () => (ownerAgent ??= ports.isOwnerAgent().catch(() => false));

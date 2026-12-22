@@ -255,8 +255,8 @@ connector, frontend or GitHub workflow edit is needed for these settings.
 | Setting in that file | Consumers and boundary |
 | --- | --- |
 | `managed_provider_selection.uat` | Packaged UAT provider default, currently `vertex`. The existing resolver supplies text, research, audio and embedding callers across Dev, UAT, production and local; Azure descriptors remain validated on standby. |
-| `drive_text_uat` | UAT Documents genes and Drive request models use native Vertex independently of the fleet default: `gemini-4-hydrogen` at the global endpoint, LOW thinking, 16,384 output tokens, and no Azure fallback. Existing prompts and processing stages remain unchanged. |
-| `one_chat_text_uat` | The UAT managed One chat model, its inherited Search model, and conversation titles use Vertex `gemini-4-hydrogen` at the global endpoint with LOW thinking, a 16,384-token output cap, and no Azure fallback. Explicit owner model connections follow their own bindings. |
+| `drive_text_uat` | UAT Documents genes and Drive request models use native Vertex independently of the fleet default: `gemini-helium` at the global endpoint, LOW thinking, 16,384 output tokens, and no Azure fallback. Existing prompts and processing stages remain unchanged. |
+| `one_chat_text_uat` | The UAT managed One chat model, its inherited Search model, and conversation titles use Vertex `gemini-helium` at the global endpoint with LOW thinking, a 16,384-token output cap, and no Azure fallback. Explicit owner model connections follow their own bindings. |
 | `managed_azure_accounts` | UAT's managed Azure accounts by name: Entra tenant, the runtime app federated to the UAT runtime service account, resource endpoints and the readiness exam's separate probe-only app. `selection.uat` names the active account; every listed account is shape-checked before merge. |
 | `pwm_research_uat.azure` | Deployment names that every account hosts; `primary_deployment` supplies general text/research. |
 | `managed_runtime_uat.azure.one_text_root` | Azure One root deployment and generation budget for releases using the legacy fleet text binding. |
@@ -395,14 +395,14 @@ failed intermittently on 2026-10-29.
 The deployment compiler reads the packaged default and pins both existing
 `HUSHH_UAT_MANAGED_AI_PROVIDER` and `HUSHH_UAT_MANAGED_TEXT_PROVIDER` values on
 the candidate revision. These internal verification pins take precedence over
-the file at runtime; conflicting pins fail closed. Both Drive workers inherit
-the verified API binding. Operators should edit the file, rather than manually
+the file at runtime; conflicting pins fail closed. Any retained Drive workers inherit
+the verified API binding. Absent workers stay retired. Operators should edit the file, rather than manually
 change those pins independently. The existing exact-image readiness and
 promotion gates remain mandatory. They require the configured provider's complete
 bundle, including chat tool round trips and voice audio; a healthy alternate
 cannot silently replace the configured choice. Config validation proves shape,
 not live quota, model quality or availability. Azure remains the fleet default;
-the packaged Drive override selects Vertex in the API and both Drive workers.
+the packaged Drive override selects Vertex in the API and any retained Drive workers.
 
 The file is packaged with the backend. A source edit takes effect through the
 normal authorized backend release/restart, including affected workers; it does

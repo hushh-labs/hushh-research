@@ -8,6 +8,7 @@ import { Loader2, MailCheck, RefreshCw } from "@/components/icons";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Badge } from "@/components/ui/badge";
+import { Button as ActionButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -21,10 +22,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import mailStyles from "./mail-workspace.module.css";
 import { MailActionButton as Button } from "./mail-action-button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
-import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import {
   isExactGmailInformationRequestCandidate,
   prepareScopedGmailInformationRequestDraft,
@@ -38,6 +37,11 @@ import {
   type GmailInformationRequestWorkflow,
 } from "@/lib/services/gmail-information-requests-service";
 import { apiErrorCode } from "@/lib/services/api-client";
+import {
+  hasPrivateConnectorCustody,
+  knownConnectorCustody,
+  ownerUsesPrivateConnectorCustody,
+} from "@/lib/one/connector-custody";
 
 import { mailKycDisplayVersion } from "@/lib/gmail/mail-kyc-display-version";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -50,6 +54,7 @@ import { withDeadline } from "@/lib/utils/with-deadline";
 
 type Props = {
   accountKey?: string;
+  mailboxGrantRevision?: string;
   active?: boolean;
   userId: string | null;
   vaultKey: string | null;
@@ -251,6 +256,7 @@ function WorkflowCard({
                   variant="muted"
                   size="sm"
                   className={mailStyles.choiceAction}
+                  disabled={busy}
                   aria-pressed={selectedScopes.includes(scope.scope)}
                   onClick={() => onToggleScope(scope.scope)}
                 >
@@ -372,11 +378,9 @@ function WorkflowCard({
 function WorkflowQueueCard({
   workflow,
   onReview,
-  onDraftWithOne,
 }: {
   workflow: GmailInformationRequestWorkflow;
   onReview: () => void;
-  onDraftWithOne: () => void;
 }) {
   return (
     <div className="consent-presentation-surface rounded-[var(--app-card-radius-md)] border border-[color:var(--app-card-border-standard)] bg-background/60 px-4 py-4 transition-colors hover:border-primary/25 hover:bg-primary/[0.025]">
@@ -404,15 +408,7 @@ function WorkflowQueueCard({
             </p>
           </div>
         </div>
-        <div className="grid w-full grid-cols-2 gap-2 sm:w-[19.5rem] sm:shrink-0 sm:grid-cols-[minmax(0,1fr)_8.25rem]">
-          <Button
-            type="button"
-            size="sm"
-            className="min-h-11 min-w-0 justify-center"
-            onClick={onDraftWithOne}
-          >
-            Draft with One
-          </Button>
+        <div className="grid w-full sm:w-32 sm:shrink-0">
           <Button
             type="button"
             variant="muted"
@@ -484,7 +480,7 @@ function ActivityCard({
  */
 export default function GmailInformationRequestsSection(props: Props) {
   useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
-  const authority = [props.userId, props.accountKey, props.vaultKey, props.isConnected, Boolean(props.vaultOwnerToken)] as const;
+  const authority = [props.userId, props.accountKey, props.mailboxGrantRevision, props.vaultKey, props.isConnected, Boolean(props.vaultOwnerToken)] as const;
   const [scope, setScope] = useState({ authority, generation: 0 });
   if (authority.some((value, index) => value !== scope.authority[index])) {
     setScope({ authority, generation: scope.generation + 1 });
@@ -496,7 +492,8 @@ export default function GmailInformationRequestsSection(props: Props) {
 function GmailInformationRequestsWorkspace({
   active = true,
   userId,
-  accountKey,
+  accountKey: mailbox,
+  mailboxGrantRevision,
   vaultKey,
   vaultOwnerToken,
   isConnected,
@@ -504,12 +501,31 @@ function GmailInformationRequestsWorkspace({
   onRequestVaultUnlock,
   onEnableGmailSend,
 }: Props) {
+  const accountKey = mailboxGrantRevision ? JSON.stringify([mailbox, mailboxGrantRevision]) : mailbox;
   const nativeActive = useNativeMailPaneActive("kyc");
   const [nativePage, setNativePage] = useState(0);
-  const createHandoff = useOneConversationSession(
-    (state) => state.createHandoff,
+  const [privatePodCustody, setPrivatePodCustody] = useState<boolean>(() =>
+    Boolean(userId && hasPrivateConnectorCustody(userId)),
   );
-  const display = useMailKycDisplay({ userId, accountKey, vaultOwnerToken, isConnected, active, idTokenProvider });
+  useEffect(() => {
+    if (!active || !isConnected || !userId) return;
+    const known = knownConnectorCustody(userId);
+    if (known !== undefined) {
+      setPrivatePodCustody(known);
+      return;
+    }
+    let alive = true;
+    void ownerUsesPrivateConnectorCustody(userId)
+      .then((isPrivate) => {
+        if (alive && isPrivate) setPrivatePodCustody(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [active, isConnected, userId]);
+  const hubKycActive = active && !privatePodCustody;
+  const display = useMailKycDisplay({ userId, accountKey, vaultOwnerToken, isConnected, active: hubKycActive, idTokenProvider });
   const warm = display.data;
   const publishDisplayRef = useRef(display.publish);
   publishDisplayRef.current = display.publish;
@@ -566,7 +582,7 @@ function GmailInformationRequestsWorkspace({
   // Feed hands off an owner/session-bound ID; existing review/send behavior stays here.
   const feedSelection = useRef<string | null>(null);
   useEffect(() => {
-    if (!active || !userId || !vaultOwnerToken || !idTokenProvider) return;
+    if (!hubKycActive || !userId || !vaultOwnerToken || !idTokenProvider) return;
     feedSelection.current ??= takeFeedKycSelection(userId);
     const workflowId = feedSelection.current;
     if (!workflowId) return;
@@ -596,7 +612,7 @@ function GmailInformationRequestsWorkspace({
       } catch { if (current()) toast.error("Request couldn’t be loaded"); }
     })();
     return () => { cancelled = true; };
-  }, [active, userId, vaultOwnerToken, idTokenProvider]);
+  }, [hubKycActive, userId, vaultOwnerToken, idTokenProvider]);
 
   const idTokenProviderRef = useRef(idTokenProvider);
   const activityLoadingRef = useRef(false);
@@ -622,7 +638,7 @@ function GmailInformationRequestsWorkspace({
   const refreshDisplayRef = useRef(display.refresh);
   refreshDisplayRef.current = display.refresh;
   const load = useCallback(async (force = false) => {
-    if (!isConnected || !userId || !idTokenProviderRef.current) { setLoading(false); return; }
+    if (privatePodCustody || !isConnected || !userId || !idTokenProviderRef.current) { setLoading(false); return; }
     if (!force && displaySnapshotRef.current?.isFresh) return;
     if (!preferenceRef.current) setLoading(true);
     setError(null);
@@ -643,35 +659,40 @@ function GmailInformationRequestsWorkspace({
       setActivityLoaded(Boolean(next.activity));
     }
     setLoading(false);
-  }, [isConnected, userId, readEpoch]);
+  }, [isConnected, privatePodCustody, userId, readEpoch]);
   useEffect(() => {
     if (!display.error) return;
+    if (privatePodCustody || (userId && knownConnectorCustody(userId) === true)) {
+      setPrivatePodCustody(true);
+      setError(null);
+      return;
+    }
     const message = "Inbox details couldn’t refresh. Try again.";
     if (preferenceRef.current) toast.error(message);
     else setError(message);
-  }, [display.error]);
+  }, [display.error, privatePodCustody, userId]);
 
   // Retain the warm workspace across tabs without restarting its first-load UI.
   const loadedForRef = useRef<typeof load | null>(null);
   useEffect(() => {
-    if (!active || loadedForRef.current === load) return;
+    if (!hubKycActive || loadedForRef.current === load) return;
     loadedForRef.current = load;
     void load();
-  }, [active, load]);
+  }, [hubKycActive, load]);
 
   useEffect(() => {
-    if (active) return;
+    if (hubKycActive) return;
     scanAbortControllerRef.current?.abort();
     setSelectedWorkflowId(null);
     setShowEnableConfirm(false);
     setShowDisableConfirm(false);
-  }, [active]);
+  }, [hubKycActive]);
 
   useEffect(() => {
-    if (!active || !isConnected || !userId || !vaultOwnerToken) return;
+    if (!hubKycActive || !isConnected || !userId || !vaultOwnerToken) return;
     const timer = window.setInterval(() => void load(true), 60_000);
     return () => window.clearInterval(timer);
-  }, [active, isConnected, load, userId, vaultOwnerToken]);
+  }, [hubKycActive, isConnected, load, userId, vaultOwnerToken]);
 
   const scanInbox = useCallback(async (operationDeadline = Date.now() + 120_000) => {
     if (!vaultOwnerToken || !idTokenProvider || scanInFlightRef.current) {
@@ -801,6 +822,7 @@ function GmailInformationRequestsWorkspace({
           firebaseIdToken,
           vaultOwnerToken,
           enabled,
+          ...(mailboxGrantRevision ? { mailboxGrantRevision } : {}),
         }), operationDeadline);
         CacheSyncService.onMailKycChanged(userId);
         if (!next.monitoring_enabled) publishDisplayRef.current({ preference: next, requests: null, activity: null });
@@ -850,6 +872,7 @@ function GmailInformationRequestsWorkspace({
     },
     [
       idTokenProvider,
+      mailboxGrantRevision,
       onRequestVaultUnlock,
       userId,
       vaultKey,
@@ -948,26 +971,6 @@ function GmailInformationRequestsWorkspace({
       return remaining;
     });
   }, []);
-
-  const draftWithOne = useCallback(
-    (workflow: GmailInformationRequestWorkflow) => {
-      const createdAtMs = Date.now();
-      createHandoff({
-        id: `gmail-kyc-reply-${workflow.workflow_id}-${createdAtMs}`,
-        reason: "user_requested",
-        gmailInformationRequest: {
-          workflow_id: workflow.workflow_id,
-          requested_field_labels: workflow.requested_field_labels,
-          candidate_scopes: workflow.candidate_scopes,
-          attachment_review_required: workflow.attachment_review_required,
-        },
-        createdAtMs,
-      });
-      setSelectedWorkflowId(null);
-      navigateToAgentChat();
-    },
-    [createHandoff],
-  );
 
   const prepareDraft = useCallback(
     async (workflow: GmailInformationRequestWorkflow) => {
@@ -1189,7 +1192,7 @@ function GmailInformationRequestsWorkspace({
     [idTokenProvider, vaultOwnerToken, userId],
   );
 
-  if (!isConnected) return null;
+  if (!isConnected || privatePodCustody) return null;
 
   const enabled = preference?.monitoring_enabled === true;
   const isInitialWorkspaceLoading = preference === null && loading;
@@ -1229,11 +1232,11 @@ function GmailInformationRequestsWorkspace({
       </Button>
     </>
   ) : (
-    <Button
+    <ActionButton
       type="button"
-      size="prominent"
-      className={`${mailStyles.wideAction} w-full justify-center`}
-      variant="blue-gradient"
+      size="action"
+      variant="secondary"
+      className="w-full justify-center"
       disabled={updating || loading || scanningInbox || preference === null}
       onClick={() => {
         if (vaultKey && vaultOwnerToken) {
@@ -1249,13 +1252,13 @@ function GmailInformationRequestsWorkspace({
       {vaultKey && vaultOwnerToken
         ? "Start monitoring"
         : "Unlock to start"}
-    </Button>
+    </ActionButton>
   );
   const fallback = (
     <SurfaceInset className="consent-presentation-surface space-y-4 !border-0 !bg-transparent !p-0 text-sm !shadow-none">
       <div className={enabled ? "flex items-start justify-between gap-3" : "mx-auto max-w-md pt-8 text-center"}>
         <div className="space-y-1">
-          <h2 className={enabled ? "text-lg font-semibold tracking-tight text-foreground" : "text-2xl font-semibold tracking-tight text-foreground"}>KYC requests</h2>
+          <h2 className={`${mailStyles.sectionTitle} text-foreground`}>KYC requests</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {enabled
               ? "Review requests and approve every reply before it sends."
@@ -1394,7 +1397,6 @@ function GmailInformationRequestsWorkspace({
               key={workflow.workflow_id}
               workflow={workflow}
               onReview={() => setSelectedWorkflowId(workflow.workflow_id)}
-              onDraftWithOne={() => draftWithOne(workflow)}
             />
           ))}
           {nextOffset !== null ? (
@@ -1457,7 +1459,7 @@ function GmailInformationRequestsWorkspace({
         }}
         eyebrow="KYC request"
         title="Review request"
-        description="Choose the exact private details to include, then review the reply before sending."
+        description="Choose which details to include. Your draft stays on this device until you review it for sending."
         mobilePresentation="fullscreen"
         bodyClassName="py-4"
       >
@@ -1487,12 +1489,12 @@ function GmailInformationRequestsWorkspace({
         open={active && showEnableConfirm}
         onOpenChange={(open) => setShowEnableConfirm(open)}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Start monitoring?</AlertDialogTitle>
             <AlertDialogDescription>
-              We’ll look through recent Gmail emails for KYC requests. Nothing
-              is shared or sent without your approval.
+              We’ll use AI to check your 30 most recent inbox messages and new mail
+              for KYC requests. You choose what to include in a private draft and when to send it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
@@ -1518,7 +1520,7 @@ function GmailInformationRequestsWorkspace({
         open={active && showDisableConfirm}
         onOpenChange={(open) => setShowDisableConfirm(open)}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Turn off monitoring?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1588,7 +1590,6 @@ function GmailInformationRequestsWorkspace({
       for (const item of items.slice(index * 24, (index + 1) * 24)) {
         if (listView === "requests") entries.push(
           { key: "request:" + item.workflow_id, label: "Information requested", detail: fieldLabels(item) + (item.received_at ? " · Received " + new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(item.received_at)) : " · New request") + (item.attachment_review_required ? " · Attachment included" : "") },
-          { key: "draft:" + item.workflow_id, label: "Draft with One", web: true, run: () => draftWithOne(item) },
           { key: "review:" + item.workflow_id, label: "Review", web: true, run: () => setSelectedWorkflowId(item.workflow_id) },
         );
         else {
@@ -1610,7 +1611,7 @@ function GmailInformationRequestsWorkspace({
   }
   return <NativeMailLayer active={nativeActive && active} title="KYC" includeRoot sections={nativeSections}
     webChild={Boolean(selectedWorkflow)} fallback={fallback}
-    confirmation={showEnableConfirm ? { title: "Start monitoring?", description: "We’ll look through recent Gmail emails for KYC requests. Nothing is shared or sent without your approval.",
+    confirmation={showEnableConfirm ? { title: "Start monitoring?", description: "We’ll use AI to check your 30 most recent inbox messages and new mail for KYC requests. You choose what to include in a private draft and when to send it.",
       confirm: { key: "monitoring-enable", label: updating ? "Starting…" : "Start monitoring", enabled: !updating, pending: updating, run: () => setMonitoring(true).finally(() => setShowEnableConfirm(false)) },
       cancelLabel: "Not now", cancel: () => setShowEnableConfirm(false),
     } : showDisableConfirm ? { title: "Turn off monitoring?", description: "This stops checking new Gmail emails and clears the requests shown here. Your Gmail emails are not deleted.",

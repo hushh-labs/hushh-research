@@ -31,6 +31,7 @@ Local runtime uses three separate terminals (one component each):
   lint
   test
   ci [--include-advisory]
+  ci cloudbuild (--pr <number> | --sha <sha>) [--lane <lane|all>] [--project <id>] [--wait]
   agents <subcommand>
 
 Operational commands:
@@ -97,6 +98,7 @@ sync_usage() {
   cat <<'EOF'
 Usage:
   ./bin/hushh sync main
+  ./bin/hushh sync base [--base dev|uat|main] [--no-fetch] [--continue]
   ./bin/hushh sync verify-merge
   ./bin/hushh sync check-main
 EOF
@@ -381,6 +383,12 @@ run_test() {
 }
 
 run_ci() {
+  if [ "${1:-}" = "cloudbuild" ]; then
+    # Backup Linux compute with your own Google access:
+    # docs/operations/ci/cloud-build-compute-mirror.md
+    shift
+    exec python3 "$REPO_ROOT/scripts/ci/ci_compute_backend.py" submit "$@"
+  fi
   local include_advisory="0"
   while [ "$#" -gt 0 ]; do
     case "${1:-}" in
@@ -392,6 +400,7 @@ run_ci() {
         cat <<'EOF'
 Usage:
   ./bin/hushh ci [--include-advisory]
+  ./bin/hushh ci cloudbuild (--pr <number> | --sha <sha>) [--lane <lane|all>] [--project <id>] [--wait]
 EOF
         exit 0
         ;;
@@ -414,6 +423,10 @@ run_sync() {
     main)
       shift
       exec bash "$REPO_ROOT/scripts/git/sync-main.sh" "$@"
+      ;;
+    base)
+      shift
+      exec python3 "$REPO_ROOT/scripts/git/sync_base_regenerate.py" "$@"
       ;;
     verify-merge)
       shift

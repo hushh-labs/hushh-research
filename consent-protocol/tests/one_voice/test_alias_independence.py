@@ -151,31 +151,27 @@ def test_mail_analysis_runs_with_every_alias_emptied(emptied_gateway, monkeypatc
                 "categories": ["personal_info", "action_items", "meetings"],
                 "limit": 12,
             }
-        category = json.loads(kwargs["prompt"])["requested_categories"][0]
-        if category == "action_items":
-            return {
-                "findings": [
-                    {
-                        "category": category,
-                        "source_ref": "mail:3",
-                        "detail": "Review the proposal by Friday.",
-                        "state": "active",
-                        "due_at": "2026-09-27T17:00:00-04:00",
-                        "event_at": None,
-                    }
-                ]
-            }
+        requested = json.loads(kwargs["prompt"])["requested_categories"]
+        assert requested == ["action_items", "meetings"]
         return {
             "findings": [
                 {
-                    "category": category,
+                    "category": "action_items",
+                    "source_ref": "mail:3",
+                    "detail": "Review the proposal by Friday.",
+                    "state": "active",
+                    "due_at": "2026-09-27T17:00:00-04:00",
+                    "event_at": None,
+                },
+                {
+                    "category": "meetings",
                     "source_ref": "mail:3",
                     "update_refs": ["mail:2"],
                     "detail": "Meeting moved to 4 pm.",
                     "state": "rescheduled",
                     "due_at": None,
                     "event_at": "2026-09-26T16:00:00-04:00",
-                }
+                },
             ]
         }
 
@@ -216,7 +212,7 @@ def test_mail_analysis_runs_with_every_alias_emptied(emptied_gateway, monkeypatc
         for category in ("personal_info", "action_items", "meetings")
     ] == [1, 1, 1]
     assert [call["gene_id"] for call in gene_calls].count("agent_email_read_planner") == 1
-    assert [call["gene_id"] for call in gene_calls].count("agent_email_read_analyzer") == 2
+    assert [call["gene_id"] for call in gene_calls].count("agent_email_read_analyzer") == 1
     assert emptied_gateway == [], f"voice path read alias fields: {emptied_gateway}"
 
 

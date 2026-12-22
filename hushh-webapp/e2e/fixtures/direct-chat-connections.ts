@@ -16,3 +16,5 @@ export class PersonProfileService {
     return { personRef, relationship: { status: "connected" }, contactEmail: null, contactPhoneNumber: null };
   }
 }
+
+export class InformationRequestAlreadyPendingError extends Error {}

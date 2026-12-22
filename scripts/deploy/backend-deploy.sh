@@ -30,7 +30,7 @@ if ! command -v python3 >/dev/null && [[ -x /usr/lib/google-cloud-sdk/platform/b
 fi
 
 # Image selection travels together to remain within Cloud Build's env-entry cap.
-IFS='|' read -r _SKIP_IMAGE_BUILD _IMAGE_REFERENCE _CLOUD_RUN_TAG _BUILD_POD_IMAGE _SECRET_PREFIX _PHONE_ROLLBACK_SHA _PHONE_ROLLBACK_IMAGE_REFERENCE _PHONE_DEPLOY_PHASE _image_extra <<< "${_IMAGE_SETTINGS:?missing image settings}"
+IFS='|' read -r _SKIP_IMAGE_BUILD _IMAGE_REFERENCE _CLOUD_RUN_TAG _BUILD_POD_IMAGE _SECRET_PREFIX _PHONE_ROLLBACK_SHA _PHONE_ROLLBACK_IMAGE_REFERENCE _PHONE_DEPLOY_PHASE _DARK_EDGE_ROUTE _image_extra <<< "${_IMAGE_SETTINGS:?missing image settings}"
 _PHONE_DEPLOY_PHASE="${_PHONE_DEPLOY_PHASE:-standard}"
 source scripts/deploy/backend-phone-rollback.sh
 if [[ "${_SKIP_IMAGE_BUILD}" != "true" && "${_SKIP_IMAGE_BUILD}" != "false" ]] ||
@@ -50,6 +50,15 @@ fi
 
 # The Cloud Run capacity knobs are decoded by the bounded capacity helper.
 source scripts/deploy/backend-capacity-settings.sh
+if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
+  [[ "${_DEPLOY_ENV}:${PROJECT_ID}:${_REGION}:${_BACKEND_SERVICE}" == production:hushh-pda:us-central1:consent-protocol &&
+     -z "${_SECRET_PREFIX}" && "${_CLOUD_RUN_NO_TRAFFIC}" == true &&
+     "${_CLOUD_RUN_TAG}" == "account-deletion-${_GITHUB_RUN_ID}" &&
+     "$_DARK_EDGE_ROUTE" =~ ^dark-${_GITHUB_RUN_ID}-[1-9][0-9]*:sandbox-edge-gateway-[a-z0-9-]+$ ]] || {
+    echo "Invalid dark production route." >&2
+    exit 1
+  }
+fi
 if [[ -n "${_DB_POOL_SETTINGS:-}" ]]; then
   IFS=',' read -r -a _pool_pairs <<<"${_DB_POOL_SETTINGS}"
   for _pair in "${_pool_pairs[@]}"; do
@@ -326,10 +335,10 @@ source deploy/plg/bind_secrets.sh "${_DEPLOY_ENV}" "$PROJECT_ID"
 append_optional_secret NWS_NEARBY_API_KEY NWS_NEARBY_API_KEY
 append_optional_secret NWS_NEARBY_V4_API_KEY NWS_NEARBY_V4_API_KEY
 append_optional_secret NWS_NEARBY_V4_ACTOR_HMAC_KEY NWS_NEARBY_V4_ACTOR_HMAC_KEY
-append_optional_secret "${_OMNIGATEWAY_CLIENT_ID_SECRET}" "OMNIGATEWAY_CLIENT_ID"
-append_optional_secret "${_OMNIGATEWAY_CLIENT_SECRET_SECRET}" "OMNIGATEWAY_CLIENT_SECRET"
-append_optional_secret "${_OMNIGATEWAY_EXT_CRM_CLIENT_ID_SECRET}" "OMNIGATEWAY_EXT_CRM_CLIENT_ID"
-append_optional_secret "${_OMNIGATEWAY_EXT_CRM_CLIENT_SECRET_SECRET}" "OMNIGATEWAY_EXT_CRM_CLIENT_SECRET"
+append_optional_secret OMNIGATEWAY_CLIENT_ID OMNIGATEWAY_CLIENT_ID
+append_optional_secret OMNIGATEWAY_CLIENT_SECRET OMNIGATEWAY_CLIENT_SECRET
+append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_ID OMNIGATEWAY_EXT_CRM_CLIENT_ID
+append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_SECRET OMNIGATEWAY_EXT_CRM_CLIENT_SECRET
 append_optional_secret "${_HUSHH_DEVELOPER_TOKEN_SECRET}" "HUSHH_DEVELOPER_TOKEN"
 append_optional_secret "${_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET}" "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 append_optional_secret "${_HUSHH_TECH_LAUNCH_PEPPER_SECRET}" "HUSSH_TECH_LAUNCH_PEPPER"
@@ -541,6 +550,9 @@ append_optional_env "APP_REVIEW_MODE" "${_APP_REVIEW_MODE}"
 append_optional_env "AUTH_PHONE_RECOVERY_ENABLED" "${_AUTH_PHONE_RECOVERY_ENABLED}"
 append_optional_env "ACCOUNT_GENERATION_ADMISSION_ENABLED" "${_ACCOUNT_GENERATION_ADMISSION_ENABLED}"
 append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+append_optional_env "ONE_MAIL_ENABLED" "${one_mail_enabled}"
+append_optional_env "ONE_CALENDAR_ENABLED" "${one_calendar_enabled}"
+append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
@@ -1212,6 +1224,47 @@ case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
   uat:1|production:1) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "${_DEPLOY_ENV}" ;;
   uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
 esac
+# BEGIN HUB CUSTODY CLOUD KMS
+# Which backend wraps NEW managed-sandbox pod keys. Unwrap always follows each stored
+# envelope's own tag, so flipping this never strands an existing key. Environment-scoped
+# in git (same shape as DEFAULT_SANDBOX_MEMORY in reconcile-sandbox-cluster.sh): every
+# lane stays OFF (hub_aead) until its key exists and the runbook in
+# docs/operations/hosting/hub-custody-cloud-kms.md has granted the hub runtime identity. Flip one
+# lane at a time by changing its default below in a reviewed PR.
+#
+# The key NAME is bound whenever the key exists, independent of the backend, so turning
+# a lane back to hub_aead can never make envelopes already wrapped under Cloud KMS
+# unreadable.
+hub_custody_kms_backend=""
+hub_custody_kms_key=""
+if [[ -z "${commerce_preview_prefix:-}" ]]; then
+  case "${_DEPLOY_ENV}:${PROJECT_ID}" in
+    dev:hushh-pda-dev) hub_custody_kms_backend="gcp_kms" ;;
+    uat:hushh-pda-uat) hub_custody_kms_backend="" ;;
+    production:hushh-pda) hub_custody_kms_backend="" ;;
+    *) hub_custody_kms_backend="none" ;;
+  esac
+  if [[ "${hub_custody_kms_backend}" != "none" ]]; then
+    _hub_custody_kms_candidate="projects/${PROJECT_ID}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap"
+    if gcloud kms keys describe "${_hub_custody_kms_candidate}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+      hub_custody_kms_key="${_hub_custody_kms_candidate}"
+    fi
+  fi
+  if [[ "${hub_custody_kms_backend}" == "none" ]]; then
+    hub_custody_kms_backend=""
+  fi
+fi
+if [[ "${hub_custody_kms_backend}" == "gcp_kms" && -z "${hub_custody_kms_key}" ]]; then
+  # Fail closed before creating a revision: it would refuse to start anyway.
+  echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy with gcp_kms." >&2
+  exit 1
+elif [[ -n "${hub_custody_kms_backend}" && "${hub_custody_kms_backend}" != "gcp_kms" ]]; then
+  echo "Hub custody KMS: unsupported backend '${hub_custody_kms_backend}' on ${_DEPLOY_ENV}." >&2
+  exit 1
+fi
+append_optional_env "HUSSH_HUB_CUSTODY_KMS_BACKEND" "${hub_custody_kms_backend}"
+append_optional_env "HUSSH_HUB_GCP_KMS_KEY" "${hub_custody_kms_key}"
+# END HUB CUSTODY CLOUD KMS
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
@@ -1321,6 +1374,23 @@ fi
 
 # Join with '|' (not ',') so env VALUES may themselves contain commas.
 # Paired with gcloud's alternate-delimiter syntax on --set-env-vars below.
+# The eligible rollback retains the live route. Only the primary gets stage bindings.
+dark_candidate_env=""
+if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
+  [[ -n "$sandbox_edge_public_url" && -n "$stage_hub_url" ]] || exit 1
+  dark_url="$(python3 scripts/deploy/dark_sandbox_route.py \
+    --tag "${_DARK_EDGE_ROUTE%%:*}" --public "${_DARK_EDGE_ROUTE#*:}")"
+  dark_vars=()
+  for entry in "${env_vars[@]}"; do
+    case "$entry" in
+      HUSSH_HUB_BASE_URL=*) entry="HUSSH_HUB_BASE_URL=$stage_hub_url" ;;
+      HUSSH_HUB_STORAGE_PREFIX_BASE_URL=*) entry="HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url" ;;
+      HUSSH_SANDBOX_EDGE_PUBLIC_URL=*) entry="HUSSH_SANDBOX_EDGE_PUBLIC_URL=$dark_url" ;;
+    esac
+    dark_vars+=("$entry")
+  done
+  dark_candidate_env="$(IFS='|'; echo "${dark_vars[*]}")"
+fi
 env_var_string="$(IFS='|'; echo "${env_vars[*]}")"
 deploy_labels="managed-by=hushh-github-actions,deploy-env=${_DEPLOY_ENV},deploy-source=${_DEPLOY_SOURCE},deploy-sha=${_DEPLOY_SHA},github-run-id=${_GITHUB_RUN_ID},account-deletion-contract=v201"
 if [[ -n "${_HUSHH_ONE_VOICE_VERTEX_PROJECT}" ]]; then
@@ -1373,13 +1443,6 @@ cmd=(
   "--concurrency=${_CLOUD_RUN_CONCURRENCY}"
   "--timeout=3600"
   "--session-affinity"
-  # Service-level limits bound aggregate database fan-out across traffic
-  # splits. Ordinary no-traffic/retired revisions keep revision min=0 so they
-  # never pin warm database pools; only explicit stage_dark warm candidates set
-  # backend_revision_min_instances=1 and retire superseded stage revisions.
-  "--max=${_CLOUD_RUN_MAX_INSTANCES}"
-  "--min=${_CLOUD_RUN_MIN_INSTANCES}"
-  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"
   "--labels=${deploy_labels}"
   # An EXPLICIT HTTP startup probe, on every lane.
   #
@@ -1400,7 +1463,18 @@ cmd=(
   "--set-secrets=${secrets}"
 )
 
-if [[ "${backend_revision_min_instances:-0}" == "1" ]]; then
+if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
+  # Match the two-revision reservation. Never resize the public service.
+  [[ "$worker_count:${_DB_POOL_MAX_SIZE}:${_DB_SQLALCHEMY_POOL_SIZE}:${_DB_SQLALCHEMY_MAX_OVERFLOW}" == 1:4:3:0 ]] || {
+    echo "Unreviewed dark API worker or pool sizing." >&2
+    exit 1
+  }
+  cmd+=("--max-instances=2")
+else
+  cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}" "--min=${_CLOUD_RUN_MIN_INSTANCES}" "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}")
+fi
+
+if [[ -z "$_DARK_EDGE_ROUTE" && "${backend_revision_min_instances:-0}" == "1" ]]; then
   cmd+=("--min-instances=1")
 else
   cmd+=("--min-instances=0")
@@ -1412,7 +1486,7 @@ fi
 
 # Preview IAM admission belongs to the workflow after authenticated candidate
 # health and application traffic promotion. Leave existing service IAM unchanged.
-if [[ -z "${commerce_preview_prefix:-}" ]]; then
+if [[ -z "${commerce_preview_prefix:-}" && -z "$_DARK_EDGE_ROUTE" ]]; then
   cmd+=("--allow-unauthenticated")
 fi
 

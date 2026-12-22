@@ -63,6 +63,10 @@ export function BringYourOwnAiProviders({
   const openai = catalog.find(
     (provider) => provider.id === "openai" && provider.state === "configurable",
   );
+  const anthropic = catalog.find(
+    (provider) =>
+      provider.id === "anthropic" && provider.state === "configurable",
+  );
   const comingSoon = catalog.filter(
     (provider) =>
       provider.state === "coming_soon" && !excludeComingSoonIds.includes(provider.id),
@@ -73,7 +77,18 @@ export function BringYourOwnAiProviders({
   return (
     <>
       {showConfigurable && openai ? (
-        <OpenAiKeyCard {...props} defaultModel={openai.defaultModel} />
+        <OpenAiKeyCard
+          {...props}
+          provider="openai"
+          defaultModel={openai.defaultModel}
+        />
+      ) : null}
+      {showConfigurable && anthropic ? (
+        <OpenAiKeyCard
+          {...props}
+          provider="anthropic"
+          defaultModel={anthropic.defaultModel}
+        />
       ) : null}
       {showUnavailable && comingSoon.length ? (
         <SettingsGroup

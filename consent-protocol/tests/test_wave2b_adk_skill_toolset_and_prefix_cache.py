@@ -35,7 +35,7 @@ from hushh_mcp.one_adk.skill_toolset import (
     load_voice_gateway_skill_instructions,
 )
 from hushh_mcp.one_adk.tool_scoping import (
-    CLEAN_ROOT_TOOL_INVENTORY,
+    CORE_TOOLS,
     deduplicate_llm_request_tools,
     deduplicate_root_roster_tools,
 )
@@ -197,7 +197,10 @@ def test_skill_toolset_discovers_all_authored_domain_skills_without_em_dashes() 
     ]
 
 
-def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplicate_tools() -> None:
+@pytest.mark.asyncio
+async def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplicate_tools(
+    monkeypatch,
+) -> None:
     current_instruction = str(agent_tree._ONE_MANIFEST.system_instruction)
     assert "\u2014" not in current_instruction and "\u2013" not in current_instruction
 
@@ -227,11 +230,7 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
         assert "\u2014" not in ref_text and "\u2013" not in ref_text
 
     # Verify clean root inventory & zero duplicate tool names across hub & pod rosters.
-    assert CLEAN_ROOT_TOOL_INVENTORY["progressive_skills"] == (
-        "list_skills",
-        "load_skill",
-        "load_skill_resource",
-    )
+    assert {"list_skills", "load_skill", "load_skill_resource", "load_tools"} <= CORE_TOOLS
     roster = agent_tree._one_roster_tools(
         specialist_model="gemini-2.5-flash",
         allow_workspace_tools=True,
@@ -239,6 +238,7 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
         allow_planning_review=True,
     )
     concrete_names: list[str] = []
+    filtered = []
     for item in roster:
         cls_name = type(item).__name__
         if cls_name == "RegisteredMcpToolset":
@@ -247,6 +247,8 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
 
         if isinstance(item, OneSkillToolset):
             concrete_names.extend(item.exposed_tool_names)
+        elif getattr(item, "declared_names", None) and callable(getattr(item, "tool_filter", None)):
+            filtered.append(item)
         elif isinstance(item, WorkspaceDomainToolset) or getattr(item, "declared_names", None):
             concrete_names.extend(item.declared_names)
         elif isinstance(item, AGUIToolset):
@@ -255,9 +257,18 @@ def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_duplica
             concrete_names.append(item.agent.name)
         else:
             concrete_names.append(str(getattr(item, "name", None) or getattr(item, "__name__", "")))
-    assert len(concrete_names) == len(set(concrete_names)), (
-        f"Duplicate tool names found in root roster: {concrete_names}"
-    )
+    # Filtered toolsets declare every potential tool. ADK resolves ownership per turn.
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    names = concrete_names.copy()
+    for toolset in filtered:
+        names.extend(tool.name for tool in await toolset.get_tools(context))
+    assert len(names) == len(set(names)), f"Duplicate tool names in root roster: {names}"
+    assert {
+        "get_market_quotes",
+        "search_verified_advisors",
+        "prepare_advisor_review_brief",
+    } <= set(names)
 
     # Negative control: injected duplicate tools & duplicate FunctionDeclarations are collapsed.
     dup_fn = FunctionTool(agent_tree.get_current_time)

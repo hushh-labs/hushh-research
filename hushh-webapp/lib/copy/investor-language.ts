@@ -180,15 +180,15 @@ export function toInvestorDecisionLabel(
       guidance:
         ownsPosition === true
           ? "Add selectively on dips if position sizing still fits your plan."
-          : "Clear buy setup — consider opening a position within your risk plan.",
+          : "Clear buy setup. Consider opening a position within your risk plan.",
     };
   }
   if (normalized === "reduce" || normalized === "sell") {
-    const reduce = normalized === "reduce";
-    const action = reduce ? "reducing the position" : "exiting the position";
+    const partial = normalized === "reduce";
+    const action = partial ? "selling part or all of the position" : "selling the position";
     const entryGuidance = "Review the risks before opening a position.";
     return {
-      label: reduce ? "REDUCE" : "SELL",
+      label: "SELL",
       tone: "negative",
       guidance:
         ownsPosition === true
@@ -206,7 +206,7 @@ export function toInvestorDecisionLabel(
         ownsPosition === true
           ? "Maintain your current position and monitor the upgrade/downgrade triggers below."
           : ownsPosition === false
-            ? "Hold off on buying — keep on your watchlist until valuation or momentum improves."
+            ? "Hold off on buying. Keep it on your watchlist until price or momentum improves."
             : "Hold if you already own shares; wait for a clearer entry before buying new shares.",
     };
   }

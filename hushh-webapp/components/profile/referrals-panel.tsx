@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useReferralStream } from "@/lib/referral/use-referral-stream";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { apiErrorCode } from "@/lib/services/api-client";
 import {
   ReferralService,
@@ -37,6 +37,7 @@ import {
 } from "@/lib/services/referral-service";
 import { cn } from "@/lib/utils";
 import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
+import { rebaseReferralLinkToAppOrigin } from "@/lib/share/app-origin";
 
 type GamificationState = {
   balance: { points: number; coins: number } | null;
@@ -229,7 +230,7 @@ export function useReferralsPanelModel(active = true) {
 
   // Read out of state once. An optional chain inside a dependency array is
   // opaque to the React compiler, which then refuses to preserve the memo.
-  const link = ownsState ? summary?.link ?? "" : "";
+  const link = ownsState && summary?.link ? rebaseReferralLinkToAppOrigin(summary.link) : "";
 
   const onCopy = useCallback(async (writer?: (link: string) => Promise<boolean>) => {
     if (!visit.live || !link) return;
@@ -276,7 +277,7 @@ export function useReferralsPanelModel(active = true) {
     setHandleErrorMessage(null);
   }, [userId]);
 
-  return { state: ownsState ? state : "loading" as LoadState, summary: ownsState ? summary : null,
+  return { state: ownsState ? state : "loading" as LoadState, summary: ownsState ? summary : null, link,
     gamification: ownsState ? gamification : emptyGamification(), showProgress: ownsState && showProgress,
     setShowProgress, load, onCopy, onShare,
     handleInput: ownsState ? handleInput : "", changeHandle, handleSaving: ownsState && handlePending.current === visit && handleSaving, handleErrorMessage: ownsState ? handleErrorMessage : null, onSaveHandle,
@@ -291,7 +292,7 @@ function ReferralsPanelContent({ panePresentation = false }: { panePresentation?
 }
 
 export function ReferralsPanelView({ panePresentation = false, model }: { panePresentation?: boolean; model: ReferralsPanelModel }) {
-  const { state, summary, gamification, showProgress, setShowProgress, load, onCopy, onShare,
+  const { state, summary, link, gamification, showProgress, setShowProgress, load, onCopy, onShare,
     handleInput, changeHandle, handleSaving, handleErrorMessage, onSaveHandle } = model;
   const icons = panePresentation ? {
     invite: PROFILE_ICONS.invite,
@@ -380,7 +381,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
           icon={icons.link}
           iconTone="capability"
           title={summary.slug}
-          description={summary.link}
+          description={link || summary.link}
         />
       </SettingsGroup>
 

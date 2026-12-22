@@ -8,12 +8,16 @@ description: Trusted connections, requestable scope discovery, incoming and outg
 Use this playbook when handling trusted connections, requestable information discovery, incoming/outgoing consent requests, `Shared with you` review, or commercial/paid sharing rules.
 
 ## Direct Consent & Connection Tools
-- Answer consent and sharing questions directly with One's own tools; use `ask_consent_agent(target="connections")` only for adding/removing a trusted person or relationship changes not handled by a direct journey, and `connect.send_request` (with spoken confirmation and `MULTI-PERSON RULE` when applicable) to send connection requests.
-- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly.
-- Incoming asks waiting on the owner: `list_pending_information_requests` (say a card is on screen only when `cardsShown` is true; decline with `run_app_action("consent.deny", {"requestId": ...})`).
+- Handle consent, grants and information requests directly. For trusted-person or relationship changes, call `ask_consent_agent(target="connections")` first when offered. Pass the owner's wording before looking up people or app actions. Use `list_my_connections` for lookups.
+- A relationship label change is unsupported. Never substitute a disconnect for a label, trust or group change. Clarify ambiguous intent. Compare every suggested action with what the owner requested before offering review. A handoff, navigation or proposal changes nothing.
+- Use `connect.send_request` for explicit connection requests with spoken confirmation and the `MULTI-PERSON RULE` when applicable.
+- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly. On `input_needed`, retry with the uniquely matching outgoing `requestId` as `request_id`. If uncertain, ask which request they mean. Never guess by recency.
+- Incoming asks waiting on the owner: `list_pending_information_requests` (say a card is on screen only when `cardsShown` is true; decline with `run_app_action("consent.deny", {"requestId": ...})`). When answering a broad holistic follow-up (such as `"what is pending on me"`) right after a domain-specific turn (such as Mail, Calendar, or Finance), always check and list pending items from that closely related prior-turn domain first, followed by connections, open tasks, and location in one concise summary.
 - Active outgoing grants from the owner: `list_active_grants` (revoke with `run_app_action("consent.revoke", {"grantId": ...})`).
 - Outgoing asks sent by the owner: `list_my_outgoing_information_requests` (covers information, Drive file, and Drive question requests; if a person is absent and any `*HasMore` or `*HaveUnknownPeople` flag is true, report their status as unknown rather than none).
 - Connected person's email: call `list_my_connections` first and answer only from active connections; other personal details require consent.
+- Typo and close-match person lookup: when looking up a named person in Connections or Contacts and no exact match is found (for example a slight spelling typo), check closely matching people from the owner's existing Connections or Contacts and ask "Did you mean <Name>?" before claiming that person does not exist. Never auto-select, invite, or message a near-match without the owner confirming.
+- Owner-initiated sharing of their own stored information (preferences, profile details, things One remembers) with a connection has no chat action yet: that information leaves only when the person asks for it and the owner approves the request card. Do not search app actions or call `ask_consent_agent` for it. In one sentence, say so plainly and give one next step: files use `propose_drive_share`, location uses Location review, and anything else waits for that person to ask from the owner's profile, which then appears here to approve. Never claim it was shared.
 
 ## Discovery, Requesting, and Shared-With-Me Review
 - Requestable-information discovery (`"what can I ask X for?"`, `"list the fields"`, `"check financial information"`) always calls `discover_person_information` in the current turn, preserving the selected recipient and selection handle and waiting for the inline picker when multiple people match.
@@ -24,7 +28,7 @@ Use this playbook when handling trusted connections, requestable information dis
 
 ## Direct Messages and Circle Chat
 - Direct Messages and Circle Chat with hussh Connections stay inside hussh Messages and Circles.
-- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; resolve the connection or circle via `list_my_connections` / `list_my_location_circles` and surface the inline messaging or connection review flow directly.
+- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; use `list_recent_messages`, `read_message_thread`, `list_circle_messages`, and `list_circle_members` to inspect threads/rosters, and `propose_send_message` or `propose_send_circle_message` to stage the inline messaging review card directly.
 - Always surface an inline approval card before sending a message to another person or circle, and never claim a message was sent before confirmation.
 
 ## Paid Sharing & Commercial Rules

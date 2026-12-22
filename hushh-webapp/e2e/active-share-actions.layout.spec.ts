@@ -168,7 +168,7 @@ test.describe("production Manage sharing comparison and Now banner", () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
         }
       } }],
-      resolve: { alias: [{ find: "@", replacement: root }] },
+      resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: {
         entry: path.join(root, "e2e/fixtures/location-sharing.tsx"), name: "SharingFixture", formats: ["iife"], fileName: () => "fixture.js",
@@ -263,7 +263,7 @@ test.describe("production Manage sharing comparison and Now banner", () => {
         return color;
       })(),
     }));
-    expect(style.font).toContain("Plus Jakarta Sans");
+    expect(style.font).toContain("Google Sans Flex");
     expect(style.accent).toBeTruthy();
     expect(style.fill).toBe(style.accent);
     const surface = await page.getByTestId("one-location-live-share").evaluate((node) => {

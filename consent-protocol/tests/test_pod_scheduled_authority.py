@@ -501,6 +501,61 @@ async def test_scheduled_cloud_model_binds_provider_and_destination(
         )
 
 
+async def test_approved_work_keeps_its_model_when_the_default_or_the_choice_moves(
+    admitted_task, monkeypatch
+):
+    from hushh_mcp import runtime_settings
+    from hushh_mcp.runtime_providers import azure_openai, factory, model_catalog
+    from hushh_mcp.services import (
+        agent_chat_service,
+        pod_config,
+        pod_inference_bridge,
+        pod_owner_cloud,
+    )
+    from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
+    from hushh_mcp.services.pod_scheduled_model import resolve_scheduled_model
+
+    task = admitted_task
+    configured = SimpleNamespace(provider="gemini", name="gemini-4-hydrogen")
+    monkeypatch.setattr(pod_config, "_ACTIVE", None)
+    monkeypatch.setattr(pod_owner_cloud, "owner_cloud_agent", lambda: True)
+    monkeypatch.setattr(runtime_settings, "pod_user_adc_enabled", lambda: True)
+    monkeypatch.setattr(
+        agent_chat_service,
+        "load_one_agent_runtime_manifest",
+        lambda: SimpleNamespace(model=configured),
+    )
+    monkeypatch.setattr(pod_inference_bridge, "owner_inference_bridge", lambda: None)
+    monkeypatch.setattr(azure_openai, "azure_openai_topology", lambda: None)
+    monkeypatch.setattr(
+        factory.ManagedGeminiRuntimeBinding,
+        "from_environment",
+        lambda: SimpleNamespace(
+            auth_mode="vertex_adc", project="synthetic-project", primary_location="global"
+        ),
+    )
+
+    async def resolve(expected=None):
+        return await resolve_scheduled_model(
+            task.world.log, pod_id=OWNER, check=task.lease.check, expected=expected
+        )
+
+    approved = (await resolve()).binding
+    assert approved.model == "gemini-4-hydrogen"
+    configured.name = "gemini-helium"  # the lane default moves
+    assert (await resolve(approved)).binding == approved
+    assert (await resolve()).binding.model == "gemini-helium", "new work takes the new default"
+    # The owner's own choice decides new work too, and still leaves approved work alone.
+    pod_config.set_active_pod_config(pod_config.PodConfig(text_model="gemini-4-hydrogen"))
+    helium = approved.model_copy(update={"model": "gemini-helium"})
+    assert (await resolve(helium)).binding == helium
+    assert (await resolve()).binding.model == "gemini-4-hydrogen"
+    # Once the approved model is withdrawn the work stops and asks, never moves silently.
+    monkeypatch.setattr(model_catalog, "FLEET_TEXT_MODEL_CHOICES", ("gemini-4-hydrogen",))
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_MODEL_CHANGED"):
+        await resolve(helium)
+
+
 async def test_active_scheduled_tasks_registers_one_goal_capability_and_sentinel_model_without_chat_key(
     tmp_path, hub_key, monkeypatch
 ):

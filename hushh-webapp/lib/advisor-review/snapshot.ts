@@ -45,14 +45,14 @@ export async function captureAdvisorSnapshot(
       saved.portfolio.account_summary?.cash_balance ??
         saved.portfolio.cash_balance,
     ),
-    holdings: holdings.map((h) => ({
-      symbol: h.symbol || "",
-      name: h.name || h.symbol,
-      value: h.market_value,
-      quantity: number(h.quantity),
-      costBasis: number(h.cost_basis),
-      sector: h.sector || null,
-      assetType: h.asset_type || h.asset_class || null,
+    holdings: saved.model.canonicalModel.positions.map((pos) => ({
+      symbol: pos.displaySymbol || pos.rawSymbol || "",
+      name: pos.name || pos.displaySymbol,
+      value: pos.marketValue,
+      quantity: number(pos.quantity),
+      costBasis: pos.costBasis > 0 ? pos.costBasis : null,
+      sector: pos.sector || null,
+      assetType: pos.assetType || null,
     })),
     allocation: saved.model.allocation,
     history: saved.model.quality.historyReady ? saved.model.history : [],

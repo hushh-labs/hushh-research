@@ -17,14 +17,15 @@ import styles from "./calendar-insights.module.css";
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import {
   SYNCED_NOTICE, coverageNotice, dueText, followupErrorText, gmailMessageUrl, isActive, rememberSyncedNotice, reminderText, rowSummary,
   primaryRequest, shortDate, syncedNoticeSeen,
 } from "@/lib/calendar/calendar-followup-presentation";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
+import { FindDocuments } from "./calendar-mail-review";
 import { MeetingReview, meetingStatus } from "@/components/calendar/calendar-followup-meeting-review";
-import { initializeFollowupMonitor, rebindFollowupMonitor, scanWhilePending } from "@/lib/calendar/calendar-followup-sync";
+import { CATCH_UP_INTERVAL_MS, catchUpKey, lastCatchUp, initializeFollowupMonitor, rebindFollowupMonitor, scanWhilePending } from "@/lib/calendar/calendar-followup-sync";
 import { FollowupRequestError, CalendarFollowupsService, type FollowupConversation, type FollowupDetail, type FollowupList, type FollowupRequest, type FollowupStatus, type FollowupView } from "@/lib/services/calendar-followups-service";
 
 type Props = {
@@ -39,10 +40,6 @@ type Props = {
   renderPresentation?: (content: ReactNode, summary: CalendarNativeSection, covered: boolean) => ReactNode;
 };
 
-// Opening Insights again soon must not repeat work. The server also refuses a
-// scan that is not due, so this only avoids pointless round trips.
-const CATCH_UP_INTERVAL_MS = 5 * 60_000;
-const lastCatchUp = new Map<string, number>();
 // A first scan reads the most recent month only; later passes are incremental.
 const FIRST_SCAN_DAYS = 30;
 // Each scan call does one bounded step on the server. While it reports more work
@@ -209,7 +206,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       userId, accountId, signal, maxCalls: CATCH_UP_MAX_CALLS - 1,
       getIdToken: () => tokenGetter.current(), refresh: () => refresh(signal, true),
     });
-    if (!finished) lastCatchUp.delete(`${userId}:${accountId}`);
+    if (!finished) lastCatchUp.delete(catchUpKey(userId, accountId));
   }, [userId, accountId, refresh]);
 
   // Opening Insights shows what is already verified at once, then lets the
@@ -238,7 +235,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       return;
     }
     if (status.coverage?.attention === "reconnect_mail") return;
-    const key = `${userId}:${accountId}`;
+    const key = catchUpKey(userId, accountId);
     const last = lastCatchUp.get(key) ?? 0;
     if (Date.now() - last < CATCH_UP_INTERVAL_MS) return;
     lastCatchUp.set(key, Date.now());
@@ -377,7 +374,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
         time_zone: existing?.time_zone || zone,
         reminder_lead_days: existing?.reminder_lead_days ?? 1, reminder_hour: existing?.reminder_hour ?? 9,
       }, await currentIdToken());
-      lastCatchUp.delete(`${userId}:${accountId}`);
+      lastCatchUp.delete(catchUpKey(userId, accountId));
       // Connection is ready; inference continues without blocking its action.
       await refresh(lifetime.current?.signal);
     } catch (failure) { setError(followupErrorText(failure)); }
@@ -585,7 +582,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       selectedIdRef.current = null;
       setSelectedId(null); setDetail(null); setFocusedRequestId(null);
     }}>
-      <DialogContent data-connect-type-scale="page" className={`${styles.reviewDialog} ${presentationStyles.portal}`} srDescription="Review Calendar follow-ups"
+      <DialogContent data-one-type-scale="16-14-12" data-connect-type-scale="page" className={`${styles.reviewDialog} ${presentationStyles.portal}`} srDescription="Review Calendar follow-ups"
         onCloseAutoFocus={event => {
           if (trigger.current?.isConnected) { event.preventDefault(); trigger.current.focus(); }
         }}>
@@ -606,6 +603,8 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
                   <a href={link} target="_blank" rel="noopener noreferrer" aria-label="Open original email"><span>Open original email</span><ExternalLink className="size-4" aria-hidden /></a>
                 </Button> : null}
               </div>
+              {request.category === "document_or_information" && request.responsibility === "owner" &&
+                (request.state === "pending" || request.state === "needs_review") && <FindDocuments busy={busy} />}
               {request.kind !== "meeting" && request.linked_event ? <p className={styles.muted}>{request.linked_event[1]}{shortDate(request.linked_event[2]) ? ` · ${shortDate(request.linked_event[2])}` : ""}</p> : null}
               {request.kind === "meeting" ? <>
                 {request.reminder_at ? <p className={styles.muted}>{reminderText(request, zone)}</p> : null}
@@ -640,7 +639,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       </DialogContent>
     </Dialog>
     <AlertDialog open={Boolean(removal)} onOpenChange={open => { if (!open) setRemoval(null); }}>
-      <AlertDialogContent size="sm" className={`${styles.reviewDialog} ${presentationStyles.portal}`} data-connect-type-scale="page"
+      <AlertDialogContent size="sm" className={`${styles.reviewDialog} ${presentationStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
         onCloseAutoFocus={event => {
           if (removeTrigger.current?.isConnected) {
             event.preventDefault();

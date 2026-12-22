@@ -265,7 +265,7 @@ export function EmailOnboardingSetupClient() {
               <Switch
                 checked={enabled}
                 onCheckedChange={handleToggle}
-                disabled={saving || loadState !== "ready"}
+                disabled={loadState !== "ready"}
                 aria-label="Prepare replies automatically"
                 data-voice-control-id="one-setup-email-drafting-toggle"
               />

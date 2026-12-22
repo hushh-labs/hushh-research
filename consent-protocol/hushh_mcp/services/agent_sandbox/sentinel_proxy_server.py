@@ -101,9 +101,11 @@ _MAX_BODY_BYTES = 2 * 1024 * 1024
 _MAX_MODEL_BODY_BYTES = 16 * 1024 * 1024
 _MAX_MODEL_RESPONSE_BYTES = 16 * 1024 * 1024
 _SURROGATE_RE = re.compile(r"hsur_(?:v1_[A-Za-z0-9_-]{16,320}\.[A-Za-z0-9_-]{43}|[a-f0-9]{48})")
+_VERTEX_EMBEDDING_MODELS: frozenset[str] = frozenset({"gemini-embedding-001"})
 _VERTEX_MODEL_PATH_RE = re.compile(
     r"^/(v1|v1beta1)/projects/([a-z][a-z0-9-]{4,28}[a-z0-9])/locations/([a-z0-9-]+)/"
-    r"publishers/google/models/([A-Za-z0-9._-]+):(generateContent|streamGenerateContent|countTokens)$"
+    r"publishers/google/models/([A-Za-z0-9._-]+):"
+    r"(generateContent|streamGenerateContent|countTokens|predict)$"
 )
 _VERTEX_LIVE_WS_PATH_RE = re.compile(
     r"^/ws/google\.cloud\.aiplatform\.(v1|v1beta1)\.LlmBidiService/BidiGenerateContent$"
@@ -116,6 +118,8 @@ _LIVE_WS_FORWARD_HEADERS: tuple[str, ...] = (
     "x-goog-api-client",
 )
 _LIVE_WS_IDLE_TIMEOUT_S = 600.0
+# A quiet CONNECT tunnel is closed after this long; the client then reconnects.
+_CONNECT_TUNNEL_IDLE_TIMEOUT_S = 30.0
 _LIVE_WS_MAX_HEADER_BYTES = 16384
 
 
@@ -1303,9 +1307,15 @@ class SentinelProxyRuntime:
                 self.send_response(200, "Connection Established")
                 self.end_headers()
                 client_sock = self.connection
+                # The bytes after this belong to the client's own encrypted session. Once
+                # the tunnel ends, close it: keeping it open would parse the next TLS record
+                # as an HTTP request and answer 400 in clear text inside that session.
+                self.close_connection = True
                 try:
                     while True:
-                        readable, _, _ = select.select([client_sock, upstream], [], [], 30.0)
+                        readable, _, _ = select.select(
+                            [client_sock, upstream], [], [], _CONNECT_TUNNEL_IDLE_TIMEOUT_S
+                        )
                         if not readable:
                             break
                         for sock in readable:
@@ -1773,6 +1783,11 @@ class SentinelProxyRuntime:
                     self._reject_path("POST")
                     return
                 _api_ver, _project, location, model_name, action = match.groups()
+                if action == "predict" and (
+                    model_name not in _VERTEX_EMBEDDING_MODELS or location == "global"
+                ):
+                    self._reject_path("POST")
+                    return
                 grant = self._authorize_surrogate()
                 if grant is None:
                     return

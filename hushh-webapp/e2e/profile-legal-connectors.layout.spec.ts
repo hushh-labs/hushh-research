@@ -73,12 +73,12 @@ test.beforeAll(async () => {
           "@/lib/services/gmail-receipts-service",
           "@/lib/calendar/use-calendar-connection-status",
           "@/lib/pkm/pkm-domain-resource",
-          "@/lib/kai/plaid-vault/vault-sync",
+          "@/lib/finance/plaid-vault/vault-sync",
           "@/lib/connections/custom-connector-configuration",
           "@/components/profile/profile-workspace-page",
           "next/navigation",
         ].map((find) => ({ find: exact(find), replacement: boundary })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -679,7 +679,7 @@ for (const width of [320, 393, 1440]) {
       expect(typography.headings.every(size => size === "13px")).toBe(true);
       expect(typography.weights.every(weight => weight === "600")).toBe(true);
       expect(typography.metadata).toBe("12px");
-      expect(typography.publicBody).toBe("17px");
+      expect(typography.publicBody).toBe("14px");
       // Public section headings retain the larger responsive foundation role.
       expect(parseFloat(typography.publicHeading)).toBeGreaterThanOrEqual(22);
       // CI's Linux faces set wider than a Mac. Widen on purpose.

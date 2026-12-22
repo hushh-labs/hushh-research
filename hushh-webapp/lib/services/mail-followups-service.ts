@@ -1,19 +1,24 @@
-import { parseMailBrief, type ScanWindowDays } from "@/lib/mail/mail-brief-client";
+import { LEGACY_BRIEF_WINDOW, legacyBriefNeedsWindow, parseMailBrief, type MailHistoryChoice } from "@/lib/mail/mail-brief-client";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
-import { chosenFiles, fileToBase64 } from "@/lib/mail/mail-attachments";
+import { chosenFiles, fileToBase64, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
+  type draftTones,
   type MailAttachment,
   evidenceSchema,
   followupSchema,
+  nextActionSchema,
   mailboxSchema,
   sourceListSchema,
   type FollowupMailbox,
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
+
+export type DraftTone = (typeof draftTones)[number];
+export type DraftWriting = { tone: DraftTone; purpose: "reply" | "follow_up"; note?: string };
 
 /** What One already worked out about a conversation, handed to the reply writer as context. */
 export type DraftObligation = {
@@ -49,11 +54,21 @@ export class SendRefused extends Error {
 /** A reply whose outcome is not known: it may have gone out. It must be settled before it is sent again. */
 export class SendUnconfirmed extends Error {}
 
+/**
+ * What became of a send whose answer was lost. "open" may still go out, so nothing new is sent.
+ * "waiting" was never started: confirming the same review again is safe, because it runs at most once.
+ */
+export type SendSettlement = { state: "sent"; source: string | null } | { state: "not_sent" | "waiting" | "open" };
+/** Only shorten polling for older requests. Time does not establish an outcome. */
+const SEND_OPEN_MS = 12 * 60_000;
+const SETTLE_PAUSES_MS = [0, 3_000, 6_000, 12_000];
+
 const SEND_REFUSALS: Readonly<Record<string, string>> = {
   GMAIL_MODIFY_PERMISSION_REQUIRED: "Allow One to send from this Gmail account, then try again.",
   GMAIL_MAILBOX_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_SOURCE_CHANGED: "This email changed. Open the follow-up again.",
+  GMAIL_SEND_EXPIRED: "This took too long, so it was not sent. You can send it again.",
   GMAIL_DELIVERY_INVALID: "Review the recipients and try again.",
   GMAIL_DELIVERY_REFUSED: "Gmail did not accept this reply. Review it and try again.",
   GMAIL_ATTACHMENT_EXPIRED: "An attachment is no longer available. Remove it, attach it again and send. Nothing was sent.",
@@ -72,6 +87,8 @@ const ATTACH_REFUSALS: Readonly<Record<string, string>> = {
 };
 const ATTACH_FAILED = "This file could not be attached. Try again.";
 const ATTACH_OLDER_POD = "Attachments are not available on your private agent yet. Nothing was attached.";
+const sendReceiptSchema = z.enum(["prepared", "sent", "expired", "outcome_unknown"]);
+type SendReceipt = z.infer<typeof sendReceiptSchema>;
 const NOT_SENT = "This reply could not be sent. Nothing was sent. Try again.";
 
 /** The prepared review lists exactly the files that were reviewed: same ids, digests, sizes and names. */
@@ -81,7 +98,7 @@ function sameFiles(prepared: unknown, reviewed: readonly MailAttachment[]): bool
     list.length === reviewed.length &&
     reviewed.every((file, index) => {
       const item = list[index];
-      return item && item.id === file.id && item.sha256 === file.sha256 && item.size === file.size && item.name === file.name;
+      return item && item.id === file.id && item.sha256 === file.sha256 && item.size === file.size && item.name === file.name && item.mime === file.mime;
     })
   );
 }
@@ -143,6 +160,7 @@ export type DraftProgress = {
   ms?: { reading?: number; firstWords?: number; firstWrite?: number; total?: number };
 };
 type DraftExtra = {
+  writing?: DraftWriting;
   obligations?: DraftObligation[];
   onNotes?: (notes: DraftNotes) => void;
   /** Hears each real stage and the words so far. Only ever informs the screen. */
@@ -156,7 +174,7 @@ type DraftExtra = {
 type WrittenDraft = { draft: DraftShape; notes: DraftNotes };
 
 function draftKey(box: FollowupMailbox, source: string, expectation: string, extra: DraftExtra): string {
-  return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
+  return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? "", extra.writing]);
 }
 
 /**
@@ -183,6 +201,19 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 const OLDER_POD_MEMORY_MS = 10 * 60_000;
 const DRAFT_FAILED = "Couldn’t prepare this draft. Try again.";
 
+const conversationSchema = z.object({
+  truncated: z.boolean(),
+  items: z.array(
+    evidenceSchema.extend({
+      source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/),
+      to: z.string().nullish(),
+      received_at: z.string().nullish(),
+      files: z.array(z.string()).optional(),
+    }),
+  ).min(1),
+});
+export type MailConversationPage = z.infer<typeof conversationSchema>;
+
 function mailFollowupsClient() {
   async function responseFor(
     path: string,
@@ -206,7 +237,7 @@ function mailFollowupsClient() {
       undefined,
       () => !signal.aborted,
     );
-    const response = ["brief", "recent", "search", "open", "check", "draft"].includes(path)
+    const response = ["brief", "recent", "search", "open", "thread", "check", "draft"].includes(path)
       ? await readOwnerConnectorWithWake(request, signal, true)
       : await request();
     if (!response.ok) {
@@ -320,6 +351,11 @@ function mailFollowupsClient() {
       expectation,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
+      ...(extra.writing ? {
+        tone: extra.writing.tone,
+        purpose: extra.writing.purpose,
+        ...(extra.writing.note ? { owner_note: extra.writing.note } : {}),
+      } : {}),
       ...(extra.replyAll ? { reply_all: true } : {}),
       ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
       // "Write a new draft": the pod keeps what it wrote for a conversation and ask, and this replaces it.
@@ -343,8 +379,9 @@ function mailFollowupsClient() {
     try {
       // An older pod refuses fields it does not know; the draft is then asked for as it always was,
       // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
-      result = await readDraft(Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal, extra.onProgress);
+      result = await readDraft(!extra.writing && Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal, extra.onProgress);
     } catch (error) {
+      if (extra.writing && error instanceof OlderPodRefusedRequest) throw new Error(DRAFT_FAILED);
       if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
       olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
       result = await readDraft({ ...selection(box), source, expectation }, answer, signal, extra.onProgress);
@@ -404,13 +441,55 @@ function mailFollowupsClient() {
       });
     } catch { /* The files expire by themselves. */ }
   }
+  /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
+  function reconcileSend(
+    box: FollowupMailbox,
+    input: { source: string; body: string; since: number; files?: { name: string; size: number }[] },
+    signal: AbortSignal,
+  ) {
+    return read(
+      "reconcile",
+      {
+        ...selection(box),
+        source: input.source,
+        body: input.body,
+        since: input.since,
+        ...(input.files?.length ? { files: input.files } : {}),
+      },
+      z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
+      signal,
+    );
+  }
+  /** The pod's own record of one confirmed review, or null when it cannot be read now. */
+  async function sendReceipt(proposalId: string, signal: AbortSignal, hash: string): Promise<{ state: SendReceipt; source: string | null } | null> {
+    if (!/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) return null;
+    try {
+      const response = await ApiService.ownerPodRequest(`actions/${proposalId}/status`, { method: "GET", signal });
+      const value = response.ok ? await response.json() : null;
+      if (value?.proposalId !== proposalId || value.kind !== "gmail_mailbox" || !hash || value.review_hash !== hash) return null;
+      const state = sendReceiptSchema.safeParse(value.state).data;
+      const source = typeof value.source === "string" && /^ms1\.[A-Za-z0-9_-]{16,2044}$/.test(value.source) ? value.source : null;
+      return state ? { state, source } : null;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return null;
+    }
+  }
   /** One try at sending exactly this reply: prepare, check it is what was reviewed, confirm. */
   async function sendOnce(
     box: FollowupMailbox,
-    input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
+    input: { owner: string; source: string; draft: NonNullable<MailFollowup["draft"]>; onPrepared?: (proposalId: string) => void; resume?: string },
     signal: AbortSignal,
   ): Promise<{ proposalId: string; source: string | null }> {
     const { draft } = input;
+    const hash = await replyReviewHash(input.owner, box, input.source, draft);
+    if (input.resume) {
+      const status = await sendReceipt(input.resume, signal, hash);
+      if (status?.state !== "prepared") throw new SendUnconfirmed("Review this message again and check Sent mail.");
+      signal.throwIfAborted();
+      input.onPrepared?.(input.resume);
+      return confirmReview(input.resume, hash);
+    }
     const files = draft.attachments ?? [];
     // A message for the person who must act is a new email to the address the owner reviewed. It is
     // never bound to the email it was written about, so it can never reach that email's sender.
@@ -425,10 +504,12 @@ function mailFollowupsClient() {
         draft.delegate
           ? {
               action: "send_email",
+              mailbox: { owner: input.owner, account: box.account, connection: box.connection, address: box.address },
               draft: { to: draft.to, cc: (draft.cc ?? []).join(", "), bcc: (draft.bcc ?? []).join(", "), subject: draft.subject, body: draft.body, html_body: "" },
             }
           : {
               action: "send_email",
+              mailbox: { owner: input.owner, account: box.account, connection: box.connection, address: box.address },
               draft: {
                 body: draft.body,
                 ...(draft.cc?.length ? { cc: draft.cc } : {}),
@@ -455,7 +536,10 @@ function mailFollowupsClient() {
     const list = (value: unknown) => (Array.isArray(value) ? value.map((v) => String(v).toLowerCase()) : []);
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
     if (
-      review?.status !== "confirmation_required" ||
+      !["confirmation_required", "outcome_unknown"].includes(review?.status) || review.action !== "send_email" ||
+      review.review_hash !== hash || review.mailbox?.owner !== input.owner ||
+      review.mailbox.account !== box.account || review.mailbox.connection !== box.connection ||
+      review.mailbox.address !== box.address || (preview?.html_body ?? "") !== "" ||
       !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) ||
       !preview ||
       !same(list(preview.to), [draft.to.toLowerCase()]) ||
@@ -467,91 +551,156 @@ function mailFollowupsClient() {
     if (preview.subject !== draft.subject)
       throw new SendRefused("The subject follows the conversation and cannot be changed here.");
     signal.throwIfAborted();
+    input.onPrepared?.(proposalId);
+    if (review.status === "outcome_unknown") throw new SendUnconfirmed("Checking your Sent mail.");
+    return confirmReview(proposalId, hash);
+  }
+  async function confirmReview(proposalId: string, hash: string): Promise<{ proposalId: string; source: string | null }> {
     let confirmed: Response;
     try {
       // Not abortable from here: once confirmation is asked for, the answer is waited for.
-      confirmed = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, { method: "POST" });
+      confirmed = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_hash: hash }) });
     } catch {
       throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
     }
     if (!confirmed.ok) {
       const code = (await confirmed.json().catch(() => null))?.detail?.code;
-      if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN")
+      // Already claimed means another copy of this confirmation is, or was, sending it.
+      if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN" || code === "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE")
         throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
       throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT, String(code));
     }
     const value = await confirmed.json().catch(() => null);
     const result = value?.result;
-    if (value?.proposalId !== proposalId || result?.status !== "sent")
+    if (value?.proposalId !== proposalId || value.kind !== "gmail_mailbox" || result?.status !== "sent" || result.action !== "send_email" || !result.message_id)
       throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
     const sealed = typeof result.source === "string" && /^ms1\.[A-Za-z0-9_-]{16,2044}$/.test(result.source) ? result.source : null;
     return { proposalId, source: sealed };
   }
   return {
+    overviewBanner: async (box: FollowupMailbox, signal: AbortSignal) => {
+      const seconds = z.number().int().positive().nullable();
+      const saved = await read("brief", { ...selection(box), summary_only: true }, z.object({
+        account: z.literal(box.account),
+        overviewBanner: z.object({ needsInput: z.number().int().nonnegative() }).nullable(),
+        last_synced_at: seconds,
+        coverage: z.object({ initial_bootstrap_completed: z.boolean(), covered_since: seconds }),
+      }), signal);
+      if (!saved.overviewBanner) return null;
+      return {
+        needsInput: saved.overviewBanner.needsInput,
+        initialBootstrapCompleted: saved.coverage.initial_bootstrap_completed,
+        coveredSince: saved.coverage.covered_since,
+        lastSyncedAt: saved.last_synced_at,
+      };
+    },
     brief: async (
       box: FollowupMailbox,
       signal: AbortSignal,
       onVerified?: (wire: unknown, partial?: boolean) => void,
-      /** The owner's one-time answer to "How far back should One look?". Sent only with that answer. */
-      choice?: { scanWindowDays: ScanWindowDays },
+      history?: number | MailHistoryChoice,
     ) => {
-      const response = await responseFor(
-        "brief",
-        { ...selection(box), ...(choice && { scan_window_days: choice.scanWindowDays }) },
-        signal,
-        true,
-      );
-      const accept = (wire: unknown, partial: boolean) => {
+      const fetchBrief = async (fields: ReturnType<typeof selection> & Partial<typeof LEGACY_BRIEF_WINDOW>) => {
         signal.throwIfAborted();
-        const brief = parseMailBrief(wire);
-        if (brief.account !== box.account) throw new Error("Mailbox changed.");
-        onVerified?.(wire, partial);
-        return brief;
-      };
-      if (!response.headers?.get("content-type")?.startsWith("text/event-stream"))
-        return accept(await response.json(), false);
-      if (!response.body) throw new Error("Mail scan could not start.");
-      const reader = response.body.getReader();
-      // Web fetch releases its header timeout after admission. Close the body promptly
-      // if the owner switches mailboxes while the model is still assessing a batch.
-      const cancelRead = () => { void reader.cancel().catch(() => undefined); };
-      signal.addEventListener("abort", cancelRead, {once: true});
-      const decoder = new TextDecoder();
-      let tail = "";
-      try {
-        signal.throwIfAborted();
-        for (;;) {
-          const part = await reader.read();
+        const response = await responseFor("brief", fields, signal, true);
+        let accepted = false;
+        const accept = (wire: unknown, partial: boolean) => {
           signal.throwIfAborted();
-          if (part.done) throw new Error("Mail scan stopped before it finished.");
-          const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
-          tail = parsed.remainder;
-          for (const frame of parsed.events) {
-            const wire = JSON.parse(frame.data);
-            if (frame.event === "error") {
-              if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
-                notifyMailGrantsChanged("recheck");
-              throw new Error("Mail could not finish this scan.");
-            }
-            if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
-            const brief = accept(wire, !wire.scan.complete);
-            // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
-            // A mailbox waiting to be told how far back to look also ends here, having read nothing.
-            if (wire.scan.complete || wire.scan.paused === true || brief.window?.needed) return brief;
+          const brief = parseMailBrief(wire);
+          if (brief.account !== box.account) throw new Error("Mailbox changed.");
+          if (legacyBriefNeedsWindow(wire)) {
+            if (accepted) throw new Error("Invalid mail scan.");
+            return null;
           }
+          accepted = true;
+          onVerified?.(wire, partial);
+          return brief;
+        };
+        if (!response.headers?.get("content-type")?.startsWith("text/event-stream"))
+          return accept(await response.json(), false);
+        if (!response.body) throw new Error("Mail scan could not start.");
+        const reader = response.body.getReader();
+        // Web fetch releases its header timeout after admission. Close the body promptly
+        // if the owner switches mailboxes while the model is still assessing a batch.
+        const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+        signal.addEventListener("abort", cancelRead, {once: true});
+        const decoder = new TextDecoder();
+        let tail = "";
+        try {
+          signal.throwIfAborted();
+          for (;;) {
+            const part = await reader.read();
+            signal.throwIfAborted();
+            if (part.done) throw new Error("Mail scan stopped before it finished.");
+            const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
+            tail = parsed.remainder;
+            for (const frame of parsed.events) {
+              const wire = JSON.parse(frame.data);
+              if (frame.event === "error") {
+                if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
+                  notifyMailGrantsChanged("recheck");
+                throw new Error("Mail could not finish this scan.");
+              }
+              if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
+              const brief = accept(wire, !wire.scan.complete);
+              // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
+              if (!brief || wire.scan.complete || wire.scan.paused === true) return brief;
+            }
+          }
+        } finally {
+          signal.removeEventListener("abort", cancelRead);
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
         }
-      } finally {
-        signal.removeEventListener("abort", cancelRead);
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
-      }
+      };
+
+      const since = typeof history === "number" ? history : history && "since" in history ? history.since : undefined;
+      if (since !== undefined && (!Number.isSafeInteger(since) || since <= 0 || since >= Date.now() / 1000))
+        throw new Error("Choose an earlier date.");
+      const fields = {
+        ...selection(box),
+        ...(typeof history === "number" ? { extend_since: history }
+          : history && "days" in history ? { history_days: history.days }
+          : history ? { history_since: history.since } : {}),
+      };
+      const first = await fetchBrief(fields);
+      if (first) return first;
+      if (history !== undefined) throw new Error("Mail history could not be changed.");
+      // A predecessor asks for one choice and closes before reading Gmail. Keep the retry
+      // scoped to this mailbox until all supported owner pod images auto-start the scan.
+      const retried = await fetchBrief({ ...fields, ...LEGACY_BRIEF_WINDOW });
+      if (!retried) throw new Error("Mail scan could not start.");
+      return retried;
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
+      const count = z.number().int().nonnegative().safe();
+      const result = await read("account", { ...selection(box), folder_counts: true }, z.object({
+        account: z.literal(box.account),
+        connection: z.literal(box.connection),
+        counts: z.object({
+          inbox: count.nullable(),
+          drafts: count,
+          inbox_after: count.positive().optional(),
+          inbox_days: count.positive().nullish(),
+        }),
+      }), signal);
+      // Older pods returned lifetime unread totals without a range. Keep only their drafts.
+      const counts = result.counts;
+      return counts.inbox_after ? counts : { ...counts, inbox: null };
+    },
     account: (account: string, connection: string, signal: AbortSignal) =>
       read("account", { account, connection }, mailboxSchema, signal),
     search: (box: FollowupMailbox, query: string, signal: AbortSignal) =>
       read("search", { ...selection(box), query }, sourceListSchema, signal),
+    conversation: async (box: FollowupMailbox, source: string, signal: AbortSignal) => {
+      const page = await read("thread", { ...selection(box), source }, conversationSchema, signal);
+      if (!page.items.some(item => item.source === source)) {
+        throw new Error("The selected email is no longer in this conversation.");
+      }
+      return page;
+    },
     open: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
       read("open", { ...selection(box), source }, evidenceSchema, signal),
     summary: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
@@ -572,6 +721,8 @@ function mailFollowupsClient() {
             .string()
             .regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/)
             .nullable(),
+          next: nextActionSchema.nullish(),
+          asks: z.array(followupSchema).max(64).optional(),
           filename: z.string().max(255).nullable(),
           review: z.boolean().optional(),
           /** A later email in another conversation settled or withdrew the request. */
@@ -602,6 +753,22 @@ function mailFollowupsClient() {
         z.object({ content: z.string().min(1) }),
         signal,
       ),
+    /** Read-only choices for the selected thread. A missing pair never becomes canned suggestions. */
+    directions: async (
+      box: FollowupMailbox,
+      source: string,
+      expectation: string,
+      writing: Pick<DraftWriting, "tone" | "purpose">,
+      signal: AbortSignal,
+    ): Promise<string[]> => {
+      const option = z.string().trim().min(5).max(140);
+      const { directions } = await read("draft", {
+        ...selection(box), source, expectation: expectation.slice(0, 500), guidance: true,
+        tone: writing.tone, purpose: writing.purpose, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }, z.object({ directions: z.tuple([option, option]) }), signal);
+      if (directions[0].toLowerCase() === directions[1].toLowerCase()) throw new Error(DRAFT_FAILED);
+      return directions;
+    },
     /**
      * A reply written from the whole conversation, today's date in the owner's time zone, and what One
      * already worked out. `onNotes` hears anything the writer wants the owner to see beside the draft,
@@ -615,7 +782,7 @@ function mailFollowupsClient() {
       extra: DraftExtra = {},
     ) => {
       const memoKey = draftKey(box, source, expectation, extra);
-      const remembered = extra.fresh ? undefined : draftMemory.recall(memoKey);
+      const remembered = extra.fresh || extra.writing ? undefined : draftMemory.recall(memoKey);
       if (remembered) {
         extra.onProgress?.({ stage: "ready", again: false, text: remembered.draft.body });
         extra.onNotes?.(remembered.notes);
@@ -682,10 +849,15 @@ function mailFollowupsClient() {
     sendReply: async (
       box: FollowupMailbox,
       input: {
+        owner: string;
         source: string;
         draft: NonNullable<MailFollowup["draft"]>;
         /** Told when the pod had lost the files and they were put back, so the draft carries the new ids. */
         onRestaged?: (files: MailAttachment[]) => void;
+        /** Told the review's id just before it is confirmed, so a lost answer can be settled by it. */
+        onPrepared?: (proposalId: string) => void;
+        /** A review of these same words that was prepared and never started. */
+        resume?: string;
       },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
@@ -716,27 +888,30 @@ function mailFollowupsClient() {
           restored.push(again);
         }
         input.onRestaged?.(restored);
-        return await sendOnce(box, { ...input, draft: { ...input.draft, attachments: restored } }, signal);
+        return await sendOnce(box, { ...input, resume: undefined, draft: { ...input.draft, attachments: restored } }, signal);
       }
     },
-    /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
-    reconcileSend: (
-      box: FollowupMailbox,
-      input: { source: string; body: string; since: number; files?: { name: string; size: number }[] },
+    reconcileSend,
+    /**
+     * Only a provider receipt or a verified pre-dispatch expiry settles a lost response.
+     * An empty Sent folder leaves the attempt open regardless of age.
+     */
+    settleSend: async (
+      _box: FollowupMailbox,
+      input: { reviewHash: string; proposalId?: string; source: string; body: string; since: number; files?: { name: string; size: number }[]; inThread: boolean },
       signal: AbortSignal,
-    ) =>
-      read(
-        "reconcile",
-        {
-          ...selection(box),
-          source: input.source,
-          body: input.body,
-          since: input.since,
-          ...(input.files?.length ? { files: input.files } : {}),
-        },
-        z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
-        signal,
-      ),
+    ): Promise<SendSettlement> => {
+      if (!input.proposalId) return { state: "open" };
+      for (const pause of SETTLE_PAUSES_MS) {
+        if (pause) await untilAborted(new Promise((resolve) => setTimeout(resolve, pause)), signal);
+        const receipt = await sendReceipt(input.proposalId, signal, input.reviewHash);
+        if (receipt?.state === "expired") return { state: "not_sent" };
+        if (receipt?.state === "prepared") return { state: "waiting" };
+        if (receipt?.state === "sent") return { state: "sent", source: receipt.source };
+        if (Date.now() - input.since * 1000 > SEND_OPEN_MS) break;
+      }
+      return { state: "open" };
+    },
     /**
      * The follow-up for this email. With `known`, the card's own verified finding, the pod builds it
      * from the email without asking a model; without it (or on a pod that does not know the field) the
@@ -749,6 +924,7 @@ function mailFollowupsClient() {
       signal: AbortSignal,
       trackedQuotes: string[] = [],
       known?: KnownPromise,
+      requireKnown = false,
     ) => {
       const plain = { ...selection(box), source, expectation, tracked_quotes: trackedQuotes };
       // Reading the email for its promise. A refusal of the request itself here is the email not
@@ -762,6 +938,7 @@ function mailFollowupsClient() {
           throw error;
         }
       };
+      if (requireKnown && known) return read("track", { ...plain, known }, followupSchema, signal);
       if (!known || Date.now() < olderPodUntil) return reading();
       try {
         return await read("track", { ...plain, known }, followupSchema, signal);

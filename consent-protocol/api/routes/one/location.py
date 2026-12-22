@@ -129,6 +129,7 @@ class CreateGrantRequest(_CamelModel):
     )
     reason: str | None = Field(default=None, max_length=300)
     share_kind: str | None = Field(default=None, alias="shareKind", max_length=40)
+    notify_without_location: bool = Field(default=False, alias="notifyWithoutLocation")
 
 
 class CreateGrantWithEnvelopeRequest(CreateGrantRequest):
@@ -330,13 +331,15 @@ class ReferralRequest(_CamelModel):
 
 
 class CreatePublicInviteRequest(_CamelModel):
-    # `le=2`, not `le=24`. A public link is readable by anyone holding it, which
+    # `le=3`, not `le=24`. A public link is readable by anyone holding it, which
     # is a different promise from a private share to a named person who can be
     # un-shared -- and 24 was the private ceiling, copied. The service checks it
     # again (PUBLIC_INVITE_MAX_DURATION_HOURS): this stops the request at the
     # edge with a field-level error, that one holds for every other caller.
-    duration_hours: float = Field(default=1, alias="durationHours", gt=0, le=2)
+    duration_hours: float = Field(default=1, alias="durationHours", gt=0, le=3)
     location_snapshot: dict[str, Any] | None = Field(default=None, alias="locationSnapshot")
+    link_label: str | None = Field(default=None, alias="linkLabel", max_length=80)
+    intended_audience: str | None = Field(default=None, alias="intendedAudience", max_length=120)
     command_operation_id: str | None = Field(
         default=None, alias="commandOperationId", pattern=r"^[a-f0-9]{64}$"
     )
@@ -383,6 +386,7 @@ class UpdateNamedCircleRequest(_CamelModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     kind: str | None = Field(default=None, pattern="^(family|friends|other)$")
     custom_type_label: str | None = Field(default=None, alias="customTypeLabel", max_length=80)
+    description: str | None = Field(default=None, max_length=500)
 
 
 class DeleteCircleTypeRequest(_CamelModel):
@@ -417,6 +421,7 @@ class PublicNamedCirclePreviewResponse(_CamelModel):
 
 class CircleMemberPageItem(_CamelModel):
     user_id: str = Field(alias="userId")
+    public_person_ref: str | None = Field(default=None, alias="publicPersonRef")
     display_name: str = Field(alias="displayName")
     photo_url: str | None = Field(default=None, alias="photoUrl")
     role: str
@@ -815,7 +820,8 @@ async def _sms_add_identity_ready(
 
 
 @router.get("/location/state")
-def get_location_state(token_data: dict = Depends(require_vault_owner_token)):
+def get_location_state(response: Response, token_data: dict = Depends(require_vault_owner_token)):
+    _set_private_no_store(response)
     try:
         return _service().list_state(user_id=_user_id(token_data))
     except Exception as exc:
@@ -1086,15 +1092,20 @@ async def purge_location_retention(request: Request, older_than_hours: float = 1
         result = await run_in_threadpool(
             _service().purge_terminal_work, older_than_hours=older_than_hours
         )
-        if os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "").strip().lower() in {
+        if "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ or os.getenv(
+            "ONE_MAIN_CHAT_LOCATION_ENABLED", ""
+        ).strip().lower() in {
             "1",
             "true",
             "yes",
             "on",
         }:
-            result["location_chat_reviews"] = await run_in_threadpool(
-                LocationChatPlanService().purge_expired_reviews
-            )
+            try:
+                result["location_chat_reviews"] = await run_in_threadpool(
+                    LocationChatPlanService().purge_expired_reviews
+                )
+            except Exception:  # noqa: BLE001 - best-effort retention cleanup
+                logger.warning("one_location.chat_review_purge_failed", exc_info=True)
         result["nearby_presence"] = await run_in_threadpool(
             _nearby_presence_service().purge_terminal,
             older_than_hours=older_than_hours,
@@ -1342,6 +1353,11 @@ def update_named_location_circle(
                 else {}
             ),
             **command,
+            **(
+                {"description": payload.description}
+                if "description" in payload.model_fields_set
+                else {}
+            ),
         )
         return result if command else {"circle": result}
     except Exception as exc:
@@ -1775,6 +1791,8 @@ def create_public_location_invite(
             owner_user_id=_user_id(token_data),
             duration_hours=payload.duration_hours,
             location_snapshot=payload.location_snapshot,
+            link_label=payload.link_label,
+            intended_audience=payload.intended_audience,
             command_operation_id=payload.command_operation_id,
             command_binding=payload.command_binding,
         )
@@ -2335,6 +2353,7 @@ def create_location_grant(
                 duration_mode=payload.duration_mode,
                 reason=payload.reason,
                 share_kind=payload.share_kind,
+                notify_without_location=payload.notify_without_location,
                 source_circle_id=(
                     str(payload.source_circle_id) if payload.source_circle_id is not None else None
                 ),

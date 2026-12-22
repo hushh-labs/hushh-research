@@ -95,6 +95,26 @@ import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 import { HoldingsSurfaceSpecimen } from "@/components/design-system/holdings-surface-specimen";
 import { driveOwnerCompileKey } from "@/lib/agent/connector-read-receipt";
 
+it("shows a browser observation without stale controls or an executable bridge", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0", createSurface: {
+      catalogId: ONE_A2UI_CATALOG, surfaceId: "browser",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Private Browser", children: ["preview"] },
+        { id: "preview", component: "LivePreviewFrame", title: "Private Browser",
+          taskId: "browser_" + "a".repeat(32), phase: "running", openIntent: "open_browser_split_pane",
+          haltIntent: "halt_browser_agent" },
+      ],
+    },
+  });
+  const bridge = vi.fn();
+  render(<AgentTurnStreamPanel streamEvents={[]} responseText="" isStreaming={false}
+    nativeSurfaces={nativeSurfaces} onA2uiBridgeReady={bridge} />);
+  expect(screen.getByText(/Private Browser · Last update · Running/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Open browser|Stop/ })).toBeNull();
+  expect(bridge).not.toHaveBeenCalled();
+});
+
 it("opens a native statement picker only for a live owner action message", async () => {
   const nativeSurfaces = applyA2uiMessage(new Map(), {
     version: "1.0", createSurface: {
@@ -103,7 +123,10 @@ it("opens a native statement picker only for a live owner action message", async
     },
   });
   const props = { streamEvents: [], responseText: "", isStreaming: false, nativeSurfaces };
-  const view = render(<AgentTurnStreamPanel {...props} />);
+  const view = render(<AgentTurnStreamPanel {...props} isStreaming nativeFinanceActionMessageId="owner-message" />);
+  expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
+  view.rerender(<AgentTurnStreamPanel {...props} />);
   expect(screen.getByText("Portfolio upload offered.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
   view.rerender(<AgentTurnStreamPanel {...props} nativeFinanceActionMessageId="owner-message" />);
@@ -208,7 +231,7 @@ describe("AgentTurnStreamPanel", () => {
     expect(liveActivity).toHaveAttribute("aria-expanded", "false");
     expect(liveActivity).toHaveTextContent(/4 threads found\./);
     fireEvent.click(liveActivity);
-    expect(screen.getByText("gmail_search_mail")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
+    expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
 
     rerender(<AgentTurnStreamPanel streamEvents={[finished]} responseText="Four threads found."
       sources={[{ agentId: "agent_email", label: "Mail", reason: "read" }]}
@@ -219,7 +242,7 @@ describe("AgentTurnStreamPanel", () => {
     const summaryButton = screen.getByRole("button", { name: /Used 2 tools · 0\.4s/i });
     expect(summaryButton).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(summaryButton);
-    expect(screen.getByText("gmail_search_mail")).toBeInTheDocument();
+    expect(screen.getByText("Mail search")).toHaveAttribute("data-adk-tool-badge", "gmail_search_mail");
     expect(screen.getByText("4 threads found.")).toBeInTheDocument();
     expect(screen.getByText("Mail assistant consulted.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Mail read details" })).not.toBeInTheDocument();
@@ -623,8 +646,8 @@ describe("AgentTurnStreamPanel", () => {
     expect(summary).toHaveAttribute("aria-expanded", "true");
     // Single-domain finished trace renders flat 1-line steps without a redundant nested domain disclosure.
     expect(screen.queryByRole("button", { name: /Google Calendar.*2 steps/i })).not.toBeInTheDocument();
-    expect(screen.getByText("calendar_free_slots")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
-    expect(screen.getByText("propose_calendar_event")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
+    expect(screen.getByText("Free times")).toHaveAttribute("data-adk-tool-badge", "calendar_free_slots");
+    expect(screen.getByText("Calendar proposal")).toHaveAttribute("data-adk-tool-badge", "propose_calendar_event");
     expect(screen.getByText("3 slots found.")).toBeInTheDocument();
     expect(screen.getByText("0.8s")).toBeInTheDocument();
     expect(screen.getByText("0.4s")).toBeInTheDocument();

@@ -511,7 +511,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(screen.queryByRole("searchbox", { name: "Search Memory" })).toBeNull();
     expect(screen.queryByTestId("memory-recently-learned-row")).toBeNull();
     expect(screen.queryByRole("button", { name: "Open memory: Risk Profile" })).toBeNull();
-    expect(screen.getByText("Scopes")).toBeTruthy();
+    expect(screen.getByText("Categories")).toBeTruthy();
     expect(screen.getByTestId("memory-category-financial")).toBeTruthy();
   });
 
@@ -774,14 +774,14 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   });
 
   it("releases an export lock after verification recovery without publishing stale feedback", async () => {
-    let finish!: (value: { saved: boolean; filename: string; domainCount: number; backupIncluded: boolean }) => void;
+    let finish!: (value: { saved: boolean; filename: string; empty: boolean }) => void;
     const download = vi.spyOn(PkmExportService, "downloadMemoryExport").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<PkmNaturalPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Download Memory" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     authState.sessionVerificationRequired = true;
     view.rerender(<PkmNaturalPanel />);
-    await act(async () => finish({ saved: true, filename: "synthetic-export.json", domainCount: 1, backupIncluded: true }));
+    await act(async () => finish({ saved: true, filename: "synthetic-export.md", empty: false }));
     expect(screen.queryByText(/Saved synthetic-export/)).toBeNull();
     expect(trackEvent).not.toHaveBeenCalledWith("one_memory_action", expect.objectContaining({ action: "export_saved" }));
     await waitFor(() => expect(activityReports("pkm.export_memory")).toHaveLength(1));
@@ -790,10 +790,9 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     view.rerender(<PkmNaturalPanel />);
     const retry = screen.getByRole("button", { name: "Download Memory" });
     expect(retry).toBeEnabled();
-    download.mockResolvedValueOnce({ saved: true, filename: "current-export.json", domainCount: 1, backupIncluded: false });
+    download.mockResolvedValueOnce({ saved: true, filename: "current-export.md", empty: false });
     fireEvent.click(retry);
-    await screen.findByText(/Saved current-export.json/);
-    expect(screen.getByText(/The encrypted backup could not be included/)).toBeTruthy();
+    await screen.findByText(/Saved current-export.md/);
     expect(download).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(activityReports("pkm.export_memory")).toHaveLength(3));
     const [retired, started, settled] = activityReports("pkm.export_memory");
@@ -802,7 +801,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
   });
 
   it.each([true, false])("pairs a Memory export with its confirmed saved=%s handoff without exposing file metadata", async (saved) => {
-    vi.spyOn(PkmExportService, "downloadMemoryExport").mockResolvedValueOnce({ saved, filename: "PRIVATE_FILENAME.json", domainCount: 7, backupIncluded: true });
+    vi.spyOn(PkmExportService, "downloadMemoryExport").mockResolvedValueOnce({ saved, filename: "PRIVATE_FILENAME.md", empty: false });
     const view = renderHook(() => usePkmNaturalModel());
     await act(async () => view.result.current.handleExportMemory());
     if (saved) await expectMemoryAttempt("pkm.export_memory", "returned");
@@ -810,7 +809,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
       await waitFor(() => expect(activityReports("pkm.export_memory")).toHaveLength(1));
       expect(activityReports("pkm.export_memory")[0].phase).toBe("started");
     }
-    expect(JSON.stringify(activityReports("pkm.export_memory"))).not.toMatch(/PRIVATE|filename|domainCount|vault|token/);
+    expect(JSON.stringify(activityReports("pkm.export_memory"))).not.toMatch(/PRIVATE|filename|vault|token/);
   });
 
   it.each(["AbortError", "TimeoutError", "Error"])("keeps export %s distinct from a known failure", async (name) => {

@@ -2,10 +2,7 @@ import type {
   DelegateResult,
   SpecialistDirective,
 } from "@/lib/agent/specialist-directive-runtime";
-import {
-  createTodo,
-  gmailTodoInput,
-} from "@/lib/services/todo-list-pkm-service";
+import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 
 type GmailTodoDirectiveItem = {
   id: string;
@@ -44,6 +41,16 @@ function directiveItems(
   return items;
 }
 
+/** The review and the saved selection must refer to the same ordered items. */
+export function isGmailTodoReview(payload: Record<string, unknown>): boolean {
+  const id = payload.proposalId;
+  if (payload.type !== "gmail.create_todos" || typeof id !== "string" ||
+      !/^gmail_todo_[a-f0-9]{32}$/.test(id) || !Array.isArray(payload.messages)) return false;
+  const items = directiveItems(payload);
+  return items.length > 0 && items.length === payload.messages.length &&
+    items.every((item, index) => item.id === `${id}:${index + 1}`);
+}
+
 /**
  * Save the exact owner-confirmed Gmail follow-ups that the server resolved.
  * The Gmail message ids remain server-side; only the safe title and opaque
@@ -69,14 +76,12 @@ export async function runGmailTodoDirective(
     throw new Error("That Gmail follow-up is no longer available.");
   }
 
-  for (const item of items) {
-    const todo = gmailTodoInput(item);
-    if (!todo) throw new Error("That Gmail follow-up is no longer available.");
-    const saved = await createTodo(todo, { userId, vaultKey, vaultOwnerToken });
-    if (!saved.result.success) {
-      throw new Error("The item couldn’t be saved. Try again.");
-    }
-  }
+  const saved = await TodoListPkmService.addGmailFollowups(
+    { userId, vaultKey, vaultOwnerToken },
+    proposalId,
+    items,
+  );
+  if (!saved.success) throw new Error("The follow-ups couldn’t be saved. Try again.");
 
   return {
     delegate_agent_id: "agent_email",
@@ -84,6 +89,8 @@ export async function runGmailTodoDirective(
     id: proposalId,
     type: "gmail.create_todos",
     status: "completed",
-    detail: `Added ${items.length === 1 ? "the email follow-up" : `${items.length} email follow-ups`} to your To-do list.`,
+    detail: saved.idempotentReplay
+      ? "These email follow-ups were already processed."
+      : `Added ${items.length === 1 ? "the email follow-up" : `${items.length} email follow-ups`} to your To-do list.`,
   };
 }

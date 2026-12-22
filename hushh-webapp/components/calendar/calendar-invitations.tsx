@@ -9,9 +9,9 @@ import { AlertTriangle, ChevronLeft, ChevronRight } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import presentationStyles from "./calendar-presentation.module.css";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useVault } from "@/lib/vault/vault-context";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { usePathname } from "next/navigation";
@@ -133,7 +133,7 @@ function Invitations({ workspaceLayout = false, calendarPeople, userId, accountI
           })}</ul>}
         </div>
         <Dialog modal open={Boolean(selected)} onOpenChange={open => { if (!open) close(); }}>
-          <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface}`} data-connect-type-scale="page" srDescription="Review this invitation and choose your response." onEscapeKeyDown={event => { if (actionBusyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (actionBusyRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }}>
+          <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" srDescription="Review this invitation and choose your response." onEscapeKeyDown={event => { if (actionBusyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (actionBusyRef.current) event.preventDefault(); }} onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }}>
           <DialogTitle className="sr-only">Invitation details</DialogTitle>
           {selected ? <div className={styles.detailPane}>
           <Button variant="ghost" size="compact" className={`${styles.back} ${presentationStyles.utility}`} disabled={actionBusy} onClick={close}><ChevronLeft aria-hidden className="size-4" />Invitations</Button>

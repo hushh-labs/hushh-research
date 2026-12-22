@@ -9,12 +9,13 @@ export type ComputerUseViewState = Readonly<{
   snapshot: ComputerUseSnapshot | null;
   pending: boolean;
   controlling: boolean;
-  verified: boolean;
+  /** null until the first observation, false after a failed request. Only true permits control. */
+  verified: boolean | null;
 }>;
 
 /** Transient view state only. The pod owns the task, control epoch and action ledger. */
 export class ComputerUseTaskController {
-  private state: ComputerUseViewState = { snapshot: null, pending: false, controlling: false, verified: false };
+  private state: ComputerUseViewState = { snapshot: null, pending: false, controlling: false, verified: null };
   private listeners = new Set<() => void>();
   private request: AbortController | null = null;
   private disposed = false;
@@ -483,6 +484,6 @@ export class ComputerUseTaskController {
     this.request = null;
     this.clearInputs();
     this.listeners.clear();
-    this.state = { snapshot: null, pending: false, controlling: false, verified: false };
+    this.state = { snapshot: null, pending: false, controlling: false, verified: null };
   }
 }

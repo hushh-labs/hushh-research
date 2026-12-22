@@ -16,8 +16,25 @@ import {
 } from "@/lib/mail/mail-overview-copy";
 import { MailEmailBody, readEmail, type SummaryState } from "./mail-email-body";
 import styles from "./mail-brief.module.css";
-import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
+
+/** Sealed source references can rotate. Group identical visible proof while keeping every original accessible. */
+function groupEvidence(rows: readonly BriefEvidence[]) {
+  const groups = new Map<string, Map<string, BriefEvidence>>();
+  for (const row of rows) {
+    const key = JSON.stringify([
+      row.direction, row.role, row.on, row.senderAddress?.toLowerCase(), row.from.trim(),
+      row.quote.trim().replace(/\s+/gu, " "),
+    ]);
+    const messages = groups.get(key) ?? new Map<string, BriefEvidence>();
+    messages.set(row.sourceId, row);
+    groups.set(key, messages);
+  }
+  return Array.from(groups, ([key, sources]) => ({
+    key, item: [...sources.values()][0]!, copies: [...sources.values()].slice(1),
+  }));
+}
 
 /** What a card is being asked about: its own words, and the messages behind them. */
 export type WhyTarget = {
@@ -135,7 +152,7 @@ export function MailWhySheet({
   // A message opened from a list has no day of its own; none is invented.
   const eyebrow = viewing
     ? [viewing.from, viewing.on ? formatEvidenceDay(viewing.on) : ""].filter(Boolean).join(" · ")
-    : "Why this?";
+    : undefined;
 
   return (
     <AdaptiveDetailSurface
@@ -148,14 +165,14 @@ export function MailWhySheet({
       title={target ? (viewing && message?.subject ? message.subject : target.title) : "Why this?"}
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
-      desktopMaxWidthClassName="sm:!max-w-[520px]"
+      desktopMaxWidthClassName="sm:!max-w-[560px]"
     >
       {target && !viewing ? (
         <div data-testid="brief-why">
           {target.reason ? <p className={styles.whyReason}>{target.reason}</p> : null}
           <ul className={styles.whyList}>
-            {target.evidence.map((item) => (
-              <li key={`${item.sourceId}:${item.quote}`} className={styles.whyItem}>
+            {groupEvidence(target.evidence).map(({ key, item, copies }) => (
+              <li key={key} className={styles.whyItem}>
                 <p className={styles.whyFrom}>
                   {item.role ? `${item.role === "update" ? "Later email" : "Original email"} · ` : ""}
                   {item.direction === "sent" ? "You wrote" : item.from} · {formatEvidenceDay(item.on)}
@@ -169,6 +186,18 @@ export function MailWhySheet({
                 >
                   View email
                 </button>
+                {copies.length > 0 && (
+                  <details>
+                    <summary className={styles.link}>
+                      {copies.length === 1 ? "1 more copy" : `${copies.length} more copies`}
+                    </summary>
+                    {copies.map((copy, index) => (
+                      <button key={copy.sourceId} type="button" className={styles.link} onClick={() => setViewing(copy)}>
+                        View copy {index + 2}
+                      </button>
+                    ))}
+                  </details>
+                )}
               </li>
             ))}
           </ul>

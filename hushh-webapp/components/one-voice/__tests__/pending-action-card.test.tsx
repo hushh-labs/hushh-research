@@ -53,11 +53,16 @@ function pending(
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    window.setTimeout(() => cb(performance.now()), 16);
+    return 1;
+  });
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("PendingActionCard", () => {
@@ -162,7 +167,7 @@ describe("PendingActionCard", () => {
     ).not.toBe("false");
   });
 
-  it("counts down to expires_at and disables Confirm once expired", () => {
+  it("counts down to expires_at and disables Confirm once expired", async () => {
     render(
       <PendingActionCard
         action={pending()}
@@ -173,23 +178,54 @@ describe("PendingActionCard", () => {
     expect(screen.getByTestId("one-voice-pending-countdown")).toHaveTextContent(
       "1:30",
     );
-    act(() => {
-      // advanceTimersByTime also moves the fake clock by one second.
+    await act(async () => {
+      // advanceTimersByTimeAsync moves past the 1s tick and rAF + setTimeout(0) boundary.
       vi.setSystemTime(NOW + 59_000);
-      vi.advanceTimersByTime(1000);
+      await vi.advanceTimersByTimeAsync(1020);
     });
     expect(screen.getByTestId("one-voice-pending-countdown")).toHaveTextContent(
       "0:30",
     );
-    act(() => {
+    await act(async () => {
       vi.setSystemTime(NOW + 90_000);
-      vi.advanceTimersByTime(1000);
+      await vi.advanceTimersByTimeAsync(1020);
     });
     expect(screen.getByTestId("one-voice-pending-countdown")).toHaveTextContent(
       "Expired",
     );
     expect(screen.getByTestId("one-voice-pending-confirm")).toBeDisabled();
     expect(formatCountdown(65_000)).toBe("1:05");
+  });
+
+  it("resyncs the countdown when a replacement action updates expires_at in place", async () => {
+    const view = render(
+      <PendingActionCard
+        action={pending({ expires_at: new Date(NOW + 60_000).toISOString() })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("one-voice-pending-countdown")).toHaveTextContent(
+      "1:00",
+    );
+    await act(async () => {
+      vi.setSystemTime(NOW + 10_000);
+      await vi.advanceTimersByTimeAsync(1020);
+    });
+    const replacedAt = Date.now() + 90_000;
+    view.rerender(
+      <PendingActionCard
+        action={pending({
+          pending_action_id: "pa_SECRET_replaced",
+          expires_at: new Date(replacedAt).toISOString(),
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("one-voice-pending-countdown")).toHaveTextContent(
+      "1:30",
+    );
   });
 
   it("uses the danger role for destructive tap-tier tools only", () => {

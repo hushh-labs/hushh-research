@@ -183,6 +183,50 @@ async def _exercise_real_postgres_sweeps(
             old_ts,
         )
 
+        # 1b. Repeat Nearby Check-In pointing to an older open visit (regression test for trigger 219)
+        repeat_visit_id = uuid4()
+        repeat_presence_expires_at = now - timedelta(minutes=5)
+        await conn.execute(
+            """
+            INSERT INTO public.one_location_nearby_visits(
+              id, owner_user_id, place_ciphertext, place_iv, place_tag,
+              place_algorithm, place_key_id, place_token,
+              checked_in_at, ended_at, expires_at
+            ) VALUES (
+              $1, $2, 'ct', 'iv', 'tag',
+              'aes-256-gcm', 'k1', 'repeat-place-token',
+              $3, NULL, $4
+            )
+            """,
+            repeat_visit_id,
+            owner_id,
+            now - timedelta(days=3),
+            now + timedelta(days=6),
+        )
+        await conn.execute(
+            """
+            INSERT INTO public.one_location_nearby_presences(
+              id, owner_user_id, participant_alias, status, audience,
+              allow_connection_requests, consent_version, radius_meters,
+              anchor_ciphertext, anchor_iv, anchor_tag, anchor_algorithm,
+              anchor_key_id, anchor_cell_epoch, anchor_cell_token,
+              checked_in_at, expires_at, checked_out_at, rating_visit_id
+            ) VALUES (
+              $1, $2, $3, 'active', 'all_opted_in',
+              TRUE, 'one-location-nearby-presence-v3', 500,
+              'ct', 'iv', 'tag', 'aes-256-gcm',
+              'k1', 1, 'cell-token',
+              $4, $5, NULL, $6
+            )
+            """,
+            uuid4(),
+            owner_id,
+            uuid4(),
+            now - timedelta(minutes=35),
+            repeat_presence_expires_at,
+            repeat_visit_id,
+        )
+
         # 2. Wallet card request
         await conn.execute(
             """
@@ -286,6 +330,21 @@ async def _exercise_real_postgres_sweeps(
             by_trigger["location.access_request_pending"].payload_safe["requester_first_name"]
             == "Neelesh"
         )
+        # Verify trigger 219 cleared p.rating_visit_id while auto-expiry still closed v.ended_at
+        # and emitted location.checkin_expired for the reused repeat visit.
+        assert "location.checkin_expired" in by_trigger
+        assert by_trigger["location.checkin_expired"].entity_id == str(repeat_visit_id)
+        expired_presence = await conn.fetchrow(
+            "SELECT status, rating_visit_id FROM public.one_location_nearby_presences WHERE owner_user_id = $1",
+            owner_id,
+        )
+        assert expired_presence["status"] == "expired"
+        assert expired_presence["rating_visit_id"] is None
+        closed_visit = await conn.fetchrow(
+            "SELECT ended_at FROM public.one_location_nearby_visits WHERE id = $1",
+            repeat_visit_id,
+        )
+        assert closed_visit["ended_at"] == repeat_presence_expires_at
         assert (
             by_trigger["wallet.card_request_pending"].payload_safe["requester_first_name"]
             == "Neelesh"
@@ -376,6 +435,131 @@ async def _exercise_real_postgres_sweeps(
             owner_id,
         )
         assert remaining_pending == 0
+
+        # Regression test: toggling quiet_hours_enabled (non-renewal) must NOT advance chosen_at,
+        # and opting out of Tier 3 must NOT advance chosen_at so an earlier Tier 4 unsubscribe link
+        # still works cleanly (while re-enabling DOES advance chosen_at & rotate generation).
+        monkeypatch_env_backup = {
+            "ENVIRONMENT": os.environ.get("ENVIRONMENT"),
+            "APP_RUNTIME_PROFILE": os.environ.get("APP_RUNTIME_PROFILE"),
+            "GOOGLE_CLOUD_PROJECT": os.environ.get("GOOGLE_CLOUD_PROJECT"),
+            "ONE_PLG_WELCOME_EMAIL_SECRET": os.environ.get("ONE_PLG_WELCOME_EMAIL_SECRET"),
+        }
+        os.environ["ENVIRONMENT"] = "uat"
+        os.environ.pop("APP_RUNTIME_PROFILE", None)
+        os.environ["GOOGLE_CLOUD_PROJECT"] = "hushh-pda-uat"
+        os.environ["ONE_PLG_WELCOME_EMAIL_SECRET"] = (
+            "lifecycle-pg-test-secret-0123456789abcdef0123456789"
+        )
+        try:
+            initial_chosen_at = now - timedelta(hours=2)
+            gen_1 = uuid4()
+            await conn.execute(
+                """
+                UPDATE public.one_lifecycle_email_preferences
+                   SET enabled = TRUE,
+                       action_reminders_enabled = TRUE,
+                       nudges_and_guides_enabled = TRUE,
+                       quiet_hours_enabled = TRUE,
+                       time_zone = 'Asia/Kolkata',
+                       generation = $2,
+                       chosen_at = $3
+                 WHERE user_id = $1
+                """,
+                owner_id,
+                gen_1,
+                initial_chosen_at,
+            )
+
+            class _SingleConnPool:
+                def acquire(self, **_kwargs):
+                    class _Ctx:
+                        async def __aenter__(self_inner):
+                            return conn
+
+                        async def __aexit__(self_inner, *_exc):
+                            return False
+
+                    return _Ctx()
+
+            from hushh_mcp.services import marketing_preferences
+
+            orig_get_pool = svc.get_pool
+            orig_verified_recipient = marketing_preferences.verified_recipient
+
+            async def _fake_get_pool():
+                return _SingleConnPool()
+
+            async def _fake_verified_recipient(_user_id: str):
+                return {"email_hash": "a" * 64}
+
+            svc.get_pool = _fake_get_pool  # type: ignore[assignment]
+            marketing_preferences.verified_recipient = _fake_verified_recipient  # type: ignore[assignment]
+            try:
+                # 1. Mint Tier 3 & Tier 4 unsubscribe tokens issued 1h after initial opt-in
+                issued_us = int((now - timedelta(hours=1)).timestamp() * 1_000_000)
+                t3_token = svc.build_lifecycle_unsubscribe_token(
+                    owner_id, generation=gen_1, scope="tier3", issued_at_us=issued_us
+                )
+                t4_token = svc.build_lifecycle_unsubscribe_token(
+                    owner_id, generation=gen_1, scope="tier4", issued_at_us=issued_us
+                )
+
+                # 2. User turns OFF quiet hours (non-renewal): chosen_at must NOT advance!
+                await svc.update_lifecycle_email_preference(owner_id, quiet_hours_enabled=False)
+                row_after_qh = await conn.fetchrow(
+                    "SELECT generation, chosen_at, quiet_hours_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_qh["quiet_hours_enabled"] is False
+                assert row_after_qh["generation"] == gen_1
+                assert row_after_qh["chosen_at"] == initial_chosen_at
+
+                # 3. Clicking the earlier Tier 3 unsubscribe token MUST revoke Tier 3 (not stale!)
+                res_t3 = await svc.unsubscribe_lifecycle_reminders(t3_token)
+                assert res_t3["revoked"] is True
+                assert res_t3.get("staleTokenIgnored") is not True
+                row_after_t3 = await conn.fetchrow(
+                    "SELECT action_reminders_enabled, nudges_and_guides_enabled, chosen_at FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_t3["action_reminders_enabled"] is False
+                assert row_after_t3["nudges_and_guides_enabled"] is True
+                assert row_after_t3["chosen_at"] == initial_chosen_at
+
+                # 4. Clicking the earlier Tier 4 unsubscribe token immediately after MUST also revoke Tier 4!
+                res_t4 = await svc.unsubscribe_lifecycle_reminders(t4_token)
+                assert res_t4["revoked"] is True
+                assert res_t4.get("staleTokenIgnored") is not True
+                row_after_t4 = await conn.fetchrow(
+                    "SELECT action_reminders_enabled, nudges_and_guides_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_t4["action_reminders_enabled"] is False
+                assert row_after_t4["nudges_and_guides_enabled"] is False
+
+                # 5. Explicitly re-enabling Tier 3 DOES rotate generation & advance chosen_at,
+                # so the old t3_token IS now ignored as stale!
+                await svc.update_lifecycle_email_preference(owner_id, action_reminders_enabled=True)
+                row_after_reenable = await conn.fetchrow(
+                    "SELECT generation, chosen_at, action_reminders_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_reenable["action_reminders_enabled"] is True
+                assert row_after_reenable["generation"] != gen_1
+                assert row_after_reenable["chosen_at"] > initial_chosen_at
+                res_stale = await svc.unsubscribe_lifecycle_reminders(t3_token)
+                assert res_stale["revoked"] is False
+                assert res_stale.get("staleTokenIgnored") is True
+            finally:
+                svc.get_pool = orig_get_pool  # type: ignore[assignment]
+                marketing_preferences.verified_recipient = orig_verified_recipient  # type: ignore[assignment]
+        finally:
+            for k, v in monkeypatch_env_backup.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
     finally:
         await conn.close()
         admin2 = await asyncpg.connect(admin_dsn)

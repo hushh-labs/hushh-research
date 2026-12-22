@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,7 +23,7 @@ import {
  */
 
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 
 test.beforeAll(async () => {
   const root = process.cwd();
@@ -45,7 +46,7 @@ test.beforeAll(async () => {
       },
     ],
     oxc: { jsx: { runtime: "automatic", development: false } },
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env": "{}",
@@ -56,12 +57,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/text-attachment-viewer.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -96,7 +97,7 @@ async function mount(
     }),
   );
   await page.goto(`http://localhost/text-attachment-viewer${hash ? `#${hash}` : ""}`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript")).toBeVisible();
   return errors;

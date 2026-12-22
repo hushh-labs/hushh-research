@@ -19,6 +19,7 @@ export const DATE_FILTERS = [
 export const TYPE_FILTERS = [
   { value: "all", label: "All types" },
   { value: "paid", label: "Paid" },
+  { value: "filed", label: "Filed" },
   { value: "recurring", label: "Recurring" },
   { value: "refunds", label: "Refunds" },
   { value: "overdue", label: "Overdue" },
@@ -175,11 +176,12 @@ export function buildDynamicCategoryOptions(
   );
 }
 
-function matchesType(row: RecentReceiptRow, type: TypeFilter): boolean {
+function matchesType(row: RecentReceiptRow, type: TypeFilter, filed?: ReadonlySet<string>): boolean {
   const kind = receiptMoneyKind(row);
   switch (type) {
     case "all": return true;
-    case "paid": return row.status === "paid" || row.status === "delivered" || kind === "payment";
+    case "filed": return row.sourceReceiptKeys.some(key => filed?.has(key));
+    case "paid": return kind === "payment";
     case "recurring": return row.recurrence === "recurring";
     case "refunds": return kind === "refund";
     case "overdue": return row.status === "overdue";
@@ -212,11 +214,12 @@ export function filterReceiptRows(
   selection: ReceiptFilterSelection,
   query: string,
   now: Date = new Date(),
+  filed?: ReadonlySet<string>,
 ): RecentReceiptRow[] {
   const needle = query.trim().toLowerCase();
   return rows.filter(
     (row) =>
-      matchesType(row, selection.type) &&
+      matchesType(row, selection.type, filed) &&
       matchesDate(row, selection.date, now) &&
       matchesCategory(row, selection.category) &&
       (!needle || row.searchText.toLowerCase().includes(needle)),

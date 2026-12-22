@@ -53,13 +53,18 @@ const SHEET_CONSUMERS = [
   "components/agent/puppy-resource-monitor.tsx",
   "components/app-ui/action-menu.tsx",
   "components/app-ui/settings-ui.tsx",
+  "components/calendar/calendar-account-board.tsx",
+  "components/calendar/calendar-insights-sheets.tsx",
+  "components/calendar/calendar-invitation-detail-dialog.tsx",
+  "components/calendar/calendar-offer-time-dialogs.tsx",
   "components/computer-use/computer-use-task-card.tsx",
   "components/connect/circles/circle-photo-editor.tsx",
   "components/connections/contact-invitation-sheet.tsx",
   "components/design-system/core-lab-specimens.tsx",
+  "components/files/edit-memory-sheet.tsx",
   "components/files/files-markdown-document-sheet.tsx",
-  "components/kai/onboarding/KaiPreferencesSheet.tsx",
-  "components/kai/share/portfolio-share-sheet.tsx",
+  "components/finance/onboarding/FinancePreferencesSheet.tsx",
+  "components/finance/share/portfolio-share-sheet.tsx",
   "components/one-location/contact-sync-results-sheet.tsx",
   "components/one-location/nearby-check-in/nearby-check-in-sheet.tsx",
   "components/one-location/onboarding/onboarding-option-sheet.tsx",
@@ -70,12 +75,12 @@ const SHEET_CONSUMERS = [
   "components/todos/todo-add-item-sheet.tsx",
   "components/todos/todo-task-sources.tsx",
   "components/ui/sidebar.tsx",
-  "lib/morphy-ux/ui/task-surfaces.tsx",
+  "packages/morphy/src/ui/task-surfaces.tsx",
 ] as const;
 
 describe("the shared bottom sheet stays shared", () => {
   it("still has exactly the consumers this change was checked against", () => {
-    const discovered = ["app", "components", "lib"].flatMap(root =>
+    const discovered = ["app", "components", "lib", "packages"].flatMap(root =>
       readdirSync(path.join(REPO_ROOT, root), { recursive: true, encoding: "utf8" })
         .map(file => file.split(path.sep).join("/"))
         .filter(file => file.endsWith(".tsx") && !file.includes("__tests__/") && !file.endsWith(".test.tsx"))

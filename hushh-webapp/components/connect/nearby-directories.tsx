@@ -5,7 +5,7 @@ import { useState } from "react";
 import { AdvisorsNearby } from "@/components/connect/advisors-nearby";
 import { InsuranceAgentsNearby } from "@/components/connect/insurance-agents-nearby";
 import { PlacesNearby } from "@/components/connect/places-nearby";
-import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui";
+import { FilterChip, FilterChipRow } from "@hushh/morphy/ui";
 
 type NearbyDirectory = "advisors" | "insurance" | "places";
 
@@ -56,6 +56,9 @@ export function NearbyDirectories({
           <FilterChip
             key={option.value}
             active={directory === option.value}
+            className={directory === option.value
+              ? "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)] dark:text-[color:var(--app-label)]"
+              : undefined}
             onClick={() => selectDirectory(option.value as NearbyDirectory)}
             testId={`nearby-directory-${option.value}`}
           >

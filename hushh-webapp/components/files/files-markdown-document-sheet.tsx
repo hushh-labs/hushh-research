@@ -39,26 +39,30 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { formatFileDetails } from "@/lib/files/file-details";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import type { FileEntry, WikiPageDetail } from "@/lib/files/service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import type { CoreAgentMarkdownId } from "@/lib/pkm/agent-core-markdown-files";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isEditableTextFilename } from "@/lib/files/use-file-text-save";
 
 export type MarkdownSheetMode = "preview" | "source" | "edit";
 
 export type FilesMarkdownDocumentTarget =
   | {
       kind: "core";
-      docId: CoreAgentMarkdownId;
+      /** A core file, or any page of the single memory.md such as `career.md`. */
+      docId: string;
+      /** Opens Source at this line (a search match). */
+      focusLine?: number;
       title: string;
       subtitle: string;
       markdown: string;
@@ -124,6 +128,7 @@ export function FilesMarkdownDocumentSheet({
   onSaveCore,
   onSaveWiki,
   onForgetWikiClaim,
+  onSaveFile,
 }: {
   open: boolean;
   target: FilesMarkdownDocumentTarget | null;
@@ -131,7 +136,7 @@ export function FilesMarkdownDocumentSheet({
   initialMode?: MarkdownSheetMode;
   onClose: () => void;
   onSaveCore?: (params: {
-    docId: CoreAgentMarkdownId;
+    docId: string;
     markdown: string;
     expectedStoredMarkdown: string;
     expectedPersisted: boolean;
@@ -144,16 +149,22 @@ export function FilesMarkdownDocumentSheet({
     body: string;
   }) => Promise<boolean>;
   onForgetWikiClaim?: (params: { pageId: string; claimId: string; statement: string }) => Promise<void>;
+  /** Present only where the library can save text (owner's own agent). */
+  onSaveFile?: (params: { entry: FileEntry; text: string }) => Promise<boolean>;
 }) {
   useInterfaceRevision();
   const isMobile = useIsMobile();
   const nativePage = customNativePresentationEnabled();
   const owner = snapshotValidatedAuthSessionOwner();
 
-  const editable = target?.kind === "core" || target?.kind === "wiki";
+  const editable =
+    target?.kind === "core" ||
+    target?.kind === "wiki" ||
+    (target?.kind === "file" && Boolean(onSaveFile) && isEditableTextFilename(target.entry.name));
+  const focusLine = target?.kind === "core" ? target.focusLine : undefined;
   const targetKey = target
     ? target.kind === "core"
-      ? `core:${target.docId}:${target.updatedAt ?? ""}`
+      ? `core:${target.docId}:${target.updatedAt ?? ""}:${focusLine ?? ""}`
       : target.kind === "wiki"
         ? `wiki:${target.page.pageId}:${target.page.revision}`
         : `file:${target.entry.id}:${target.entry.revision}`
@@ -180,7 +191,7 @@ export function FilesMarkdownDocumentSheet({
 
   useEffect(() => {
     if (!target) return;
-    setMode(editable ? initialMode : "preview");
+    setMode(focusLine ? "source" : editable ? initialMode : "preview");
     setSourceFilter("");
     setFindQuery("");
     setReplaceQuery("");
@@ -200,7 +211,7 @@ export function FilesMarkdownDocumentSheet({
       setDraftSummary("");
       setDraftBody(target.text);
     }
-  }, [targetKey, open, editable, initialMode, target]);
+  }, [targetKey, open, editable, initialMode, target, focusLine]);
 
   const dirty = useMemo(() => {
     if (!target) return false;
@@ -214,7 +225,7 @@ export function FilesMarkdownDocumentSheet({
         draftBody !== target.page.body
       );
     }
-    return false;
+    return draftBody !== target.text;
   }, [target, draftTitle, draftSummary, draftBody]);
 
   const requestClose = useCallback(() => {
@@ -288,6 +299,8 @@ export function FilesMarkdownDocumentSheet({
           tldr: draftSummary,
           body: draftBody,
         });
+      } else if (target.kind === "file" && onSaveFile) {
+        ok = await onSaveFile({ entry: target.entry, text: draftBody });
       }
       if (ok) {
         setMode("preview");
@@ -295,7 +308,7 @@ export function FilesMarkdownDocumentSheet({
     } finally {
       setSaving(false);
     }
-  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, draftBody, draftTitle, draftSummary]);
+  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, onSaveFile, draftBody, draftTitle, draftSummary]);
 
   const handleCopy = useCallback(async () => {
     const content = target?.kind === "wiki" ? fullMarkdownForPreview : draftBody;
@@ -360,7 +373,13 @@ export function FilesMarkdownDocumentSheet({
         ? target.page.statusAsOf
           ? `Personal wiki · Updated ${target.page.statusAsOf}`
           : "Personal wiki note"
-        : formatLineAndWordSummary(draftBody);
+        : target
+          ? formatFileDetails({
+              type: isMarkdownLikeFilename(target.entry.name) ? "Markdown" : "Text",
+              size: target.entry.size,
+              updatedAt: target.entry.updatedAt,
+            })
+          : "";
 
   const activeClaims =
     target?.kind === "wiki"
@@ -374,7 +393,7 @@ export function FilesMarkdownDocumentSheet({
       target.kind === "file" && !isMarkdownLikeFilename(target.entry.name);
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
+      <div data-one-type-scale="16-14-12" className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
         <div className="shrink-0 space-y-2.5 border-b border-[color:var(--agent-md-rule)] px-4 pb-3 pt-3.5 sm:px-5 sm:pt-4">
           {/* Row 1: Full readable document title + single close action (zero duplicate X). */}
           <div className="flex items-start justify-between gap-3">
@@ -389,16 +408,22 @@ export function FilesMarkdownDocumentSheet({
                 />
               ) : null}
               <span
-                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.05] text-muted-foreground"
+                className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-foreground/[0.05] text-muted-foreground"
                 aria-hidden="true"
               >
                 <FileText className="size-4" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-[15.5px] font-semibold leading-[21px] tracking-[-0.015em] text-foreground">
+                <p
+                  data-one-type-role="title"
+                  className="line-clamp-2 text-xl font-semibold leading-7 tracking-[-0.015em] text-foreground [--one-type-title-size:20px] [--one-type-title-line:28px]"
+                >
                   {headerTitle}
                 </p>
-                <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground">
+                <p
+                  data-one-type-role="caption"
+                  className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground"
+                >
                   {headerSubtitle}
                 </p>
               </div>
@@ -411,7 +436,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label="Close document"
                 onClick={requestClose}
-                className="-mr-1.5 -mt-1 size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                className="-mr-1.5 -mt-1 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" />
               </Button>
@@ -423,6 +448,7 @@ export function FilesMarkdownDocumentSheet({
             <SegmentedTabs
               value={mode}
               onValueChange={(next) => setMode(next as typeof mode)}
+              variant="subordinate"
               ariaLabel="Document view mode"
               className="w-auto min-w-[180px]"
               options={[
@@ -439,7 +465,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={copied ? "Copied" : "Copy markdown"}
                 onClick={() => void handleCopy()}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
               </Button>
@@ -449,7 +475,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={`Download ${filenameForDownload}`}
                 onClick={handleDownload}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 <Download className="size-4" />
               </Button>
@@ -580,7 +606,15 @@ export function FilesMarkdownDocumentSheet({
                   <p className="py-2 text-muted-foreground">No matching lines.</p>
                 ) : (
                   sourceLines.map((row) => (
-                    <div key={row.number} className="grid grid-cols-[2.5rem_1fr] gap-3">
+                    <div
+                      key={row.number}
+                      ref={row.number === focusLine
+                        ? (node) => node?.scrollIntoView?.({ block: "center" })
+                        : undefined}
+                      data-focus-line={row.number === focusLine ? "true" : undefined}
+                      className={cn("grid grid-cols-[2.5rem_1fr] gap-3",
+                        row.number === focusLine && "rounded bg-[color:var(--app-accent-tint)]")}
+                    >
                       <span className="select-none text-right text-muted-foreground/60 tabular-nums">
                         {row.number}
                       </span>
@@ -601,7 +635,7 @@ export function FilesMarkdownDocumentSheet({
               {target.kind === "wiki" ? (
                 <>
                   <div className="space-y-1">
-                    <label htmlFor="wiki-note-title" className="text-xs font-medium">
+                    <label htmlFor="wiki-note-title" data-one-type-role="label" className="text-xs font-medium">
                       Title
                     </label>
                     <Input
@@ -613,7 +647,7 @@ export function FilesMarkdownDocumentSheet({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label htmlFor="wiki-note-summary" className="text-xs font-medium">
+                    <label htmlFor="wiki-note-summary" data-one-type-role="label" className="text-xs font-medium">
                       TLDR
                     </label>
                     <Input
@@ -629,7 +663,7 @@ export function FilesMarkdownDocumentSheet({
               ) : null}
 
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor="files-md-editor-body" className="text-xs font-medium">
+                <label htmlFor="files-md-editor-body" data-one-type-role="label" className="text-xs font-medium">
                   {target.kind === "wiki" ? "Details (Markdown)" : `${headerTitle} (Markdown)`}
                 </label>
                 <div className="flex items-center gap-2">
@@ -743,7 +777,8 @@ export function FilesMarkdownDocumentSheet({
               <div className="flex items-center justify-between gap-2 border-t pt-3">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
+                  size="action"
                   disabled={saving || busy}
                   onClick={() => {
                     if (dirty) setConfirmDiscardOpen(true);
@@ -754,6 +789,7 @@ export function FilesMarkdownDocumentSheet({
                 </Button>
                 <Button
                   type="submit"
+                  size="flow"
                   disabled={
                     saving ||
                     busy ||
@@ -775,7 +811,7 @@ export function FilesMarkdownDocumentSheet({
             if (!nextOpen) setConfirmDiscardOpen(false);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent data-one-type-scale="16-14-12">
             <AlertDialogHeader>
               <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -802,7 +838,7 @@ export function FilesMarkdownDocumentSheet({
             if (!nextOpen && !saving) setForgetTarget(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent data-one-type-scale="16-14-12">
             <AlertDialogHeader>
               <AlertDialogTitle>Forget this fact?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -857,6 +893,7 @@ export function FilesMarkdownDocumentSheet({
       modal={isMobile}
     >
       <SheetContent
+        data-one-type-scale="16-14-12"
         side={isMobile ? "bottom" : "right"}
         showOverlay={isMobile}
         showCloseButton={false}
@@ -866,7 +903,7 @@ export function FilesMarkdownDocumentSheet({
           "gap-0 overflow-hidden p-0 motion-reduce:animate-none motion-reduce:transition-none",
           isMobile
             ? "h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))] max-h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))]"
-            : "inset-y-3 right-3 h-auto w-[min(44rem,56vw)] rounded-[var(--app-card-radius-feature)] border sm:max-w-none",
+            : "inset-y-3 right-3 h-auto w-[min(720px,calc(100vw-24px))] rounded-[var(--app-card-radius-standard)] border sm:max-w-none",
         )}
       >
         <SheetTitle className="sr-only">{headerTitle}</SheetTitle>

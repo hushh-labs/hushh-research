@@ -97,13 +97,17 @@ stateDiagram-v2
 ```
 
 - **Never rebuild mutable trunk at Production cutover:** Freezing `v26.M.N` locks one signed manifest of Web, Backend, and Private Pod image digests plus database and mobile compatibility floors. Downstream rings promote that exact verified bundle.
-- **Cold Dark Staging costs zero idle pod compute:** Staging revisions on `stage.one.hussh.ai` and `stage.api.hussh.ai` carry `0%` public traffic while the Production sandbox warm pool stays scaled to `0` idle pods until active rehearsal or cutover.
+- **Cold dark staging** keeps the public web, API and sandbox Edge revisions serving 100% of traffic. Each staged web and API revision receives the `stage` tag at 0%. The staged API uses a separate Edge tag and a dedicated sandbox pool with zero idle pods. Shared Sentinel configuration, public service scaling and IAM stay unchanged.
+- **Before staging** verify that the serving Edge targets the live API. If it targets stage, stop before moving the tag. Dark staging may observe the shared schema and verify the active account-deletion boundary. A required migration, deletion fence or live routing correction needs a separately governed production transition. Never use a dark status receipt as the live rollback source.
+- **Capacity and completion** require separate reservations for the staged API and independent fallback. Each is limited to two instances. Keep the SQL reserve, existing revisions and active worker in the calculation. After staging, verify exact tags, public traffic, the staged Edge route, health and retained capacity. Record owner acceptance separately. Release health alone does not prove private owner isolation.
 - **Zero-click-gate safety:** Trunk holds unpromoted trains safely behind `deploy/production-dark-stage-hold.json` without adding manual reviewer click-gates. Urgent Production fixes branch cleanly from the live serving `v26.M.N` tag so held trunk work never leaks into a live hotfix.
 
 ### 5. Two Places to Check What Is Live in Five Seconds
 
 1. **GitHub:** One **Pinned Hussh Release Control Center Issue** and **Official GitHub Releases** (`Pre-Release` at UAT cut, `Latest Release` upon Production rollout) show live versions, Cloud Run revisions, sandbox warm-pool posture, and Project 79 milestone completion in **`UTC`**.
 2. **Hussh Matrix Metrics (`metrics.hussh.si/releases`):** Staff sign in via `id.hussh.ai` to view the live **Release status** screen right alongside crash-free sessions, Cloud Monitoring reliability, and adoption cohorts.
+
+The Control Center keeps itself current. `.github/workflows/release-control-center-sync.yml` runs at the end of every Dev, UAT and production deploy and every TestFlight upload, and every 6 hours. It reads the serving Cloud Run revisions (read-only), branch heads and the highest release migration in each serving commit, then rewrites the issue only when that state changed. Operator prose (the notice block, store notes, plans and rehearsal text) is kept. A manual ring status such as `BLOCKED_SHARED_EDGE` stays until the revisions it described change. The sync can never fail the workflow that calls it.
 
 ## Related Guides
 

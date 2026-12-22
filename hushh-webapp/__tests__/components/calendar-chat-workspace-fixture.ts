@@ -89,5 +89,6 @@ export function resetCalendarChatFixture() {
   vi.spyOn(ApiService, "agentChatRequest").mockImplementation((path, init, streaming) =>
     streaming ? ApiService.apiFetchStream(path, init) : Promise.resolve(Response.json({})));
   vi.spyOn(ApiService, "listAgentChatConversations").mockResolvedValue(Response.json({ conversations: [] }));
-  vi.spyOn(ApiService, "getAgentChatHistory").mockResolvedValue(Response.json({ messages: [] }));
+  vi.spyOn(ApiService, "getAgentChatHistory").mockImplementation(async ({ conversationId }) =>
+    Response.json({ conversation_id: conversationId, messages: [] }));
 }

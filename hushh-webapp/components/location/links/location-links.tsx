@@ -15,23 +15,24 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { Copy, Link2, Loader2, Share2 } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { useLocationSharingState } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";
@@ -61,7 +62,7 @@ import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_links";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);
@@ -165,7 +166,7 @@ export function LocationLinks() {
   const [durationHours, setDurationHours] = useState<number>(1);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCoarseClock(30_000);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -173,11 +174,6 @@ export function LocationLinks() {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
   }, []);
 
   const pendingRevoke = useVoiceSessionSelector((session) =>

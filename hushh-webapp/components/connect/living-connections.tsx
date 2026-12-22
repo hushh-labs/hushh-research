@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CircleDiscoveryCard, type CircleDiscoveryCardProps } from "./circle-discovery-card";
@@ -22,7 +22,7 @@ import {
   CONNECT_CIRCLE_ID_PARAM,
 } from "@/lib/navigation/connect-routes";
 import { VaultContext } from "@/lib/vault/vault-context";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { ROUTES } from "@/lib/navigation/routes";
 

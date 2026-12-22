@@ -15,8 +15,10 @@ import {
   BOOT_STUCK_TEXT,
   BOOT_TITLE,
   BOOT_WAKE_ROTATE_INTERVAL_MS,
+  BOOT_WAKE_ROTATE_START_MS,
   createShuffledWakeOrder,
   isBootSurfaceShown,
+  shouldRotateBootWakeMessages,
   type BootPhase,
   type BootStage,
 } from "@/lib/boot/boot-sequence";
@@ -27,7 +29,7 @@ import {
   startBootSurface,
   useBootSurfaceState,
 } from "@/lib/boot/boot-surface-store";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 
 /**
  * The one boot surface.
@@ -61,14 +63,8 @@ function reload(): void {
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-/**
- * Cycles smoothly through a freshly shuffled deck of witty hussh wake lines.
- * Static HTML stays deterministic on BOOT_TITLE for hydration safety, then the
- * client immediately draws a randomized witty line before first paint and
- * pulls without replacement across rotations and wake episodes (never snapping
- * back to BOOT_TITLE while exiting or paused).
- */
-export function useRotatingWakeMessage(active: boolean): string {
+/** Start with a stable app title. Reserve rotating lines for longer waits. */
+function useRotatingWakeMessage(active: boolean): string {
   const [index, setIndex] = useState(0);
   const deckRef = useRef<number[]>([]);
   const cursorRef = useRef(0);
@@ -76,6 +72,7 @@ export function useRotatingWakeMessage(active: boolean): string {
 
   useIsomorphicLayoutEffect(() => {
     if (!active) {
+      setIndex(0);
       return;
     }
     const drawNext = (): number => {
@@ -93,13 +90,13 @@ export function useRotatingWakeMessage(active: boolean): string {
       return next;
     };
 
-    // Start each active wake episode directly on a freshly shuffled witty line.
+    // A new launch always explains the wait before any optional copy.
     deckRef.current = createShuffledWakeOrder(
       AGENT_WAKE_MESSAGES.length,
       lastShownRef.current,
     );
     cursorRef.current = 0;
-    setIndex(drawNext());
+    setIndex(0);
 
     let cancelled = false;
     let timerId: number | undefined;
@@ -110,7 +107,7 @@ export function useRotatingWakeMessage(active: boolean): string {
         scheduleNext(BOOT_WAKE_ROTATE_INTERVAL_MS);
       }, delayMs);
     };
-    scheduleNext(BOOT_WAKE_ROTATE_INTERVAL_MS);
+    scheduleNext(BOOT_WAKE_ROTATE_START_MS);
 
     return () => {
       cancelled = true;
@@ -143,16 +140,14 @@ export function BootScene({
   contained = false,
 }: BootSceneProps) {
   const titleId = useId();
-  // Keep rotating witty wake messages continuously while active so long microVM
-  // cold wakes never freeze mid-flight even when the optional Retry button appears.
-  const wakeMessage = useRotatingWakeMessage(active);
+  const rotateWakeMessages = active && shouldRotateBootWakeMessages(stage);
+  const wakeMessage = useRotatingWakeMessage(rotateWakeMessages);
   const [displayMessage, setDisplayMessage] = useState(wakeMessage);
   const [messageVisible, setMessageVisible] = useState(true);
-  const hasSnappedInitialRef = useRef(false);
 
   useIsomorphicLayoutEffect(() => {
-    if (!active) {
-      hasSnappedInitialRef.current = false;
+    if (!rotateWakeMessages) {
+      setDisplayMessage(BOOT_TITLE);
       setMessageVisible(true);
       return;
     }
@@ -160,10 +155,7 @@ export function BootScene({
       setMessageVisible(true);
       return;
     }
-    // Snap the first randomized witty line before paint (no 110ms fade blink
-    // away from the deterministic SSR placeholder).
-    if (!hasSnappedInitialRef.current) {
-      hasSnappedInitialRef.current = true;
+    if (wakeMessage === BOOT_TITLE) {
       setDisplayMessage(wakeMessage);
       setMessageVisible(true);
       return;
@@ -174,7 +166,7 @@ export function BootScene({
       setMessageVisible(true);
     }, 110);
     return () => window.clearTimeout(timer);
-  }, [active, wakeMessage, displayMessage]);
+  }, [rotateWakeMessages, wakeMessage, displayMessage]);
 
   return (
     <section
@@ -196,7 +188,7 @@ export function BootScene({
           data-boot-status-pill=""
         >
           <p
-            id={titleId}
+            aria-hidden="true"
             className={`boot-title transition-opacity duration-150 motion-reduce:transition-none ${messageVisible ? "opacity-100" : "opacity-0"}`}
             data-boot-title=""
             suppressHydrationWarning
@@ -204,18 +196,12 @@ export function BootScene({
             {displayMessage}
           </p>
         </div>
-        <p
-          className="sr-only"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          suppressHydrationWarning
-        >
-          {stuck ? displayMessage : wakeMessage}
+        <p id={titleId} role="status" aria-live="polite" aria-atomic="true"
+          className={stuck ? "boot-stuck-text" : "sr-only"}>
+          {stuck ? BOOT_STUCK_TEXT : BOOT_TITLE}
         </p>
         {stuck ? (
           <div className="boot-stuck" data-boot-stuck-panel="">
-            <p className="boot-stuck-text">{BOOT_STUCK_TEXT}</p>
             <button
               type="button"
               className="boot-retry min-h-11 rounded-full bg-foreground px-6 text-sm font-semibold text-background"

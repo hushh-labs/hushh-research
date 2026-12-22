@@ -2,13 +2,18 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@hushh/morphy/ui/searchable-combobox";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { compactRange, dayLabel, intervalOf, organizerName, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CalendarJoinLink } from "./calendar-join-link";
+import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
@@ -16,7 +21,7 @@ import styles from "./calendar-invitations-board.module.css";
 /** One modal frame for every Invitations sheet, so each reads the same and closes the same way. */
 export function Sheet({ title, onClose, busy, footer, wide, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; /** A sheet that holds a whole day beside its form: up to 72rem on a wide screen, the same frame on a phone. */ wide?: boolean; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-connect-type-scale="page" srDescription={title}
+    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" srDescription={title}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle className={styles.sheetTitle}>{title}</DialogTitle>
       <div className={styles.sheetBody}>{children}</div>
@@ -103,15 +108,17 @@ export function DeclineReasonSheet({ title, organizer, initial, busy, notice, on
 }
 
 /** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
-export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, onSend, onBack, onClose }: {
+export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, mailBlocked = false, onSend, onBack, onClose }: {
   draft: MailDraft; offer: boolean; organizerFirst: string; busy: boolean; notice: string | null;
+  /** Mail could not send this offered time: the message as it stands can be copied and sent another way. */
+  mailBlocked?: boolean;
   onSend: (body: string) => void; onBack: () => void; onClose: () => void;
 }) {
   const field = useId();
   const [body, setBody] = useState(draft.body);
   return <Sheet title="Review your reply" onClose={onClose} busy={busy}
     footer={<>
-      <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>
+      {!mailBlocked && <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !body.trim()}>{busy ? "Sending…" : offer ? "Send suggestion" : "Decline & send"}</button>}
       <button type="button" className={styles.link} disabled={busy} onClick={onBack}>{offer ? "Change time" : "Edit reason"}</button>
     </>}>
     <dl className={styles.envelope}>
@@ -119,12 +126,12 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, on
       <div><dt>To</dt><dd>{draft.recipient}</dd></div>
       <div><dt>Subject</dt><dd>{draft.subject}</dd></div>
     </dl>
-    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (body.trim()) onSend(body); }}>
+    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (!busy && !mailBlocked && body.trim()) onSend(body); }}>
       <label htmlFor={field}>Message</label>
       <textarea id={field} name="message" rows={8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
-      <p className={styles.hint}>{offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
+      <p className={styles.hint}>{mailBlocked ? "Copy this message to share it yourself." : offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
     </form>
-    <Notice text={notice} />
+    {mailBlocked ? <><p role="status" className={styles.hint}>{notice}</p><CopyMessage text={body} /></> : <Notice text={notice} />}
   </Sheet>;
 }
 
@@ -136,6 +143,13 @@ export function WithdrawSheet({ organizerFirst, label, busy, onWithdraw, onClose
   </Sheet>;
 }
 
+const EMAIL_MEETING_LENGTH_OPTIONS: readonly MorphyComboboxOption[] = [
+  { value: "15", label: "15 minutes" },
+  { value: "30", label: "30 minutes" },
+  { value: "45", label: "45 minutes" },
+  { value: "60", label: "60 minutes" },
+];
+
 /** A meeting an email suggested: the original words, and a reviewed way to add it or let it go. */
 export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismiss, onClose }: {
   meeting: EmailMeeting; zone: string; busy: boolean; notice: string | null;
@@ -144,6 +158,14 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
   const field = useId();
   const start = Date.parse(meeting.startAt);
   const [minutes, setMinutes] = useState(meeting.durationMinutes ? String(meeting.durationMinutes) : "");
+  const lengthOptions =
+    meeting.durationMinutes &&
+    !EMAIL_MEETING_LENGTH_OPTIONS.some((opt) => opt.value === String(meeting.durationMinutes))
+      ? [
+          { value: String(meeting.durationMinutes), label: `${meeting.durationMinutes} minutes` },
+          ...EMAIL_MEETING_LENGTH_OPTIONS,
+        ]
+      : EMAIL_MEETING_LENGTH_OPTIONS;
   return <Sheet title="Meeting from email" onClose={onClose} busy={busy}
     footer={<>
       <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !minutes}>Add to Schedule</button>
@@ -152,15 +174,19 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
     <div className={styles.paper}>
       <Stamp text="Original email" />
       <h3>{meeting.subject || meeting.request.title}</h3>
-      <p>{senderName(meeting.sender)} · {dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
+      <p>{meeting.sender ? senderName(meeting.sender) + " · " : ""}{dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
     </div>
     {meeting.request.source_excerpt ? <blockquote className={styles.quote}>{meeting.request.source_excerpt}</blockquote> : null}
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (minutes) onAdd(Number(minutes)); }}>
       <label htmlFor={field}>Length</label>
-      <select id={field} required disabled={busy} value={minutes} onChange={event => setMinutes(event.target.value)}>
-        {meeting.durationMinutes ? null : <option value="">Choose</option>}
-        <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option>
-      </select>
+      <MorphyCombobox
+        id={field}
+        disabled={busy}
+        placeholder="Choose"
+        value={String(minutes)}
+        onValueChange={(val) => setMinutes(String(Number(val)))}
+        options={lengthOptions}
+      />
       <p className={styles.hint}>{`${zone === meeting.timeZone ? "" : `The email says ${meeting.timeZone}. `}Adding it opens a review that checks every connected calendar before anything is booked.`}</p>
     </form>
     <Notice text={notice} />

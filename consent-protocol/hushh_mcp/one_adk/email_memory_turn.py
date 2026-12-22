@@ -6,12 +6,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from hushh_mcp.one_adk.private_chat_state import PRIVATE_CONTAINER, with_private
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 from hushh_mcp.services.email_oss.memory import MAX_MEMORY_CHARS
 
 STATE_EMAIL_MEMORY = "temp:one_email_memory_projection"
 STATE_EMAIL_MEMORY_COMMIT = "temp:one_email_memory_commit"
-STATE_EMAIL_MEMORY_PENDING = "hussh:email_memory_pending"
+STATE_EMAIL_MEMORY_PENDING = PRIVATE_CONTAINER
 
 
 class _Projection(BaseModel):
@@ -103,5 +104,5 @@ async def email_memory_before_model(callback_context: Any, llm_request: Any) -> 
         "committed. You may acknowledge it as saved."
     )
     append_tail_user_note(llm_request, instruction)
-    state[STATE_EMAIL_MEMORY_PENDING] = None
+    state[STATE_EMAIL_MEMORY_PENDING] = with_private(state, None)
     state[STATE_EMAIL_MEMORY_COMMIT] = ""

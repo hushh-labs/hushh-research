@@ -19,8 +19,6 @@ export function ReceiptsActivitySheet({
   mode: "activity" | "history";
   syncLine: string | null;
 }) {
-  const tracking = useReceiptTracking();
-  const events = (tracking?.doc?.events ?? []).filter((event) => mode === "activity" || RECURRING_EVENT_KINDS.has(event.kind));
   return (
     <AdaptiveDetailSurface
       open={open}
@@ -29,26 +27,34 @@ export function ReceiptsActivitySheet({
       description={mode === "activity" ? "Receipt updates and the choices you made, newest first." : "Every choice about your recurring bills, newest first."}
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
-      desktopMaxWidthClassName="sm:!max-w-[520px]"
+      taskSize="form"
     >
-      <div className="space-y-3" data-testid={`${mode}-sheet`}>
-        {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-[19px] text-foreground" role="status">{syncLine}</p> : null}
-        {tracking?.status === "error" ? <p className="text-[13px] leading-[19px] text-muted-foreground" role="status">{tracking.error}</p> : null}
-        {events.length ? (
-          <ol className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
-            {events.map((event) => (
-              <li key={event.id} className="px-4 py-3" data-testid="activity-event">
-                <p className="text-[14px] leading-[21px] text-foreground">{eventText(event)}</p>
-                <p className="text-[12px] leading-[18px] text-muted-foreground">{when(event.at)}</p>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="text-[14px] leading-[21px] text-muted-foreground" role="status">
-            Nothing yet. When you track a bill, move its date, skip one or review a plan, it appears here.
-          </p>
-        )}
-      </div>
+      <ReceiptEvents mode={mode} syncLine={syncLine} />
     </AdaptiveDetailSurface>
+  );
+}
+
+export function ReceiptEvents({ mode, syncLine }: { mode: "activity" | "history"; syncLine?: string | null }) {
+  const tracking = useReceiptTracking();
+  const events = (tracking?.doc?.events ?? []).filter((event) => mode === "activity" || RECURRING_EVENT_KINDS.has(event.kind));
+  return (
+    <div className="space-y-3" data-testid={`${mode}-sheet`}>
+      {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-one-caption text-foreground" role="status">{syncLine}</p> : null}
+      {tracking?.status === "error" ? <p className="text-[12px] text-muted-foreground" role="status">{tracking.error}</p>
+        : tracking?.status === "loading" ? <p role="status" className="text-[12px]">Opening history…</p> : events.length ? (
+        <ol className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
+          {events.map((event) => (
+            <li key={event.id} className="px-4 py-3" data-testid="activity-event">
+              <p className="text-[12px] leading-[18px] text-foreground">{eventText(event)}</p>
+              <p className="text-[12px] leading-[18px] text-muted-foreground">{when(event.at)}</p>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className={`text-[12px] leading-[18px] text-muted-foreground ${mode === "history" ? "rounded-[18px] bg-[var(--app-card-surface-compact)] p-[18px]" : ""}`} role="status">
+          Nothing yet. When you track a bill, move its date, skip one or review a plan, it appears here.
+        </p>
+      )}
+    </div>
   );
 }

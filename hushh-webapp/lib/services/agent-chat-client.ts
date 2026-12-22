@@ -1,7 +1,8 @@
 import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
+import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 export { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
-import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
+import { loadAgentTurnFinancialProjection } from "@/lib/finance/plaid-vault/agent-turn-nws";
 import {
   PLAID_TOOL_DECLARATIONS,
   PLAID_TOOL_NAMES,
@@ -9,7 +10,7 @@ import {
   normalizePlaidToolRequest,
   type PlaidConnectorEnvelope,
   type PlaidToolName,
-} from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
+} from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { ACCOUNT_CONTEXT_TOOL, ACCOUNT_CONTEXT_CONTRACT, parseAccountContextRequest, readAccountContext, type AccountContextRequest } from "./account-chat-context";
 import { browserTimeZone, chatTurnTimeZone } from "@/lib/agent/chat-turn-time-zone";
 import { browserTaskProgress, privateToolProgressArgs } from "@/lib/computer-use/chat-progress";
@@ -18,6 +19,7 @@ import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import { AGENT_RESPONSE_REFUSAL_MESSAGE } from "./agent-event-boundary";
 import { publicAgentOutput } from "./agent-output-privacy";
 import { ApiService, type ApiFetchOptions } from "@/lib/services/api-service";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { captureProductAttempt, type ProductAttempt } from "@/lib/observability/product-activity-client";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
 import { serverNow } from "@/lib/agent/server-clock";
@@ -35,7 +37,7 @@ import {
 import { HttpAgent, type AgentSubscriber, type InputContent, type Tool, type UserMessage } from "@ag-ui/client";
 import { Capacitor } from "@capacitor/core";
 import { applyPatch, type Operation } from "fast-json-patch";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
@@ -56,6 +58,7 @@ import {
   type QueuedInputPorts,
 } from "@/lib/agent/agent-chat-live-turn-queue";
 import {
+  ChatKeyRefusalError,
   ChatKeyUnavailableError,
   chatKeyRefusalCode,
   noteChatKeyAccepted,
@@ -68,6 +71,7 @@ import {
   registerAttachedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
+import { AGENT_TURN_FINALIZE_WATCHDOG_REASON } from "@/lib/agent/chat-finalization-watchdog";
 import {
   parseStoredTextAttachments,
   type AgentTextAttachment,
@@ -103,11 +107,21 @@ import {
 import { SharedWikiOwnerMigrator } from "@/lib/files/wiki/migration-and-maintenance";
 import type { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
-import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
+import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
+import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
-import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
+import {
+  ChatEnrollmentRefusal,
+  NOT_READY_TO_CHAT,
+  ONE_UNREACHABLE,
+  ownerPodTurnErrorMessage,
+  refusalCode,
+} from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
   stripAttachmentPreviewUrls,
@@ -119,7 +133,7 @@ import {
   PORTFOLIO_CONTEXT_TOOL,
   readPortfolioContext,
   type PortfolioContextRequest,
-} from "@/lib/kai/portfolio-chat-context";
+} from "@/lib/finance/portfolio-chat-context";
 import { PORTFOLIO_SWITCH_CONTRACT } from "@/lib/agent/finance-chat-experiences";
 import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-index";
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
@@ -141,6 +155,7 @@ export type AgentChatMessage = {
     compactActivityReceipts?: import("@/lib/agent/compact-activity-receipt").CompactActivityReceipt[];
     display?: string;
     locationChatProposal?: MainLocationProposal;
+    locationChatProposals?: MainLocationProposal[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
     structuredExperience?: {
@@ -202,6 +217,10 @@ export function buildAgentUserMessageContent(
 }
 
 export type AgentChatConversation = {
+  title_revision?: string | null;
+  undoable?: boolean;
+  /** Missing or null means the pod could not establish a role. */
+  is_main_chat?: boolean | null;
   id: string;
   title: string;
   category?: string | null;
@@ -247,6 +266,7 @@ export type AdkToolTrace = {
   item_count?: number;
   window?: AdkToolTraceWindow;
   error_code?: string;
+  proposal_id?: string;
 };
 
 export type AgentChatToolEvent = {
@@ -322,6 +342,8 @@ export type AgentChatStreamHandlers = {
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
   onPendingConsentRequests?: (requestIds: string[]) => void;
   onToken?: (token: string) => void;
+  /** Prose ended. The run may still deliver tools, cards, or another message. */
+  onTextEnd?: () => void;
   /** Provider-authored thought summary only; never raw thoughts or continuation signatures. */
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
@@ -455,7 +477,13 @@ function isVisibleWorkEvent(type: string): boolean {
   return type === "CUSTOM" || VISIBLE_WORK_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
-const GENERIC_AGENT_CHAT_ERROR =
+/** A message (with its pasted text) is longer than the agent reads in one turn. */
+export function messageTooLongError(maxChars: number): string {
+  return `This message is too long for One to read at once (${maxChars.toLocaleString("en-US")} characters at most). Split it into parts, or attach it as a .txt file.`;
+}
+
+/** Shown when a turn failed and no safer, more specific cause is known. */
+export const GENERIC_AGENT_CHAT_ERROR =
   "One couldn't complete that response. Please try again.";
 
 /** Shown when a turn's stream stops before the server said it finished or failed. */
@@ -513,7 +541,9 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "preferences.set_accent_color": "Switch accent color",
   "preferences.set_agent_name": "Rename agent",
   "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.set_queue_while_replying": "Queue messages while One is replying",
   "preferences.enable_notifications": "Enable notifications",
+  "chat.rename_conversation": "Refresh chat title",
   "chat.switch_conversation": "Switch chat",
   "chat.start_new": "Start new chat",
   "chat.clear_main": "Clear Main Chat",
@@ -524,12 +554,16 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "tasks.complete": "Complete task",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
-  "messages.send_direct": "Send direct message",
+  "messages.send_direct": "Send message",
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
-  "goals.save_direct": "Save goal",
+  "finance.review_portfolio_import": "Review imported portfolio holdings",
+  "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
+
+/** Every chat-local action id; each one can arrive as a review card. */
+export const LOCAL_CHAT_CLIENT_ACTION_IDS: readonly string[] = Object.keys(LOCAL_CHAT_CLIENT_ACTION_LABELS);
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "chat.clear_main",
@@ -542,7 +576,18 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "circle_chat.send",
   "advisor_reviews.create",
   "earnings.update_request_pricing",
+  "finance.commit_portfolio_artifact",
 ]);
+
+/**
+ * Switching or starting a chat is one tap and one tap back. The server clears
+ * the card only for the owner's own typed request with no outside text read
+ * in that turn; anything else, including an older server, keeps the card.
+ */
+function localClientActionNeedsCard(actionId: string, payload: Record<string, unknown> | null): boolean {
+  if (CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId)) return true;
+  return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
+}
 
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
@@ -559,12 +604,18 @@ export function parseNativeClientDirectiveToToolEvent(
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
   }
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
   const needsConfirmation =
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
     payload.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
@@ -596,7 +647,7 @@ export function parseNativeClientDirectiveToToolEvent(
   };
 }
 
-function parseStateActionDirective(
+export function parseStateActionDirective(
   path: string,
   value: unknown,
   threadId: string,
@@ -619,11 +670,17 @@ function parseStateActionDirective(
     slots.__undo = payload.undo;
   }
 
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
@@ -860,25 +917,30 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking live market prices.",
     activity: "Checking market prices",
   },
+  get_market_movers: {
+    label: "Market movers",
+    message: "Checking today's top market gainers and losers.",
+    activity: "Checking market movers",
+  },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
     activity: "Reading stock headlines",
   },
   get_cached_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock thesis and valuation.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's price, value and outlook.",
+    activity: "Checking the stock",
   },
   get_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock quality tier and live quote.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's quality and today's price.",
+    activity: "Checking the stock",
   },
   read_portfolio_snapshot: {
-    label: "Portfolio snapshot",
-    message: "Reading your encrypted portfolio mirror.",
-    activity: "Reading portfolio snapshot",
+    label: "Your portfolio",
+    message: "Reading your saved portfolio.",
+    activity: "Reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",
@@ -886,18 +948,18 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Reading linked balances",
   },
   run_portfolio_optimizer: {
-    label: "Portfolio optimizer",
-    message: "Evaluating portfolio diversification and optimization actions.",
-    activity: "Optimizing portfolio",
+    label: "Portfolio review",
+    message: "Reviewing how your money is spread and what to do first.",
+    activity: "Reviewing your portfolio",
   },
   run_stock_debate: {
-    label: "Stock committee",
-    message: "Running the multi-specialist stock committee review.",
-    activity: "Running stock committee",
+    label: "Stock research",
+    message: "Checking the public quote and available stock research.",
+    activity: "Checking stock research",
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",
-    message: "Reading Form ADV Part 2A brochure fee schedules.",
+    message: "Reading each advisor's published fees.",
     activity: "Reading advisor fees",
   },
   import_portfolio_artifact: {
@@ -1150,6 +1212,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
   },
+  confirm_prepared_calendar_proposal: {
+    label: "Google Calendar",
+    message: "Confirming your calendar change.",
+    activity: "Confirming calendar change",
+  },
   calendar_schedules: {
     label: "Google Calendar",
     message: "Reading your availability schedules.",
@@ -1390,6 +1457,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Using your approximate location for this answer.",
     activity: "Checking your location",
   },
+  get_my_location_live_summary: {
+    label: "Location summary",
+    message: "Checking your active location shares and safety status.",
+    activity: "Checking your active location shares",
+  },
   // Rendered as chips under the answer, never as an Activity row; named here so
   // the roster label guard holds and no surface falls back to "Agent step".
   suggest_follow_ups: {
@@ -1434,10 +1506,10 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking Google Drive access.",
     activity: "Checking Drive access",
   },
-  activate_capability_pack: {
-    label: "Capabilities",
-    message: "Loaded domain capabilities.",
-    activity: "Loading capabilities",
+  load_tools: {
+    label: "Getting ready",
+    message: "Got ready for this request.",
+    activity: "Getting ready",
   },
   edit_file: {
     label: "Private Files",
@@ -1498,6 +1570,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Preferences",
     message: "Updating your reasoning display preference.",
     activity: "Updating reasoning display",
+  },
+  set_queue_while_replying: {
+    label: "Preferences",
+    message: "Updating how messages send while One replies.",
+    activity: "Updating message sending",
   },
   check_or_enable_notifications: {
     label: "Notifications",
@@ -1634,6 +1711,41 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a pricing update for your confirmation.",
     activity: "Preparing pricing update",
   },
+  record_savings_entry: {
+    label: "Savings ledger",
+    message: "Recording a savings entry in your private ledger.",
+    activity: "Recording a savings entry",
+  },
+  get_savings_ledger: {
+    label: "Savings ledger",
+    message: "Checking your savings ledger and totals.",
+    activity: "Checking your savings ledger",
+  },
+  upsert_bill_rule: {
+    label: "Recurring bills",
+    message: "Saving your recurring bill rule and threshold.",
+    activity: "Updating a bill rule",
+  },
+  list_bill_rules: {
+    label: "Recurring bills",
+    message: "Checking your saved recurring bill rules.",
+    activity: "Checking your bill rules",
+  },
+  record_order_preference: {
+    label: "Order preferences",
+    message: "Saving your order preference in private memory.",
+    activity: "Saving an order preference",
+  },
+  lookup_order_preferences: {
+    label: "Order preferences",
+    message: "Checking your saved order preferences.",
+    activity: "Checking order preferences",
+  },
+  prepare_bill_payment: {
+    label: "Bill payment",
+    message: "Preparing a bill payment for your approval.",
+    activity: "Preparing a bill payment",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
@@ -1751,6 +1863,17 @@ export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
   if (/^[a-z0-9_.:-]{2,64}$/.test(safeErrorCode)) {
     trace.error_code = safeErrorCode;
   }
+  if (tool === "confirm_prepared_calendar_proposal" && status === "ok") {
+    const rawProposalId =
+      typeof candidate.proposal_id === "string"
+        ? candidate.proposal_id.trim()
+        : typeof candidate.proposalId === "string"
+          ? candidate.proposalId.trim()
+          : "";
+    if (/^gcal_[A-Za-z0-9_-]{16,64}$/.test(rawProposalId)) {
+      trace.proposal_id = rawProposalId;
+    }
+  }
   return trace;
 }
 
@@ -1816,8 +1939,28 @@ function formatFailedAdkTraceSummary(trace: AdkToolTrace): string {
   return `Could not finish checking ${providerLabel} right now. Try again.`;
 }
 
+const TRACE_DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function traceDay(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? null : TRACE_DAY_FORMAT.format(date);
+}
+
+/** The searched period in words ("over 7 days", "from Dec 1 to Dec 7"), never "7d" or raw ISO dates. */
+export function traceWindowNote(window: AdkToolTraceWindow | undefined): string {
+  if (window?.days) return window.days === 1 ? " over 1 day" : ` over ${window.days} days`;
+  const start = window?.start_date ? traceDay(window.start_date) : null;
+  const end = window?.end_date ? traceDay(window.end_date) : null;
+  if (!start || !end) return "";
+  return start === end ? ` on ${start}` : ` from ${start} to ${end}`;
+}
+
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   if (trace.status === "blocked") {
+    // A repeat read refused after this turn's read already returned results.
+    // The connector worked, so the row must not ask for access.
+    if (trace.error_code === "connector_read_complete") return "Already read this turn.";
     if (trace.provider === "calendar") return "Needs Google Calendar access.";
     if (trace.provider === "gmail") return "Needs Gmail access.";
     if (trace.provider === "drive") return "Needs Google Drive access.";
@@ -1837,11 +1980,7 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   }
   if (typeof trace.item_count !== "number") return null;
   const count = trace.item_count;
-  const windowNote = trace.window?.days
-    ? ` (${trace.window.days}d)`
-    : trace.window?.start_date && trace.window?.end_date
-      ? ` (${trace.window.start_date} to ${trace.window.end_date})`
-      : "";
+  const windowNote = traceWindowNote(trace.window);
   if (trace.tool === "calendar_free_slots" || trace.tool === "calendar_shared_free_slots") {
     return `${count} ${count === 1 ? "slot" : "slots"} found${windowNote}.`;
   }
@@ -1933,6 +2072,81 @@ export function buildNativeAdkToolEvent(
       protocol: "native-adk",
       toolName,
       ...(trace?.provider ? { provider: trace.provider } : {}),
+    },
+  };
+}
+
+export function buildNativeAdkEmailDraftToolEvent(
+  item: {
+    callId: string;
+    toolName:
+      | "open_gmail_email_draft"
+      | "open_gmail_reply_draft"
+      | "open_gmail_forward_draft"
+      | "open_gmail_information_request_reply";
+    response: Record<string, unknown>;
+  },
+  conversationId: string,
+): AgentChatToolEvent | null {
+  const { callId, toolName, response } = item;
+  if (!callId || response.status !== "draft_opened") return null;
+  const presentation = SERVER_TOOL_PRESENTATION[toolName];
+  const slots: Record<string, unknown> = { provider: "gmail" };
+
+  if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
+    if (typeof response.body === "string" && response.body.trim()) {
+      slots.body = response.body.trim();
+    }
+  } else {
+    const draft =
+      response.draft && typeof response.draft === "object" && !Array.isArray(response.draft)
+        ? (response.draft as Record<string, unknown>)
+        : {};
+    const envelope =
+      response.envelope && typeof response.envelope === "object" && !Array.isArray(response.envelope)
+        ? (response.envelope as Record<string, unknown>)
+        : {};
+    const readStr = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    const subject = readStr(draft.subject) || readStr(envelope.subject);
+    const body = readStr(draft.body) || readStr(envelope.body);
+    const request =
+      readStr(draft.instruction) ||
+      (toolName === "open_gmail_forward_draft"
+        ? subject
+          ? `Forward: ${subject}`
+          : "Forward email"
+        : "Draft an email");
+    slots.request = request;
+    slots.to = readStr(envelope.to) || readStr(draft.to);
+    slots.cc = readStr(envelope.cc) || readStr(draft.cc);
+    slots.bcc = readStr(envelope.bcc) || readStr(draft.bcc);
+    slots.subject = subject;
+    slots.body = body;
+    const driveFileId = readStr(draft.drive_file_id);
+    if (driveFileId) {
+      slots.drive_file_id = driveFileId;
+    }
+  }
+
+  return {
+    callId,
+    directiveId: null,
+    conversationId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId: null,
+    label: presentation?.label ?? "Gmail",
+    activity: presentation?.activity ?? "Drafting an email",
+    execution: "server",
+    slots,
+    message: presentation?.message ?? "Opening an email draft.",
+    requiresConfirmation: false,
+    trustedActivationRequired: false,
+    raw: {
+      protocol: "native-adk",
+      toolName,
+      provider: "gmail",
+      result: response,
     },
   };
 }
@@ -2088,7 +2302,8 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
     return "One's configured model is not available for this runtime.";
   }
   if (code === "AGENT_RUNTIME_EMPTY_RESPONSE") {
-    return "One did not receive a response from the configured model. Please try again.";
+    // The pod already asked the model once more when nothing had run yet.
+    return "The reply did not finish. Try again.";
   }
   if (code === "DATABASE_UNAVAILABLE" || code === "DATABASE_EXECUTION_ERROR") {
     return "One's conversation history is temporarily unavailable. Please try again.";
@@ -2115,6 +2330,23 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
   return GENERIC_AGENT_CHAT_ERROR;
 }
 
+/** An ingress or gateway answered for the agent: it is starting, or not serving yet. */
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * One plain cause for a chat request the server refused without a structured
+ * body (status 0: no answer reached this device). Never a status code, request
+ * id or server text: those go to `console.warn` for diagnosis only.
+ */
+export function agentChatHttpFailureCause(status: number): string {
+  if (status === 0) return ONE_UNREACHABLE;
+  if (GATEWAY_STATUSES.has(status)) return NOT_READY_TO_CHAT;
+  if (status === 401 || status === 403) return "Your session expired. Unlock again, then try again.";
+  if (status === 429) return MODEL_CAPACITY_MESSAGE;
+  if (status >= 500) return "Your private agent did not answer. Try again in a moment.";
+  return "Something went wrong. Try again.";
+}
+
 async function readError(response: Response): Promise<string> {
   const payload = (await response.json().catch(() => null)) as unknown;
   const record = asRecord(payload);
@@ -2125,9 +2357,27 @@ async function readError(response: Response): Promise<string> {
     : record
       ? readString(record, "detail") || readString(record, "message")
       : "";
-  return detail || code
-    ? formatAgentChatErrorMessage(detail, code || undefined)
-    : `Agent chat request failed (${response.status})`;
+  if (detail || code) return formatAgentChatErrorMessage(detail, code || undefined);
+  console.warn("[one-chat] agent chat request failed", {
+    status: response.status,
+    requestId: response.headers.get("x-request-id"),
+  });
+  return agentChatHttpFailureCause(response.status);
+}
+
+/**
+ * The sentence for a failed AG-UI run. @ag-ui/client puts a refused request's
+ * HTTP status on the error; a gateway status with no recognized code means the
+ * agent is not serving yet, which is more useful than the generic sentence.
+ */
+function agentRunFailureMessage(error: Error): string {
+  const message = formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code);
+  const status = (error as Error & { status?: unknown }).status;
+  if (message !== GENERIC_AGENT_CHAT_ERROR || typeof status !== "number" || !GATEWAY_STATUSES.has(status)) {
+    return message;
+  }
+  console.warn("[one-chat] agent chat run refused", { status });
+  return NOT_READY_TO_CHAT;
 }
 
 /**
@@ -2241,6 +2491,15 @@ export function streamAgentChat(input: Parameters<typeof streamAgentChatAttempt>
   return streamAgentChatAttempt(input);
 }
 
+/** The agent is awake and supports it: make sure its copy of memory.md is the latest one. */
+function refreshSandboxMemoryCopy(userId: string): void {
+  const memory = peekMarkdownMemory(userId);
+  if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
+  void import("./pod-memory-document-sync")
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .catch(() => undefined);
+}
+
 async function streamAgentChatAttempt(input: {
   userId: string;
   message: string;
@@ -2330,6 +2589,11 @@ async function streamAgentChatAttempt(input: {
     // Fixed names only: no prompt, owner, conversation, key or connector detail.
     performance.mark(`hushh:agent-chat:${phase}`);
   };
+  const markFirstText = (text: string, partial?: string) => {
+    if (!recordedTimings.has("first-text") && (/\S/.test(text) || (partial && /\S/.test(partial)))) {
+      markTiming("first-text");
+    }
+  };
   const timezone = chatTurnTimeZone(input.timeZoneOverride);
   // Closed to the server's schema here, so a stale branch never refuses the turn.
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
@@ -2401,8 +2665,12 @@ async function streamAgentChatAttempt(input: {
     Boolean(input.vaultKey && input.vaultOwnerToken) &&
     !recovered && !input.consentContinuation && !input.financeShare &&
     !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
-    !input.driveSearchSelection && !input.pendingEmailDraft &&
+    !input.driveSearchSelection &&
     !input.emailMemoryCommit;
+  // Sandbox owners have one memory.md. The flag tells their agent to leave its
+  // own older memories alone; agents on this transport ignore what they don't know.
+  // Asked now and awaited only where it is sent, so it never delays the other work.
+  const singleMemoryOwner = resolveMemoryFormat(input.userId).then((format) => format === "v2");
   if (nativeResume || nativeFreshTurn) {
     const {
       admitsNativeCloudChat, streamNativeCloudChat, NATIVE_CLOUD_CHAT_TRANSPORT, DEV_FINANCE_VISUAL_MODE,
@@ -2413,28 +2681,50 @@ async function streamAgentChatAttempt(input: {
     // Capability discovery is read-only and happens before the stream watchdog.
     // A timed-out read is not evidence that a legacy turn can be sent safely.
     const deadline = new AbortController();
-    const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
-    const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
+    const { signal: admissionSignal, cleanup: cleanupAdmissionSignal } = combineAbortSignals([
+      input.signal,
+      deadline.signal,
+    ]);
+    const admissionTimer = setTimeout(() => deadline.abort(), 125_000);
     let admitted: boolean;
+    let agentSupportsSingleMemory = false;
+    let agentSupportsPendingEmailDraft = false;
+    let agentReadsReceipts = false;
+    let agentReadsAccount = false;
+    let agentMessageMaxChars = 8_000;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
         visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
+        (capabilities) => {
+          agentSupportsSingleMemory = capabilities.singleMemory;
+          agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
+          agentReadsReceipts = capabilities.receiptReads;
+          agentReadsAccount = capabilities.accountReads;
+          agentMessageMaxChars = capabilities.messageMaxChars;
+        },
       );
       admissionSignal.throwIfAborted();
     } catch (error) {
       assertTurnSessionCurrent();
       const failure = deadline.signal.aborted ? new AgentWakeTimeoutError() : error;
+      // Both transports require the same enrollment. Falling back would repeat the refused POST.
+      if (failure instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(failure);
       if (failure instanceof AgentWakeTimeoutError || failure instanceof PodNotReachedError) {
         throw new Error(formatAgentChatErrorMessage(failure.message, failure.code), { cause: failure });
       }
       admitted = false;
     } finally {
       clearTimeout(admissionTimer);
+      cleanupAdmissionSignal();
     }
+    // This transport refuses unknown fields, so an older agent is not sent the flag.
+    const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
+    const sendPendingEmailDraft = admitted && agentSupportsPendingEmailDraft && Boolean(input.pendingEmailDraft);
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
+      if (sendSingleMemory) refreshSandboxMemoryCopy(input.userId);
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
@@ -2455,6 +2745,10 @@ async function streamAgentChatAttempt(input: {
       const plaid = !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
+      // An older agent refuses the field, so it is sent only to one that reads receipts.
+      const receipts = agentReadsReceipts && !visualMode ? plaid : undefined;
+      const accountRunId = agentReadsAccount && !visualMode && !recovered &&
+        input.vaultKey && input.vaultOwnerToken && handlers.onReceiptPrivate ? runId : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
         ? stripAttachmentPreviewUrls(input.mediaAttachments)
         : [];
@@ -2468,17 +2762,23 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
-      const mergedNativePkmContext = [
-        input.pkmContext?.trim(),
-        input.emailMemoryProjection?.markdown?.trim()
-          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
-          : "",
-      ].filter(Boolean).join("\n\n") || undefined;
+      // The agent refuses a longer message outright; say so before sending it.
+      if (mergedUserText.length > agentMessageMaxChars) {
+        throw new Error(messageTooLongError(agentMessageMaxChars));
+      }
+      const ownerMemory = input.pkmContext?.trim() ?? "";
+      const emailMemory = input.emailMemoryProjection?.markdown?.trim();
+      const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
+      // The agent refuses a longer field, which would fail the whole message.
+      const emailFits = ownerMemory.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+      const mergedNativePkmContext = [ownerMemory, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
         ...(portfolio ? { portfolioContext: true } : {}),
         ...(plaid ? { plaidContext: true } : {}),
+        ...(receipts ? { receiptContext: true } : {}),
+        ...(accountRunId ? { accountContext: true } : {}),
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
@@ -2494,6 +2794,8 @@ async function streamAgentChatAttempt(input: {
           emailReadReceiptContract: 2,
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(sendSingleMemory ? { singleMemory: true } : {}),
+          ...(sendPendingEmailDraft && input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
@@ -2514,22 +2816,38 @@ async function streamAgentChatAttempt(input: {
       const detach = () => { detached = true; transportAbort.abort(); };
       const cancel = () => {
         if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
-        else transportAbort.abort();
+        else {
+          if (
+            input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON &&
+            input.signal?.reason !== AGENT_TURN_FINALIZE_WATCHDOG_REASON &&
+            ownerSessionCurrent()
+          ) {
+            // Best-effort idempotent cancel in case the request already reached the pod
+            // before onStart (or if aborted without a queue-owned stop).
+            void createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
+              .stop(threadId)
+              .catch(() => undefined);
+          }
+          transportAbort.abort();
+        }
       };
       const unregister = registerAttachedAgentTurn({ ownerId: input.userId, conversationId: threadId, detach });
       input.signal?.addEventListener("abort", cancel, { once: true });
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
         const output = await streamNativeCloudChat({
+          markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts, accountRunId,
           handlers: {
             ...handlers,
             onStart(start) {
               admitted = true;
+              activityAttempt?.started();
               handlers.onStart?.(start);
             },
             onNativeOutput(output) {
+              markFirstText(output.settledText, output.partialText);
               // A review is recoverable until its approval card reaches the owner.
               terminal = output.status === "complete" || output.status === "error";
               handlers.onNativeOutput?.(output);
@@ -2537,7 +2855,14 @@ async function streamAgentChatAttempt(input: {
           },
           locationChatReview: !nativeResume && input.locationChatReview,
         });
-        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (output.status === "error") {
+          activityAttempt?.settled("failed");
+          const message = formatAgentChatErrorMessage("", output.errorCode);
+          // The pod restarted under a turn that may already have acted (the one
+          // safe automatic resend is spent). Retry checks history before sending.
+          if (output.errorCode === "SERVER_RESTARTING") throw new AgentChatStreamLostError(threadId, begun, message);
+          throw new Error(message);
+        }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";
         if (interrupted) {
@@ -2546,12 +2871,14 @@ async function streamAgentChatAttempt(input: {
             userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
             loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
             transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+            resumeTurn: (resumeInput) => streamAgentChatAttempt(resumeInput, activityAttempt),
           });
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
           terminal = true;
         } else {
+          activityAttempt?.settled("returned");
           handlers.onComplete?.({ conversationId: threadId });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
@@ -2574,8 +2901,15 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof PodSendUnconfirmedError) {
           throw new AgentChatStreamLostError(threadId, begun, formatAgentChatErrorMessage(error.message, error.code));
         }
+        if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
         const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
         if (explanation) throw new Error(explanation, { cause: error });
+        // The pod refused the request itself (an HTTP error with a code). Its bare
+        // code is not a sentence: map it like any other terminal chat code.
+        const refusedCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : null;
+        if (refusedCode && error instanceof Error && error.message === refusedCode) {
+          throw new Error(formatAgentChatErrorMessage("", refusedCode), { cause: error });
+        }
         throw error;
       } finally {
         input.signal?.removeEventListener("abort", cancel);
@@ -2637,7 +2971,13 @@ async function streamAgentChatAttempt(input: {
     tools.push(...(PLAID_TOOL_DECLARATIONS as unknown as Tool[]));
   }
   const plaidEligible = Boolean(plaidToolsEligible && !input.consentContinuation);
-  const wikiToolsEligible = plaidToolsEligible;
+  // v2 (Hussh-managed hub) owners keep ALL long-term memory in the single
+  // memory.md sent in pkmContext. The Personal Wiki hot digest and Wiki recall
+  // tools are retired for them, so one fact cannot arrive from two stores.
+  const memoryV2Owner =
+    isMemoryV2Markdown(peekMarkdownMemory(input.userId)?.markdown) ||
+    /^<!--\s*PAGE:\s*memory\b/m.test(input.pkmContext ?? "");
+  const wikiToolsEligible = plaidToolsEligible && !memoryV2Owner;
   const wikiEligible = Boolean(wikiToolsEligible && !input.consentContinuation);
   const resolveTurnSharedWiki = async (): Promise<{
     wiki: SharedWikiLibrary | null;
@@ -2793,6 +3133,17 @@ async function streamAgentChatAttempt(input: {
     loseStream();
     agent.abortRun();
   };
+  const onCleanEofTransport = () => {
+    if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
+        detached || input.signal?.aborted) return;
+    if (canCompleteSettledEof()) {
+      completeSettledEof();
+      agent.abortRun();
+      return;
+    }
+    loseStream();
+    agent.abortRun();
+  };
   const liveness = createAgentStreamLiveness(
     async (init) => {
       const caller = init as ApiFetchOptions | undefined;
@@ -2813,7 +3164,7 @@ async function streamAgentChatAttempt(input: {
     },
     onLostTransport,
     () => handlers.onStreamHealth?.({ kind: "bytes" }),
-    onLostTransport,
+    onCleanEofTransport,
   );
   const agent = new HttpAgent({
     url: "/api/one/agent-chat",
@@ -2832,6 +3183,8 @@ async function streamAgentChatAttempt(input: {
     fetch: (_url, init) => liveness.fetch(init),
   });
   let text = "";
+  let textSettled = false;
+  const activeToolCallIds = new Set<string>();
   let runStarted = false;
   let failure: Error | null = null;
   let interrupted = false;
@@ -2854,14 +3207,27 @@ async function streamAgentChatAttempt(input: {
     }
   }));
   let stopRequest: Promise<void> | null = null;
-  const stopOnServer = () => {
+  let bestEffortStopSent = false;
+  const stopOnServer = (options?: { bestEffort?: boolean }) => {
     if (!ownerSessionCurrent()) return Promise.resolve();
+    const bestEffort = options?.bestEffort === true;
+    if (stopRequest) return stopRequest;
+    if (bestEffort) {
+      if (bestEffortStopSent) return Promise.resolve();
+      bestEffortStopSent = true;
+      return createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
+        .stop(threadId)
+        .then(() => undefined)
+        .catch(() => undefined);
+    }
     return stopRequest ??= createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
-    .stop(threadId).then((receipt) => { if (!receipt.stopped) throw new Error(); }).catch(() => {
-      if (!ownerSessionCurrent()) return;
-      failure = new Error("Could not confirm that One stopped. Reconnect before continuing.");
-      handlers.onError?.(failure.message);
-    });
+      .stop(threadId)
+      .then((receipt) => { if (!receipt.stopped) throw new Error(); })
+      .catch(() => {
+        if (!ownerSessionCurrent()) return;
+        failure = new Error("Could not confirm that One stopped. Reconnect before continuing.");
+        handlers.onError?.(failure.message);
+      });
   };
   const startedAtMs = Date.now();
   let settleTerminalRun: (() => void) | null = null;
@@ -2879,6 +3245,23 @@ async function streamAgentChatAttempt(input: {
   // was replaced, or went silent. Fail the turn so the person can retry
   // instead of watching a working state that nothing will ever settle. A run
   // this client stopped on purpose (confirmation, detach, cancel) is not lost.
+  const canCompleteSettledEof = () =>
+    textSettled &&
+    text.trim().length > 0 &&
+    activeToolCallIds.size === 0 &&
+    receiptCalls.size === 0 &&
+    wikiCalls.size === 0 &&
+    plaidCalls.size === 0 &&
+    mcpReviews.size === 0;
+  const completeSettledEof = () => {
+    if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
+        detached || input.signal?.aborted) return;
+    runTerminal = true;
+    serverTerminal = true;
+    activityAttempt?.settled("returned");
+    handlers.onComplete?.({ conversationId: threadId });
+    finishTerminalRun();
+  };
   const loseStream = () => {
     if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
         detached || input.signal?.aborted) return;
@@ -2887,7 +3270,9 @@ async function streamAgentChatAttempt(input: {
     handlers.onError?.(failure.message);
     finishTerminalRun();
   };
-  const POD_CHAT_BUSY_RETRY_DELAYS_MS = [150, 350, 750] as const;
+  // Match native cloud chat's 6 s busy-retry budget across 3 retries (4 attempts)
+  // so an immediate follow-up turn after Stop settles cleanly without POD_CHAT_BUSY.
+  const POD_CHAT_BUSY_RETRY_DELAYS_MS = [500, 1_500, 4_000] as const;
   const isPodChatBusySignal = (candidate: unknown): boolean => {
     if (!candidate) return false;
     if (typeof candidate === "string") {
@@ -2949,6 +3334,7 @@ async function streamAgentChatAttempt(input: {
       if (input.signal?.aborted || resumeSignal?.aborted) {
         throw new DOMException("Agent turn cancelled", "AbortError");
       }
+      const singleMemory = await singleMemoryOwner;
       assertTurnSessionCurrent();
       runTerminal = false;
       streamLost = false;
@@ -2965,6 +3351,7 @@ async function streamAgentChatAttempt(input: {
             ...parameters,
             forwardedProps: {
               ...parameters.forwardedProps,
+              ...(singleMemory ? { singleMemory: true } : {}),
               ...locationReviewProps,
               ...wireChatAttachments,
             },
@@ -2990,7 +3377,10 @@ async function streamAgentChatAttempt(input: {
         await sleepWithSignals(delayMs, input.signal, resumeSignal);
         continue;
       }
-      if (!runTerminal) loseStream();
+      if (!runTerminal) {
+        if (canCompleteSettledEof()) completeSettledEof();
+        else loseStream();
+      }
       return;
     }
   };
@@ -3365,10 +3755,15 @@ async function streamAgentChatAttempt(input: {
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
+    onTextMessageEndEvent: () => {
+      if (text.trim().length > 0) textSettled = true;
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
+    },
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
-        markTiming("first-text");
+        textSettled = false;
+        markFirstText(event.delta);
       }
       text += event.delta;
       handlers.onToken?.(event.delta);
@@ -3400,6 +3795,8 @@ async function streamAgentChatAttempt(input: {
       ) {
         return;
       }
+      activeToolCallIds.add(event.toolCallId);
+      textSettled = false;
       if (event.toolCallName === "adk_request_confirmation") confirmationArgs.set(event.toolCallId, "");
       if (event.toolCallName === ACCOUNT_CONTEXT_TOOL || event.toolCallName === PORTFOLIO_CONTEXT_TOOL ||
           RECEIPT_FUNCTIONS.includes(event.toolCallName as ReceiptFunction)) receiptArgs.set(event.toolCallId, "");
@@ -3502,6 +3899,7 @@ async function streamAgentChatAttempt(input: {
       );
     },
     onToolCallResultEvent: ({ event }) => {
+      activeToolCallIds.delete(event.toolCallId);
       const wireAdkTrace = parseSafeAdkTrace((event as { metadata?: unknown }).metadata);
       const rawToolCallName =
         typeof (event as { toolCallName?: unknown }).toolCallName === "string"
@@ -3566,7 +3964,8 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
         const proposal = readGoalChatProposal(toolName, event.content);
-        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
+        // Only the live, session-bound native tool stream can request a direct save.
+        if (proposal && !("directDraftId" in proposal) && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
@@ -4092,13 +4491,10 @@ async function streamAgentChatAttempt(input: {
           mcpVaultEpoch,
           !runStarted && (error as Error & { status?: number }).status === 403,
         );
+      } else if (error instanceof OwnerPodEnrollmentError) {
+        failure = new ChatEnrollmentRefusal(error);
       } else {
-        const nextFailure = new Error(
-          formatAgentChatErrorMessage(
-            error.message || "",
-            (error as Error & { code?: string }).code,
-          ),
-        );
+        const nextFailure = new Error(agentRunFailureMessage(error));
         if (typeof httpStatus === "number") {
           Object.assign(nextFailure, { status: httpStatus });
         }
@@ -4112,7 +4508,16 @@ async function streamAgentChatAttempt(input: {
     // Detaching keeps the server turn. A queue-owned Stop already sent the
     // cancellation. Repeating it could stop a later turn in the same thread.
     if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detached = true;
-    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) void stopOnServer();
+    else if (
+      input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON &&
+      input.signal?.reason !== AGENT_TURN_FINALIZE_WATCHDOG_REASON
+    ) {
+      // Before RUN_STARTED (or any server event), the server may not have
+      // registered a run yet. Abort the in-flight fetch locally and send a
+      // best-effort idempotent cancel without surfacing a false stop error.
+      const hasServerRun = runStarted || serverEvents > 0;
+      void stopOnServer({ bestEffort: !hasServerRun });
+    }
     liveness.stop();
     agent.abortRun();
     finishTerminalRun();
@@ -4351,7 +4756,10 @@ async function streamAgentChatAttempt(input: {
     // raw "HTTP 403: {...}" error. The typed, owner-safe failure wins (thrown
     // below). Aborting our own read of a detached turn may also reject the run;
     // the turn itself is still running server-side and is reported as detached.
-    if (!failure && !detached) throw error;
+    if (!failure && !detached) {
+      if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
+      throw error;
+    }
   } finally {
     unsubscribeReceiptReset();
     if (receiptPrivate) agent.setMessages([]);
@@ -4405,9 +4813,15 @@ export async function streamAgentIntro(input: {
     return { conversationId: null, model: null, text: PRIVATE_AGENT_INTRO_REPLY };
   }
   let text = "";
+  let textSettled = false;
   let failure: Error | null = null;
   let runTerminal = false;
   let streamLost = false;
+  const completeSettledIntroEof = () => {
+    if (runTerminal || streamLost || failure || input.signal?.aborted) return;
+    runTerminal = true;
+    handlers.onComplete?.({ conversationId: threadId });
+  };
   // Same guarantee as a vault turn: a stream that stops without the server
   // ending the run fails the turn instead of leaving it waiting.
   const loseStream = () => {
@@ -4421,9 +4835,21 @@ export async function streamAgentIntro(input: {
     loseStream();
     agent.abortRun();
   };
+  const onCleanEofIntroTransport = () => {
+    if (runTerminal || streamLost || failure || input.signal?.aborted) return;
+    if (textSettled && text.trim().length > 0) {
+      completeSettledIntroEof();
+      agent.abortRun();
+      return;
+    }
+    loseStream();
+    agent.abortRun();
+  };
   const liveness = createAgentStreamLiveness(
     (init) => nativeStreamFetch("/api/one/agent-chat", { ...init, isEffectCurrent: current }),
     onLostTransport,
+    () => undefined,
+    onCleanEofIntroTransport,
   );
   const agent = new HttpAgent({
     url: "/api/one/agent-chat",
@@ -4440,8 +4866,13 @@ export async function streamAgentIntro(input: {
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
+    onTextMessageEndEvent: () => {
+      if (text.trim().length > 0) textSettled = true;
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
+    },
     onTextMessageContentEvent: ({ event }) => {
       if (input.signal?.aborted) return;
+      if (event.delta.length > 0) textSettled = false;
       text += event.delta;
       handlers.onToken?.(event.delta);
     },
@@ -4462,7 +4893,7 @@ export async function streamAgentIntro(input: {
     },
     onRunFailed: ({ error }) => {
       if (runTerminal || streamLost || failure || input.signal?.aborted) return;
-      failure = new Error(formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code));
+      failure = new Error(agentRunFailureMessage(error));
       handlers.onError?.(failure.message);
     },
   };
@@ -4481,7 +4912,10 @@ export async function streamAgentIntro(input: {
     input.signal?.removeEventListener("abort", abort);
   }
   if (input.signal?.aborted) throw new DOMException("Agent turn cancelled", "AbortError");
-  if (!runTerminal) loseStream();
+  if (!runTerminal) {
+    if (textSettled && text.trim().length > 0) completeSettledIntroEof();
+    else loseStream();
+  }
   if (failure) throw failure;
   return { conversationId: threadId, model: null, text };
 }
@@ -4541,18 +4975,46 @@ export async function searchAgentChatHistory(input: {
   return page;
 }
 
+export type AgentChatConversationCountMeta = {
+  totalCount: number;
+  focusedCount: number;
+};
+
+export type AgentChatConversationList = AgentChatConversation[] & {
+  _countMeta?: AgentChatConversationCountMeta;
+};
+
 export async function listAgentChatConversations(input: {
   userId: string;
   vaultOwnerToken: string;
   vaultKey: string;
   limit?: number;
-}): Promise<AgentChatConversation[]> {
+}): Promise<AgentChatConversationList> {
   const response = await sendWithChatKey(() => ApiService.listAgentChatConversations(input));
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  const payload = (await response.json()) as { conversations?: AgentChatConversation[] };
-  return Array.isArray(payload.conversations) ? payload.conversations : [];
+  const payload = (await response.json()) as {
+    conversations?: AgentChatConversation[];
+    total_count?: number;
+    focused_count?: number;
+  };
+  const rows: AgentChatConversationList = Array.isArray(payload.conversations)
+    ? payload.conversations
+    : [];
+  if (
+    typeof payload.focused_count === "number" &&
+    Number.isFinite(payload.focused_count)
+  ) {
+    rows._countMeta = {
+      totalCount:
+        typeof payload.total_count === "number" && Number.isFinite(payload.total_count)
+          ? payload.total_count
+          : Math.max(rows.length, payload.focused_count),
+      focusedCount: Math.max(0, Math.trunc(payload.focused_count)),
+    };
+  }
+  return rows;
 }
 
 export type AgentChatHistoryPageMeta = {
@@ -4578,11 +5040,17 @@ export async function getAgentChatHistory(input: {
     throw error;
   }
   const payload = (await response.json()) as {
+    conversation_id?: unknown;
     messages?: Array<Omit<AgentChatMessage, "metadata"> & {
       metadata?: {
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
+        locationChatProposals?: unknown[];
+        locationConversationText?: boolean;
+        locationReplyFor?: string;
+        queuedInput?: "joined";
+        hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
         structuredExperience?: {
           activityType?: string;
@@ -4603,13 +5071,20 @@ export async function getAgentChatHistory(input: {
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
   };
-  if (!Array.isArray(payload.messages)) {
-    const empty: AgentChatHistoryList = [];
-    Object.defineProperty(empty, "_pageMeta", {
-      value: { hasMore: false, oldestCursor: null },
-      enumerable: false,
-    });
-    return empty;
+  // A pending turn may have no messages. Verify the envelope even then, and
+  // reject a mixed page before filtering roles or caching any of its rows.
+  if (
+    !input.conversationId ||
+    payload?.conversation_id !== input.conversationId ||
+    !Array.isArray(payload.messages) ||
+    payload.messages.some((message) =>
+      message?.conversation_id !== input.conversationId ||
+      typeof message.id !== "string" || !message.id.trim() ||
+      typeof message.role !== "string" ||
+      typeof message.content !== "string"
+    )
+  ) {
+    throw new Error("Invalid chat history response.");
   }
   const limitUsed = input.limit ?? 50;
   const inferredHasMore =
@@ -4633,8 +5108,23 @@ export async function getAgentChatHistory(input: {
   const mapped: AgentChatHistoryList = payload.messages
     .filter((message) => ["user", "assistant", "system", "tool"].includes(message.role))
     .map((message) => {
-      const locationChatProposal = message.role === "assistant"
-        ? parseMainLocationProposal(message.metadata?.locationChatProposal) : null;
+      const rawLocationProposals =
+        message.role === "assistant" && Array.isArray(message.metadata?.locationChatProposals)
+          ? message.metadata.locationChatProposals
+              .map((entry) => parseMainLocationProposal(entry))
+              .filter((entry): entry is MainLocationProposal => entry !== null)
+          : [];
+      const locationChatProposal =
+        rawLocationProposals[0] ??
+        (message.role === "assistant"
+          ? parseMainLocationProposal(message.metadata?.locationChatProposal)
+          : null);
+      const locationChatProposals =
+        rawLocationProposals.length > 0
+          ? rawLocationProposals
+          : locationChatProposal
+            ? [locationChatProposal]
+            : [];
       const attachments = message.role === "user"
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
@@ -4657,6 +5147,15 @@ export async function getAgentChatHistory(input: {
               kind: message.metadata.kind,
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
+              ...(locationChatProposals.length > 1 ? { locationChatProposals } : {}),
+              ...(message.metadata.locationConversationText === true
+                ? { locationConversationText: true } : {}),
+              ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
+                ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.queuedInput === "joined"
+                ? { queuedInput: "joined" as const } : {}),
+              ...(message.metadata.hiddenContinuation === true
+                ? { hiddenContinuation: true } : {}),
               structuredExperience: message.metadata.structuredExperience,
               structuredExperienceId: message.metadata.structuredExperienceId,
               structuredExperiences: message.metadata.structuredExperiences,
@@ -4753,7 +5252,12 @@ export async function getAgentChatConsentOutcomes(input: {
 }): Promise<Record<string, string>> {
   const response = await sendWithChatKey(() => ApiService.getAgentChatHistory({ ...input, limit: 1 }));
   if (!response.ok) throw new Error(await readError(response));
-  const payload = (await response.json()) as { consentOutcomes?: unknown };
+  const payload = (await response.json()) as { conversation_id?: unknown; consentOutcomes?: unknown };
+  // A mismatched response cannot mean "no continuation" to callers deciding
+  // whether to send a turn. Reject it before projecting the outcome map.
+  if (!input.conversationId || payload?.conversation_id !== input.conversationId) {
+    throw new Error("Invalid chat history response.");
+  }
   const outcomes = payload.consentOutcomes;
   if (!outcomes || typeof outcomes !== "object" || Array.isArray(outcomes)) return {};
   return Object.fromEntries(
@@ -4934,6 +5438,7 @@ export async function setAgentChatFeedback(input: {
 }
 
 export async function updateAgentChatConversation(input: {
+  undoTitleRevision?: string;
   conversationId: string;
   title?: string;
   category?: string | null;
@@ -4944,7 +5449,14 @@ export async function updateAgentChatConversation(input: {
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  return (await response.json()) as AgentChatConversation;
+  const row = await response.json() as AgentChatConversation;
+  if (!row || row.id !== input.conversationId || typeof row.title !== "string" ||
+    (input.title !== undefined && row.title !== input.title.trim()) ||
+    (input.undoTitleRevision !== undefined &&
+      (row.title_revision !== null || row.undoable !== false || row.is_main_chat !== false))) {
+    throw new Error("CHAT_TITLE_UNVERIFIED");
+  }
+  return row;
 }
 
 export async function renameAgentChatConversation(input: {
@@ -4956,13 +5468,150 @@ export async function renameAgentChatConversation(input: {
   return updateAgentChatConversation(input);
 }
 
+/**
+ * A chat deletion the server did not confirm. Carries the HTTP status (0 when
+ * no verified answer arrived) and the server request id so the caller can log
+ * the failure and show one plain cause, never the raw server text.
+ */
+export class AgentChatDeleteError extends Error {
+  readonly status: number;
+  readonly requestId: string | null;
+  readonly code: string | null;
+  constructor(input: {
+    message: string;
+    status: number;
+    requestId: string | null;
+    code?: string | null;
+  }) {
+    super(input.message);
+    this.name = "AgentChatDeleteError";
+    this.status = input.status;
+    this.requestId = input.requestId;
+    this.code = input.code ?? null;
+  }
+}
+
+async function readErrorWithCode(response: Response): Promise<{
+  message: string;
+  code: string | null;
+}> {
+  const payload = (await response.json().catch(() => null)) as unknown;
+  const record = asRecord(payload);
+  const detailRecord = record ? asRecord(record.detail) : null;
+  const code = refusalCode(detailRecord, record ? readString(record, "code") : "") || null;
+  const detail = detailRecord
+    ? readString(detailRecord, "message")
+    : record
+      ? readString(record, "detail") || readString(record, "message")
+      : "";
+  if (detail || code) {
+    return { message: formatAgentChatErrorMessage(detail, code ?? undefined), code };
+  }
+  return { message: agentChatHttpFailureCause(response.status), code: null };
+}
+
 export async function deleteAgentChatConversation(input: {
   conversationId: string;
   vaultOwnerToken: string;
-}): Promise<{ conversation_id: string; deleted: boolean }> {
-  const response = await ApiService.deleteAgentChatConversation(input);
+  vaultKey: string;
+}): Promise<{ conversation_id: string; deleted: true }> {
+  const response = await sendWithChatKey(() => ApiService.deleteAgentChatConversation(input));
+  const requestId = response.headers.get("x-request-id");
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new AgentChatDeleteError({ message: await readError(response), status: response.status, requestId });
   }
-  return (await response.json()) as { conversation_id: string; deleted: boolean };
+  const body = asRecord(await response.json().catch(() => null));
+  // Only an explicit receipt for this exact chat counts as deleted.
+  if (!body || body.deleted !== true || body.conversation_id !== input.conversationId) {
+    throw new AgentChatDeleteError({ message: "CHAT_DELETE_UNVERIFIED", status: 0, requestId });
+  }
+  return { conversation_id: input.conversationId, deleted: true };
+}
+
+export type ClearMainAgentChatReceipt = {
+  conversation_id: string;
+  cleared: true;
+  is_main_chat: true;
+  title: string;
+  message_count: number;
+  updated_at: number | string | null;
+};
+
+export async function clearMainAgentChatConversation(input: {
+  conversationId: string;
+  vaultOwnerToken: string;
+  vaultKey: string;
+}): Promise<ClearMainAgentChatReceipt> {
+  const response = await sendWithChatKey(() => ApiService.clearMainAgentChatConversation(input));
+  const requestId = response.headers.get("x-request-id");
+  if (!response.ok) {
+    // Older private agent releases return 404 for /clear; never treat 404 as cleared.
+    const { message, code } = await readErrorWithCode(response);
+    throw new AgentChatDeleteError({
+      message,
+      status: response.status,
+      requestId,
+      code,
+    });
+  }
+  const body = asRecord(await response.json().catch(() => null));
+  if (!body || body.cleared !== true || body.conversation_id !== input.conversationId) {
+    throw new AgentChatDeleteError({
+      message: "CHAT_CLEAR_UNVERIFIED",
+      status: 0,
+      requestId,
+    });
+  }
+  const updatedAtRaw = body.updated_at;
+  const updated_at =
+    typeof updatedAtRaw === "number" || typeof updatedAtRaw === "string"
+      ? updatedAtRaw
+      : null;
+  return {
+    conversation_id: input.conversationId,
+    cleared: true,
+    is_main_chat: true,
+    title: typeof body.title === "string" && body.title.trim() ? body.title.trim() : "One",
+    message_count: typeof body.message_count === "number" ? body.message_count : 0,
+    updated_at,
+  };
+}
+
+/** One plain sentence for a failed chat deletion; status-driven, never raw server text. */
+export function chatDeleteFailureCause(error: unknown): string {
+  if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
+  if (!(error instanceof AgentChatDeleteError)) {
+    return "Your private agent did not answer. Check your connection.";
+  }
+  if (error.status === 401 || error.status === 403) return "Your session expired. Unlock again, then try again.";
+  if (error.status === 404) return "This chat was not found. Refresh your chats and try again.";
+  if (error.status === 409) return "This chat is protected and cannot be deleted.";
+  if (error.status === 0 || error.status >= 500) {
+    return "Your private agent did not answer. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
+}
+
+/** One plain sentence for a failed Main chat clear; status/code-driven, never raw server text. */
+export function chatClearMainFailureCause(error: unknown): string {
+  if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
+  if (!(error instanceof AgentChatDeleteError)) {
+    return "Your private agent did not answer. Check your connection.";
+  }
+  if (error.status === 401 || error.status === 403) {
+    return "Your session expired. Unlock again, then try again.";
+  }
+  if (error.status === 404) {
+    return "Clear chat is not available on this agent yet. Refresh or update your private agent and try again.";
+  }
+  if (error.status === 409) {
+    if (error.code === "POD_CHAT_BUSY") {
+      return "One is still replying. Try again when it finishes.";
+    }
+    return "This chat is protected and cannot be cleared.";
+  }
+  if (error.status === 0 || error.status >= 500) {
+    return "Your private agent did not answer. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
 }

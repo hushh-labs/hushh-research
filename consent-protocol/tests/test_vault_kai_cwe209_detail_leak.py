@@ -12,13 +12,14 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.routes.db_proxy as db_proxy_module
-import api.routes.kai.chat as kai_chat_module
+import api.routes.finance.chat as kai_chat_module
 from api.routes.db_proxy import router as db_proxy_router
-from api.routes.kai.chat import router as kai_chat_router
+from api.routes.finance.chat import router as kai_chat_router
 
 _SENTINEL = "SENTINEL_INTERNAL_DETAIL_XYZ"
 
@@ -184,6 +185,7 @@ class TestVaultPreVaultStateDoesNotLeakDetail:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("shared_hub_owner")  # live Confidential Sandbox owner reaches handler
 class TestKaiAnalyzeLosersDoesNotLeakDetail:
     def test_service_exception_returns_500_without_detail(self) -> None:
         client = _kai_client()

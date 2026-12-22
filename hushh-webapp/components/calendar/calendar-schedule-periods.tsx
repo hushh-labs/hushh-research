@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import {
-  dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, summarizeDay, weekDays, occurrenceKey,
+  dayBounds, eventInterval, isBusyMeeting, monthGrid, rangeLabel, shiftDate, summarizeDay, weekDays, weekStart, occurrenceKey,
   type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import styles from "./calendar-schedule-view.module.css";
@@ -19,28 +19,71 @@ export function eventsOn(events: CalendarEventSummary[], date: string, zone: str
   });
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
 function dateLabel(date: string, options: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
+  // A strip draws a hundred days; one formatter per shape keeps that from constructing hundreds.
+  const shape = JSON.stringify(options);
+  let format = formatters.get(shape);
+  if (!format) { format = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }); formatters.set(shape, format); }
+  return format.format(new Date(`${date}T12:00:00Z`));
 }
 
+/** `events` is null for a day the page has not read: it is drawn, but never described as free or busy. */
 function DateButton({ date, selected, today, zone, events, onPick, month }: {
-  date: string; selected: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; month?: string;
+  date: string; selected: string; today: string; zone: string; events: CalendarEventSummary[] | null; onPick: (date: string) => void; month?: string;
 }) {
-  const summary = summarizeDay(events, dayBounds(date, zone));
+  const summary = events ? summarizeDay(events, dayBounds(date, zone)) : null;
   const label = [dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), date === today ? "today" : "",
-    `${summary.count} meeting${summary.count === 1 ? "" : "s"}`].filter(Boolean).join(", ");
+    summary ? `${summary.count} meeting${summary.count === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
   const outside = month ? !date.startsWith(month) : false;
-  return <button type="button" className={[styles.date, events.length ? styles.booked : "", outside ? styles.outside : ""].filter(Boolean).join(" ")}
+  return <button type="button" className={[styles.date, events?.length ? styles.booked : "", outside ? styles.outside : ""].filter(Boolean).join(" ")}
     aria-label={label} aria-pressed={date === selected} aria-current={date === today ? "date" : undefined} data-date={date} onClick={() => onPick(date)}>
-    {month ? null : <span className={styles.weekday}>{date === today ? "Today" : dateLabel(date, { weekday: "short" })}</span>}
+    {month ? null : <span className={styles.weekday}>{dateLabel(date, { weekday: "short" })}</span>}
     <span className={styles.number}>{Number(date.slice(-2))}</span>
   </button>;
 }
 
-export function WeekStrip({ date, today, zone, events, onPick }: { date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void }) {
-  return <div className={styles.calendar}><div className={styles.week} role="group" aria-label="Choose a day">
-    {weekDays(date).map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={eventsOn(events, day, zone)} onPick={onPick} />)}
-  </div></div>;
+/** Twelve weeks either side of the week on screen: a long glide, a short DOM. A date further out re-centres the strip. */
+const STRIP_WEEKS_BEFORE = 12;
+const STRIP_WEEKS = STRIP_WEEKS_BEFORE * 2 + 1;
+
+/**
+ * The day strip: Monday-first weeks in a row that scrolls sideways (touch, trackpad or wheel) and settles on a day.
+ * It opens on the selected day's week, and a pick from the Choose date dialog brings that week into view. `open`
+ * draws it without a card around it. `read` is the span of days the page has read; others are not described.
+ */
+export function WeekStrip({ date, today, zone, events, onPick, open = false, read }: {
+  date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; open?: boolean;
+  read?: { from: string; to: string } | null;
+}) {
+  const [anchor, setAnchor] = useState(date);
+  const days = useMemo(() => {
+    const first = shiftDate(weekStart(anchor), -7 * STRIP_WEEKS_BEFORE);
+    return Array.from({ length: STRIP_WEEKS * 7 }, (_, index) => shiftDate(first, index));
+  }, [anchor]);
+  // A date outside the drawn weeks moves the weeks, not the owner's hand.
+  if (date < days[0]! || date > days[days.length - 1]!) setAnchor(date);
+  const scroller = useRef<HTMLDivElement>(null);
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    const track = scroller.current;
+    const tile = track?.querySelector<HTMLElement>(`[data-date="${date}"]`);
+    const week = track?.querySelector<HTMLElement>(`[data-date="${weekStart(date)}"]`);
+    if (!track || !tile || !week) return;
+    const visible = tile.offsetLeft >= track.scrollLeft - 1 && tile.offsetLeft + tile.offsetWidth <= track.scrollLeft + track.clientWidth + 1;
+    if (placed.current && visible) return;
+    const calm = !placed.current || (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    placed.current = true;
+    if (typeof track.scrollTo === "function") track.scrollTo({ left: week.offsetLeft, behavior: calm ? "auto" : "smooth" });
+    else track.scrollLeft = week.offsetLeft;
+  }, [date, days]);
+  const dayEvents = useMemo(() => new Map(days.filter(day => read && day >= read.from && day <= read.to).map(day => [day, eventsOn(events, day, zone)] as const)), [days, read, events, zone]);
+  return <div className={open ? styles.openStrip : styles.calendar}>
+    {/* A horizontal scroller inside a tabbed page: it keeps its own sideways drags from turning the Calendar tab. */}
+    <div ref={scroller} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
+      {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} onPick={onPick} />)}
+    </div>
+  </div>;
 }
 
 export function MonthGrid({ date, today, zone, events, onPick }: { date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void }) {

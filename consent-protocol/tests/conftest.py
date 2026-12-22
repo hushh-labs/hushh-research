@@ -19,6 +19,7 @@ Usage:
 """
 
 import os
+import sys
 
 import pytest
 
@@ -131,6 +132,13 @@ def legacy_account_without_shared_files(monkeypatch: pytest.MonkeyPatch):
     )
 
 
+def _clear_recent_portfolio_reads() -> None:
+    # Only when already imported: the reset must not pull ADK into every test.
+    module = sys.modules.get("hushh_mcp.one_adk.native_portfolio_context")
+    if module is not None:
+        module.clear_recent_device_reads()
+
+
 @pytest.fixture(autouse=True)
 def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # Local import: hushh_mcp.config resolves APP_SIGNING_KEY at import time,
@@ -139,10 +147,13 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # clean checkout with no dev secrets on disk.
     from hushh_mcp.runtime_settings import _BACKEND_RUNTIME_ENV_MAP
     from hushh_mcp.services.google_maps_service import clear_places_cache
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 
     hydrated_environment = {key: os.environ.get(key) for key in _BACKEND_RUNTIME_ENV_MAP.values()}
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
     monkeypatch.setenv("TESTING", "true")
     monkeypatch.setenv("APP_SIGNING_KEY", "test_secret_key_for_pytest_only_32chars_min")
     monkeypatch.setenv(
@@ -175,6 +186,8 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
             os.environ[key] = value
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
 
 
 # ============================================================================
@@ -513,3 +526,14 @@ def registration_only_provider(tmp_path, monkeypatch):
         finally:
             manifest_module.clear_registration_spec_cache()
     manifest_module.clear_registration_spec_cache()
+
+
+@pytest.fixture
+def calendar_participants(monkeypatch):
+    """Replace the Calendar participant reading's model call with a synthetic reader."""
+    from hushh_mcp.agents.calendar import participant_intake
+    from tests.agents.calendar_participants import Reader
+
+    reader = Reader()
+    monkeypatch.setattr(participant_intake, "_ask", reader)
+    return reader

@@ -267,6 +267,52 @@ async def test_initialization_is_owner_reserved_and_survives_waiter_cancellation
             await asyncio.gather(resolver._INITIALIZATION, return_exceptions=True)
 
 
+async def test_a_chat_start_never_waits_for_the_first_build(tmp_path, monkeypatch):
+    """The first build reads the saved history; a tool that needs it joins that build."""
+    from hushh_mcp.services.pod_pkm_store import PodPkmStore
+
+    monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
+    log = await _log_with(tmp_path, [_commit("owner-a")])
+    release, calls = asyncio.Event(), []
+    original = PodPkmStore.rebuild
+
+    async def slow(*args, **kwargs):
+        calls.append(kwargs["owner_user_id"])
+        await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(PodPkmStore, "rebuild", slow)
+    for _ in range(3):  # three turns during one slow build
+        ready = asyncio.wait_for(resolver.ready_pod_pkm_store("owner-a", log=log), timeout=1)
+        assert await ready is None
+    tool = asyncio.create_task(resolve_pod_pkm_store("owner-a", log=log))
+    await asyncio.sleep(0)
+    release.set()
+    store = await asyncio.wait_for(tool, timeout=3)
+    assert store is not None and calls == ["owner-a"]
+    assert await resolver.ready_pod_pkm_store("owner-a", log=log) is store
+    with pytest.raises(PodPkmOwnerMismatch):
+        await resolver.ready_pod_pkm_store("owner-b", log=log)
+
+
+async def test_a_refused_background_build_is_quiet_and_never_publishes(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "log")), b"K" * 32, owner_id="synthetic-hushh-id"
+    )
+    await log.append(*_commit("owner-a"))
+    await log.fence_for_erasure(owner_id="synthetic-hushh-id", attempt_id="synthetic-attempt")
+    assert await resolver.ready_pod_pkm_store("owner-a", log=log) is None
+    await asyncio.gather(*resolver._BACKGROUND, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert resolver._STORE is None and not resolver._BACKGROUND
+    assert "background_build_refused" in caplog.text and "synthetic" not in caplog.text
+    with pytest.raises(PodLogFenced):
+        await resolve_pod_pkm_store("owner-a", log=log)
+
+
 async def test_failed_initialization_keeps_owner_and_permits_only_same_owner_retry(
     tmp_path, monkeypatch, caplog
 ):
@@ -360,13 +406,14 @@ async def test_a_tampered_log_degrades_instead_of_taking_the_turn_down(tmp_path,
     person's question down with it is not."""
     monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
 
-    class _Tampered:
-        async def replay(self):
-            from hushh_mcp.services.pod_commit_log import PodLogTampered
+    log = await _log_with(tmp_path, [_commit("owner-a"), _commit("owner-a", "food")])
+    victim = next((tmp_path / "log" / "records").glob("000000000001-*.bin"))
+    blob = bytearray(victim.read_bytes())
+    blob[-1] ^= 1
+    victim.write_bytes(bytes(blob))
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), b"K" * 32)
 
-            raise PodLogTampered("hash chain broke at seq 2")
-
-    assert await resolve_pod_pkm_store("owner-a", log=_Tampered()) is None
+    assert await resolve_pod_pkm_store("owner-a", log=log) is None
     assert rebuild_stats() is None
 
 

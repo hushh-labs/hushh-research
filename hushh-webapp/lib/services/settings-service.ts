@@ -30,6 +30,7 @@ export interface HushhSettings {
   hapticFeedback: boolean;
   experimentalNativeInterface: boolean;
   showAgentTrace: boolean;
+  queueWhileReplying: boolean;
 
   // Developer/Debug
   showDebugInfo: boolean;
@@ -54,6 +55,7 @@ export const DEFAULT_SETTINGS: HushhSettings = {
   hapticFeedback: true,
   experimentalNativeInterface: false,
   showAgentTrace: false,
+  queueWhileReplying: false,
 
   // Debug on for dev
   showDebugInfo: true,
@@ -71,6 +73,7 @@ export const PRODUCTION_SETTINGS: HushhSettings = {
   hapticFeedback: true,
   experimentalNativeInterface: false,
   showAgentTrace: false,
+  queueWhileReplying: false,
   showDebugInfo: false,
   verboseLogging: false,
 };
@@ -114,6 +117,7 @@ class SettingsServiceImpl {
 
     settings.experimentalNativeInterface = settings.experimentalNativeInterface === true;
     settings.showAgentTrace = settings.showAgentTrace === true;
+    settings.queueWhileReplying = settings.queueWhileReplying === true;
     if (usesNativeHapticPreference()) {
       settings.hapticFeedback = await readAppHapticPreference().catch(() => false);
     }
@@ -128,17 +132,46 @@ class SettingsServiceImpl {
   }
 
   /**
-   * Update settings
+   * Update settings with 0ms optimistic cache + listener notification and
+   * automatic rollback if persistence fails.
    */
   async updateSettings(
     updates: Partial<HushhSettings>
   ): Promise<HushhSettings> {
     const snapshot = { ...updates };
-    return this.enqueue(() => this.saveSettings(snapshot));
+    const previous = this.cachedSettings ? { ...this.cachedSettings } : null;
+    if (previous) {
+      const optimistic: HushhSettings = {
+        ...previous,
+        ...snapshot,
+        experimentalNativeInterface:
+          (snapshot.experimentalNativeInterface ?? previous.experimentalNativeInterface) === true,
+        showAgentTrace:
+          (snapshot.showAgentTrace ?? previous.showAgentTrace) === true,
+        queueWhileReplying:
+          (snapshot.queueWhileReplying ?? previous.queueWhileReplying) === true,
+      };
+      this.cachedSettings = optimistic;
+      this.listeners.forEach((listener) => listener(optimistic));
+    }
+    return this.enqueue(async () => {
+      try {
+        return await this.saveSettings(snapshot, previous);
+      } catch (error) {
+        if (previous) {
+          this.cachedSettings = previous;
+          this.listeners.forEach((listener) => listener(previous));
+        }
+        throw error;
+      }
+    });
   }
 
-  private async saveSettings(updates: Partial<HushhSettings>): Promise<HushhSettings> {
-    const current = await this.getSettings();
+  private async saveSettings(
+    updates: Partial<HushhSettings>,
+    baseline?: HushhSettings | null,
+  ): Promise<HushhSettings> {
+    const current = baseline ?? (await this.getSettings());
     const updated = { ...current, ...updates };
 
     try {

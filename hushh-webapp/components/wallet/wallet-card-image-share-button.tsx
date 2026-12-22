@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ProfilePaneShareIcon } from "@/components/profile/profile-pane-icons";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { shareFile } from "@/lib/share/share-file";
@@ -66,6 +66,6 @@ export function WalletCardImageShareButton(props: Parameters<typeof useWalletCar
   const { disabled = false } = props;
   const { share, sharing, ready, failed } = useWalletCardImageShare(props);
   return <Button type="button" size="compact" className={presentationStyles.quietAction} variant="none" effect="fade" loading={sharing || (!disabled && !ready && !failed)} disabled={disabled || sharing || (!ready && !failed)} onClick={() => void share()}>
-    <ProfilePaneShareIcon className="mr-2 h-4 w-4" aria-hidden />{failed ? "Retry card image" : "Share card"}
+    <ProfilePaneShareIcon className="mr-2 h-4 w-4" aria-hidden />{failed ? "Retry card image" : "Share card image"}
   </Button>;
 }

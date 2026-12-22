@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.agui_factory import (
 )
 from hushh_mcp.one_adk.agui_factory import _DurableSessionManager as _DurableSessionManager
 from hushh_mcp.one_adk.agui_turn_timing import HEAD_INTRO, TimedADKAgent
+from hushh_mcp.one_adk.chat_memory import SHARED_CHAT_KEY
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
@@ -691,6 +692,7 @@ async def _extract_state(request: Request, input_data: RunAgentInput) -> dict[st
     location_review = admit_location_chat_review(forwarded, owner_admitted=bool(token and user_id))
     return {
         STATE_EXECUTION_SURFACE: "typed_chat",
+        SHARED_CHAT_KEY: True,
         STATE_LOCATION_CHAT_REVIEW: location_review,
         STATE_LOCATION_CHAT_CONVERSATION: location_review
         and forwarded.get("locationChatConversation") is True,
@@ -886,7 +888,6 @@ def _one_head() -> TimedADKAgent:
         user_id_extractor=_user_id,
     )
     agent.detached_turn_hook = _notify_detached_turn
-    agent.post_turn_hook = _persist_hub_rolling_horizon
     return agent
 
 
@@ -923,18 +924,6 @@ def __getattr__(name: str) -> Any:
     if name == "_intro_agent":
         return _intro_head()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-async def _persist_hub_rolling_horizon(owner_id: str, conversation_id: str) -> None:
-    """Silently persist encrypted rolling-horizon digest after RUN_FINISHED (zero turn pause)."""
-    from hushh_mcp.one_adk.rolling_horizon import persist_rolling_horizon_post_turn
-
-    await persist_rolling_horizon_post_turn(
-        _shared_sessions(),
-        app_name=ONE_APP_NAME,
-        user_id=owner_id,
-        session_id=conversation_id,
-    )
 
 
 async def _notify_detached_turn(owner_id: str, conversation_id: str) -> None:
@@ -1110,8 +1099,11 @@ async def list_conversations(
             owner=user_id,
             token=str(token.get("token") or ""),
         )
+    from hushh_mcp.one_adk.conversation_identity import chat_counts
+
     return {
         "user_id": user_id,
+        **chat_counts(response),
         "conversations": [
             {
                 "id": session.id,

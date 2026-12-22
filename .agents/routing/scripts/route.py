@@ -824,7 +824,7 @@ def compose_agent_briefing(agent: Entry, skills_by_id: dict[str, Entry]) -> str:
         out.append(f"{i}. {item}")
 
     out.append("\n## Delegation constraints\n")
-    out.append("- `agents.max_threads = 6`, `agents.max_depth = 1` (see `.agents/config.json`)")
+    out.append("- `agents.max_threads = 6`, `agents.max_depth = 6` with monotonic `Carbon -> Neon -> Hydrogen` lattice decay (see `.agents/config.json`)")
     out.append("- sandbox is read-only; edits stay with the parent session or the built-in worker")
     out.append("- not a second skill system; route domain behavior back to the listed skills")
 

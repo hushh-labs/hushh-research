@@ -8,6 +8,7 @@ import {
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { buildPersonalKnowledgeModelStructureArtifacts } from "@/lib/personal-knowledge-model/manifest";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import type { PkmRequestedWorkflowAuthorization } from "@/lib/personal-knowledge-model/mutation-plan";
 import type { LocationPkmFinalizeAuthorizationV1 } from "@/lib/services/one-location-onboarding-run-client";
 import type { OneLocationPreVaultDraft } from "@/lib/services/one-location-pre-vault-draft-service";
@@ -184,16 +185,86 @@ function isValidLocation(value: unknown): value is SavedLocation {
   );
 }
 
+/** Coerce benign legacy fields on stored entries so historical places never deadlock writes. */
+function normalizeStoredLocation(value: unknown): SavedLocation | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  const rawCategory =
+    typeof raw.category === "string" ? raw.category.trim().toLowerCase() : "";
+  const category: SavedLocationCategory | null =
+    rawCategory === "home" || rawCategory === "work" || rawCategory === "other"
+      ? rawCategory
+      : null;
+  const latitude =
+    typeof raw.latitude === "number"
+      ? raw.latitude
+      : typeof raw.latitude === "string" && raw.latitude.trim() !== ""
+        ? Number(raw.latitude)
+        : NaN;
+  const longitude =
+    typeof raw.longitude === "number"
+      ? raw.longitude
+      : typeof raw.longitude === "string" && raw.longitude.trim() !== ""
+        ? Number(raw.longitude)
+        : NaN;
+  if (
+    !id ||
+    !category ||
+    !Number.isFinite(latitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    !Number.isFinite(longitude) ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return null;
+  }
+  const label =
+    (typeof raw.label === "string" ? raw.label.trim() : "") ||
+    (category === "home" ? "Home" : category === "work" ? "Work" : "Other");
+  const savedAt =
+    typeof raw.savedAt === "string" && Number.isFinite(Date.parse(raw.savedAt))
+      ? raw.savedAt
+      : new Date().toISOString();
+  const address =
+    typeof raw.address === "string"
+      ? raw.address
+      : raw.address === null || raw.address === undefined
+        ? null
+        : String(raw.address);
+  return {
+    ...(raw as SavedLocation),
+    id,
+    category,
+    label,
+    latitude,
+    longitude,
+    address,
+    savedAt,
+  };
+}
+
 /** A tolerant reader must never silently remove unreadable records on a write. */
 function savedLocationsForWrite(domainData: Record<string, unknown>): SavedLocation[] {
   const stored = asRecord(domainData[SAVED_PLACES_KEY]).locations;
   if (stored === undefined) return [];
-  if (!Array.isArray(stored) || !stored.every(isValidLocation)) {
+  if (!Array.isArray(stored)) {
     throw new Error(
       "Review your existing saved places before saving changes. Your records have been preserved.",
     );
   }
-  return stored;
+  const normalized: SavedLocation[] = [];
+  for (const item of stored) {
+    const valid = isValidLocation(item) ? item : normalizeStoredLocation(item);
+    if (!valid) {
+      throw new Error(
+        "Review your existing saved places before saving changes. Your records have been preserved.",
+      );
+    }
+    normalized.push(valid);
+  }
+  return normalized;
 }
 
 function locationsFromDomain(
@@ -202,7 +273,10 @@ function locationsFromDomain(
   const savedPlaces = asRecord(domainData?.[SAVED_PLACES_KEY]);
   const locations = savedPlaces.locations;
   if (!Array.isArray(locations)) return [];
-  return locations.filter(isValidLocation).map((location) => ({
+  return locations
+    .map((item) => (isValidLocation(item) ? item : normalizeStoredLocation(item)))
+    .filter((item): item is SavedLocation => item !== null)
+    .map((location) => ({
     ...location,
     savedFrom: location.savedFrom === "check_in" ? "check_in" : undefined,
     addressBase:
@@ -264,36 +338,82 @@ async function mutateSavedLocations(params: {
   mutate: (locations: SavedLocation[]) => SavedLocation[];
 }): Promise<SavedLocation[]> {
   requireUnlockedVault(params.context);
+  const { userId, vaultKey, vaultOwnerToken } = params.context;
   const activityOwner = snapshotLiveActivityOwner();
   let previousLocations: SavedLocation[] = [];
   let persistedLocations: SavedLocation[] = [];
 
-  const result = await PkmWriteCoordinator.saveMergedDomain({
-    userId: params.context.userId,
-    domain: LOCATION_PKM_DOMAIN,
-    vaultKey: params.context.vaultKey,
-    vaultOwnerToken: params.context.vaultOwnerToken,
-    confirmation: {
-      confirmedByUser: true,
-      surface: "web",
-      source: params.source,
-    },
-    beforeEffect: params.context.beforeEffect,
-    build: (writeContext) => {
-      const updatedAt = new Date().toISOString();
-      savedLocationsForWrite(writeContext.currentDomainData);
-      previousLocations = locationsFromDomain(writeContext.currentDomainData);
-      persistedLocations = params.mutate(previousLocations);
-      return savedPlacesWrite(
-        writeContext.currentDomainData,
-        writeContext.currentManifest,
-        persistedLocations,
-        updatedAt,
-      );
-    },
-  });
+  const fetchSharingImpact = async (timeoutMs: number) =>
+    typeof PersonalKnowledgeModelService.getMutationSharingImpact === "function"
+      ? await Promise.race([
+          PersonalKnowledgeModelService.getMutationSharingImpact({
+            userId,
+            domain: LOCATION_PKM_DOMAIN,
+            scopePath: SAVED_PLACES_KEY,
+            vaultOwnerToken,
+          }).catch(() => undefined),
+          new Promise<undefined>((resolve) => {
+            setTimeout(() => resolve(undefined), timeoutMs);
+          }),
+        ])
+      : undefined;
 
-  if (!result.success) throw new Error(result.message || "Could not save locations to your vault.");
+  // Bound the optional sharing-impact probe so a slow GET never stalls Save Place
+  // for 45+ seconds before the actual vault write even starts. If sharing changed
+  // or the initial probe timed out, refresh sharing impact and retry once cleanly.
+  let sharingImpact = await fetchSharingImpact(8_000);
+  let result: Awaited<ReturnType<typeof PkmWriteCoordinator.saveMergedDomain>> | null = null;
+  for (let impactAttempt = 0; impactAttempt < 2; impactAttempt += 1) {
+    result = await PkmWriteCoordinator.saveMergedDomain({
+      userId,
+      domain: LOCATION_PKM_DOMAIN,
+      vaultKey,
+      vaultOwnerToken,
+      confirmation: {
+        confirmedByUser: true,
+        surface: "web",
+        source: params.source,
+        ...(sharingImpact
+          ? {
+              sharingImpact,
+              sharingImpactAcknowledged: sharingImpact.activeRecipientCount > 0,
+            }
+          : {}),
+      },
+      beforeEffect: params.context.beforeEffect,
+      build: (writeContext) => {
+        const updatedAt = new Date().toISOString();
+        savedLocationsForWrite(writeContext.currentDomainData);
+        previousLocations = locationsFromDomain(writeContext.currentDomainData);
+        persistedLocations = params.mutate(previousLocations);
+        if (persistedLocations === previousLocations) {
+          return {
+            unchanged: true,
+            domainData: writeContext.currentDomainData,
+            summary: {},
+          };
+        }
+        return savedPlacesWrite(
+          writeContext.currentDomainData,
+          writeContext.currentManifest,
+          persistedLocations,
+          updatedAt,
+        );
+      },
+    });
+    if (result.success) break;
+    const shouldRetryImpact =
+      impactAttempt === 0 &&
+      (result.conflict ||
+        !sharingImpact ||
+        Boolean(result.message && /sharing changed/i.test(result.message)));
+    if (!shouldRetryImpact) break;
+    const refreshedImpact = await fetchSharingImpact(10_000);
+    if (!refreshedImpact) break;
+    sharingImpact = refreshedImpact;
+  }
+
+  if (!result?.success) throw new Error(result?.message || "Could not save locations to your vault.");
   if (params.source !== "one_location_saved_place_edit_confirm") recordSavedPlaceChanges(previousLocations, persistedLocations, activityOwner);
   return persistedLocations;
 }
@@ -322,14 +442,17 @@ function savedPlacesWrite(
       source_receipts: receipts,
     },
   };
-  const { manifest } = buildPersonalKnowledgeModelStructureArtifacts({
+  const { manifest, structureDecision } = buildPersonalKnowledgeModelStructureArtifacts({
     domain: LOCATION_PKM_DOMAIN,
     domainData,
     previousManifest,
   });
   return {
     domainData,
-    manifest,
+    manifest: {
+      ...manifest,
+      structure_decision: structureDecision,
+    },
     scopePath: SAVED_PLACES_KEY,
     // Only non-sensitive inventory metadata leaves encrypted PKM.
     summary: {

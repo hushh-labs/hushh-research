@@ -2,7 +2,7 @@
 
 import { Store } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { formatCents } from "@/lib/services/slice-pricing-service";
 import type { PublishableSlice } from "@/lib/one-marketplace/service";
 

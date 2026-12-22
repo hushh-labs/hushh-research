@@ -115,6 +115,18 @@ _nearby_places_cache: TTLCache = TTLCache(
 _directory_cache: TTLCache = TTLCache(
     maxsize=_PLACES_CACHE_MAX_ENTRIES, ttl=_PLACES_CACHE_TTL_SECONDS, timer=lambda: _cache_clock()
 )
+_REVERSE_GEOCODE_CACHE_TTL_SECONDS = 300.0
+_ROUTE_ETA_CACHE_TTL_SECONDS = 120.0
+_reverse_geocode_cache: TTLCache = TTLCache(
+    maxsize=2_000,
+    ttl=_REVERSE_GEOCODE_CACHE_TTL_SECONDS,
+    timer=lambda: _cache_clock(),
+)
+_route_eta_cache: TTLCache = TTLCache(
+    maxsize=2_000,
+    ttl=_ROUTE_ETA_CACHE_TTL_SECONDS,
+    timer=lambda: _cache_clock(),
+)
 _redis_client: "redis_asyncio.Redis | None" = None
 
 
@@ -131,6 +143,8 @@ def clear_places_cache() -> None:
     global _redis_client
     _nearby_places_cache.clear()
     _directory_cache.clear()
+    _reverse_geocode_cache.clear()
+    _route_eta_cache.clear()
     _POOLED_HTTP_CLIENTS.clear()
     _redis_client = None
 
@@ -807,7 +821,9 @@ class GoogleMapsService:
             normalized_text = str(text or "").strip()[:500]
             if normalized_place_id and len(normalized_place_id) <= 300 and normalized_text:
                 distance = prediction.get("distanceMeters")
-                if nearby_only and isinstance(distance, (int, float)):
+                if nearby_only:
+                    if not isinstance(distance, (int, float)):
+                        continue
                     normalized_distance = float(distance)
                     if (
                         not math.isfinite(normalized_distance)
@@ -1359,6 +1375,10 @@ class GoogleMapsService:
         }
 
     async def reverse_geocode(self, *, lat: float, lng: float) -> dict[str, Any]:
+        cache_key = _nearby_geo_cell(lat, lng)
+        cached = _reverse_geocode_cache.get(cache_key)
+        if cached is not None:
+            return dict(cached)
         key = _require_key()
         async with _async_client() as client:
             try:
@@ -1413,11 +1433,13 @@ class GoogleMapsService:
                 components = result.get("address_components") or []
                 if components:
                     name = components[0].get("long_name") or None
-        return {
+        result_payload = {
             "name": name,
             "formattedAddress": formatted,
             "countryCode": country_code,
         }
+        _reverse_geocode_cache[cache_key] = dict(result_payload)
+        return result_payload
 
     async def route_eta(
         self,
@@ -1427,6 +1449,13 @@ class GoogleMapsService:
         dest_lat: float,
         dest_lng: float,
     ) -> dict[str, Any]:
+        eta_cache_key = (
+            *_geo_cell(origin_lat, origin_lng),
+            *_geo_cell(dest_lat, dest_lng),
+        )
+        cached_eta = _route_eta_cache.get(eta_cache_key)
+        if cached_eta is not None:
+            return dict(cached_eta)
         key = _require_key()
         body = {
             "origin": {"location": {"latLng": {"latitude": origin_lat, "longitude": origin_lng}}},
@@ -1466,8 +1495,10 @@ class GoogleMapsService:
         route = routes[0]
         eta_seconds = _parse_duration_seconds(route.get("duration"))
         static_seconds = _parse_duration_seconds(route.get("staticDuration"))
-        return {
+        eta_payload = {
             "etaSeconds": eta_seconds,
             "distanceMeters": int(route.get("distanceMeters", 0) or 0),
             "trafficLevel": _classify_traffic(eta_seconds, static_seconds),
         }
+        _route_eta_cache[eta_cache_key] = dict(eta_payload)
+        return eta_payload

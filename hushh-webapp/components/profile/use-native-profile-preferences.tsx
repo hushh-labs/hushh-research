@@ -8,7 +8,7 @@ import { useAccent, writeAccent } from "@/lib/theme/accent";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { NotificationSettingsService } from "@/lib/services/notification-settings-service";
 import { useSettings } from "@/lib/services/settings-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { nativeDrawers, type NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import type { NativeProfileStyleScenePort } from "@/lib/capacitor/native-profile-style-scene";
 import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presentation";

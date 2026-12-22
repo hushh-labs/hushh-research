@@ -25,6 +25,14 @@ const REQUEST_UUID =
 export const MIN_ANSWER_PRICE_CENTS = 100;
 export const MAX_ANSWER_PRICE_CENTS = 50_000;
 
+export class AnswerRequestAlreadyPendingError extends Error {
+  readonly code = "ANSWER_REQUEST_ALREADY_PENDING";
+  constructor() {
+    super("This request is already waiting for a response.");
+    this.name = "AnswerRequestAlreadyPendingError";
+  }
+}
+
 export const ANSWER_REQUEST_HELPER =
   "They approve the question, the exact information it uses, and the price before you pay.";
 
@@ -221,7 +229,12 @@ export interface AnswerRequestState {
   disposed?: boolean;
   revocationReason?: string | null;
   createdAt?: string | null;
+  expiresAt?: string | null;
   answeredAt?: string | null;
+  cancelledAt?: string | null;
+  declinedAt?: string | null;
+  ownerDisplayName?: string | null;
+  requesterDisplayName?: string | null;
   currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
@@ -304,7 +317,11 @@ export interface PendingAnswerRequest {
   disposed?: boolean;
   revocationReason?: string | null;
   createdAt?: string | null;
+  expiresAt?: string | null;
   answeredAt?: string | null;
+  cancelledAt?: string | null;
+  declinedAt?: string | null;
+  ownerDisplayName?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
@@ -595,7 +612,7 @@ export class AnswerRequestService {
   static async cancel(
     firebaseIdToken: string,
     requestId: string,
-  ): Promise<void> {
+  ): Promise<{ cancelled: boolean; requestStatus?: string; cancelledAt?: string | null }> {
     if (!firebaseIdToken) throw new Error("Sign in to cancel");
     const response = await ApiService.apiFetch(
       `${requestPath(requestId)}/cancel`,
@@ -606,6 +623,16 @@ export class AnswerRequestService {
       },
     );
     if (!response.ok) throw new Error("This request could not be cancelled");
+    const payload = await response.json().catch(() => null) as {
+      cancelled?: boolean;
+      requestStatus?: string;
+      cancelledAt?: string | null;
+    } | null;
+    return {
+      cancelled: payload?.cancelled !== false,
+      requestStatus: payload?.requestStatus ?? "cancelled",
+      cancelledAt: payload?.cancelledAt ?? null,
+    };
   }
 
   /** Preparation and paid recovery awaiting this owner's device. Scope handles only. */
@@ -734,7 +761,7 @@ export class AnswerRequestService {
     firebaseIdToken: string,
     personRef: string,
     terms: AnswerRequestTerms,
-    options?: { clientRequestId: string; isEffectCurrent?: () => boolean },
+    options?: { clientRequestId: string; isEffectCurrent?: () => boolean; preventPendingDuplicate?: boolean },
   ): Promise<{ requestId: string }> {
     if (!firebaseIdToken) throw new Error("Sign in to send this request");
     if (!validAnswerRequest(terms))
@@ -749,6 +776,7 @@ export class AnswerRequestService {
       },
       body: JSON.stringify({
         ...(options ? { clientRequestId: options.clientRequestId } : {}),
+        ...(options?.preventPendingDuplicate === true ? { preventPendingDuplicate: true } : {}),
         personRef,
         question: terms.question.trim(),
         periodStart: terms.periodStart,
@@ -768,6 +796,14 @@ export class AnswerRequestService {
       if (code === 403)
         throw new Error("You need an active connection with this person.");
       if (code === 422) throw new Error("Check the request details.");
+      if (code === 409 && options?.preventPendingDuplicate === true) {
+        const body = await readJson(response);
+        if (body.detail && typeof body.detail === "object" &&
+            (body.detail as Record<string, unknown>).code === "ANSWER_REQUEST_ALREADY_PENDING") {
+          throw new AnswerRequestAlreadyPendingError();
+        }
+        throw new Error("The request choices changed. Close this form and try again.");
+      }
       throw new Error("This request could not be sent. Try again.");
     }
     const value = await readJson(response);

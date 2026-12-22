@@ -38,7 +38,7 @@ for (const width of [393, 1280]) {
     await picker.getByRole("button", { name: /Signed agreement/ }).click();
     await button("Track").click();
     await expect(
-      page.getByText("1 conversation", { exact: true }),
+      button("You’re waiting for 1 reply"),
     ).toBeVisible();
     await page.screenshot({
       path: info.outputPath("board.png"),
@@ -65,68 +65,91 @@ for (const width of [393, 1280]) {
     await button("Open signed.pdf").click();
     await button("I’ve reviewed it").click();
     await button("Draft reply").click();
+    await expect(page.getByLabel("What would you like to say?")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
     await expect(page.getByLabel("Message")).toHaveValue(
       "Draft for a@example.test",
     );
   });
 }
 
-// The Follow-ups board is independent floating cards, each fitted to its own words: titles and reasons take
-// at most two lines and only the lines they use, nothing runs past the card's padding, and there are no gaps.
-for (const width of [360, 393, 744, 760, 768, 812, 1280]) {
+// The active status is one list. Measure the rendered targets and row bounds, not class names.
+for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Follow-ups cards fit their words, with no overflow or gaps, at ${width}px (${theme})`, async ({ page }, info) => {
+    test(`Follow-ups tabs, actions and rows at ${width}px (${theme})`, async ({ page }, info) => {
+      const errors: string[] = [];
+      page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
       await open(page, width, "board", "", theme);
-      await expect(page.getByRole("article").first()).toBeVisible();
-      // The longest action label there is ("Review draft"), so the check holds for every card state.
-      await page.locator("article footer button:first-child").evaluateAll((buttons) => buttons.forEach((button) => { button.textContent = "Review draft"; }));
-      const cards = await page.getByRole("article").evaluateAll((elements) =>
-        elements.map((element) => {
-          const box = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          const pad = { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight), bottom: parseFloat(style.paddingBottom) };
-          const parts = Array.from(element.children) as HTMLElement[];
-          const last = parts[parts.length - 1]!.getBoundingClientRect();
-          const title = element.querySelector("h4")!.getBoundingClientRect();
-          const reason = element.querySelector("p")!.getBoundingClientRect();
-          // Every part, and every button inside the action row, stays inside the card's padding.
-          const reach = Math.max(...Array.from(element.querySelectorAll("*")).map((node) => (node as HTMLElement).getBoundingClientRect().right));
-          return {
-            width: Math.round(box.width),
-            radius: style.borderTopLeftRadius,
-            lifted: style.boxShadow !== "none",
-            overflowRight: Math.round(reach - (box.right - pad.right)),
-            titleLines: Math.round(title.height / 22),
-            reasonLines: Math.round(reason.height / 19),
-            gapBetweenTitleAndReason: Math.round(reason.top - title.bottom),
-            emptyBelow: Math.round(box.bottom - last.bottom - pad.bottom - 1),
-            // The card's action and "Why this?" sit on one line: their centres match, and neither is cut off.
-            actionRowSpread: (() => {
-              const centres = Array.from(element.querySelectorAll("footer button")).map((button) => {
-                const rect = (button as HTMLElement).getBoundingClientRect();
-                return rect.top + rect.height / 2;
-              });
-              return Math.round(Math.max(...centres) - Math.min(...centres));
-            })(),
-            actionClipped: Array.from(element.querySelectorAll("footer button")).some((button) => (button as HTMLElement).scrollWidth > (button as HTMLElement).clientWidth + 1),
-          };
-        }),
-      );
-      expect(cards.length).toBeGreaterThan(1);
-      for (const card of cards) {
-        expect(card.radius).toBe("20px");
-        expect(card.lifted).toBe(true);
-        expect(card.overflowRight).toBeLessThanOrEqual(1);
-        expect(card.titleLines).toBeLessThanOrEqual(2);
-        expect(card.reasonLines).toBeLessThanOrEqual(2);
-        expect(card.gapBetweenTitleAndReason).toBeLessThanOrEqual(5);
-        expect(Math.abs(card.emptyBelow)).toBeLessThanOrEqual(2);
-        expect(card.actionRowSpread).toBeLessThanOrEqual(1);
-        expect(card.actionClipped).toBe(false);
+      const tabs = page.getByRole("tablist", { name: "Follow-up status" });
+      await expect(tabs.getByRole("tab")).toHaveCount(3);
+      const banner = page.locator('[data-mail-hero="followups"]');
+      const links = banner.getByRole("button");
+      await expect(links).toHaveCount(2);
+      await expect(links.first()).toHaveCSS("font-size", "16px");
+      await expect(links.last()).toHaveCSS("font-size", "12px");
+      const first = (await links.first().boundingBox())!;
+      const second = (await links.last().boundingBox())!;
+      expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+      expect(first.x).toBeCloseTo(second.x, 1);
+      const panel = page.getByRole("region", { name: "To Do" });
+      await expect(panel.getByRole("button", { name: "Track a conversation" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Done" })).toHaveCount(0);
+      const rows = await panel.getByRole("article").evaluateAll(elements => elements.map(element => {
+        const row = element.getBoundingClientRect();
+        const buttons = Array.from(element.querySelectorAll("button"), button => button.getBoundingClientRect());
+        const summary = element.querySelector("h4")!;
+        const description = element.querySelector("p")!;
+        const text = description.getBoundingClientRect();
+        const action = buttons[0]!;
+        const pill = element.querySelector('[data-slot="mail-action-pill"]')!;
+        return {
+          left: row.left, width: row.width, top: row.top, bottom: row.bottom,
+          line: getComputedStyle(element).borderTopWidth,
+          titleSize: getComputedStyle(summary).fontSize,
+          bodySize: getComputedStyle(description).fontSize,
+          pillSize: getComputedStyle(pill).fontSize,
+          actionSize: Math.min(...buttons.map(button => Math.min(button.height, button.width))),
+          pillHeight: pill.getBoundingClientRect().height,
+          radius: getComputedStyle(pill).borderRadius,
+          overlap: text.right > action.left + 1 && text.bottom > action.top + 1,
+          clipped: pill.scrollWidth > pill.clientWidth + 1 || Array.from(element.querySelectorAll("h4,p,small,button"))
+            .some(node => node.getBoundingClientRect().right > row.right + 1 || node.getBoundingClientRect().left < row.left - 1),
+        };
+      }));
+      expect(rows.length).toBeGreaterThan(1);
+      for (const [index, row] of rows.entries()) {
+        expect(row.radius).toBe("9999px");
+        expect(row.left).toBe(rows[0].left);
+        expect(row.width).toBe(rows[0].width);
+        if (index) expect(row.top).toBeCloseTo(rows[index - 1]!.bottom, 1);
+        expect(row.line).toBe("1px");
+        expect(row.titleSize).toBe("14px");
+        expect(row.bodySize).toBe("12px");
+        expect(row.pillSize).toBe("12px");
+        expect(row.actionSize).toBeGreaterThanOrEqual(44);
+        expect(row.pillHeight).toBe(32);
+        expect(row.overlap).toBe(false);
+        expect(row.clipped).toBe(false);
       }
-      expect(new Set(cards.map((card) => card.width)).size).toBe(1);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: info.outputPath(`board-${width}-${theme}.png`), fullPage: true });
+      const trigger = panel.getByRole("button", { name: /^Actions for/ }).first();
+      await trigger.hover();
+      await trigger.click();
+      await expect(page.getByRole("menuitem", { name: "Move to In Progress" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Mark done" })).toBeVisible();
+      await expect(page.locator("select")).toHaveCount(0);
+      if (width === 390 || width === 1280) await page.screenshot({ path: info.outputPath(`menu-${width}-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await links.last().click();
+      await expect(tabs.getByRole("tab", { name: "In Progress" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("button", { name: "Plan a follow-up" })).toBeVisible();
+      await tabs.getByRole("tab", { name: "Done" }).click();
+      await expect(page.getByText("1 completed")).toBeVisible();
+      await links.first().click();
+      await expect(panel).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(errors).toEqual([]);
     });
   }
 }
@@ -136,6 +159,7 @@ for (const width of [393, 1280]) {
   for (const theme of ["light", "dark"] as const) {
     test(`Done list swipes to keep or remove at ${width}px (${theme})`, async ({ page }, info) => {
       await open(page, width, "board", "", theme);
+      await page.getByRole("tab", { name: "Done" }).click();
       await page.getByRole("button", { name: "View Done conversations" }).click();
       const dialog = page.getByRole("dialog", { name: "Done" });
       await expect(dialog).toBeVisible();
@@ -177,6 +201,11 @@ for (const width of [393, 1280]) {
       await page.mouse.up();
       await expect(dialog.getByText("Pricing sheet sent to Priya")).toHaveCount(0);
       await expect(dialog.getByText("No conversations here.")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByText("0 completed")).toBeVisible();
+      await expect(page.getByText("Nothing completed yet.")).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`done-empty-${width}-${theme}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   }

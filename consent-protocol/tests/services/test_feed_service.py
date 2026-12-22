@@ -1561,3 +1561,73 @@ def test_feed_activity_policy_ships_in_root_and_backend_build_context():
     assert in_context.read_text(encoding="utf-8").replace("\r\n", "\n") == canonical.read_text(
         encoding="utf-8"
     ).replace("\r\n", "\n")
+
+
+def test_feed_schema_capability_probes_are_cached_across_service_instances(monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.feed_service import FeedService, clear_feed_schema_cache
+
+    monkeypatch.setenv("WALLET_CARD_ACCESS_ENABLED", "true")
+    clear_feed_schema_cache()
+
+    executed: list[str] = []
+
+    class SharedDb:
+        def execute_raw(self, sql, params):
+            executed.append(sql)
+            if "to_regclass(" in sql:
+                return SimpleNamespace(data=[{"available": True}])
+            return SimpleNamespace(data=[])
+
+    shared_db = SharedDb()
+    first = FeedService()
+    first._db = shared_db
+    second = FeedService()
+    second._db = shared_db
+
+    first._grouped_feed_sql(count=True)
+    first_count = len(executed)
+    assert first_count > 0
+
+    second._grouped_feed_sql(count=True)
+    assert len(executed) == first_count
+
+    clear_feed_schema_cache()
+    second_after_clear = FeedService()
+    second_after_clear._db = shared_db
+    second_after_clear._grouped_feed_sql(count=True)
+    assert len(executed) == first_count * 2
+
+
+def test_search_sql_collation_falls_back_cleanly_on_postgres_15() -> None:
+    from hushh_mcp.services.feed_search_query import search_sql
+    from hushh_mcp.services.feed_search_reader import _resolve_label_collation
+
+    class _Pg15Db:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute_raw(self, _sql: str, _params: dict):
+            self.calls += 1
+            return SimpleNamespace(data=[])
+
+    class _Pg17Db:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute_raw(self, _sql: str, _params: dict):
+            self.calls += 1
+            return SimpleNamespace(data=[{"1": 1}])
+
+    pg15 = _Pg15Db()
+    pg17 = _Pg17Db()
+    assert _resolve_label_collation(pg15) is None
+    assert _resolve_label_collation(pg15) is None
+    assert pg15.calls == 1
+    assert _resolve_label_collation(pg17) == "pg_c_utf8"
+    assert pg17.calls == 1
+    assert "COLLATE" not in search_sql("WHERE f.user_id = :user_id", label_collation=None)
+    assert 'COLLATE "pg_c_utf8"' in search_sql(
+        "WHERE f.user_id = :user_id", label_collation="pg_c_utf8"
+    )

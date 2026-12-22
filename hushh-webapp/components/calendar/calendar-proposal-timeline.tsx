@@ -49,13 +49,19 @@ export function ProposalTimeline({ date, zone, columns, original, proposal, minu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day.start]);
 
-  // A proposal typed or suggested somewhere out of sight is brought into view; one picked on screen never moves the day under the pointer.
-  const proposalY = proposal ? y(proposal.start) : null;
+  // A proposal that lands out of sight, or near an edge, glides to the middle of the view. One already
+  // comfortably in the middle half stays put, so choosing on screen never shifts the day under the pointer.
+  const proposalMid = proposal ? y((proposal.start + proposal.end) / 2) : null;
   useEffect(() => {
     const view = scroller.current;
-    if (!view || proposalY === null) return;
-    if (proposalY < view.scrollTop + 1.5 * HOUR_PX || proposalY > view.scrollTop + view.clientHeight - HOUR_PX) view.scrollTop = Math.max(0, proposalY - 2.5 * HOUR_PX);
-  }, [proposalY]);
+    if (!view || proposalMid === null) return;
+    const top = view.scrollTop, height = view.clientHeight;
+    if (height > 0 && proposalMid > top + height * 0.25 && proposalMid < top + height * 0.75) return;
+    const target = Math.max(0, proposalMid - (height || 5 * HOUR_PX) / 2);
+    const still = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof view.scrollTo === "function") view.scrollTo({ top: target, behavior: still ? "auto" : "smooth" });
+    else view.scrollTop = target;
+  }, [proposalMid]);
 
   const raw = (clientY: number) => day.start + ((clientY - hit.current!.getBoundingClientRect().top) / HOUR_PX) * HOUR;
   const room = (start: number) => Math.min(start + minutes * MINUTE, day.end);
@@ -96,7 +102,7 @@ export function ProposalTimeline({ date, zone, columns, original, proposal, minu
   const within = (span: ScheduleInterval | null) => (span && span.start < day.end && span.end > day.start ? span : null);
   const band = within(original), chosen = within(proposal);
   return <div className={styles.scroller} ref={scroller} data-testid="proposal-timeline">
-    <div className={styles.grid} style={{ gridTemplateColumns: `3.25rem repeat(${columns.length}, minmax(8rem, 1fr))` }}>
+    <div className={styles.grid} style={{ gridTemplateColumns: `3.25rem repeat(${columns.length}, minmax(7rem, 1fr))` }}>
       <div className={styles.corner} />
       {columns.map(column => <div key={`head:${column.key}`} className={styles.colHead} title={column.hint}>
         <strong>{column.label}</strong>{column.hint ? <small>{column.hint}</small> : null}

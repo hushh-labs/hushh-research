@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 492,
-  "expected_schema_head": 492,
+  "expected_migration_version": 498,
+  "expected_schema_head": 498,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -172,6 +172,7 @@
     "invalidate_drive_collection_sync",
     "invalidate_drive_group_index",
     "invalidate_drive_packet_sources",
+    "invalidate_gmail_request_monitor",
     "invalidate_selected_drive_documents",
     "issue_pkm_upgrade_claim_v1",
     "mark_drive_bulk_share_v1_removal_source",
@@ -253,6 +254,7 @@
     "reserve_erasure_grant_release",
     "reserve_personal_agent_cloud_removal",
     "reserve_personal_agent_erasure",
+    "reset_gmail_request_monitor",
     "reset_one_attempt_email",
     "reset_one_lifecycle_email_state",
     "resolve_feed_counterpart_user_id",
@@ -295,6 +297,7 @@
     "retire_superseded_pod_signing_key",
     "rollback_pkm_domain_revision_v1",
     "rotate_followup_read_generation",
+    "clear_stale_gmail_mailbox_portrait",
     "settle_legacy_account_generation",
     "stamp_account_generation_retirement",
     "stamp_drive_owner_payout_held_at",
@@ -361,6 +364,7 @@
     "verify_erasure_mail_preflight",
     "verify_erasure_owner_access_preflight",
     "verify_erasure_secret_preflight",
+    "guard_direct_message_preferences",
     "scope_commerce_immutable",
     "scope_commerce_balanced",
     "scope_commerce_posting_admission",
@@ -1477,6 +1481,16 @@
       "created_at",
       "id"
     ],
+    "direct_message_conversation_preferences": [
+      "archived_at",
+      "conversation_id",
+      "created_at",
+      "favorite",
+      "muted",
+      "pinned_at",
+      "updated_at",
+      "user_id"
+    ],
     "direct_message_push_outbox": [
       "attempts",
       "due_at",
@@ -2583,7 +2597,9 @@
       "last_scan_completed_at",
       "monitor_cursor",
       "monitor_history_id",
+      "monitor_mail_generation",
       "monitor_message_offset",
+      "monitor_subject_sha256",
       "monitoring_enabled",
       "monitoring_enabled_at",
       "monitoring_generation",
@@ -2605,6 +2621,7 @@
       "created_at",
       "gmail_message_id",
       "gmail_thread_id",
+      "monitor_retired",
       "received_at",
       "requested_field_labels",
       "sender_hmac",
@@ -2907,7 +2924,9 @@
       "send_grant_generation",
       "status",
       "user_id",
-      "followup_read_generation"
+      "followup_read_generation",
+      "mailbox_portrait",
+      "mailbox_portrait_refresh_after"
     ],
     "kai_run_state": [
       "run_id",

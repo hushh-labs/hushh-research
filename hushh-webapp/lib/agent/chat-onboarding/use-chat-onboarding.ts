@@ -13,6 +13,7 @@
  * - confirmed answers go to encrypted memory, client-side.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { morphyToast } from "@hushh/morphy/ui/toast-utils";
 import {
   normalizeOneName,
   parseOneNameAnswer,
@@ -85,15 +86,25 @@ export function runChatOnboardingEvent(
       const currentSave = () => {
         const current = useChatOnboardingSession.getState();
         const keys = host.vault();
-        return current.userId === owner && current.machine === result.state &&
-          isVaultSessionEpochCurrent(epoch) && keys.vaultKey === vaultKey &&
-          keys.vaultOwnerToken === vaultOwnerToken && host.isCurrent();
+        return (
+          current.userId === owner &&
+          isVaultSessionEpochCurrent(epoch) &&
+          keys.vaultKey === vaultKey &&
+          keys.vaultOwnerToken === vaultOwnerToken &&
+          host.isCurrent()
+        );
       };
       const save = !owner
         ? Promise.resolve(false)
         : effect.type === "save_agent_name"
-          ? saveOneName({ userId: owner, vaultKey, vaultOwnerToken, name: effect.name,
-              surface: "chat", isCurrent: currentSave })
+          ? saveOneName({
+              userId: owner,
+              vaultKey,
+              vaultOwnerToken,
+              name: effect.name,
+              surface: "chat",
+              isCurrent: currentSave,
+            })
           : saveChatOnboardingPreferences({
               userId: owner,
               vaultKey,
@@ -105,12 +116,21 @@ export function runChatOnboardingEvent(
               mayPublish: currentSave,
             });
       void save.catch(() => false).then((ok) => {
-        // Ignore a result that lands after the signed-in person changed.
-        if (useChatOnboardingSession.getState().userId !== owner || useChatOnboardingSession.getState().machine !== result.state) return;
-        runChatOnboardingEvent(
-          { type: "save_result", ok: ok && currentSave(), anchor: host.anchor(), today: localCalendarDate() },
-          host,
-        );
+        if (useChatOnboardingSession.getState().userId !== owner || !currentSave()) return;
+        if (!ok) {
+          morphyToast.error(
+            effect.type === "save_agent_name"
+              ? "Could not save that agent name right now."
+              : "Could not save your reply style right now.",
+          );
+        }
+        const activeMachine = useChatOnboardingSession.getState().machine;
+        if (activeMachine?.step === "saving" || activeMachine?.step === "saving_name") {
+          runChatOnboardingEvent(
+            { type: "save_result", ok, anchor: host.anchor(), today: localCalendarDate() },
+            host,
+          );
+        }
       });
     }
   }
@@ -279,7 +299,8 @@ export function useChatOnboarding(input: {
 
   const onCustomName = useCallback((turn: ChatOnboardingTurn, name: string) => {
     const normalized = normalizeOneName(name);
-    if (!normalized || !turn.customName || !isActiveTurn(turn)) return;
+    const machine = useChatOnboardingSession.getState().machine;
+    if (!normalized || !acceptsNameAnswer(machine) || !isActiveTurn(turn)) return;
     dispatch({ type: "custom_name", name: normalized, anchor: anchor() });
   }, [anchor, dispatch, isActiveTurn]);
 

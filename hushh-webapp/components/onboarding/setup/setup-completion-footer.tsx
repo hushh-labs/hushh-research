@@ -2,9 +2,18 @@
 
 import { Loader2 } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
-import type { ColorVariant, ComponentEffect } from "@/lib/morphy-ux/types";
+import { Button } from "@hushh/morphy/ui/button";
+import type { ColorVariant, ComponentEffect } from "@hushh/morphy/ui/types";
 import { cn } from "@/lib/utils";
+
+/**
+ * The pinned placement. `bottom` adds only the chrome the scroll root's pad has
+ * not reserved; the bottom padding is the keyboard-or-home-indicator floor plus
+ * a 12px gap; the fade lets content scroll under the action legibly in both
+ * themes (`--background` is the page canvas in light and dark).
+ */
+export const SETUP_FOOTER_PINNED_CLASSNAME =
+  "sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-20 bg-[linear-gradient(to_bottom,transparent,var(--background)_24%)] pt-3 pb-[calc(max(var(--kb-height,0px)-var(--app-scroll-bottom-pad,0px),var(--app-safe-area-bottom-effective,0px))+0.75rem)]";
 
 type SetupCompletionFooterProps = {
   label: string;
@@ -38,10 +47,23 @@ type SetupCompletionFooterProps = {
    * that already owns it say so, rather than every nested footer guessing.
    */
   insetBottom?: boolean;
+  /**
+   * Keeps the action in view above the bottom bars on a long step (UAT-04).
+   *
+   * In flow, the first-run action sat below the first screen on a 390px phone
+   * with the "Talk to One" bar over it. Pinned, it rides the shared
+   * `--app-sticky-bottom-offset` token: the scroll root's own
+   * `--app-scroll-bottom-pad` already lifts a sticky child by that pad, and the
+   * token is exactly the bottom chrome the pad has not covered, so the action
+   * always clears the bars without a second, guessed reserve. The keyboard
+   * term matches the Location flow footer, the other pinned action.
+   */
+  pinned?: boolean;
   /** Lets the hub make "Skip" intentionally quieter than a verified finish. */
   variant?: ColorVariant;
   /** Flat controls use the shared fade state layer in both themes. */
   effect?: ComponentEffect;
+  size?: "standard" | "prominent";
 };
 
 /**
@@ -68,8 +90,10 @@ export function SetupCompletionFooter({
   purpose,
   supportingText,
   insetBottom = true,
+  pinned = false,
   variant = "blue",
   effect = "fill",
+  size = "prominent",
 }: SetupCompletionFooterProps) {
   // A pending setup is deliberately secondary, but it must retain the same
   // Foundation accent and tactile feedback as the Agent Bar. Keeping callers
@@ -100,11 +124,14 @@ export function SetupCompletionFooter({
 
   return (
     <div
+      data-setup-footer-placement={pinned ? "pinned" : "flow"}
       className={cn(
         "mt-4",
-        insetBottom
-          ? "pb-[calc(var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))+24px)] sm:pb-8"
-          : "pb-6",
+        pinned
+          ? SETUP_FOOTER_PINNED_CLASSNAME
+          : insetBottom
+            ? "pb-[calc(var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))+24px)] sm:pb-8"
+            : "pb-6",
       )}
     >
       <div className="relative z-20 space-y-2 bg-transparent">
@@ -122,7 +149,7 @@ export function SetupCompletionFooter({
             loading={busy}
             variant={visualVariant}
             effect={effect}
-            size="prominent"
+            size={size}
             fullWidth
             className={cn(
               isQuietSetupAction &&

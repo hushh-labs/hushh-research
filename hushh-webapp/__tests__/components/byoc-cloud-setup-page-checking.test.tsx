@@ -30,7 +30,7 @@ vi.mock("@/lib/utils/browser-navigation", async (original) => ({
   ...(await original<object>()), requestInternalAppNavigation: () => false,
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: () => undefined,
 }));
 
@@ -58,7 +58,7 @@ vi.mock("@/components/connections/byoc-cloud-card", () => ({
 }));
 
 vi.mock("@/components/onboarding/setup/setup-completion-footer", () => ({
-  SetupCompletionFooter: ({ disabled, onComplete, label }: { disabled: boolean; onComplete: () => void; label: string }) => <button disabled={disabled} onClick={onComplete}>{label}</button>,
+  SetupCompletionFooter: ({ disabled, onComplete, label, testId, pinned }: { disabled: boolean; onComplete: () => void; label: string; testId?: string; pinned?: boolean }) => <button disabled={disabled} onClick={onComplete} data-testid={testId} data-pinned={pinned ? "true" : undefined}>{label}</button>,
 }));
 vi.mock("@/components/connections/gemini-runtime-configuration-page", () => ({
   GeminiRuntimeConfigurationPage: ({ onSetupReadyChange }: { onSetupReadyChange: (ready: boolean) => void }) => <button onClick={() => onSetupReadyChange(true)}>Save AI access</button>,
@@ -98,7 +98,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     vi.useRealTimers();
   });
 
-  it.each([false, undefined])("keeps Confidential Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
+  it.each([false, undefined])("keeps Private Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
     mockAgentStatus.mockResolvedValue({ hostingMode: "unplaced", featureEnabled });
     fixture.search = "intent=migrate";
     render(<ByocCloudSetupPage />);
@@ -236,7 +236,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     expect(screen.queryByTestId("byoc-cloud-check-timed-out")).toBeNull();
   });
 
-  it("shows Confidential Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
+  it("shows Private Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
     mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
     render(<ByocCloudSetupPage />);
 
@@ -382,5 +382,50 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
 
     expect(screen.getByTestId("hosting-connecting")).toBeTruthy();
     expect(screen.queryByTestId("byoc-cloud-connected")).toBeNull();
+  });
+
+  // UAT 2026-12-18: on a build where Bring your own cloud is Coming soon, an
+  // unplaced person saw only that disabled card and an "Open Home" that looped
+  // straight back to setup. Every new person must still reach the sandbox.
+  it.each(["uat", "production"])(
+    "lets an unplaced person start Private Sandbox on a %s build where own cloud is Coming soon",
+    async (appEnv) => {
+      vi.stubEnv("NEXT_PUBLIC_APP_ENV", appEnv);
+      try {
+        mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced", state: "none" } as never);
+        render(<ByocCloudSetupPage />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+
+        expect(screen.queryByTestId("byoc-coming-soon-card")).toBeNull();
+        expect(screen.queryByTestId("byoc-open-home-fallback")).toBeNull();
+        expect(screen.getByTestId("cloud-tier-own")).toBeDisabled();
+        expect(screen.getByTestId("cloud-tier-own")).toHaveTextContent("Coming soon");
+        fireEvent.click(screen.getByTestId("cloud-tier-hosted"));
+        // UAT-04: plain words, one primary action, pinned above the bottom bars.
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Hussh Private Sandbox");
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Nothing to set up.");
+        expect(screen.getByTestId("cloud-tier-hosted")).not.toHaveTextContent(/isolated container/i);
+        const commit = screen.getByTestId("cloud-tier-hosted-continue");
+        expect(commit).toHaveTextContent("Use Private Sandbox");
+        expect(commit).toHaveAttribute("data-pinned", "true");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("never opens own-cloud setup from an own intent on a build where it is Coming soon", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    try {
+      fixture.search = "intent=own";
+      mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced", state: "none" } as never);
+      render(<ByocCloudSetupPage />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+
+      expect(screen.queryByTestId("byoc-cloud-card")).toBeNull();
+      expect(screen.getByTestId("cloud-tier-hosted")).toBeEnabled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -50,18 +50,40 @@ def _assert_unit_job(workflow: str) -> None:
 
 
 def _assert_database_pair(workflow: str) -> None:
+    protocol_one = _job_block(workflow, "protocol-check")
+    protocol_two = _job_block(workflow, "protocol-check-two")
+    protocol_three = _job_block(workflow, "protocol-check-three")
+    _assert_job_name(protocol_one, "Protocol (Python)")
+    _assert_job_name(protocol_two, "Protocol (Python) (2/3)")
+    _assert_job_name(protocol_three, "Protocol (Python) (3/3)")
+    assert 'CI_PROTOCOL_SHARD: "1"' in protocol_one
+    assert 'CI_PROTOCOL_SHARD: "2"' in protocol_two
+    assert 'CI_PROTOCOL_SHARD: "3"' in protocol_three
+    assert 'PROTOCOL_PARALLEL_SHARD_COUNT: "3"' in protocol_one
+    assert "services: *protocol_services" in protocol_two
+    assert "steps: *protocol_steps" in protocol_two
+    assert "services: *protocol_services" in protocol_three
+    assert "steps: *protocol_steps" in protocol_three
+
     first = _job_block(workflow, "protocol-database-check")
     second = _job_block(workflow, "protocol-database-check-two")
-    _assert_job_name(first, "Protocol Database (1/2)")
-    _assert_job_name(second, "Protocol Database (2/2)")
+    third = _job_block(workflow, "protocol-database-check-three")
+    fourth = _job_block(workflow, "protocol-database-check-four")
+    _assert_job_name(first, "Protocol Database (1/4)")
+    _assert_job_name(second, "Protocol Database (2/4)")
+    _assert_job_name(third, "Protocol Database (3/4)")
+    _assert_job_name(fourth, "Protocol Database (4/4)")
     assert 'CI_DATABASE_SHARD: "1"' in first
     assert 'CI_DATABASE_SHARD: "2"' in second
-    assert "strategy:" not in first and "strategy:" not in second
+    assert 'CI_DATABASE_SHARD: "3"' in third
+    assert 'CI_DATABASE_SHARD: "4"' in fourth
+    assert all("strategy:" not in block for block in (first, second, third, fourth))
     assert "PROTOCOL_TEST_PARTITION: database" in first
-    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "2"' in first
+    assert 'PROTOCOL_DATABASE_SHARD_COUNT: "4"' in first
     assert "run: bash scripts/run-test-ci.sh" in first
-    assert "services: *database_services" in second
-    assert "steps: *database_steps" in second
+    for replica in (second, third, fourth):
+        assert "services: *database_services" in replica
+        assert "steps: *database_steps" in replica
 
 
 def _assert_status_gate(workflow: str) -> None:
@@ -69,19 +91,34 @@ def _assert_status_gate(workflow: str) -> None:
     required_jobs = (
         "web-targeted-check",
         "web-full-suite-check",
+        "protocol-check",
+        "protocol-check-two",
+        "protocol-check-three",
         "protocol-database-check",
         "protocol-database-check-two",
+        "protocol-database-check-three",
+        "protocol-database-check-four",
     )
     needs = gate.split("    needs:\n", 1)[1].split("\n    if:", 1)[0]
     for job in required_jobs:
         assert f"- {job}" in needs, f"ci-status must need {job}"
     assert "WEB_TARGETED=\"${{ needs['web-targeted-check'].result }}\"" in gate
     assert "WEB_FULL_SUITE=\"${{ needs['web-full-suite-check'].result }}\"" in gate
+    assert "PROTOCOL_TWO=\"${{ needs['protocol-check-two'].result }}\"" in gate
+    assert "PROTOCOL_THREE=\"${{ needs['protocol-check-three'].result }}\"" in gate
     assert (
         "PROTOCOL_DATABASE=\"${{ needs['protocol-database-check'].result }}\"" in gate
     )
     assert (
         "PROTOCOL_DATABASE_TWO=\"${{ needs['protocol-database-check-two'].result }}\""
+        in gate
+    )
+    assert (
+        "PROTOCOL_DATABASE_THREE=\"${{ needs['protocol-database-check-three'].result }}\""
+        in gate
+    )
+    assert (
+        "PROTOCOL_DATABASE_FOUR=\"${{ needs['protocol-database-check-four'].result }}\""
         in gate
     )
     assert (
@@ -92,14 +129,36 @@ def _assert_status_gate(workflow: str) -> None:
         'if [ "${{ needs[\'preflight-gate\'].outputs.frontend }}" = "true" ] && [ "$WEB_FULL_SUITE" != "success" ]; then'
         in gate
     )
+    # Database shards are required with backend unless a pull request to dev
+    # explicitly deferred them to the merge queue (database=false).
     assert (
-        'if [ "${{ needs[\'preflight-gate\'].outputs.backend }}" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
+        'if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then\n'
+        "            DATABASE_REQUIRED=true"
         in gate
     )
     assert (
-        'if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi'
+        'if [ "$DATABASE_REQUIRED" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
         in gate
     )
+    # Only an affected-tests run drops the extra shards; its own refusals are
+    # covered by consent-protocol/tests/test_ci_status_gate_fails_closed.py.
+    assert (
+        'PROTOCOL_SHARDS_REQUIRED="$BACKEND_SELECTED"\n'
+        '          DATABASE_SHARDS_REQUIRED="$DATABASE_REQUIRED"\n'
+        '          if [ "$BACKEND_TESTS" = "affected" ]; then\n'
+        in gate
+    )
+    assert gate.count("_SHARDS_REQUIRED=") == 4
+    for var in ("PROTOCOL_TWO", "PROTOCOL_THREE"):
+        assert (
+            f'if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
+            in gate
+        )
+    for var in ("PROTOCOL_DATABASE_TWO", "PROTOCOL_DATABASE_THREE", "PROTOCOL_DATABASE_FOUR"):
+        assert (
+            f'if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
+            in gate
+        )
     assert not re.search(r"^  web-editor-performance-check:$", workflow, re.M)
     assert "WEB_EDITOR_PERF" not in gate
 

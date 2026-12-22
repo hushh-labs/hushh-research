@@ -5,7 +5,7 @@ vi.mock("@/lib/services/account-cloud-cleanup", () => ({ cloudCleanupErrorMessag
 vi.mock("@/lib/flows/delete-account", () => ({ resolveDeleteAccountAuth: mocks.auth }));
 vi.mock("@/lib/one/azure-sign-in", () => ({ AZURE_SIGN_IN_CHANNEL: "hussh-azure-sign-in", ANNOUNCE_WAIT_MS: 8000, isAzureSignInAvailable: () => true, openSignInPopup: mocks.popup, captureSignInPopupOwner: () => () => true }));
 vi.mock("@/lib/utils/browser-navigation", () => ({ assignWindowLocation: vi.fn() }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: vi.fn(), promise: (p: Promise<unknown>) => ({ unwrap: () => p }) } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: vi.fn(), promise: (p: Promise<unknown>) => ({ unwrap: () => p }) } }));
 // Actual forms/callbacks; shared overlay/Back/layout has its own browser owner.
 vi.mock("@/components/ui/alert-dialog", () => ({ AlertDialogFooter: ({ children }: { children: React.ReactNode }) => <div>{children}</div>, AlertDialogAction: ({ children, variant: _variant, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string }) => <button {...props}>{children}</button> }));
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";

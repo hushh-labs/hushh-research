@@ -46,8 +46,8 @@ import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connect
 import { googleCalendarPermissions, type CalendarPermission } from "@/lib/calendar/calendar-permissions";
 import { CalendarPermissionList } from "@/components/calendar/calendar-permission-list";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
-import { connectVaultPlaid, disconnectVaultPlaid, refreshVaultConnections, vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
+import { connectVaultPlaid, disconnectVaultPlaid, refreshVaultConnections, vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import {
   createGmailOAuthPopupAttempt,
   openGmailOAuthPopup,
@@ -179,7 +179,7 @@ export type PrivateGoogleAccountRow = {
   key: string;
   email: string;
   status: string;
-  primaryAction: ConnectorDetailAction;
+  primaryAction?: ConnectorDetailAction;
 };
 export type ConnectorDetailPresentation =
   | { kind: "private-google" | "private-stripe"; status: string; purpose: string; message: string; notes: readonly string[];
@@ -219,7 +219,7 @@ export type ConnectorsPanelPresentation = {
     groups: readonly { title: "Connected" | "Available"; entries: readonly ConnectorListEntry[] }[];
     retry: () => Promise<boolean>;
   };
-  confirmation: (ConnectorConfirmCopy & { busy: boolean; confirm: () => void; cancel: () => void }) | null;
+  confirmation: (ConnectorConfirmCopy & { reviewId?: string; busy: boolean; confirm: () => void; cancel: () => void }) | null;
   webBody: ReactNode;
 };
 function connectorAccountDetail(
@@ -843,6 +843,7 @@ function OwnerConnectorsPanel({
     curatedLock.current = false;
     queuedNativeReconcile.current = null;
     queuedNativePickerReconcile.current = null;
+    restorePickerFocus.current = false;
     changesInFlight.current.clear();
     curatedDisconnectId.current = null;
     setDriveBusy(backgroundWrite.current !== null);
@@ -1003,12 +1004,15 @@ function OwnerConnectorsPanel({
   }, [pending, open, updatePendingSelection, setActiveConnector]);
   useEffect(() => {
     if (!open || driveBusy || !restorePickerFocus.current) return;
-    restorePickerFocus.current = false;
     const frame = requestAnimationFrame(() => {
-      (
-        pendingRef.current?.querySelector<HTMLButtonElement>("button") ??
-        chooseRef.current
-      )?.focus();
+      // Reconciliation may cancel this frame before the button becomes usable.
+      restorePickerFocus.current = false;
+      const target =
+        pendingRef.current?.querySelector<HTMLButtonElement>("button") ?? chooseRef.current;
+      // A native return can restore a selection before the file list was opened.
+      const disclosure = target?.closest("details");
+      if (disclosure) disclosure.open = true;
+      target?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [open, driveBusy, pending]);
@@ -2234,9 +2238,25 @@ function OwnerConnectorsPanel({
     (driveConnected || drive?.status === "needs_reauth")
       ? connectorAccountDetail(drive?.accountLabel, drive?.status === "verifying" ? "verifying" : drive?.status === "needs_reauth" ? "needs_reauth" : "connected")
       : undefined;
+  // Legacy responses describe the primary at the top level. An explicit
+  // inventory must independently identify that same connected primary.
+  const currentCalendar = calendar.loaded && !calendar.loading && !calendar.error && calendar.connected
+    ? calendar.status : null;
+  const primaries = currentCalendar?.accounts?.filter(row => row.account_id === "default");
+  const primary = primaries?.length === 1 ? primaries[0] : undefined;
+  const primaryVerified = !primaries || (primary?.connected && primary.status === "connected" &&
+    (!currentCalendar?.google_email || !primary.google_email ||
+      currentCalendar.google_email.toLowerCase() === primary.google_email.toLowerCase()));
+  const calendarGrant = primaryVerified ? currentCalendar : null;
+  const primaryAllowsChanges = !primary || (calendarGrant && googleCalendarPermissions({
+    ...calendarGrant, ...primary, scope_csv: primary.scope_csv ?? "",
+  }).manage);
+  const calendarPermissions = googleCalendarPermissions(
+    calendarGrant && !primaryAllowsChanges ? { ...calendarGrant, access_level: null } : calendarGrant,
+  );
   const calendarStatusLabel = calendar.error
     ? "Status unavailable"
-    : !calendar.loaded
+    : !calendar.loaded || calendar.loading
       ? "Checking Calendar connection…"
       : calendar.connected
         ? "Connected"
@@ -2245,10 +2265,10 @@ function OwnerConnectorsPanel({
           : "Not connected";
   const calendarDescription = calendar.error
     ? "We couldn’t check your calendar connection."
-    : !calendar.loaded
+    : !calendar.loaded || calendar.loading
       ? "Checking your calendar connection."
       : calendar.connected
-        ? calendar.status?.access_level === "manage"
+        ? calendarPermissions.manage
           ? "Schedule & availability · changes require approval"
           : "Availability & schedule"
         : calendarNeedsReconnect
@@ -2354,7 +2374,7 @@ function OwnerConnectorsPanel({
       failure: disconnectFailures.calendar,
       detail: calendar.error
         ? "Status unavailable"
-        : !calendar.loaded
+        : !calendar.loaded || calendar.loading
           ? "Checking connection…"
           : calendar.connected
             ? "Connected"
@@ -2667,15 +2687,14 @@ function OwnerConnectorsPanel({
     ...(gmail.status?.connected && !isNativeMailSurface && missingMailPermissionsCount >= 2 ? { enableAll: detailAction("Enable all Mail permissions", mailBusy || gmail.loadingStatus, () => { void connectMail("full"); }) } : {}),
     ...(mailPopupPending ? { cancelSignIn: detailAction("Cancel sign-in", false, () => mailPopupCancel.current?.abort()) } : {}),
   };
-  const calendarPermissions = googleCalendarPermissions(calendar.status);
   const calendarDetail: Extract<ConnectorDetailPresentation, { kind: "calendar" }> = {
     kind: "calendar", description: calendarDescription, status: calendarStatusLabel,
     message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Calendar…" : calendarMessage,
     helper: showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null,
     connection: calendar.connected ? detailAction("Disconnect Calendar", calendarBusy, () => setConfirm("calendar"), true) :
       detailAction(calendarConnectLabel, calendarBusy, () => { void connectCalendar(); }),
-    permissions: calendar.connected ? calendarPermissions.rows : [],
-    ...(calendar.connected && !calendarPermissions.manage ? {
+    permissions: calendarGrant ? calendarPermissions.rows : [],
+    ...(calendarGrant && !calendarPermissions.manage ? {
       enableChanges: detailAction("Enable calendar changes", calendarBusy || calendar.loading, () => { void connectCalendar("manage"); }),
     } : {}),
     ...(calendar.error ? { retry: detailAction("Retry", false, () => { void calendar.refresh(); }) } : {}),
@@ -2705,7 +2724,7 @@ function OwnerConnectorsPanel({
       if (result.status === "connected") {
         await financial.refresh({ force: true });
         const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-          "@/lib/kai/plaid-vault/wiki-posture-sync"
+          "@/lib/finance/plaid-vault/wiki-posture-sync"
         );
         await syncPlaidPostureToPersonalWikiBestEffort({
           userId: applicationOwnerId,
@@ -2742,7 +2761,7 @@ function OwnerConnectorsPanel({
       await financial.refresh?.({ force: true });
       if (outcome.refreshed > 0) {
         const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-          "@/lib/kai/plaid-vault/wiki-posture-sync"
+          "@/lib/finance/plaid-vault/wiki-posture-sync"
         );
         await syncPlaidPostureToPersonalWikiBestEffort({
           userId: applicationOwnerId,

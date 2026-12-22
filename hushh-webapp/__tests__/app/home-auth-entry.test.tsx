@@ -1,5 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   retrySessionVerification: vi.fn(),
   signOut: vi.fn(),
   isVaultUnlocked: true,
+  peekVaultPresence: vi.fn(() => null as boolean | null),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -50,6 +53,12 @@ vi.mock("@/lib/services/auth-service", () => ({
   },
 }));
 
+vi.mock("@/lib/services/vault-service", () => ({
+  VaultService: {
+    peekVaultPresence: mocks.peekVaultPresence,
+  },
+}));
+
 vi.mock("@/components/onboarding/IntroStep", () => ({
   IntroStep: ({ onLogin }: { onLogin: () => void }) => (
     <button onClick={onLogin}>Welcome</button>
@@ -66,7 +75,7 @@ vi.mock("@/components/app-ui/native-route-marker", () => ({
 }));
 vi.mock("@/components/vault/vault-lock-guard", () => ({
   VaultLockGuard: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
+    <div data-testid="vault-lock-guard-mounted">{children}</div>
   ),
 }));
 vi.mock("@/components/auth/phone-mandate-guard", () => ({
@@ -78,9 +87,11 @@ vi.mock("@/components/agent/agent-chat-workspace", () => ({
   AgentChatWorkspace: () => <div>Chat workspace</div>,
 }));
 vi.mock("@/components/app-ui/hushh-loader", () => ({
-  HushhLoader: ({ label }: { label: string }) => <div>{label}</div>,
+  HushhLoader: ({ label, stage }: { label: string; stage?: string }) => (
+    <div data-loader-stage={stage ?? ""}>{label}</div>
+  ),
 }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children }: { children: React.ReactNode }) => (
     <button>{children}</button>
   ),
@@ -107,9 +118,33 @@ describe("authenticated root entry", () => {
     mocks.retrySessionVerification.mockReset();
     mocks.signOut.mockReset();
     mocks.isVaultUnlocked = true;
+    mocks.peekVaultPresence.mockReset();
+    mocks.peekVaultPresence.mockReturnValue(null);
     mocks.getIdToken.mockResolvedValue("redacted-id-token");
     mocks.getIdTokenWithRetry.mockResolvedValue("redacted-id-token");
     mocks.resolveAfterLogin.mockResolvedValue("/");
+  });
+
+  it.each(["", "invite=one"])("hydrates the original welcome when sign-out settles early (%s)", async search => {
+    mocks.search = search;
+    mocks.user = null;
+    mocks.loading = true;
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<Home />);
+    expect(container.textContent).toBe(search ? "Preparing welcome…" : "Welcome");
+
+    mocks.loading = false;
+    const onRecoverableError = vi.fn();
+    const root = await act(async () => hydrateRoot(container, <Home />, { onRecoverableError }));
+    try {
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(container.textContent).toBe("Welcome");
+      await act(async () => container.querySelector("button")!.click());
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(search ? "/login?redirect=%2F%3Finvite%3Done" : "/login");
+      expect(mocks.replace).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it("preserves a signed-out One invitation through the public intro and login", async () => {
@@ -314,5 +349,52 @@ describe("authenticated root entry", () => {
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
     expect(mocks.signOut).toHaveBeenCalledWith({ skipFcmCleanup: true });
     expect(mocks.resolveAfterLogin).not.toHaveBeenCalled();
+  });
+
+  it("mounts VaultLockGuard immediately for a locked returning owner with cached vault presence while admission settles in background", async () => {
+    let settle!: (path: string) => void;
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(true);
+    mocks.resolveAfterLogin.mockReturnValue(
+      new Promise<string>((resolve) => {
+        settle = resolve;
+      }),
+    );
+
+    render(<Home />);
+
+    expect(screen.getByTestId("vault-lock-guard-mounted")).toBeInTheDocument();
+    expect(screen.queryByText("Opening chat…")).toBeNull();
+    expect(screen.queryByText("Checking vault…")).toBeNull();
+    await waitFor(() => expect(mocks.resolveAfterLogin).toHaveBeenCalledTimes(1));
+
+    // Background admission stays authoritative: a setup redirect still wins.
+    await act(async () => settle("/one/setup/cloud"));
+    expect(mocks.replace).toHaveBeenCalledWith("/one/setup/cloud");
+  });
+
+  it("holds a cold locked owner on the vault boot stage instead of workspace chat warmup", async () => {
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(null);
+    mocks.resolveAfterLogin.mockReturnValue(new Promise<string>(() => undefined));
+
+    render(<Home />);
+
+    const loader = screen.getByText("Checking vault…");
+    expect(loader).toHaveAttribute("data-loader-stage", "vault");
+    expect(screen.queryByText("Opening chat…")).toBeNull();
+  });
+
+  it("still blocks explicit deep links behind admission resolution even when vault presence is cached", async () => {
+    mocks.isVaultUnlocked = false;
+    mocks.peekVaultPresence.mockReturnValue(true);
+    mocks.search = "redirect=%2Fone%2Fcalendar";
+    mocks.resolveAfterLogin.mockResolvedValue("/one/calendar");
+
+    render(<Home />);
+
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith("/one/calendar"),
+    );
   });
 });

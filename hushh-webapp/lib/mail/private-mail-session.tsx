@@ -8,10 +8,16 @@ import { TodoListPkmService, type TodoListState } from "@/lib/services/todo-list
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
-import { parseMailBrief, type MailBrief, type ScanWindowDays } from "./mail-brief-client";
+import { parseMailBrief, type MailBrief, type MailHistoryChoice } from "./mail-brief-client";
+import { promoteBrief } from "./mail-auto-track";
 import { visibleAttention } from "./mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccount } from "@/lib/services/private-google-connections";
+import {
+  PRIVATE_MAIL_GRANTS_CHANGED,
+  PrivateMailCustodyUpgradeRequiredError,
+  privateMailAccounts,
+  type PrivateMailAccount,
+} from "@/lib/services/private-google-connections";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -20,8 +26,10 @@ export const MAX_MAIL_ACCOUNTS = 3;
 /** A failed mailbox check tries again by itself, then leaves the next try to the owner. */
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
-/** What One shows is checked again this long after the last check, on its own, while the screen is open. */
+/** What One shows is checked again this long after the last check, on its own, while Mail is on screen. */
 const BRIEF_FRESH_MS = 60_000;
+/** While unlocked elsewhere, check for new work at the idle watch cadence. */
+const BACKGROUND_BRIEF_MS = 5 * 60_000;
 /** How often an open screen asks whether a check is due. A check that is not due costs nothing. */
 const BRIEF_POLL_MS = 15_000;
 /**
@@ -36,29 +44,57 @@ const CONTINUE_SCAN_MS = 250;
 const MAX_STALLED_PAUSES = 3;
 /** A scan that fails is run again by itself, quietly, before the owner is told anything. */
 const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
+/**
+ * Once the quiet tries are spent, how long an open screen leaves the private agent alone before it asks
+ * again by itself, longer each time. The owner's own Try again never waits.
+ */
+const BRIEF_REST_MS = [60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
 const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
 const briefNamespace = (account: string, credential: string) => `${BRIEF_PREFIX}${account}/${credential}/`;
 
-type Inventory = { scope: string; mode: "private" | "shared"; accounts: PrivateMailAccount[]; failed?: boolean };
+type Inventory = {
+  scope: string;
+  mode: "private" | "shared";
+  accounts: PrivateMailAccount[];
+  failed?: boolean;
+  custodyUpgradeRequired?: boolean;
+  custodyUpgradeEmail?: string | null;
+};
+
+function isCustodyUpgradeRequiredError(error: unknown): error is PrivateMailCustodyUpgradeRequiredError {
+  if (typeof PrivateMailCustodyUpgradeRequiredError === "function" && error instanceof PrivateMailCustodyUpgradeRequiredError) {
+    return true;
+  }
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === "MAIL_PRIVATE_CUSTODY_REQUIRED"
+  );
+}
 type RecentRows = Awaited<ReturnType<typeof MailFollowupsService.recent>>["items"];
 /** One mailbox as All Mail sees it: what was read from it, and whether it is being checked or could not be. */
 export type MailLane = { mailbox: PrivateMailAccount; brief?: MailBrief; updating: boolean; error: boolean };
+type OverviewBanner = NonNullable<Awaited<ReturnType<typeof MailFollowupsService.overviewBanner>>>;
+type SavedMailbox = { brief?: MailBrief; rows?: RecentRows; overviewBanner?: OverviewBanner };
+type HistoryRequest = number | MailHistoryChoice;
 type Session = {
+  extendHistory?: (choice: HistoryRequest) => void;
+  overviewBanner?: OverviewBanner;
   recentRows?: RecentRows;
   recentScope?: string;
   rememberRecent: (key: string, rows: RecentRows) => void;
-  inventoryFailed: boolean; resolving: boolean; revalidating: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
+  inventoryFailed: boolean; custodyUpgradeRequired: boolean; custodyUpgradeEmail: string | null; resolving: boolean; revalidating: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
   /** Mailboxes whose Google permission lapsed. Mail cannot be read from them until the owner reconnects. */
   expired: PrivateMailAccount[]; reconnectMailbox: PrivateMailAccount | null;
   savedTasks?: Promise<TodoListState>;
+  allMailTasks?: Promise<TodoListState>;
   /** The owner's decisions about the Overview, for every mailbox: reminders set or written, snoozes, dismissals. */
   mailItems: TodoItem[];
-  /** The owner's one-time answer to "How far back should One look?". The scan starts when it is given. */
-  chooseScanWindow: (days: ScanWindowDays, mailbox?: { accountId: string; credentialId: string }) => void;
   /** All Mail: every readable mailbox, each read on its own. Empty when one mailbox is shown. */
   viewAll: boolean; lanes: MailLane[];
+  /** Already verified, readable grants independent of the Mail screen's filter. */
+  readableLanes: MailLane[]; owner: string | null; decisionsReady: boolean; decisionsFailed: boolean;
   /** In All Mail, work on one mailbox's item (draft, Follow-ups, Receipts) in that mailbox, without leaving All Mail. */
   focusMailbox: (accountId: string) => void;
   /**
@@ -70,11 +106,22 @@ type Session = {
   /** What needs the owner in each mailbox One has read this session, by mailbox. A mailbox not yet read has no entry. */
   attentionCounts: Readonly<Record<string, number>>;
   choose: (slot: string) => void; refresh: () => void;
+  /** Mail came on screen. Returns what to call when it leaves. Use `useMailOnScreen`. */
+  enterMail: () => () => void;
 };
 const NO_ITEMS: TodoItem[] = [];
 const NO_ACCOUNTS: PrivateMailAccount[] = [];
 const Context = createContext<Session | null>(null);
 export const usePrivateMailSession = () => useContext(Context);
+
+/**
+ * Says the owner is looking at Mail. The session lives for the whole app, so that Mail opens with what
+ * was found at unlock; only a Mail screen keeps asking the private agent for more.
+ */
+export function useMailOnScreen(onScreen: boolean): void {
+  const enterMail = useContext(Context)?.enterMail;
+  useEffect(() => (onScreen ? enterMail?.() : undefined), [onScreen, enterMail]);
+}
 
 function preference(owner: string) { return "one.mail.slot.v1:" + encodeURIComponent(owner); }
 function lastSlot(owner: string): string | null {
@@ -169,6 +216,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
           previous?.scope === scope &&
           previous.mode === "private" &&
           !previous.failed &&
+          !previous.custodyUpgradeRequired &&
           JSON.stringify(previous.accounts) === JSON.stringify(merged)
         ) {
           return previous;
@@ -190,13 +238,25 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         setInventory(previous => {
           // Keep subscribers and their background reads stable when the grant check agrees.
           if (previous?.scope === scope && previous.mode === "private" && !previous.failed &&
+              !previous.custodyUpgradeRequired &&
               JSON.stringify(previous.accounts) === JSON.stringify(accounts)) return previous;
           return { scope, mode: "private", accounts };
         });
       }
     }
-    void load().catch(() => {
+    void load().catch((error) => {
       if (valid()) {
+        if (isCustodyUpgradeRequiredError(error)) {
+          setInventory({
+            scope,
+            mode: "private",
+            accounts: [],
+            failed: false,
+            custodyUpgradeRequired: true,
+            custodyUpgradeEmail: error.email ?? null,
+          });
+          return;
+        }
         setInventory(previous =>
           previous?.scope === scope && previous.accounts.length > 0
             ? previous
@@ -249,24 +309,28 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const account = selected?.accountId;
   const connection = selected?.credentialId;
   const briefScope = JSON.stringify([scope, account, connection]);
-  const [tasks, setTasks] = useState<{scope: string; value: Promise<TodoListState>}>();
-  const [items, setItems] = useState<{scope: string; value: TodoItem[]}>();
+  const [tasks, setTasks] = useState<{scope: string; value: Promise<TodoListState>; loaded: Promise<TodoListState>}>();
+  const [items, setItems] = useState<{scope: string; value: TodoItem[]; failed?: boolean}>();
   useEffect(() => {
     if (!owner || !vaultKey || !vaultOwnerToken || !account || !connection) { setTasks(undefined); setItems(undefined); return; }
     let live = true;
+    let read = 0;
     const restore = () => {
+      const revision = ++read;
       const loaded = TodoListPkmService.load({userId: owner, vaultKey, vaultOwnerToken});
       const value = loaded.then(result => ({
         ...result, tasks: result.tasks.filter(task => task.mailFollowup?.account === account && task.mailFollowup.connection === connection),
       }));
       void value.catch(() => {});
-      setTasks({scope: briefScope, value});
+      setTasks({scope: briefScope, value, loaded});
       // The same read also gives the owner's decisions about the Overview; no second read.
       void loaded.then(result => {
         // Every mailbox's decisions, and the Follow-ups already started (a card that moved there is not
         // listed again): each mailbox's count and screen read only their own.
-        if (live) setItems({scope, value: result.tasks.filter(task => task.mailReminder || task.mailFollowup)});
-      }).catch(() => {});
+        if (live && revision === read) setItems({scope, value: result.tasks.filter(task => task.mailReminder || task.mailFollowup)});
+      }).catch(() => {
+        if (live && revision === read) setItems({ scope, value: [], failed: true });
+      });
     };
     restore();
     const stop = subscribeToPkmDomainChanges(({userId, domain}) => {
@@ -274,9 +338,21 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     });
     return () => { live = false; stop(); };
   }, [owner, account, connection, vaultKey, vaultOwnerToken, briefScope, scope]);
+  // Reuse the same owner read and re-project whenever a mailbox is revoked or reconnected.
+  const allMailTasks = useMemo(() => {
+    if (!viewAll || tasks?.scope !== briefScope) return;
+    const readable = new Set(available.map(row => JSON.stringify([row.accountId, row.credentialId])));
+    const projection = tasks.loaded.then(result => ({
+      ...result,
+      tasks: result.tasks.filter(({ mailFollowup: item }) =>
+        item && readable.has(JSON.stringify([item.account, item.connection]))),
+    }));
+    void projection.catch(() => {});
+    return projection;
+  }, [viewAll, tasks, briefScope, available]);
   const [briefRevision, setBriefRevision] = useState(0);
   // Visible results belong to one authenticated session, mailbox and grant generation.
-  const [saved, setSaved] = useState<Record<string, {brief?: MailBrief; rows?: RecentRows}>>({});
+  const [saved, setSaved] = useState<Record<string, SavedMailbox>>({});
   const rememberRecent = useCallback((key: string, rows: RecentRows) => {
     setSaved(old => ({ ...old, [key]: { ...old[key], rows } }));
   }, []);
@@ -298,23 +374,25 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     manual.current.add("*");
     setBriefRevision(n => n + 1);
   }, []);
-  // The owner's answer belongs to the mailbox it was given for, and is sent until the pod confirms
-  // it saved it (a dropped request must not lose it), then forgotten.
-  const windowChoice = useRef(new Map<string, ScanWindowDays>());
-  const scopeNow = useRef(briefScope);
-  useEffect(() => { scopeNow.current = briefScope; }, [briefScope]);
-  const chooseScanWindow = useCallback((days: ScanWindowDays, mailbox?: { accountId: string; credentialId: string }) => {
-    const target = mailbox ? JSON.stringify([scope, mailbox.accountId, mailbox.credentialId]) : scopeNow.current;
-    windowChoice.current.set(target, days);
-    manual.current.add(target);
-    setBriefRevision(n => n + 1);
-  }, [scope]);
   // The children's effects have all read the owner's ask by now.
   useEffect(() => { manual.current.delete("*"); }, [briefRevision]);
   const lastGood = useCallback(() => { lastRecheckAt.current = 0; autoRechecks.current = 0; }, []);
-  const readable = viewAll ? available : selected ? [selected] : [];
   const laneKey = (row: PrivateMailAccount) => JSON.stringify([scope, row.accountId, row.credentialId]);
-  const shared = { checkedAt, pausedAt, windowChoice, manual };
+  const screens = useRef(0);
+  const wakeLanes = useRef(new Set<() => void>());
+  const enterMail = useCallback(() => {
+    screens.current += 1;
+    for (const wake of wakeLanes.current) wake();
+    return () => { screens.current -= 1; };
+  }, []);
+  const extensions = useRef(new Map<string, (choice: HistoryRequest) => void>());
+  const extendHistory = useCallback((choice: HistoryRequest) => {
+    // Capture exactly the readable grants the owner was viewing at the time of the choice.
+    if (!owner || snapshotVaultSessionEpoch() !== epoch) return;
+    const targets = viewAll ? available.map(row => JSON.stringify([scope, row.accountId, row.credentialId])) : [briefScope];
+    for (const key of targets) extensions.current.get(key)?.(choice);
+  }, [owner, epoch, viewAll, available, scope, briefScope]);
+  const shared = { checkedAt, pausedAt, manual, screens, wakeLanes, extensions };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
   const grantSet = current && !current.failed ? JSON.stringify(current.accounts
@@ -332,11 +410,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     // What the owner snoozed or dismissed is not waiting on them, so it is not counted.
     return brief ? [[row.accountId, visibleAttention(brief.attention, decided, {account: row.accountId, connection: row.credentialId}, new Date()).length]] : [];
   }));
-  const lanes = useMemo<MailLane[]>(() => viewAll ? available.map(row => {
+  const readableLanes = useMemo<MailLane[]>(() => available.map(row => {
     const key = JSON.stringify([scope, row.accountId, row.credentialId]);
     const state = summaries[key];
     return { mailbox: row, brief: saved[key]?.brief, updating: state?.updating ?? true, error: state?.error ?? false };
-  }) : [], [viewAll, available, scope, saved, summaries]);
+  }), [available, scope, saved, summaries]);
+  const lanes = useMemo(() => viewAll ? readableLanes : [], [viewAll, readableLanes]);
   const pending = useRef<{ account: string; value: unknown } | null>(null);
   const handoff = useMemo(() => ({
     put: (accountId: string, value: unknown) => { pending.current = { account: accountId, value }; },
@@ -347,11 +426,22 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       return held.value;
     },
   }), []);
-  return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
-    attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
-    mailItems: decided, chooseScanWindow, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
-    {owner && vaultKey ? readable.map(row => (
-      <BriefLane key={laneKey(row)} owner={owner} vaultKey={vaultKey} epoch={epoch} scope={laneKey(row)} account={row.accountId}
+  const snapshot = !viewAll && selected ? saved[briefScope] : undefined;
+  const latest = snapshot?.brief;
+  const overviewBanner = latest?.coverage?.initialBootstrapCompleted !== undefined && account
+    ? {
+        needsInput: attentionCounts[account] ?? 0,
+        initialBootstrapCompleted: latest.coverage.initialBootstrapCompleted,
+        coveredSince: latest.coverage.coveredSince ?? null,
+        lastSyncedAt: latest.lastSyncedAt ?? null,
+      }
+    : snapshot?.overviewBanner;
+  return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
+    owner, readableLanes, decisionsReady: items?.scope === scope && !items.failed, decisionsFailed: items?.scope === scope && Boolean(items.failed),
+    attentionCounts, allMailTasks, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
+    mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
+    {owner && vaultKey ? available.map(row => (
+      <BriefLane key={laneKey(row)} owner={owner} vaultOwnerToken={vaultOwnerToken} vaultKey={vaultKey} epoch={epoch} scope={laneKey(row)} account={row.accountId}
         connection={row.credentialId} address={row.email ?? ""} revision={briefRevision} shared={shared} onGood={lastGood}
         setSaved={setSaved} setSummaries={setSummaries} />
     )) : null}
@@ -360,26 +450,30 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
 }
 
 type Shared = {
+  extensions: { current: Map<string, (choice: HistoryRequest) => void> };
   checkedAt: { current: Map<string, number> };
   pausedAt: { current: Map<string, number> };
-  windowChoice: { current: Map<string, ScanWindowDays> };
   manual: { current: Set<string> };
+  /** How many Mail screens are showing. */
+  screens: { current: number };
+  /** Each lane's own check, run when Mail comes on screen. */
+  wakeLanes: { current: Set<() => void> };
 };
 
 /**
  * Keeps one mailbox's Overview current: shows what was last saved at once, asks the private agent
  * to check again when it is due or the owner asks, carries a paused scan on, and retries a failed
- * one quietly before saying anything. One of these runs for the selected mailbox, or for each readable
- * mailbox while All Mail is open; each is independent, so one that fails never holds back the others.
+ * one quietly before saying anything. Each readable grant checks independently while the vault is
+ * unlocked. The mailbox picker controls what is shown, not which commitments are monitored.
  */
-function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connection, address, revision, shared, onGood, setSaved, setSummaries }: {
-  owner: string; vaultKey: string; epoch: number; scope: string; account: string; connection: string; address: string; revision: number;
+function BriefLane({ owner, vaultOwnerToken, vaultKey, epoch, scope: briefScope, account, connection, address, revision, shared, onGood, setSaved, setSummaries }: {
+  owner: string; vaultOwnerToken: string | null; vaultKey: string; epoch: number; scope: string; account: string; connection: string; address: string; revision: number;
   shared: Shared; onGood: () => void;
-  setSaved: React.Dispatch<React.SetStateAction<Record<string, {brief?: MailBrief; rows?: RecentRows}>>>;
+  setSaved: React.Dispatch<React.SetStateAction<Record<string, SavedMailbox>>>;
   setSummaries: React.Dispatch<React.SetStateAction<Record<string, {updating: boolean; error: boolean}>>>;
 }) {
   useEffect(() => {
-    const { checkedAt, pausedAt, windowChoice, manual } = shared;
+    const { checkedAt, pausedAt, manual, screens, wakeLanes, extensions } = shared;
     const cache = { ownerId: owner, vaultKey, namespace: briefNamespace(account, connection) };
     const abort = new AbortController();
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
@@ -387,6 +481,13 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       setSummaries(old => old[briefScope]?.updating === updating && old[briefScope]?.error === error ? old : { ...old, [briefScope]: { updating, error } });
     // Only a live, readable grant reaches this effect. A later disk read must never replace a live result.
     let liveResult = false;
+    // Race the small sealed projection and the encrypted local copy against the live stream.
+    // A pending or older pod must never block either source.
+    void MailFollowupsService.overviewBanner?.({account, connection, address}, abort.signal).then(overviewBanner => {
+      if (!current() || liveResult || !overviewBanner) return;
+      setSaved(old => old[briefScope]?.brief ? old :
+        { ...old, [briefScope]: { ...old[briefScope], overviewBanner } });
+    }).catch(() => {});
     void readEncryptedOwnerUiRecord<unknown>(cache).then(record => {
       if (!current() || liveResult || !record) return;
       const brief = parseMailBrief(record.value);
@@ -394,11 +495,19 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       setSaved(old => old[briefScope]?.brief ? old : { ...old, [briefScope]: { ...old[briefScope], brief } });
     }).catch(() => {});
     let pending = false;
+    let requestedHistory: HistoryRequest | undefined;
     let failedScans = 0;
     let stalls = 0;
+    let rests = 0;
+    let restUntil = 0;
     let retryTimer: number | undefined;
+    const rest = () => {
+      restUntil = Date.now() + BRIEF_REST_MS[Math.min(rests, BRIEF_REST_MS.length - 1)]!;
+      rests += 1;
+    };
     const update = (force = false) => {
       if (pending || !current()) return;
+      if (!force && Date.now() < restUntil) return;
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
         // Not due: a quiet poll never cancels a check already waiting for its moment.
         summarize(false, false);
@@ -407,7 +516,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       window.clearTimeout(retryTimer);
       pending = true;
       summarize(true, false);
-      const chosen = windowChoice.current.get(briefScope);
+      const history = requestedHistory;
       void MailFollowupsService.brief({account, connection, address}, abort.signal, (wire, partial) => {
         if (!current()) return;
         if (partial) {
@@ -427,10 +536,9 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
           return;
         }
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
-      }, chosen ? {scanWindowDays: chosen} : undefined).then(brief => {
+      }, ...(history === undefined ? [] : [history] as const)).then(async brief => {
         if (!current()) return;
-        // Once the pod says the mailbox has its window, the answer is saved there and is not sent again.
-        if (chosen && brief.window && !brief.window.needed) windowChoice.current.delete(briefScope);
+        if (history === requestedHistory) requestedHistory = undefined;
         failedScans = 0;
         onGood();
         if (brief.scanPaused) {
@@ -444,6 +552,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
           // A pause that read nothing new twice running is a stall, not progress: say so.
           stalls = previous !== undefined && checked <= previous ? stalls + 1 : 0;
           if (stalls >= MAX_STALLED_PAUSES) {
+            rest();
             summarize(false, true);
             return;
           }
@@ -452,16 +561,29 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         }
         pausedAt.current.delete(briefScope);
         stalls = 0;
+        rests = 0;
+        restUntil = 0;
         liveResult = true;
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         summarize(false, false);
+        if (vaultOwnerToken) {
+          try {
+            await promoteBrief(brief, {account, connection, address},
+              {userId: owner, vaultKey, vaultOwnerToken}, abort.signal, current);
+          } catch {
+            if (current()) summarize(false, true);
+          }
+        }
         // A conversation still being verified is looked at again shortly, not at the next scheduled check.
-        if (brief.verification?.recovering) retryTimer = window.setTimeout(() => update(true), RECOVERY_RECHECK_MS);
+        if (brief.verification?.recovering) {
+          retryTimer = window.setTimeout(() => { if (document.visibilityState === "visible") update(true); }, RECOVERY_RECHECK_MS);
+        }
       }).catch(() => {
         if (!current()) return;
         const pause = BRIEF_RETRY_MS[failedScans];
         if (pause === undefined) {
+          rest();
           summarize(false, true);
           return;
         }
@@ -469,17 +591,33 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         failedScans += 1;
         summarize(true, false);
         retryTimer = window.setTimeout(() => update(true), pause);
-      }).finally(() => { pending = false; });
+      }).finally(() => {
+        pending = false;
+        if (requestedHistory !== undefined && requestedHistory !== history && current()) update(true);
+      });
     };
+    extensions.current.set(briefScope, choice => {
+      if (!current()) return;
+      // Only the latest explicit choice waits behind an active live-history read.
+      requestedHistory = choice;
+      update(true);
+    });
     update(manual.current.has("*") || manual.current.has(briefScope));
     manual.current.delete(briefScope);
-    const wake = () => { if (document.visibilityState === "visible") update(); };
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      const checked = checkedAt.current.get(briefScope);
+      if (screens.current > 0 || checked === undefined || Date.now() - checked >= BACKGROUND_BRIEF_MS) update();
+    };
+    wakeLanes.current.add(wake);
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
-    // New mail is picked up while the screen stays open, not only when it is opened again.
+    // New requests can start a watch even when no pending tasks exist yet.
     const poll = window.setInterval(wake, BRIEF_POLL_MS);
     return () => {
       abort.abort();
+      wakeLanes.current.delete(wake);
+      extensions.current.delete(briefScope);
       window.clearTimeout(retryTimer);
       window.clearInterval(poll);
       window.removeEventListener("focus", wake);
@@ -487,6 +625,6 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
     };
     // The shared maps and setters are stable; a lane restarts only for its own mailbox, grant or the owner's ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, vaultKey, account, address, connection, briefScope, revision, epoch]);
+  }, [owner, vaultKey, vaultOwnerToken, account, address, connection, briefScope, revision, epoch]);
   return null;
 }

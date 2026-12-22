@@ -1,7 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import { ChevronDown, X } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
 import type { OneLocationCircleMember } from "@/lib/one-location/types";
 import {
@@ -86,7 +86,7 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
             type="button"
             variant="plain"
             size="compact"
-            className={styles.quietAction}
+            className={`min-h-11 ${styles.quietAction}`}
             onClick={restore}
           >
             Restore hidden
@@ -108,11 +108,20 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
                   needsSetup ? onSetupCircles() : onUseStarter(starter)
                 }
                 aria-label={`Setup ${starter.label} circle`}
+                className="flex flex-1 items-center justify-between gap-2 text-left"
               >
-                <strong>
-                  {creating === starter.id ? "Creating…" : starter.label}
-                </strong>
-                <small>{starter.description}</small>
+                <span className="min-w-0 flex-1">
+                  <strong>
+                    {creating === starter.id ? "Creating…" : starter.label}
+                  </strong>
+                  <small>{starter.description}</small>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] px-3 py-1 text-[12px] font-semibold text-[color:var(--app-accent)]"
+                >
+                  + Use
+                </span>
               </button>
               <Button
                 type="button"

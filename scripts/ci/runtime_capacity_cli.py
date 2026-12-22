@@ -150,6 +150,10 @@ def parse_args(
         default=[],
         help="Also reserve one independent production fallback revision of this service",
     )
+    parser.add_argument(
+        "--dark-api-pair", action="store_true",
+        help="Reserve the capped dark production API and fallback without a new worker",
+    )
     candidates = parser.add_mutually_exclusive_group()
     candidates.add_argument(
         "--candidate-service",

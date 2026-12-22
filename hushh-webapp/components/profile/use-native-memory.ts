@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { NativeDrawerChoice, NativeDrawerRow, NativeProfilePage, NativeMemoryPageId } from "@/lib/capacitor/native-drawers";
-import type { PkmAccessConnectionPresentation, PkmDomainPermissionPresentation, PkmDomainPresentation, PkmDomainUpgradePresentation } from "@/lib/profile/pkm-profile-presentation";
+import type { PkmAccessConnectionPresentation, PkmDomainAccessPresentation, PkmDomainPermissionPresentation, PkmDomainPresentation, PkmDomainUpgradePresentation } from "@/lib/profile/pkm-profile-presentation";
 import { formatPkmTimestamp } from "@/lib/profile/pkm-profile-presentation";
 import type { PkmSectionPreviewEntity, PkmSectionPreviewPresentation } from "@/lib/profile/pkm-section-preview";
 import { pkmPreviewEntityTarget } from "@/lib/profile/pkm-section-preview";
@@ -34,7 +34,8 @@ export type NativeMemoryModel = {
   setPosture: (permission: PkmDomainPermissionPresentation, posture: PkmVisibilityPosture) => Promise<void>;
   removeEntity: (entity: PkmSectionPreviewEntity) => Promise<boolean>;
   editEntity: (entity: PkmSectionPreviewEntity) => void;
-  revoke: (scope: string) => Promise<void>;
+  /** Stops this exact grant (scope plus its request id), never every holder of the scope. */
+  revoke: (grant: PkmDomainAccessPresentation) => Promise<void>;
 };
 
 /** Presentation handles are opaque and die with the owner/query visit. They are
@@ -316,7 +317,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
       model.connections.length ? model.connections.map(connection => action(`connection:${connection.id}`, connection.requesterLabel, () => model.openConnection(connection.id),
         { detail: `${connection.accessCount} active access point${connection.accessCount === 1 ? "" : "s"} · ${connection.domains.join(" · ")}`, chevron: true })) : read("sharing-empty", "No active access right now");
     content.push(action("sharing-location", "Location sharing", () => model.navigate(ROUTES.ONE_LOCATION), { chevron: true }),
-      action("sharing-consents", "Consent center", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
+      action("sharing-consents", "Consent Center", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
     page("memory-sharing", "Access & sharing", content);
     if (model.detail.startsWith("connection:")) {
       const connection = model.selectedConnection;
@@ -338,7 +339,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
     const grant = model.selectedConnection?.grants.find(item => item.id === selection.key);
     const eligible = selection.privacy === nativePrivacyObservation().state?.generation && (selection.kind === "entity" ? !!entity : !!grant);
     page("memory-confirm", selection.kind === "entity" ? "Remove saved entry?" : "Revoke access?", [
-      ...read("confirmation-copy", selection.kind === "entity" ? "Remove this saved entry from Memory?" : "Revoke this access category? This also affects other connections with the same access category."),
+      ...read("confirmation-copy", selection.kind === "entity" ? "Remove this saved entry from Memory?" : `${model.selectedConnection?.requesterLabel || "They"} can no longer see ${grant?.readableAccessLabel || "this"} once you stop. Access stops right away. Past use stays in History.`),
       ...(local.outcome ? read("confirmation-outcome", local.outcome) : []),
       action("confirmation-submit", visit.pending ? "Updating…" : selection.kind === "entity" ? "Remove" : "Revoke access", async () => {
         if (!eligible || visit.pending || nativePrivacyObservation().state?.generation !== selection.privacy) return;
@@ -347,7 +348,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
           if (selection.kind === "entity" && entity && !await model.removeEntity(entity)) {
             change(value => ({ ...value, outcome: "Couldn't confirm removal. Refresh before trying again." })); return;
           }
-          else if (selection.kind === "grant" && grant) await model.revoke(grant.scope);
+          else if (selection.kind === "grant" && grant) await model.revoke(grant);
           change(value => ({ ...value, confirmation: null, entity: selection.kind === "entity" ? null : value.entity, outcome: null }));
         } catch {
           change(value => ({ ...value, outcome: "Couldn't confirm this change. Refresh before trying again." }));

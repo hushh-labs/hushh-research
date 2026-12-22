@@ -27,14 +27,13 @@ export function areScheduledTasksAvailable(): boolean {
   return resolveAppEnvironment() !== "production";
 }
 
-/** Formats a Unix epoch-second schedule/reminder timestamp in the owner's local timezone with an explicit timezone label. */
-export function formatLocalScheduleDateTime(epochSeconds: number): string {
+/** Keep the reviewed clock in the same IANA zone as the scheduled run. */
+export function formatLocalScheduleDateTime(epochSeconds: number, timeZone?: string): string {
   const date = new Date(epochSeconds * 1000);
   if (!Number.isFinite(date.getTime())) return "";
   try {
-    const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return new Intl.DateTimeFormat(undefined, {
-      ...(localTimeZone ? { timeZone: localTimeZone } : {}),
+      timeZone,
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -43,16 +42,7 @@ export function formatLocalScheduleDateTime(epochSeconds: number): string {
       timeZoneName: "short",
     }).format(date);
   } catch {
-    return date.toLocaleString();
-  }
-}
-
-/** Returns the owner's current browser IANA timezone name for display fallbacks. */
-export function localScheduleTimeZoneName(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time";
-  } catch {
-    return "Local time";
+    return timeZone ? "" : date.toLocaleString();
   }
 }
 
@@ -429,8 +419,9 @@ export class PodScheduledTasksClient {
     path: "tasks" | "tasks/control" | "tasks/review" | "tasks/continue" | `tasks?${string}`,
     init: ApiFetchOptions,
     signal?: AbortSignal,
+    oneReview = false,
   ): Promise<unknown> {
-    if (!areScheduledTasksAvailable()) throw new Error("SCHEDULE_UNAVAILABLE");
+    if (!oneReview && !areScheduledTasksAvailable()) throw new Error("SCHEDULE_UNAVAILABLE");
     const request = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const epoch = snapshotVaultSessionEpoch();
@@ -502,13 +493,14 @@ export class PodScheduledTasksClient {
     }
   }
 
-  async status(signal?: AbortSignal): Promise<ScheduledTasksStatus> {
+  async status(signal?: AbortSignal, capability?: typeof ONE_TASK_TEMPLATE): Promise<ScheduledTasksStatus> {
     // A cold Dev Sandbox can spend over a minute restoring the owner's journal.
     // Bound the same read at both transport layers and preserve caller cancellation.
     const body = (await this.request(
       "tasks",
       { method: "GET", timeoutMs: resolveAppEnvironment() === "development" ? 120_000 : undefined },
       signal,
+      capability === ONE_TASK_TEMPLATE,
     )) as ScheduledTasksStatus;
     if (
       !body ||
@@ -554,7 +546,7 @@ export class PodScheduledTasksClient {
         ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
-      tasks,
+      tasks: capability ? tasks.filter(task => task.capability === capability) : tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
   }
@@ -597,6 +589,7 @@ export class PodScheduledTasksClient {
           }),
         },
         signal,
+        task.capability === ONE_TASK_TEMPLATE && ["pause", "resume", "cancel"].includes(operation),
       ),
     );
     if (
@@ -675,7 +668,7 @@ export class PodScheduledTasksClient {
         authorization_expires_at: terms.expiresAt,
         confirmed: true,
       }),
-    }, signal));
+    }, signal, true));
     if (task.capability !== ONE_TASK_TEMPLATE || task.monthly_rule !== terms.recurrence?.monthlyRule)
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;

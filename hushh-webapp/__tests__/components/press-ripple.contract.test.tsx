@@ -22,7 +22,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AgentFollowUpSuggestions } from "@/components/agent/agent-follow-up-suggestions";
@@ -31,12 +33,12 @@ import { AppStreamSection } from "@/components/app-ui/stream-progress-panel";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { Button as StockButton } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 
 vi.mock("@/components/onboarding/OnboardingHeroBackground", () => ({
   OnboardingHeroBackground: () => null,
 }));
-vi.mock("@/lib/morphy-ux/gsap", () => ({
+vi.mock("@hushh/morphy/ui/gsap", () => ({
   getGsap: vi.fn(async () => null),
 }));
 
@@ -201,7 +203,7 @@ describe("scanners (negative controls)", () => {
 
 describe("no bounce", () => {
   it("keeps press scale and springs out of every app source", () => {
-    const offenders = ["app", "components", "lib"]
+    const offenders = ["app", "components", "lib", "packages"]
       .flatMap(listSourceFiles)
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
       .flatMap((file) =>
@@ -211,7 +213,7 @@ describe("no bounce", () => {
   });
 
   it("keeps active transforms limited to the specified Chat and mentor onboarding controls", () => {
-    const offenders = ["app", "components", "lib"]
+    const offenders = ["app", "components", "lib", "packages"]
       .flatMap(listSourceFiles)
       .filter((file) => file.endsWith(".css"))
       .flatMap((file) =>
@@ -277,6 +279,27 @@ describe("ripple on by default", () => {
 });
 
 describe("reduced motion", () => {
+  it("hydrates the server button before applying the browser motion preference", async () => {
+    stubMatchMedia(false);
+    const container = document.createElement("div");
+    const view = <StockButton>Continue</StockButton>;
+    container.innerHTML = renderToString(view);
+    const button = container.querySelector("button");
+    expect(button?.querySelector('[data-ripple-mode="material"]')).not.toBeNull();
+
+    stubMatchMedia(true);
+    const onRecoverableError = vi.fn();
+    const root = await act(async () => hydrateRoot(container, view, { onRecoverableError }));
+    try {
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(container.querySelector("button")).toBe(button);
+      expect(button?.querySelector("[data-ripple-flat]")).not.toBeNull();
+      expect(button?.querySelector("md-ripple")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("swaps the growing ripple for an opacity-only press layer", async () => {
     stubMatchMedia(true);
     render(<StockButton>Reduced</StockButton>);
@@ -338,7 +361,7 @@ describe("named buttons from the founder report", () => {
     expect(authStep).toMatch(/authOptions\.map\(\(option\) => \(\s*<AuthProviderButton/);
     expect(findBounceClasses(authStep)).toEqual([]);
     expect(read("components/onboarding/AuthProviderButton.tsx")).toContain(
-      'from "@/lib/morphy-ux/button"',
+      'from "@hushh/morphy/ui/button"',
     );
 
     render(

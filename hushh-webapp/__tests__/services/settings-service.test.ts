@@ -45,7 +45,18 @@ describe("SettingsService", () => {
     it("returns defaults when no saved settings exist", async () => {
       const settings = await SettingsService.getSettings();
       expect(settings).toEqual(DEFAULT_SETTINGS);
+      expect(settings.queueWhileReplying).toBe(false);
+      expect(PRODUCTION_SETTINGS.queueWhileReplying).toBe(false);
     });
+
+    it.each([[true, true], [false, false], ["true", false]] as const)(
+      "uses only a saved boolean to enable queuing (%s)",
+      async (value, expected) => {
+        mockPreferences.get.mockResolvedValue({ value: JSON.stringify({ queueWhileReplying: value }) });
+        (SettingsService as any).cachedSettings = null;
+        expect((await SettingsService.getSettings()).queueWhileReplying).toBe(expected);
+      },
+    );
 
     it("merges saved settings with defaults on fresh load", async () => {
       const partial = { theme: "dark" as const, showDebugInfo: false };

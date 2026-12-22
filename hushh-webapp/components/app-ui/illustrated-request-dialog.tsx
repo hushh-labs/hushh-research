@@ -22,7 +22,7 @@ import {
   TaskSurfaceBody,
   TaskSurfaceFooter,
   TaskSurfaceHeader,
-} from "@/lib/morphy-ux/ui/task-surfaces";
+} from "@hushh/morphy/ui/task-surfaces";
 import { cn } from "@/lib/utils";
 
 import styles from "./illustrated-request-dialog.module.css";
@@ -117,6 +117,7 @@ export function IllustratedRequestContent({
       {...props}
       aria-describedby={props["aria-describedby"] ?? descriptionId}
       data-request-dialog={intent}
+      size={intent === "files" || intent === "card" ? "form" : props.size}
       data-request-success={success || undefined}
       className={cn(
         styles.frame,

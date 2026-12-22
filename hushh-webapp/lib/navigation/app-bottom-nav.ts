@@ -3,7 +3,7 @@ import {
   buildConsentCenterHref,
   buildRiaConsentManagerHref,
 } from "@/lib/consent/consent-sheet-route";
-import { activeKaiRouteTabFromPath } from "@/lib/navigation/kai-route-tabs";
+import { activeKaiRouteTabFromPath } from "@/lib/navigation/finance-route-tabs";
 import { activeRiaRouteTabFromPath } from "@/lib/navigation/ria-route-tabs";
 
 export type SharedBottomNavKey =
@@ -99,7 +99,10 @@ export function resolveOneNavSlot(
   ) {
     return "dashboard";
   }
-  if (isBottomNavRoute(normalizedPathname, ROUTES.CONNECT)) {
+  if (
+    isBottomNavRoute(normalizedPathname, ROUTES.CONNECT) ||
+    isBottomNavRoute(normalizedPathname, "/people")
+  ) {
     return "connect";
   }
   if (isBottomNavRoute(normalizedPathname, ROUTES.MARKETPLACE)) {
@@ -150,7 +153,10 @@ export function resolveOneActiveNav(
   pathname: string | null | undefined,
 ): OneNavKey {
   const normalizedPathname = normalizeBottomNavPathname(pathname);
-  if (isBottomNavRoute(normalizedPathname, ROUTES.CONNECT)) {
+  if (
+    isBottomNavRoute(normalizedPathname, ROUTES.CONNECT) ||
+    isBottomNavRoute(normalizedPathname, "/people")
+  ) {
     return "connect";
   }
   if (isBottomNavRoute(normalizedPathname, ROUTES.MARKETPLACE)) {
@@ -248,7 +254,10 @@ export function resolveBottomNavActiveKey(
   ) {
     return "dashboard";
   }
-  if (isBottomNavRoute(normalizedPathname, ROUTES.CONNECT)) {
+  if (
+    isBottomNavRoute(normalizedPathname, ROUTES.CONNECT) ||
+    isBottomNavRoute(normalizedPathname, "/people")
+  ) {
     return "connect";
   }
   if (isBottomNavRoute(normalizedPathname, ROUTES.ONE_FEED)) {

@@ -92,6 +92,7 @@ def test_pod_surface_stays_within_reviewed_routes():
             "/api/one/a2a/card",
             "/api/one/a2a/message",
             "/api/one/agent-prompt",
+            "/api/one/pod/calendar/booking/{operation}",
             "/api/one/pod/files/worker",
             "/api/one/pod/gmail/push",
             "/api/one/pod/live",
@@ -398,6 +399,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/actions/calendar/invitation-offer",
         "/api/one/pod/actions/calendar/holds",
         "/api/one/pod/actions/calendar/holds/release",
+        "/api/one/pod/actions/{proposal_id}/cancel",
         "/api/one/pod/actions/{proposal_id}/confirm",
         "/api/one/pod/actions/{proposal_id}/status",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/catalog",
@@ -444,6 +446,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/state/{state}/{operation}",
+        "/api/one/pod/calendar/booking/owner-grant",
+        "/api/one/pod/calendar/booking/owner-review",
         # Bounded To-do metadata; the routes still require an owner app session,
         # pkm.read and the current local Google grant (test_pod_todo_sources.py).
         "/api/one/pod/calendar/events",
@@ -455,11 +459,14 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/invitations/decision",
         "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
+        "/api/one/pod/calendar/insights",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
         "/api/one/pod/calendar/meetings/file-link",
         "/api/one/pod/calendar/meetings/workspace",
         "/api/one/pod/calendar/sync",
+        "/api/one/pod/gmail/draft",
+        "/api/one/pod/gmail/reveal-ephemeral",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/brief",
         "/api/one/pod/gmail/followups/recent",
@@ -485,14 +492,19 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat/capabilities",
         "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/plaid-context",
+        "/api/one/pod/agent-chat/receipt-context",
         "/api/one/pod/agent-chat/migration/import",
         "/api/one/pod/agent-chat/history/{conversation_id}/information-requests",
         "/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/review",
         "/api/one/pod/agent-chat/conversations/{conversation_id}",
+        "/api/one/pod/agent-chat/conversations/{conversation_id}/clear",
+        "/api/one/pod/agent-chat/conversations/{conversation_id}/messages/{message_id}",
         "/api/one/pod/agent-chat/conversations/{user_id}",
         "/api/one/pod/agent-chat/history/{conversation_id}",
         "/api/one/pod/agent-chat/search",
+        "/api/one/pod/chat-tasks",
+        "/api/one/pod/first-tool-replay",
         "/api/one/pod/commands/transcriptions",
         "/api/one/pod/commands/assess",
         "/api/one/pod/live/readiness",
@@ -509,6 +521,10 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chunk",
         "/api/one/pod/files/complete",
         "/api/one/pod/files/mutate",
+        "/api/one/pod/files/recent",
+        "/api/one/pod/files/search",
+        "/api/one/pod/files/replace",
+        "/api/one/pod/files/purge",
         "/api/one/pod/files/chat-staging/create",
         "/api/one/pod/files/chat-staging/chunk",
         "/api/one/pod/files/chat-staging/complete",
@@ -558,6 +574,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/circle-rules/{rule_id}",
         "/api/one/pod/circle-rules/{rule_id}/toggle",
         "/api/one/pod/goals-plan",
+        "/api/one/pod/memory/document",
         "/api/one/pod/conversation/{conversation_id}/close",
         "/api/one/pod/memory/status",
         "/api/one/pod/memory/rewrite",
@@ -595,7 +612,7 @@ def _concrete(path: str) -> str:
         "connector_id": "gmail"
         if path.startswith("/api/one/pod/connectors/")
         else "custom_" + "0" * 32,
-        "proposal_id": "gmod_" + "a" * 16,
+        "proposal_id": "gcal_" + "a" * 16,
         "rule_id": "rule_" + "a" * 16,
         "client_message_id": "message_123",
     }
@@ -609,6 +626,9 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
     # and static history seams independently of their ingress regex/shared prefix.
     owner_methods = {
         "/api/one/pod/information-exchange/prepare": {"POST"},
+        "/api/one/pod/calendar/booking/owner-grant": {"POST"},
+        "/api/one/pod/calendar/insights": {"POST"},
+        "/api/one/pod/calendar/booking/owner-review": {"POST"},
         "/api/one/pod/browser/sessions/forget": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
@@ -639,6 +659,28 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
         f"newly reachable: {sorted(reachable - expected)}; "
         f"newly walled: {sorted(expected - reachable)}"
     )
+
+
+def test_file_actions_reach_the_route_and_still_need_the_owner(walled):
+    """Recent, search, save and delete forever pass the machine wall, so the app can
+    use them. A caller without the owner's session is refused exactly like a listing."""
+    from fastapi.testclient import TestClient
+
+    client = TestClient(pod_server.app, raise_server_exceptions=False)
+    entry = {"file_id": "0" * 32, "revision": 1}
+    listing = client.get("/api/one/pod/files/list")
+    assert listing.status_code in {401, 403, 503}
+    assert listing.json() != {"detail": "not found"}
+    for response in (
+        client.get("/api/one/pod/files/recent"),
+        client.get("/api/one/pod/files/search", params={"q": "plan"}),
+        client.post("/api/one/pod/files/replace", json={**entry, "text": "x"}),
+        client.post("/api/one/pod/files/purge", json={**entry, "confirmed": True}),
+    ):
+        assert (response.status_code, response.json()) == (
+            listing.status_code,
+            listing.json(),
+        ), response.request.url.path
 
 
 def test_every_memory_door_is_owner_reachable_over_http(walled):

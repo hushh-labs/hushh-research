@@ -7,6 +7,7 @@ import { HoldingsSurfaceSpecimen } from "./holdings-surface-specimen";
 import {
   ArrowUpRight,
   Cloud,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   Upload,
@@ -26,7 +27,6 @@ import {
 import { SharedWithYouCardView } from "@/components/agent/consent/shared-with-you-card-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
 type PreviewFrameWidth = "full" | "drawer" | "mobile";
@@ -108,7 +108,6 @@ export function ReferenceStorybook() {
   const [frameWidth, setFrameWidth] = useState<PreviewFrameWidth>("full");
   const [surfaceTheme, setSurfaceTheme] = useState<PreviewSurfaceTheme>("system");
   const [accentMode, setAccentMode] = useState<PreviewAccentMode | null>(null);
-  const [autoSave, setAutoSave] = useState(true);
   const [lastAction, setLastAction] = useState<string | null>(null);
 
   useEffect(() => {
@@ -321,20 +320,16 @@ export function ReferenceStorybook() {
                     <Input
                       readOnly
                       value=""
-                      placeholder="Quick open or filter .md file"
+                      placeholder="Search words in all files"
                       className="h-8 min-w-[160px] flex-1 rounded-[9px] text-[12.5px]"
                     />
-                    <label className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                      <span>Auto-save</span>
-                      <Switch checked={autoSave} onCheckedChange={setAutoSave} />
-                    </label>
-                    <Button size="compact" variant="outline" onClick={() => setLastAction("Optimize memory")}>
-                      <RefreshCw className="size-3.5" aria-hidden="true" />
-                      Optimize memory
+                    <Button size="compact" variant="outline" onClick={() => setLastAction("Edit memory")}>
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      Edit memory
                     </Button>
-                    <Button size="compact" variant="outline" onClick={() => setLastAction("Import archive")}>
+                    <Button size="compact" variant="outline" onClick={() => setLastAction("Import .md")}>
                       <Upload className="size-3.5" aria-hidden="true" />
-                      Import archive
+                      Import .md
                     </Button>
                     <Button size="compact" onClick={() => setLastAction("Upload file")}>
                       <Upload className="size-3.5" aria-hidden="true" />
@@ -352,7 +347,7 @@ export function ReferenceStorybook() {
                     <SettingsRow title="Status" description="Managed automatically" />
                     <SettingsRow
                       title="Current version"
-                      description="Confidential Sandbox · Latest"
+                      description="Private Sandbox · Latest"
                       chevron
                     />
                   </SettingsGroup>
@@ -409,10 +404,10 @@ export function ReferenceStorybook() {
               </div>
             </SpecimenSection>
 
-            {/* Specimen 3: Living Confidential Sandbox Hero Card */}
+            {/* Specimen 3: Living Private Sandbox Hero Card */}
             <SpecimenSection
               eyebrow="03 · Compute & Custody"
-              title="Living Confidential Sandbox Hero Card"
+              title="Living Private Sandbox Hero Card"
               description="Zero-truncation hosting tier identity, living presence beacon, cloud provenance pill, integrated footer action, and zero duplicate option beneath Switch hosting."
             >
               <div className="space-y-3">
@@ -435,7 +430,7 @@ export function ReferenceStorybook() {
                         </span>
                       </div>
                       <p className="text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-foreground">
-                        Hussh Confidential Sandbox
+                        Hussh Private Sandbox
                       </p>
                       <p className="text-[12.5px] leading-[18px] text-muted-foreground">
                         Isolated memory · Auto-sleep · Built-in AI

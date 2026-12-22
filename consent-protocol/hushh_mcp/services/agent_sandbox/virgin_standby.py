@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import signal
@@ -24,6 +25,11 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 _VALID_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 _X25519_RAW_LEN = 32
 _MAX_ACTIVATION_BYTES = 16 * 1024
+# A Spot preemption gives the pod about 25 s after SIGTERM. Open chat streams
+# end with a retryable restart error at once (pod_chat_transport drain); this
+# bounds the rest so shutdown hooks still run before the kill, never waiting on
+# a connection indefinitely.
+POD_GRACEFUL_SHUTDOWN_SECONDS = 15
 
 
 def build_readiness_payload(*, uid: int | None = None) -> dict[str, Any]:
@@ -65,43 +71,55 @@ def _derive_public_descriptor(raw_priv: bytes) -> tuple[str, str]:
     return pub_b64, kid
 
 
-_PREWARM_LOCK = threading.Lock()
+logger = logging.getLogger(__name__)
 
 
 def prewarm_runtime_imports() -> None:
     """Pre-import pod_server and provider-free ADK turn path during idle warm-pool standby."""
-    with _PREWARM_LOCK:
-        os.environ.setdefault("HUSSH_POD_MODE", "1")
-        from hushh_mcp.runtime_settings import (  # noqa: PLC0415
-            clear_runtime_settings_caches,
-            ensure_pod_sandbox_signing_key,
+    os.environ.setdefault("HUSSH_POD_MODE", "1")
+    from hushh_mcp.runtime_settings import (  # noqa: PLC0415
+        clear_runtime_settings_caches,
+        ensure_pod_sandbox_signing_key,
+    )
+
+    ensure_pod_sandbox_signing_key()
+    clear_runtime_settings_caches()
+
+    import anthropic  # noqa: F401,PLC0415
+    import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
+    import fastapi  # noqa: F401,PLC0415
+    import google.adk  # noqa: F401,PLC0415
+    import google.adk.agents  # noqa: F401,PLC0415
+    import google.adk.apps  # noqa: F401,PLC0415
+    import google.adk.models  # noqa: F401,PLC0415
+    import google.adk.runners  # noqa: F401,PLC0415
+    import google.adk.sessions.in_memory_session_service  # noqa: F401,PLC0415
+    import google.genai  # noqa: F401,PLC0415
+    import httpx  # noqa: F401,PLC0415
+    import openai  # noqa: F401,PLC0415
+    import pydantic  # noqa: F401,PLC0415
+    import requests  # noqa: F401,PLC0415
+    import starlette  # noqa: F401,PLC0415
+    import uvicorn  # noqa: F401,PLC0415
+    import websockets  # noqa: F401,PLC0415
+
+    import pod_server  # noqa: F401,PLC0415
+    from hushh_mcp.one_adk.turn_warmup import prewarm_standby_turn_path  # noqa: PLC0415
+
+    prewarm_standby_turn_path()
+    _prewarm_market_calendar()
+
+
+def _prewarm_market_calendar() -> None:
+    """Build the market calendar while idle; a failure only means the first use builds it."""
+    try:
+        from hushh_mcp.services.market_refresh_policy import (  # noqa: PLC0415
+            prewarm_market_calendar,
         )
 
-        ensure_pod_sandbox_signing_key()
-        clear_runtime_settings_caches()
-
-        import anthropic  # noqa: F401,PLC0415
-        import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
-        import fastapi  # noqa: F401,PLC0415
-        import google.adk  # noqa: F401,PLC0415
-        import google.adk.agents  # noqa: F401,PLC0415
-        import google.adk.apps  # noqa: F401,PLC0415
-        import google.adk.models  # noqa: F401,PLC0415
-        import google.adk.runners  # noqa: F401,PLC0415
-        import google.adk.sessions.in_memory_session_service  # noqa: F401,PLC0415
-        import google.genai  # noqa: F401,PLC0415
-        import httpx  # noqa: F401,PLC0415
-        import openai  # noqa: F401,PLC0415
-        import pydantic  # noqa: F401,PLC0415
-        import requests  # noqa: F401,PLC0415
-        import starlette  # noqa: F401,PLC0415
-        import uvicorn  # noqa: F401,PLC0415
-        import websockets  # noqa: F401,PLC0415
-
-        import pod_server  # noqa: F401,PLC0415
-        from hushh_mcp.one_adk.turn_warmup import prewarm_standby_turn_path  # noqa: PLC0415
-
-        prewarm_standby_turn_path()
+        prewarm_market_calendar()
+    except Exception as exc:  # noqa: BLE001 - warm-up is best effort, never blocks standby
+        logger.warning("virgin_standby.market_calendar_prewarm_failed error=%s", type(exc).__name__)
 
 
 def _refresh_pod_server_cors(pod_server_mod: Any) -> None:
@@ -116,29 +134,27 @@ def _refresh_pod_server_cors(pod_server_mod: Any) -> None:
         pod_server_mod.app.middleware_stack = None
 
 
-def _default_asgi_launcher(bind_host: str, port: int) -> None:
+def _default_asgi_launcher(bind_host: str, port: int, expected_key_id: str) -> None:
     """Load owner durable identity into RAM, unlink key file, and launch pod_server."""
-    with _PREWARM_LOCK:
-        pass
     import uvicorn  # noqa: PLC0415
 
     from hushh_mcp.consent.token_signing import reset_caches as reset_token_caches  # noqa: PLC0415
     from hushh_mcp.runtime_settings import (  # noqa: PLC0415
         clear_runtime_settings_caches,
     )
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache  # noqa: PLC0415
 
     reset_token_caches()
     clear_runtime_settings_caches()
+    clear_pod_log_key_cache()
 
     import pod_server  # noqa: PLC0415
     from hushh_mcp.services.pod_self_registration import (  # noqa: PLC0415
-        pod_public_key_payload,
-        reset_pod_keypair_cache_for_tests,
+        install_sandbox_lease_identity,
     )
 
     _refresh_pod_server_cors(pod_server)
-    reset_pod_keypair_cache_for_tests()
-    pod_public_key_payload()
+    install_sandbox_lease_identity(expected_key_id)
 
     config = uvicorn.Config(
         pod_server.app,
@@ -146,6 +162,7 @@ def _default_asgi_launcher(bind_host: str, port: int) -> None:
         port=port,
         log_level="warning",
         workers=1,
+        timeout_graceful_shutdown=POD_GRACEFUL_SHUTDOWN_SECONDS,
     )
     uvicorn.Server(config).run()
 
@@ -173,7 +190,7 @@ class VirginStandbyRuntime:
             else str(activation_guard).strip()
         )
         self.tmp_dir = tmp_dir or Path(os.environ.get("TMPDIR") or "/run/hussh-tmp")
-        self._asgi_launcher = asgi_launcher or _default_asgi_launcher
+        self._asgi_launcher = asgi_launcher
         self._uid = uid
         self._lock = threading.Lock()
         self._activated = False
@@ -400,6 +417,13 @@ class VirginStandbyRuntime:
 
                     reset_token_caches()
                     clear_runtime_settings_caches()
+                    from hushh_mcp.services.pod_custody_port import (  # noqa: PLC0415
+                        clear_pod_log_key_cache,
+                    )
+
+                    # The claimed owner's key is a new custody identity; never serve
+                    # anything unwrapped before the claim.
+                    clear_pod_log_key_cache()
 
                     runtime._activated = True
                     runtime.activation_info = {
@@ -437,7 +461,14 @@ class VirginStandbyRuntime:
         finally:
             self.server.server_close()
         if self.activated:
-            self._asgi_launcher(self.bind_host, target_port)
+            if self._asgi_launcher is not None:
+                self._asgi_launcher(self.bind_host, target_port)
+            else:
+                if not self.activation_info:
+                    raise RuntimeError("SANDBOX_LEASE_IDENTITY_MISSING")
+                _default_asgi_launcher(
+                    self.bind_host, target_port, self.activation_info["podKeyId"]
+                )
 
     def start_background(self) -> None:
         """Start standby + ASGI handoff on daemon thread (for in-process tests)."""
@@ -463,12 +494,10 @@ def main() -> int:
     if not 1 <= raw_port <= 65535:
         raise ValueError("PORT must be between 1 and 65535")
     bind_host = str(os.environ.get("VIRGIN_STANDBY_BIND_HOST") or "")
+    # Imports can resolve the process identity. Finish owner-free warmup before
+    # a lease can expose its single-use key file or advertise a ready standby.
+    prewarm_runtime_imports()
     runtime = VirginStandbyRuntime(bind_host=bind_host, port=raw_port)
-    threading.Thread(
-        target=prewarm_runtime_imports,
-        name="standby-prewarm",
-        daemon=True,
-    ).start()
 
     def _handle_signal(_signum: int, _frame: Any) -> None:
         threading.Thread(target=runtime.server.shutdown, daemon=True).start()

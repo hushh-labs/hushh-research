@@ -69,7 +69,13 @@ describe("private-agent chat shell contract", () => {
       workspace.indexOf("/>", workspace.indexOf("<AgentFollowUpSuggestions")),
     );
     expect(followUpUsage).toContain("onSelect={submitSuggestedPrompt}");
-    expect(followUpUsage).toContain("disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive || isChatLoading || isStreaming}");
+    expect(followUpUsage).toContain("disabled={suggestionsDisabled}");
+    expect(workspace).toContain("const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy");
+    expect(workspace).toContain("const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope");
+    expect(workspace).toContain("isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current");
+    expect(workspace).toContain("if (!kept || isSuggestionCurrent?.() === false)");
+    expect(workspace).toContain("setSelectedFollowUp(null);");
+    expect(workspace).toContain("[applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]");
     expect(followUpUsage).not.toContain("onSelect={handlePromptDraftSelect}");
   });
 
@@ -150,7 +156,9 @@ describe("private-agent chat shell contract", () => {
     expect(chip).toContain('aria-label="Remove text attachment"');
     expect(workspace).toContain("collapseComposer");
     expect(workspace).toContain("combineAttachmentAndComposerText");
-    expect(workspace).toContain("await submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted })");
+    expect(workspace).toContain("await sendComposer(undefined, event.nativeEvent.isTrusted)");
+    expect(workspace).toContain("submitComposerText(nativeText, { trustedComposer })");
+    expect(workspace).toContain("sendImmediately(nativeText, trustedComposer)");
     expect(workspace).toContain("keepSecretsFromTurn");
     expect(workspace).toContain("const [submittedText");
     expect(workspace).toContain('source: "agent_chat_auto_capture"');

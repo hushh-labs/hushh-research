@@ -166,7 +166,7 @@ sharing an interval shares one wake; the wake runs after an animation frame
 and a macrotask, never while the document is hidden, and catches up on
 return. The feed's three 45 s pollers, the consent reconciles, the Puppy
 link poll, the location map's marker and share-count refreshes, the visible
-grant refresh and the 30 s and 15 s clocks ride it. The
+grant refresh and the 1 s, 5 s, 10 s, 15 s, and 30 s clocks ride it. The
 `interval-state-tick` rule flags a private `setInterval` that only does
 `setX(Date.now())`.
 
@@ -408,7 +408,7 @@ table lives in the baseline report and re-ranks the remaining work.
 - `hushh-webapp/__tests__/ui/layer-order.contract.test.ts` pins the `--z-*` ladder;
   `hushh-webapp/e2e/profile-pane-layer-order.spec.ts` proves the browser stacks it.
 - `hushh-webapp/__tests__/morphy-ux/blur-promotion.contract.test.ts`,
-  `hushh-webapp/__tests__/components/kai-charts-animation.contract.test.ts`,
+  `hushh-webapp/__tests__/components/finance-charts-animation.contract.test.ts`,
   `hushh-webapp/__tests__/components/profile-pane-contract.test.ts` (passive gestures),
   `hushh-webapp/__tests__/components/profile-pane-admission.test.tsx` (the pane
   commits only its header and a static shell for the first slide frame and

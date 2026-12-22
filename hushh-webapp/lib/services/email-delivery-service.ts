@@ -2,6 +2,8 @@ import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { AuthService } from './auth-service';
 import { ApiService } from "@/lib/services/api-service";
+import { mailReviewHash } from "@/lib/mail/mail-attachments";
+import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 
 /**
  * The server owns normalization, confirmation hashes, and the send action.
@@ -26,6 +28,8 @@ export type EmailDraft = {
    * and send; only the body here is the person's.
    */
   sourceMailRef?: string;
+  /** The explicit Mail selection. An unavailable account must never fall back to the default. */
+  senderMailbox?: FollowupMailbox;
 };
 
 export type DriveAttachmentPreview = {
@@ -340,21 +344,25 @@ async function readFailure(response: Response): Promise<EmailDeliveryError> {
 }
 
 // A reviewed-draft fingerprint is held only in memory, never mail contents.
-const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number }>();
+const privateSends = new Map<string, { owner: string; draftHash: string; expiresAt: number; reviewHash?: string }>();
 function privateEmailBody(draft: EmailDraft): Record<string, unknown> {
-  if (draft.driveFileId || draft.sourceWorkflowId || draft.sourceMailRef) throw new PrivateGoogleUnsupportedError('Attachments and source-bound Gmail replies');
+  if (draft.driveFileId || draft.sourceWorkflowId || (draft.sourceMailRef && (!draft.to.trim() || !/^rs1\.[A-Za-z0-9_-]{16,2044}$/.test(draft.sourceMailRef)))) throw new PrivateGoogleUnsupportedError('Attachments and source-bound Gmail replies');
   return { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, body: draft.body, html_body: draft.htmlBody ?? '' };
 }
 async function reviewedDraftHash(draft: EmailDraft): Promise<string> {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(privateEmailBody(draft))));
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([privateEmailBody(draft), draft.sourceMailRef ?? "", draft.senderMailbox ?? null])));
   return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
 }
-async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email'): Promise<{ proposalId: string; expiresAt: string; owner: string }> {
+async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'send_email'): Promise<{ proposalId: string; expiresAt: string; owner: string; reviewHash?: string; sender?: string }> {
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
   const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, draft: body }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      action, draft: body,
+      ...sourceBinding(draft),
+      ...(draft.senderMailbox ? { mailbox: { ...draft.senderMailbox, owner } } : {}),
+    }),
   });
   if (!response.ok) throw await readFailure(response);
   const value = asRecord(await response.json());
@@ -367,9 +375,43 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   const proposalId = stringValue(value, 'proposal_id');
   const expiresAt = stringValue(value, 'expires_at');
   if (AuthService.getCurrentUser()?.uid !== owner) throw new Error('Your signed-in account changed. Review again.');
+  if (value?.status === "outcome_unknown") {
+    throw new EmailDeliveryError("Check Sent Mail before trying again.", 409, "EMAIL_ACTION_OUTCOME_UNKNOWN");
+  }
   if (value?.status !== 'confirmation_required' || value.action !== action || !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId) || !exact || !(Date.parse(expiresAt) > Date.now()))
     throw new EmailDeliveryError('The prepared message differs from your review. Use plain email addresses and review again.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
+  if (draft.sourceMailRef || draft.senderMailbox) {
+    const raw = asRecord(value.mailbox);
+    const box = mailboxSchema.safeParse(raw).data;
+    const expected = draft.senderMailbox;
+    if (!box || raw?.owner !== owner || (expected && (box.account !== expected.account ||
+        box.connection !== expected.connection || box.address !== expected.address))) {
+      throw new EmailDeliveryError("Review the sending mailbox again.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED");
+    }
+    const reviewHash = await mailReviewHash({
+      owner, box, source: draft.sourceMailRef ?? "", to: addresses(draft.to), cc: addresses(draft.cc),
+      bcc: addresses(draft.bcc), subject: draft.subject, body: draft.body, htmlBody: draft.htmlBody,
+    });
+    if (value.review_hash !== reviewHash) {
+      throw new EmailDeliveryError("Review the original email again.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED");
+    }
+    return { proposalId, expiresAt, owner, reviewHash, sender: box.address };
+  }
   return { proposalId, expiresAt, owner };
+}
+
+async function confirmPrivateMail(proposalId: string, hash?: string): Promise<Record<string, unknown>> {
+  if (!hash) return confirmPrivateGoogleAction(proposalId, "gmail_mailbox");
+  const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_hash: hash }),
+  });
+  if (!response.ok) throw await readFailure(response);
+  const receipt = asRecord(await response.json());
+  const result = asRecord(receipt?.result);
+  if (!result || receipt?.proposalId !== proposalId || receipt.kind !== "gmail_mailbox") {
+    throw new EmailDeliveryError("Check Sent Mail before trying again.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN");
+  }
+  return result;
 }
 
 async function postJson<T>(
@@ -454,7 +496,7 @@ export class EmailDeliveryService {
   }): Promise<void> {
     if (await ownerUsesPrivateConnectorCustody()) {
       const prepared = await preparePrivateEmail(input.draft, 'save_draft');
-      const result = await confirmPrivateGoogleAction(prepared.proposalId, 'gmail_mailbox');
+      const result = await confirmPrivateMail(prepared.proposalId, prepared.reviewHash);
       if (result.status !== 'saved' || result.action !== 'save_draft' || typeof result.draft_id !== 'string') throw new EmailDeliveryError('Check Gmail Drafts before trying again.', 502);
       return;
     }
@@ -496,9 +538,23 @@ export class EmailDeliveryService {
   static async revealEphemeralCode(
     input: EmailDeliveryAuth & { revealRef: string },
   ): Promise<RevealedEphemeralCode> {
-    const payload = await postJson<unknown>("/api/one/email/reveal-ephemeral", input, {
-      reveal_ref: input.revealRef,
-    });
+    // The code was held back by whichever runtime read the mail, and lives only in
+    // that runtime's memory: a private agent answers for its own codes.
+    let payload: unknown;
+    if (await ownerUsesPrivateConnectorCustody()) {
+      const response = await ApiService.ownerPodRequest("gmail/reveal-ephemeral", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reveal_ref: input.revealRef }),
+        cache: "no-store",
+      });
+      if (!response.ok) throw await readFailure(response);
+      payload = await response.json();
+    } else {
+      payload = await postJson<unknown>("/api/one/email/reveal-ephemeral", input, {
+        reveal_ref: input.revealRef,
+      });
+    }
     const record = asRecord(payload);
     const codes = stringList(record, "codes");
     if (!record || !codes.length) {
@@ -529,6 +585,13 @@ export class EmailDeliveryService {
       recipientDisplay?: string;
     },
   ): Promise<ScheduledEmailSummary> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new EmailDeliveryError(
+        "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+        422,
+        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+      );
+    }
     const payload = await postJson<unknown>("/api/one/email/schedule", input, {
       to: input.draft.to,
       cc: input.draft.cc,
@@ -588,6 +651,13 @@ export class EmailDeliveryService {
   static async cancelScheduledSend(
     input: EmailDeliveryAuth & { actionId: string },
   ): Promise<CancelledScheduledEmail> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new EmailDeliveryError(
+        "Scheduled send is not available on your private agent yet.",
+        422,
+        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+      );
+    }
     if (!/^[A-Za-z0-9-]{1,128}$/.test(input.actionId)) {
       throw new EmailDeliveryError("That scheduled email is unavailable.", 404, "ACTION_NOT_FOUND");
     }
@@ -604,6 +674,52 @@ export class EmailDeliveryService {
       sentAt: stringValue(record, "sent_at") || null,
     };
   }
+  /** Review and apply one sealed Overview message through the owner's mailbox ledger. */
+  static async trashOverviewMessage(input: {
+    userId: string;
+    account: string;
+    connection: string;
+    source: string;
+    isCurrent: () => boolean;
+  }): Promise<void> {
+    const message = { account: input.account, connection: input.connection, source: input.source };
+    const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'trash', draft: {}, message }),
+    }, false, undefined, input.userId, input.isCurrent);
+    if (!response.ok) throw await readFailure(response);
+    const value = asRecord(await response.json());
+    const preview = asRecord(value?.preview);
+    const proposal = stringValue(value, 'proposal_id');
+    if (!input.isCurrent()) throw new DOMException("The Mail account changed.", "AbortError");
+    if (value?.status !== "confirmation_required" || value.action !== "trash" ||
+        !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposal) ||
+        !(Date.parse(stringValue(value, 'expires_at')) > Date.now()) ||
+        !preview || !Object.entries(message).every(([field, fieldValue]) => preview[field] === fieldValue)) {
+      throw new EmailDeliveryError("The message changed. Open Mail and review it again.", 409);
+    }
+    try {
+      const confirmation = await ApiService.ownerPodRequest(
+        `actions/${proposal}/confirm`,
+        { method: "POST" },
+        false,
+        undefined,
+        input.userId,
+        input.isCurrent,
+      );
+      if (confirmation.ok) {
+        const receipt = asRecord(await confirmation.json());
+        const result = asRecord(receipt?.result);
+        if (receipt?.proposalId === proposal && receipt.kind === "gmail_mailbox" &&
+            result?.status === "executed" && result.action === "trash" && result.count === 1) return;
+      }
+    } catch {
+      // The provider might have accepted the write before the response was lost.
+    }
+    throw new EmailDeliveryError(safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502), 502, "GMAIL_MAILBOX_OUTCOME_UNKNOWN");
+  }
+
   /** Apply the exact reviewed mailbox change; the server holds its messages and labels. */
   static async executeMailboxProposal(
     input: EmailDeliveryAuth & { proposalId: string },
@@ -646,6 +762,16 @@ export class EmailDeliveryService {
     return { action: stringValue(payload, "action"), count };
   }
   static async draft(input: EmailDeliveryAuth & { instruction: string }): Promise<EmailDraftResult> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      const response = await ApiService.ownerPodRequest("gmail/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction: input.instruction }),
+        cache: "no-store",
+      });
+      if (!response.ok) throw await readFailure(response);
+      return draftFromPayload(await response.json());
+    }
     const payload = await postJson<unknown>("/api/one/email/draft", input, {
       instruction: input.instruction,
     });
@@ -662,9 +788,10 @@ export class EmailDeliveryService {
     if (await ownerUsesPrivateConnectorCustody()) {
       const prepared = await preparePrivateEmail(input.draft, input.intent === "save_draft" ? "save_draft" : "send_email");
       for (const [id, held] of privateSends) if (held.expiresAt <= Date.now() || held.owner !== prepared.owner) privateSends.delete(id);
-      privateSends.set(prepared.proposalId, { owner: prepared.owner, draftHash: await reviewedDraftHash(input.draft), expiresAt: Date.parse(prepared.expiresAt) });
-      return { actionId: prepared.proposalId, expiresAt: prepared.expiresAt, driveAttachment: null, attachmentToken: null };
+      privateSends.set(prepared.proposalId, { owner: prepared.owner, draftHash: await reviewedDraftHash(input.draft), expiresAt: Date.parse(prepared.expiresAt), reviewHash: prepared.reviewHash });
+      return { actionId: prepared.proposalId, expiresAt: prepared.expiresAt, ...(prepared.sender ? { senderLabel: prepared.sender } : {}), driveAttachment: null, attachmentToken: null };
     }
+    if (input.draft.senderMailbox) throw new PrivateGoogleUnsupportedError("This mailbox requires private delivery");
     const payload = await postJson<unknown>("/api/one/email/prepare", input, {
       to: input.draft.to,
       cc: input.draft.cc,
@@ -711,10 +838,11 @@ export class EmailDeliveryService {
       const held = privateSends.get(input.actionId);
       if (!held || held.owner !== AuthService.getCurrentUser()?.uid || held.expiresAt <= Date.now() || input.attachmentToken || held.draftHash !== await reviewedDraftHash(input.draft)) throw new EmailDeliveryError('This message needs a new review before sending.', 409, 'PRIVATE_EMAIL_REVIEW_REQUIRED');
       privateSends.delete(input.actionId);
-      const result = await confirmPrivateGoogleAction(input.actionId, 'gmail_mailbox');
+      const result = await confirmPrivateMail(input.actionId, held.reviewHash);
       if (result.status !== 'sent' || result.action !== 'send_email' || typeof result.message_id !== 'string') throw new EmailDeliveryError('Check Sent Mail before trying again.', 502, 'EMAIL_ACTION_OUTCOME_UNKNOWN');
       return { actionId: input.actionId, messageId: result.message_id, threadId: null, outcomeUnknown: false };
     }
+    if (input.draft.senderMailbox) throw new PrivateGoogleUnsupportedError("This mailbox requires private delivery");
     const payload = await postJson<unknown>("/api/one/email/send", input, {
       action_id: input.actionId,
       ...(input.senderToken ? { sender_token: input.senderToken } : {}),

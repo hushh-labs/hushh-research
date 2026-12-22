@@ -15,7 +15,7 @@ import {
 } from "@/lib/services/wallet-card-access-service";
 import { walletOperationId } from "@/lib/wallet/wallet-operation-id";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   Dialog,
 } from "@/components/ui/dialog";
@@ -217,6 +217,7 @@ export function RequestCardsButton({
         }}
       >
         <IllustratedRequestContent
+          data-one-type-scale="16-14-12"
           intent="card"
           className={presentationStyles.walletDialog}
           title="Request a card"

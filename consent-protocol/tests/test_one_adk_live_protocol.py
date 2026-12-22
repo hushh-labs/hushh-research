@@ -459,7 +459,7 @@ def test_action_settlement_requires_matching_issued_directive_and_can_retry_afte
 def test_live_context_speaks_only_an_opt_in_subject_never_the_raw_entity():
     context = _sanitize_live_context(
         {
-            "route_family": "/one/kai",
+            "route_family": "/one/finance",
             "spoken_subject": "QCOM",
             # Several surfaces set these to an investor's name or email, so
             # they must not cross the boundary however useful they look.
@@ -480,7 +480,7 @@ def test_live_context_speaks_only_an_opt_in_subject_never_the_raw_entity():
 
 
 def test_live_context_note_omits_the_subject_line_when_none_is_declared():
-    context = _sanitize_live_context({"route_family": "/one/kai"})
+    context = _sanitize_live_context({"route_family": "/one/finance"})
 
     note = _compose_route_context_note(context)
 
@@ -520,6 +520,23 @@ def test_an_action_that_already_succeeded_is_not_run_again():
 
     clear_completed_actions(session)
     assert read_completed_action(session, "location.share_selected") is None
+
+
+def test_per_session_task_state_is_bounded_and_drops_the_least_recent_session():
+    """Sessions that never close must not grow process memory without limit."""
+    from hushh_mcp.services import agent_task_context as ctx
+
+    for index in range(ctx.MAX_TRACKED_SESSIONS + 50):
+        ctx.record_completed_action(f"bounded-{index}", "a", "f")
+        if index == 0:
+            continue
+        # Only READING the first session's guard keeps that session most recent.
+        assert ctx.read_completed_action("bounded-0", "a") == "f"
+    assert len(ctx._COMPLETED_ACTIONS_BY_SESSION) == ctx.MAX_TRACKED_SESSIONS
+    assert ctx.read_completed_action("bounded-0", "a") == "f"
+    assert ctx.read_completed_action("bounded-1", "a") is None
+    for index in range(ctx.MAX_TRACKED_SESSIONS + 50):
+        ctx.clear_agent_task_context(f"bounded-{index}")
 
 
 def test_the_guard_distinguishes_different_inputs_to_the_same_action():

@@ -75,31 +75,29 @@ def test_brief_uses_the_owners_identity_and_consent_token_and_is_never_cached(ap
                 "consent_token": "vault-fixture",
                 "expected_account": "acct",
                 "scan_window_days": None,
+                "history_days": None,
             },
         )
     ]
 
 
-@pytest.mark.parametrize("days", [1, 7, 30, 90])
-def test_brief_passes_the_owners_chosen_window_to_the_service(app, days):
+@pytest.mark.parametrize("path", ["brief", "brief/stream"])
+@pytest.mark.parametrize("days", [1, 7, 30, 90, None])
+def test_an_old_tab_can_complete_a_brief_on_the_new_hub(app, path, days):
     client, service = app
-
     response = client.post(
-        "/api/one/mail/overview/brief", json={"expected_account": "acct", "scan_window_days": days}
+        f"/api/one/mail/overview/{path}",
+        json={"expected_account": "acct", "scan_window_days": days},
     )
 
-    assert response.status_code == 200, response.text
-    assert service.calls[-1][1]["scan_window_days"] == days
+    assert response.status_code == 200
+    assert service.calls[0][1]["scan_window_days"] == days
 
 
-@pytest.mark.parametrize("days", [0, 2, 21, 91, "7", True, -1])
-def test_brief_refuses_a_window_that_is_not_one_of_the_offered_choices(app, days):
+@pytest.mark.parametrize("days", ["7", True, 21, 0])
+def test_brief_rejects_invalid_legacy_window_values(app, days):
     client, service = app
-
-    response = client.post(
-        "/api/one/mail/overview/brief", json={"expected_account": "acct", "scan_window_days": days}
-    )
-
+    response = client.post("/api/one/mail/overview/brief", json={"scan_window_days": days})
     assert response.status_code == 422
     assert service.calls == []
 
@@ -212,6 +210,7 @@ def test_the_brief_stream_says_connecting_at_once_then_each_step_then_the_brief(
             "consent_token": "vault-fixture",
             "expected_account": "acct",
             "scan_window_days": None,
+            "history_days": None,
         }
     ]
 
@@ -222,8 +221,7 @@ def test_the_brief_stream_refuses_loose_shapes_like_the_plain_route(app, monkeyp
 
     for body in (
         {"expected_account": "acct", "user_id": "someone-else"},
-        {"scan_window_days": 8},
-        {"scan_window_days": True},
+        {"scan_window_days": "7"},
     ):
         assert client.post("/api/one/mail/overview/brief/stream", json=body).status_code == 422
 
@@ -277,3 +275,22 @@ def test_an_unexpected_failure_after_the_stream_starts_sends_only_public_copy(
     assert frames[-1][0] == "error" and frames[-1][1]["code"] == "BRIEF_UNAVAILABLE"
     assert LEAK not in response.text and LEAK not in caplog.text
     assert "error=RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize("path", ["brief", "brief/stream"])
+def test_explicit_shared_history_choice_requires_one_matching_account_and_valid_days(app, path):
+    client, service = app
+    endpoint = "/api/one/mail/overview/" + path
+    for fields in [
+        {"history_days": 7},
+        {"expected_account": "acct", "history_days": 180},
+        {"expected_account": "acct", "history_days": "30"},
+        {"expected_account": "acct", "history_days": 30, "scan_window_days": 7},
+    ]:
+        assert client.post(endpoint, json=fields).status_code == 422
+    assert service.calls == []
+    assert (
+        client.post(endpoint, json={"expected_account": "acct", "history_days": 30}).status_code
+        == 200
+    )
+    assert service.calls[0][1]["history_days"] == 30

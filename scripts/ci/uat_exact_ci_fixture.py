@@ -61,6 +61,8 @@ def attempt_jobs(
             if name in {"Exact UAT Candidate", f"Exact UAT Candidate ({base})"}
             else "Run targeted web contract checks"
             if name.startswith("Web Targeted Contracts (")
+            else "Run protocol check script (single source of truth)"
+            if name == "Protocol (Python)" or name.startswith("Protocol (Python) (")
             else "Run serial database contracts"
             if name.startswith("Protocol Database (")
             else "Resolve change-aware verification plan"

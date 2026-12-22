@@ -59,7 +59,7 @@ vi.mock("@/lib/one-location/one-location-state-resource", () => ({
     write: vi.fn(),
   },
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: (metadata: unknown) =>
     harness.publish(metadata),
 }));
@@ -69,7 +69,7 @@ vi.mock("@/lib/voice/location-voice-actions", () => ({
 vi.mock("@/lib/one-voice/session-store", () => ({
   useVoiceToolEffects: () => undefined,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 
 import { LocationPeople } from "@/components/location/people/location-people";
 

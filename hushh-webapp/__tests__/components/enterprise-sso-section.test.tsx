@@ -31,7 +31,7 @@ vi.mock("@/lib/firebase/auth-context", () => ({
   }),
 }));
 vi.mock("@/lib/capacitor/platform", () => ({ isWeb: () => true }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: mocks.toastError } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: mocks.toastError } }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));
 
 import { EnterpriseSsoSection } from "@/components/onboarding/EnterpriseSsoSection";

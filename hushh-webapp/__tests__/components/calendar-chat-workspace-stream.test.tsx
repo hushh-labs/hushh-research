@@ -5,12 +5,14 @@ import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import * as connections from "@/lib/connections/google-connect-in-place";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -34,6 +36,10 @@ async function chatMemoryPorts() {
     import("@/lib/services/secure-durable-resource-service"),
     import("@/lib/agent/chat-memory-rewrite"),
   ]);
+  // Saves wait until the hosting is known; these cases cover the classic own-cloud document.
+  vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
+    hostingMode: "byoc", deploymentTarget: "cloud_run", state: "active",
+  } as never);
   let revision = 0;
   let pending: { messages: ChatMemoryMessage[] } | null = null;
   let memory = {
@@ -82,6 +88,312 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
     Object.assign(fixture.vault, { vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token" });
   }
 }, 15_000);
+
+it.each(["native", "AG-UI"])("shows enrollment recovery without repeating admission through history on %s", async mode => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", mode === "native" ? "1" : "0");
+  const refusal = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+  const pod = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async path => {
+    if (path === "agent-chat/capabilities" || path === "agent-chat") throw refusal;
+    return Response.json({});
+  });
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockRejectedValue(refusal);
+  try {
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Hello" } });
+    const historyCalls = vi.mocked(ApiService.listAgentChatConversations).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText("Sign in to this account with Google or Apple, then try again.")).toBeVisible();
+    expect(screen.queryByText(/SELF_ENROLL_FAILED|AUTH_INDEPENDENT_SIGN_IN_REQUIRED/)).toBeNull();
+    expect(pod.mock.calls.map(([path]) => path).filter(path => path === "agent-chat" || path === "agent-chat/capabilities"))
+      .toEqual(mode === "native" ? ["agent-chat/capabilities"] : []);
+    expect(stream).toHaveBeenCalledTimes(mode === "native" ? 0 : 1);
+    expect(ApiService.listAgentChatConversations).toHaveBeenCalledTimes(historyCalls);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each([
+  "enrollment", "duplicate", "missing", "wrong chat", "missing chat", "wrong bundle", "wrong outcome", "unavailable",
+  "network duplicate", "network wrong chat", "network wrong outcome",
+])("handles %s during a consent follow-up", async failure => {
+  const { AgentConsentContinuationContext } = await import("@/components/agent/agent-structured-experience");
+  const drawer = await import("@/components/agent/agent-connections-drawer");
+  const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
+  const { informationRequestPhase, setInformationRequestPhase } = await import("@/lib/agent/consent-continuation");
+  const bundleId = crypto.randomUUID();
+  const conversationId = "consent-chat";
+  rememberInAppChat("owner", conversationId);
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+    conversations: [{ id: conversationId, title: "Consent", status: "active", message_count: 1 }],
+  }));
+  vi.spyOn(drawer, "AgentChatHistoryDrawer").mockImplementation(() => (
+    <AgentConsentContinuationContext.Consumer>
+      {chat => chat?.conversationId === conversationId ? <button onClick={() => void chat.continueWithOutcome({
+        bundleId, subjectRef: "subject", outcome: "denied", domainFor: () => undefined,
+      })}>Continue declined request</button> : null}
+    </AgentConsentContinuationContext.Consumer>
+  ));
+  const duplicate = failure.endsWith("duplicate");
+  const network = failure.startsWith("network");
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockRejectedValue(failure === "enrollment"
+    ? new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED")
+    : network ? new Error("Network unavailable.") : Object.assign(new Error("Unable to continue."), { status: 409 }));
+  try {
+    workspace();
+    const button = await screen.findByRole("button", { name: "Continue declined request" });
+    const history = vi.mocked(ApiService.getAgentChatHistory).mockClear();
+    if (failure !== "enrollment") {
+      history.mockImplementationOnce(async () => {
+        if (failure === "unavailable") throw new Error("History unavailable");
+        return Response.json({
+          conversation_id: failure === "missing chat" ? undefined : failure.endsWith("wrong chat") ? "another-chat" : conversationId,
+          messages: [],
+          consentOutcomes: failure === "missing" ? undefined : {
+            [failure === "wrong bundle" ? crypto.randomUUID() : bundleId]: failure.endsWith("wrong outcome") ? "granted" : "denied",
+          },
+        });
+      });
+    }
+    vi.mocked(ApiService.listAgentChatConversations).mockClear();
+    fireEvent.click(button);
+    await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+    await waitFor(() => expect(informationRequestPhase("owner", bundleId)).toBe(duplicate ? "answered" : null));
+    if (failure === "enrollment") {
+      expect(screen.getByText("Sign in to this account with Google or Apple, then try again.")).toBeVisible();
+      expect(ApiService.getAgentChatHistory).not.toHaveBeenCalled();
+      expect(ApiService.listAgentChatConversations).not.toHaveBeenCalled();
+    } else {
+      // Restoring a confirmed reply also reads history for pending MCP reviews.
+      expect(history).toHaveBeenNthCalledWith(1, expect.objectContaining({ conversationId, limit: 1 }));
+      expect(history.mock.calls.every(([input]) => input.conversationId === conversationId)).toBe(true);
+      const instruction = "One couldn’t verify this reply. Check the original request in this chat.";
+      if (duplicate) {
+        expect(screen.queryByText(instruction)).toBeNull();
+      } else {
+        expect(history).toHaveBeenCalledOnce();
+        if (!network) expect(await screen.findByText(instruction)).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      }
+      expect(stream).toHaveBeenCalledOnce();
+    }
+  } finally {
+    setInformationRequestPhase("owner", bundleId, null);
+  }
+});
+
+it.each([
+  { terminal: "done", followUp: "And tomorrow?", draft: "" },
+  { terminal: "done", followUp: "Check tomorrow too", draft: "Keep this draft" },
+  { terminal: "error", followUp: "", draft: "Keep this draft" },
+])("ends Stop only on native settlement and waits for $terminal ($followUp)", async ({ terminal, followUp, draft }) => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  const turns: string[] = [];
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) => act(() => {
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  });
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({
+      nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+    });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId, message } = JSON.parse(String(init?.body));
+    turns.push(message);
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        channel = controller;
+        controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Read my schedule" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(channel).toBeDefined());
+    const stop = () => screen.queryByRole("button", { name: "Stop One" });
+    push("message", { id: "first", author: "one", content: { parts: [{ text: "Checking. " }] } });
+    await screen.findByText("Checking.", { exact: false });
+    expect(stop()).toBeVisible();
+    const activity = { label: "calendar_free_slots", callId: "read", tool: "calendar_free_slots" };
+    push("activity", { ...activity, phase: "start" });
+    await act(async () => {});
+    expect(stop()).toBeVisible();
+    push("activity", { ...activity, phase: "result" });
+    push("message", { id: "answer", author: "one", content: { parts: [{ text: "No events today." }] } });
+    push("settling", { messageId: "first" });
+    await screen.findByText("No events today.", { exact: false });
+    expect(stop()).toBeVisible();
+    push("settling", { messageId: "answer" });
+    await waitFor(() => expect(stop()).toBeNull());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    if (terminal === "done") {
+      // A single plain statement can normally join a live turn. Questions bypass that path.
+      fireEvent.change(composer, { target: { value: followUp } });
+      expect(screen.queryByRole("button", { name: "Send immediately" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() => expect(composer).toHaveValue(""));
+      expect(await screen.findByTestId("agent-chat-queued-text")).toHaveTextContent(followUp);
+      expect(turns).toEqual(["Read my schedule"]);
+    }
+    if (draft) fireEvent.change(composer, { target: { value: draft } });
+    push(terminal, terminal === "error" ? { code: "AGENT_ERROR" } : {});
+    act(() => channel.close());
+    if (terminal === "error") await screen.findByRole("button", { name: "Try again" });
+    else {
+      await waitFor(() => expect(turns).toHaveLength(2));
+      if (!draft) await screen.findByRole("button", { name: "Stop One" });
+      push("message", { id: "next", author: "one", content: { parts: [{ text: "Tomorrow is clear." }] } });
+      push("done", {});
+      act(() => channel.close());
+      await screen.findByText("Tomorrow is clear.");
+      await waitFor(() => expect(stop()).toBeNull());
+    }
+    expect(composer).toHaveValue(draft);
+    expect(turns).toEqual(["Read my schedule", ...(followUp ? [followUp] : [])]);
+    const offers = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+      ([path, init]) => path.endsWith("/queue") && init.method === "POST",
+    );
+    expect(offers).toHaveLength(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
+it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "stale receipt", "cross-chat rename", "token renewal"] as const)(
+  "saves a reviewed draft title only on its first successful answer (%s)",
+  async scenario => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const threads: string[] = [];
+    const title = "Trip budget";
+    const revision = "290706c1-eaec-48d5-909a-ec99a211851a";
+    const sameChatReceipt = scenario === "rename receipt" || scenario === "stale receipt";
+    const hasReceipt = sameChatReceipt || scenario === "cross-chat rename";
+    const receiptId = () => scenario === "cross-chat rename" ? "other-chat" : threads[1];
+    const success = vi.spyOn(morphyToast, "success");
+    const error = vi.spyOn(morphyToast, "error");
+    const undo = () => success.mock.calls.find(([, options]) => options?.action?.label === "Undo")?.[1]?.action;
+    const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const answer = (text: string) => frame("message", { author: "one", content: { parts: [{ text }] } });
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({
+        nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+      });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      threads.push(threadId);
+      const start = frame("start", { sessionId: threadId });
+      const done = frame("done", {});
+      let body = answer("Finished turn " + threads.length) + done;
+      if (threads.length === 1) {
+        body = answer("Ready to review") + frame("client_directive", {
+          id: "draft", kind: "action", payload: { actionId: "chat.start_new", type: "chat.new", title },
+        }) + done;
+      } else if (threads.length === 2 && scenario !== "first answer") {
+        body = frame("error", { code: "MODEL_FAILED" });
+      } else if (threads.length === 3 && hasReceipt) {
+        body = answer("Finished turn 3") + frame("client_directive", {
+          id: "renamed", kind: "action", payload: {
+            actionId: "chat.rename_conversation", type: "chat.renamed", conversationId: receiptId(), title: "My title",
+            titleRevision: revision, undoable: true,
+          },
+        }) + done;
+      }
+      return new Response(start + body, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+      conversations: threads[1] && (scenario === "manual rename" || hasReceipt)
+        ? [{ id: receiptId(), title: hasReceipt ? "My title" : "Untitled trip", is_main_chat: false,
+             title_revision: scenario === "stale receipt" ? null : revision, status: "active" }]
+        : [],
+    }));
+    const rename = vi.spyOn(ApiService, "renameAgentChatConversation").mockImplementation(
+      async input => Response.json({ id: input.conversationId, title: input.title ?? "Original title",
+        is_main_chat: false, title_revision: null, undoable: false }),
+    );
+    const send = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    try {
+      const view = workspace();
+      await send("Start a new chat called Trip budget");
+      fireEvent.click(await screen.findByTestId("specialist-directive-confirm"));
+      await waitFor(() => expect(screen.queryByTestId("specialist-directive-confirm")).toBeNull());
+      expect(rename).not.toHaveBeenCalled();
+      await send("Plan a trip");
+      if (scenario !== "first answer") {
+        const retry = await screen.findByRole("button", { name: "Try again" });
+        expect(rename).not.toHaveBeenCalled();
+        if (scenario === "token renewal") {
+          advanceVaultSessionEpoch();
+          view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+        }
+        if (scenario === "manual rename") {
+          fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+          fireEvent.keyDown(await screen.findByRole("button", { name: "Open actions for Untitled trip" }), { key: "Enter" });
+          fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+          fireEvent.change(await screen.findByRole("textbox", { name: "Rename chat" }), { target: { value: "My title" } });
+          fireEvent.click(screen.getByRole("button", { name: "Save chat name" }));
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          fireEvent.click(screen.getByRole("button", { name: "Close chat history" }));
+        }
+        if (scenario !== "new chat" && scenario !== "new owner") fireEvent.click(retry);
+        else {
+          if (scenario === "new chat") {
+            fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+            fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+          } else {
+            fixture.auth.user.uid = "replacement";
+            publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
+            view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+          }
+          await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+          await send("A different conversation");
+        }
+      }
+      const completed = scenario === "first answer" ? 2 : 3;
+      await screen.findByText("Finished turn " + completed);
+      expect(threads[1]).not.toBe(threads[0]);
+      if (scenario === "new chat" || scenario === "new owner") {
+        expect(threads[2]).not.toBe(threads[1]);
+        expect(rename).not.toHaveBeenCalled();
+      } else {
+        if (scenario !== "first answer") expect(threads[2]).toBe(threads[1]);
+        if (!sameChatReceipt) {
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          expect(rename.mock.calls[0][0]).toMatchObject({
+            title: scenario === "manual rename" ? "My title" : title, conversationId: threads[1],
+          });
+        }
+        await send("Continue planning");
+        await screen.findByText("Finished turn " + (completed + 1));
+        const titleWrites = sameChatReceipt ? 0 : 1;
+        expect(rename).toHaveBeenCalledTimes(titleWrites);
+        if (scenario === "stale receipt") {
+          await waitFor(() => expect(error).toHaveBeenCalledWith("Could not verify the new title in Chat History."));
+          expect(undo()).toBeUndefined();
+        } else if (hasReceipt) {
+          await waitFor(() => expect(undo()).toBeDefined());
+          const action = undo()!;
+          await act(async () => { await action.onClick(); await action.onClick(); });
+          expect(rename).toHaveBeenCalledTimes(titleWrites + 1);
+          expect(rename.mock.calls[titleWrites][0]).toMatchObject({
+            conversationId: receiptId(), undoTitleRevision: revision,
+          });
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  15_000,
+);
 
 describe("full Calendar workspace with real AG-UI stream handling", { timeout: 30000 }, () => {
   it.each(["completed", "failed", "stale", "meeting"] as const)("commits an ordinary chosen name only from an eligible %s stream", async outcome => {
@@ -143,11 +455,11 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     useChatOnboardingSession.getState().patch({ machine: started, durable: null });
     const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
     workspace();
-    fireEvent.click(await screen.findByRole("button", { name: "Choose another name" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Custom name" }));
     const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
     fireEvent.change(field, { target: { value: "Atlas" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByText("You can call me Atlas. What should I help with first?");
+    await screen.findByText("You can call me Atlas. How should I talk with you?");
     expect(fetchStream).not.toHaveBeenCalled();
     expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
       confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
@@ -172,9 +484,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       openNameQuestion();
       const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
       workspace();
-      await screen.findByRole("button", { name: "Choose another name" });
+      await screen.findByRole("button", { name: "Custom name" });
       send("sharuk jr");
-      await screen.findByText("You can call me sharuk jr. What should I help with first?");
+      await screen.findByText("You can call me sharuk jr. How should I talk with you?");
       expect(fetchStream).not.toHaveBeenCalled();
       expect(savedNames()).toHaveLength(1);
       expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
@@ -187,7 +499,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
       ));
       workspace();
-      await screen.findByRole("button", { name: "Choose another name" });
+      await screen.findByRole("button", { name: "Custom name" });
       send("What can you do?");
       await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
       expect(savedNames()).toHaveLength(0);
@@ -275,6 +587,37 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(stream).not.toHaveBeenCalled();
     expect(visiblePose()).toBeVisible();
     expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected");
+  });
+
+  it("keeps Stop One visible after dispatch while waiting for RUN_STARTED and aborts cleanly", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    let capturedSignal: AbortSignal | undefined;
+    let resolveLateStream!: (response: Response) => void;
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce((_path, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveLateStream = resolve;
+      });
+    });
+    const view = workspace();
+    const visiblePose = () => view.container.querySelector(
+      '[data-agent-chat-one-profile-trigger] [data-one-presence-layer="current"]',
+    );
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Summarize my week." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+    // Before RUN_STARTED or any tokens arrive (thinking / cold wake window), Stop One must be visible.
+    const stopButton = await screen.findByRole("button", { name: "Stop One" });
+    expect(stopButton).toBeVisible();
+    fireEvent.click(stopButton);
+    await waitFor(() => expect(capturedSignal?.aborted).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    await waitFor(() => expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected"));
+    await act(async () => {
+      resolveLateStream(new Response("", { headers: { "Content-Type": "text/event-stream" } }));
+    });
+    expect(screen.queryByText(/Could not confirm that One stopped/)).not.toBeInTheDocument();
   });
 
   it.each(["result", "error"] as const)("shows working during a tool call and settles after its %s", async outcome => {
@@ -626,7 +969,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
       return;
     }
-    await screen.findByText("Calendar availability changed; review the proposed time again before confirming");
+    // The raw server sentence is never shown; the plain cause is (R207-12).
+    await screen.findByText("Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.");
+    expect(screen.queryByText(/review the proposed time again/)).toBeNull();
     expect(execute).toHaveBeenCalledOnce();
     expect(stream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
@@ -645,7 +990,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const confirm = await screen.findByRole("button", { name: "Add to Calendar" }, { timeout: 15000 });
     expect(fetchStream).toHaveBeenCalledOnce();
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("guest@example.com");
-    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("UTC+05:30 · 30 min");
+    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("2:00 PM - 2:30 PM IST · 30 min");
     expect(screen.queryByRole("button", { name: "Allow Calendar scheduling" })).toBeNull();
     expect(execute).not.toHaveBeenCalled();
     fireEvent.click(confirm); fireEvent.click(confirm);
@@ -1003,7 +1348,7 @@ it.each(["navigation", "vault lock", "owner change", "verification required"])(
 
 it.each(["capture", "read", "locked"] as const)("keeps a background memory %s failure out of the answer unless the vault is locked", async failure => {
   const [{ morphyToast }, observability] = await Promise.all([
-    import("@/lib/morphy-ux/morphy"), import("@/lib/observability/client")]);
+    import("@hushh/morphy/ui/morphy"), import("@/lib/observability/client")]);
   const memory = await chatMemoryPorts();
   const [failureToast, track] = [vi.spyOn(morphyToast, "error"), vi.spyOn(observability, "trackEvent")];
   Object.assign(fixture, { captureReady: true, memoryReadFails: failure !== "capture" });
@@ -1137,7 +1482,7 @@ it("retries the meeting after initial permission denial, never the preceding ord
   await screen.findByRole("button", { name: "Add to Calendar" });
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "event", expected_account_email: "owner@example.com" } } }); });
   await screen.findByText(/Meeting access changed/);
-  fireEvent.click(screen.getAllByRole("button", { name: "Try again" }).at(-1)!);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(stream.mock.calls[1][1]?.body)).messages.at(-1).content).toContainEqual({ type: "text", text: "Summarize this meeting." });
@@ -1152,7 +1497,7 @@ it.each(["untouched", "edited-and-cleared", "edited-inflight", "owner-replaced",
   rememberInAppChat("owner", "same-conversation");
   clearAgentChatHistoryCache("owner");
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [{ id: "same-conversation", title: "Existing chat", status: "active", message_count: 1 }] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ conversation_id: "same-conversation", messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
   const read = vi.spyOn(CalendarInsightsService, "read").mockResolvedValue({ title: "Review", sources: [{ title: "Notes", url: "https://docs.google.com/document/d/f", text: "Private recovery source" }] });
   const refusal = new Response(`data: ${JSON.stringify({ type: "RUN_ERROR", code: "CHAT_KEY_REQUIRED", message: "Unlock" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   let releaseRefusal!: (response: Response) => void;
@@ -1233,7 +1578,7 @@ it("keeps the selected Calendar zone in the wire while the visible request uses 
 
 it("does not retry a restored Calendar day search in the device time zone", async () => {
   const { noteChatKeyAccepted } = await import("@/lib/vault/one-chat-key");
-  const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+  const { morphyToast } = await import("@hushh/morphy/ui/morphy");
   noteChatKeyAccepted();
   const notice = vi.spyOn(morphyToast, "info");
   const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
@@ -1243,14 +1588,17 @@ it("does not retry a restored Calendar day search in the device time zone", asyn
   vi.mocked(ApiService.listAgentChatConversations).mockResolvedValue(Response.json({ conversations: [
     { id: "same-conversation", title: "Calendar chat", status: "active", message_count: 2 },
   ] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ messages: [
+  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ conversation_id: "same-conversation", messages: [
     { id: "calendar-day-user", conversation_id: "same-conversation", role: "user", status: "complete", content: request },
     { id: "calendar-day-answer", conversation_id: "same-conversation", role: "assistant", status: "complete", content: "I found an opening." },
   ] }));
   const stream = vi.spyOn(ApiService, "apiFetchStream");
   workspace();
   await screen.findByText(request);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Try again" })).at(-1)!);
+  const actions = await screen.findByTestId("agent-message-response-actions");
+  const regenerate = within(actions).getByRole("button", { name: "Regenerate response" });
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  fireEvent.click(regenerate);
   expect(notice).toHaveBeenCalledWith("Open Calendar and choose the day again.");
   expect(stream).not.toHaveBeenCalled();
 }, 15_000);

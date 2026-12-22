@@ -21,7 +21,7 @@ flowchart TB
   subgraph Control["Control plane"]
     gate["Identity, consent and placement"]
   end
-  subgraph Private["Private Pod · Confidential Sandbox or owner cloud"]
+  subgraph Private["Private Pod · Private Sandbox or owner cloud"]
     admit["Check owner, grant and active session"]
     wake["Approved schedule and execution lease"]
     one["One · Google ADK"]
@@ -53,7 +53,7 @@ The arrows show who makes each decision. Network relays can carry the connection
 | Situation | What the owner should see |
 | --- | --- |
 | Opening history | A local view where available. Opening a pane should not start a model or mutate a grant. Locking the vault removes protected views. |
-| Asking One | Eligible owners use Confidential Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
+| Asking One | Eligible owners use Private Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
 | Using a linked account | Distinguish connected, authorized, readable, empty and temporarily unavailable. A failed read cannot establish that permission is missing. |
 | Switching tabs or devices | Attach to the existing run when available. After worker loss, recover the last supported outcome or explain what is unknown. |
 | Working in the background | An approved schedule has its own authority and deadline. Leaving a chat open does not create one. |
@@ -140,6 +140,29 @@ For an active request, the owner can authorize a browser or terminal in an admit
 | Approved schedule | [Runtime](../../../consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py), [lease](../../../consent-protocol/hushh_mcp/services/pod_scheduled_lease.py) and [journal](../../../consent-protocol/hushh_mcp/services/pod_scheduled_journal.py) distinguish an occurrence from a worker claim. Recheck authority after wake. A previous worker cannot settle the replacement's claim. |
 | Exchange | [Sharing](sharing.md) separates source access, preparation, owner consent and release. Recheck the recipient, version and current permission at dispatch. Keep release and recipient delivery evidence distinct. |
 
+### Verify a chat operation
+
+The [chat playbook](../../../consent-protocol/hushh_mcp/agents/one/skills/chat-management/SKILL.md) describes what One may offer. Check the following boundaries before claiming completion.
+
+| Operation | Evidence |
+| --- | --- |
+| Identify a thread | Resolve the exact ID and encrypted role. A secondary chat named One stays secondary. Missing or conflicting roles block changes. |
+| Open or create | Wait for owner confirmation. Verify the selected history before reporting a switch. A new draft acquires a saved title only after its first successful reply. |
+| Rename | Use the server receipt once and refresh by ID. Undo sends the matching server title revision once. The server rejects stale revisions, protected chats and other owners. A previous title alone cannot authorize undo. |
+| Discover | Search and list use the same visible history as inspection, including inferred titles. A result allows one inspection of a returned chat. It cannot authorize a write. |
+| Inspect | A typed pod turn can inspect a different owned chat. Return activity or up to six attributed excerpts. Exclude consent-linked turns. Treat excerpts as data and block follow-up actions. Inactivity alone proves no outcome. |
+| Delegate | Inspection grants no authority to send. On an enabled Pod, review the target, instructions and scope in Chat tasks. Confirm one isolated child with at most six excerpts. It can answer or suggest a note or personal task. Each write requires a separate owner review and persisted readback. A dispatch is pending until a verified result arrives. |
+
+For Goals, compare a cold rebuild with a verified checkpoint plus the new log records. Count decryptions and test a concurrent clear, a delayed older save and an owner change. Check that a warm save validates the current policy. For sandbox startup, match the activation receipt to the assigned owner, lease and key before caching a route. Measure admission, first visible reply and first durable write separately.
+
+### Verify startup and reply progress
+
+- The app can be opening before a pod exists. Show the app title first. In Chat, distinguish a pending connection check from a reported wake or provisioning step. Keep the composer available. A fast check should finish inside the existing 200 ms reveal window without flashing a label.
+- Measure `hushh:wake:{mount|foreground|interaction}:verdict` for a completed physical probe. Coalesced callers share the measurement. This browser-local duration ends at the wake reply. Measure the first usable response separately. Report errors and missing observations alongside successful timings.
+- When a pod stops (deploy, scale-down or Spot preemption), new turns get the busy refusal and each open turn ends with the retryable `SERVER_RESTARTING` error before its run is cancelled. The app resends a native turn once only when no tool had started; otherwise Retry checks history first. The edge logs a chat stream with no terminal event as `outcome=unterminated`. See the [drain test](../../../consent-protocol/tests/test_pod_agent_chat_runs.py).
+- End the text cursor at AG-UI `TEXT_MESSAGE_END` or a settled native message. A later text segment may resume writing. A card without text replaces the pending dots. Preserve actual tool activity, Stop, pending owner review and the terminal receipt gate.
+- Exercise [delayed replies and startup](../../../hushh-webapp/e2e/agent-new-chat.layout.spec.ts) with Chromium and WebKit. Verify brief, cold and interrupted returns with the [wake hook](../../../hushh-webapp/lib/feed/__tests__/use-proactive-agent-wake.test.ts). Confirm on hardware before reporting native timing.
+
 ### Keep one harness
 
 Keep the cached root stable. The skill menu, progressive playbooks and references describe domain behavior. Current Core Files, capabilities and turn facts belong in the fresh tail. Use the [prompt and skill contract](../one/one-agent-hierarchy.md#four-tier-adk-prompt-skilltoolset-and-morphy-one-a2ui-v10) for the actual layers. These conceptual tiers do not require four model calls.
@@ -154,6 +177,26 @@ Scheduled Goals use the [offline custody boundary](https://github.com/hushh-labs
 - For a steady workload, estimate concurrent work as admitted starts per second times mean occupied seconds. Account for interactive turns, scheduled wakes and browser sessions separately. Measure overlap before adding totals. Include memory, open streams and provider quotas.
 - Exercise slow subscribers, bursts of scheduled jobs, a saturated provider and a pod restart while interactive work continues. Report queue age, rejection rate, resource use, recovery time and duplicate effects. Inspect fairness across owners. A buffer limit alone gives no throughput guarantee.
 - Record only approved, content-free diagnostics. Keep prompts, memory, recipient details, credentials, documents and raw tool results out of metrics. Separate deployment provenance from user outcomes.
+
+### Engineering status and KPIs
+
+For each affected journey, explain what the owner asked for, what the system promised, which component owns that fact and what failed. Classify the cause as reproduced, narrowed or unknown. Give the smallest correction, its negative control, the remaining uncertainty and the next acceptance check. A rendered reply, a successful request, an approved action and a durable result are different observations.
+
+| Question | Measurement and evidence |
+| --- | --- |
+| Did One answer the current request? | Count correct answers against eligible requests using a stated rubric. Track unrelated results, mixed intents and stale cards separately. Correlate the owner session, conversation, turn, invocation and tool result. Two nearby timestamps cannot prove a match. |
+| Can the owner take the offered action? | Count actionable, authorized controls bound to the intended proposal over replies promising that action. Measure at first display and again after navigation or reload. Distinguish expired or superseded controls from a missing initial review. Never reactivate an old approval to improve coverage. |
+| Did the change take effect? | Count unique approved operations with a verified read-back over unique approved operations. Record unknown delivery, duplicate effects and false success claims separately. Check scheduled execution at its due time and browser completion against the requested page state. |
+| Does it recover safely? | Measure confirmed recovery without a duplicate over interrupted operations. Split unsent, delivery unknown, admitted, stopped and superseded. Count unauthorized reads, cross-owner results and wrong-target writes individually. Any confirmed occurrence blocks acceptance. |
+| Does it feel responsive? | Record input to visible feedback, first useful output and terminal result as separate intervals. Measure dropped frames and unexpected layout shifts on return. Use the [render charter](../../development/mobile/render-performance-charter.md) and repeat on the affected device. A transcript export cannot supply stream or frame timings. |
+| How much work did validation cost? | Record the number of unique changes and suites in the local batch, elapsed time, queue time, runner time and invalidated attempts separately. Estimate the next milestone from comparable successful runs. Identify the next blocking dependency and any unmeasured work. |
+| What can ship? | Show accepted, partial, failed and unverified journeys against a fixed total. Distinguish tested source, queue position, landed commit, serving web and API revisions, pod image, client build and distribution track. Recompute overlap when the base moves. |
+
+Include the UTC observation window, environment, build, surface, sample size, numerator, denominator and exclusions. Compare like cohorts before and after. Give raw counts for small samples and label missing evidence as unmeasured. Report targets separately from observations. Record overlapping test suites once per run. Count timeouts and abandonment in outcome rates and report the timed subset for latency. A zero denominator gives no rate.
+
+Reproduce once at the owning boundary and keep the smallest regression in its existing suite. Keep incident replays, large fixtures and screenshots in ignored evidence. Before adding a CI job, identify a distinct failure it can catch and measure the additional time. Test compatible changes together on localhost first, with the actual base and queue order. Keep the original failing result separate from any local repair. Recheck affected paths after a base change and use the governed checks for the final head.
+
+For transcript reviews, count visible rows, action promises, matching enabled controls and raw error codes. State whether the capture includes other panels or only the chat. Treat it as an inert snapshot. Reproduce with synthetic turns on localhost, including an interrupted follow-up and a different owner. Keep raw exports, prompt text, record identifiers and credentials out of commits, issues and telemetry. Link only sanitized evidence appropriate to its audience.
 
 ### Review a change
 
@@ -178,7 +221,7 @@ Scheduled Goals use the [offline custody boundary](https://github.com/hushh-labs
 <details>
 <summary><strong>Runtime invariants and checks</strong></summary>
 
-- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), and keep live Core Files in the uncached Tier 3 tail.
+- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), keep live Core Files in the uncached Tier 3 tail, and declare root tools as a core set plus families that join from session state through `load_tools` or prior use (`one_adk/tool_scoping.py`).
 - Preserve invocation-local external-read barriers and 6-surface background tool quarantine when adding or modifying specialist tools.
 - For offline scheduled Goals, keep `consent-protocol/hushh_mcp/services/pod_wake_coalescer.py` (`scheduled_goal` surface) and `consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py` aligned so scheduled Goals run under DEK-sealed `pod_mode()` custody without Hub or disk plaintext.
 - Run affected ADK/orchestration pytest suites and `mypy --config-file pyproject.toml --ignore-missing-imports`.

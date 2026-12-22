@@ -1,11 +1,39 @@
 import { createContext, useContext } from "react";
+import { publishValidatedAuthSessionOwner } from "../../lib/auth/session-owner";
+
+if (new URLSearchParams(location.search).has("members")) publishValidatedAuthSessionOwner("alice");
+
 export const useAuth = () => ({ user: { uid: "alice" }, userId: "alice" });
+export const app = { name: "circle-layout-fixture", options: {} };
+export const auth = { currentUser: null };
+export function getRecaptchaVerifier(): never { throw new Error("Unexpected authentication in Circle fixture"); }
+export async function prepareRecaptchaVerifier(): Promise<never> { return getRecaptchaVerifier(); }
+export function resetRecaptcha() {}
 export const VaultContext = createContext({ vaultOwnerToken: "fixture", vaultKey: "fixture", isVaultUnlocked: true });
 export const useVault = () => useContext(VaultContext);
-export const OneLocationService = { listCircles: async () => [
-  { id: "circle", name: "Weekend friends", kind: "friends", role: "owner", memberCount: 2, memberLimit: null },
-  ...(new URLSearchParams(location.search).has("switch") ? [{ id: "work", name: "Work", kind: "friends", role: "owner", memberCount: 2, memberLimit: null }] : []),
-] };
+const weekendCircle = { id: "circle", name: "Weekend friends", kind: "friends", role: "owner", memberCount: 2, memberLimit: 20 };
+export const OneLocationService = {
+  listCircles: async () => [
+    weekendCircle,
+    ...(new URLSearchParams(location.search).has("switch") ? [{ ...weekendCircle, id: "work", name: "Work" }] : []),
+  ],
+  getCircleOverview: async () => ({
+    ...weekendCircle,
+    activeInviteCode: null,
+    viewerCapabilities: { canInviteMembers: true, canViewInviteCode: true, canRotateInviteCode: true,
+      canManageCircle: true, canModerateInvites: true, canDeleteCircle: true, canLeaveCircle: false },
+  }),
+  listCircleMembersPage: async () => ({
+    items: [
+      { userId: "alice", displayName: "Alice", role: "owner", relationship: "self" },
+      { userId: "bob", displayName: "Bob", role: "member", relationship: "connected" },
+    ],
+    page: 1, hasMore: false, totalCount: 2,
+  }),
+  listNamedCircleEligibleConnectionsPage: async () => ({
+    eligibleConnections: [], pendingInvites: [], remainingCapacity: 18, page: 1, hasMore: false, totalCount: 0,
+  }),
+};
 // Layout/failure fixture adapter only. The spec renders the production chat,
 // shared controls, lifecycle coordinator and image viewer with the app CSS.
 import { ApiError } from "../../lib/services/api-client";
@@ -47,6 +75,9 @@ Object.assign(fixture.chatFixture, { incoming: (text = "Incoming while reading h
   window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: ownerId, circleId: "circle" } }));
 } });
 export const CircleChatService = {
+  inbox: async () => ({ items: [{ circleId: "circle", unreadCount: 3,
+    latest: { ...history.at(-1)!, text: "Circle preview audit" } }] }),
+  preview: async (_session: unknown, message: typeof history[number]) => ({ text: message.text }),
   initialize: async () => undefined,
   wait: () => new Promise(() => {}),
   state: async () => ({ unreadCount: 1, latestSequence: history.at(-1)!.sequence, muted, membershipJoinedAt: "2026-10-02T10:00:00Z" }),

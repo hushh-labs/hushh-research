@@ -17,10 +17,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
-from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+from hushh_mcp.services.gmail_mailbox_portrait import MailboxPortrait, get_mailbox_portrait
+from hushh_mcp.services.gmail_receipts_service import GmailApiError, get_gmail_receipts_service
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
 
@@ -37,14 +38,27 @@ class _Request(BaseModel):
     expected_account: str | None = _ExpectedAccount
 
 
+class MailboxPortraitRequest(_Request):
+    expected_account: str = Field(min_length=1, max_length=256)
+
+
 class BriefRequest(_Request):
-    # How far back the owner chose to look. Absent means the default window.
+    history_days: Literal[7, 30, 90] | None = None
+
+    @model_validator(mode="after")
+    def _explicit_choice(self):
+        if self.history_days is not None and (
+            not self.expected_account or self.scan_window_days is not None
+        ):
+            raise ValueError("A history choice requires a specific mailbox")
+        return self
+
+    # Rollout compatibility for already-open tabs and newer clients talking to older hubs.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
 
-    @field_validator("scan_window_days", mode="before")
+    @field_validator("scan_window_days", "history_days", mode="before")
     @classmethod
     def _a_whole_number(cls, value: Any) -> Any:
-        # `true` and "7" are not a choice, whatever they would coerce to.
         if value is not None and type(value) is not int:
             raise ValueError("scan_window_days must be a whole number")
         return value
@@ -80,6 +94,25 @@ def _no_store(response: Response) -> None:
     response.headers["Pragma"] = "no-cache"
 
 
+@router.post("/mailbox-portrait")
+async def mailbox_portrait(
+    payload: MailboxPortraitRequest,
+    response: Response,
+    token_data: dict[str, Any] = Depends(hub_content_owner),
+) -> MailboxPortrait | None:
+    """Read the connected Shared mailbox owner's display identity."""
+    _no_store(response)
+    try:
+        return await get_mailbox_portrait(
+            get_gmail_receipts_service(),
+            user_id=_owner(token_data),
+            expected_account=payload.expected_account,
+        )
+    except GmailApiError:
+        # Placement or grant changed while the optional portrait was loading.
+        return None
+
+
 @router.post("/brief")
 async def brief(
     payload: BriefRequest,
@@ -95,6 +128,7 @@ async def brief(
             consent_token=str(token_data.get("token") or ""),
             expected_account=payload.expected_account,
             scan_window_days=payload.scan_window_days,
+            history_days=payload.history_days,
         )
         return result
     except MailOverviewError as exc:
@@ -137,6 +171,7 @@ async def _brief_stream(
                 consent_token=consent_token,
                 expected_account=payload.expected_account,
                 scan_window_days=payload.scan_window_days,
+                history_days=payload.history_days,
                 on_stage=on_stage,
             )
         except asyncio.CancelledError:

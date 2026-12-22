@@ -37,10 +37,25 @@ _DEFAULT_LIMITS = httpx.Limits(
     keepalive_expiry=45.0,
 )
 
+try:
+    import h2 as _h2_pkg  # type: ignore[import-not-found]  # noqa: F401
+
+    _HTTP2_AVAILABLE = True
+except Exception:  # noqa: BLE001
+    _HTTP2_AVAILABLE = False
+
 # Map each active event loop -> {profile_key: httpx.AsyncClient}
 _LOOP_POOLS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[tuple[Any, ...], httpx.AsyncClient]
 ] = weakref.WeakKeyDictionary()
+
+
+def _hook_signature(hook: Callable[[httpx.Request], Any] | None) -> str:
+    if hook is None:
+        return ""
+    mod = getattr(hook, "__module__", "")
+    qual = getattr(hook, "__qualname__", getattr(hook, "__name__", ""))
+    return f"{mod}:{qual}" if (mod or qual) else str(id(hook))
 
 
 def _timeout_signature(timeout: float | httpx.Timeout) -> tuple[Any, ...]:
@@ -74,7 +89,7 @@ async def _get_or_create_pooled_client(
         _timeout_signature(timeout),
         _headers_signature(headers),
         bool(follow_redirects),
-        id(price_request_hook) if price_request_hook is not None else 0,
+        _hook_signature(price_request_hook),
     )
     client = pool.get(key)
     if client is not None and not client.is_closed:
@@ -85,6 +100,8 @@ async def _get_or_create_pooled_client(
         "limits": _DEFAULT_LIMITS,
         "follow_redirects": follow_redirects,
     }
+    if _HTTP2_AVAILABLE:
+        kwargs["http2"] = True
     if headers is not None:
         kwargs["headers"] = dict(headers)
     if price_request_hook is not None:

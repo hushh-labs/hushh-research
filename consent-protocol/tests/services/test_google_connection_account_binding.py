@@ -873,3 +873,95 @@ def test_legacy_publication_refusal_names_the_private_agent_for_the_client():
         require_legacy_publication(_Connection(), "owner")
     assert refused.value.status_code == 409
     assert refused.value.reason_code == PRIVATE_AGENT_REQUIRED_REASON
+
+
+@pytest.mark.parametrize("lease_epoch", [2, 1])
+async def test_calendar_transition_uses_signed_sandbox_placement(
+    custody_transition, monkeypatch, lease_epoch
+):
+    """A pooled lease has an Edge epoch even when there is no durable role file."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import google, pod_identity_auth
+    from hushh_mcp.services import (
+        pod_hub_client,
+        pod_request_signing,
+        pod_role,
+        pod_self_registration,
+    )
+
+    db, service = custody_transition
+    signing = Ed25519PrivateKey.generate()
+    public = pod_request_signing.public_key_b64(signing)
+    db.registry.update(
+        deployment_target="ace",
+        placement_epoch=2,
+        identity_mode="signed",
+        pod_signing_pubkey=public,
+        pod_signing_key_id=pod_request_signing.signing_key_id(public),
+    )
+    ready = await service.prepare(
+        owner="owner", profile="hussh_ios", confirmed=True, post=AsyncMock(return_value=(200, {}))
+    )
+    audience = "https://hub.example.test"
+    monkeypatch.setenv("HUSSH_ID", db.registry["hushh_id"])
+    monkeypatch.setenv("HUSSH_POD_PLACEMENT_EPOCH", str(lease_epoch))
+    monkeypatch.setenv("HUSSH_POD_METADATA_IDENTITY_DISABLED", "1")
+    monkeypatch.setattr(pod_role, "cached_role", lambda: pod_role.PRIMARY_AT_ZERO)
+    monkeypatch.setattr(pod_role, "durable_storage_configured", lambda: True)
+    monkeypatch.setattr(pod_self_registration, "pod_signing_key", lambda: signing)
+    monkeypatch.setattr(pod_identity_auth, "pod_hub_identity_auth_enabled", lambda: True)
+    monkeypatch.setattr(pod_identity_auth, "pod_hub_expected_audience", lambda: audience)
+    registry = SimpleNamespace(get_by_hushh_id=AsyncMock(return_value=db.registry))
+    store = SimpleNamespace(consume_nonce=AsyncMock(return_value=True))
+    standbys = SimpleNamespace(read_standby=AsyncMock(return_value=None))
+    monkeypatch.setattr(pod_identity_auth, "_registry", lambda: registry)
+    monkeypatch.setattr(pod_identity_auth, "_identity_store", lambda: store)
+    monkeypatch.setattr(pod_identity_auth, "_standby_store", lambda: standbys)
+    monkeypatch.setattr(transition, "get_google_connector_transition_service", lambda: service)
+    app = FastAPI()
+    app.include_router(google.router)
+    hub = TestClient(app)
+    observed = []
+
+    def post(url, *, headers, data, timeout):
+        response = hub.post(url, headers=headers, content=data)
+        observed.append(
+            (
+                pod_request_signing.parse_signature_headers(headers).epoch,
+                json.loads(data)["epoch"],
+                response.status_code,
+            )
+        )
+        return response
+
+    client = pod_hub_client.PodHubClient(base_url=audience, session=SimpleNamespace(post=post))
+    opened = SimpleNamespace(
+        connector_id="calendar",
+        client_profile="hussh_ios",
+        issued_at_ms=10_001,
+        credential_id="11111111-2222-4333-8444-555555555555",
+    )
+
+    async def send(operation):
+        return await transition.pod_transition(
+            operation, ready["transition"], opened, pod_key_id="pod-key", client=client
+        )
+
+    if lease_epoch == 1:
+        with pytest.raises(transition.TransitionRefused) as refused:
+            await send("admit")
+        assert refused.value.status == 503
+        assert observed == [(1, 1, 403)]
+        assert db.registry["backend_metadata"][METADATA_KEY]["phase"] == "ready"
+        assert all(db.legacy.values())
+        return
+
+    admission = await send("admit")
+    assert observed == [(2, 2, 200)]
+    assert admission["status"] == "admitted"
+    assert await send("complete") == {"status": "completed"}
+    assert observed[-1] == (2, 2, 200)
+    assert store.consume_nonce.await_count == 2

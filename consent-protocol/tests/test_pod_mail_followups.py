@@ -474,7 +474,12 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
     monkeypatch.setattr(scheduled, "resolve_request_secret", lambda _: "synthetic")
     reader = AsyncMock(return_value={"source": "received" if already_received else None})
     monkeypatch.setattr(scheduled, "run_mail", reader)
-    held = SimpleNamespace(account_subject="subject-c", credential_id="slot-c", status="connected")
+    held = SimpleNamespace(
+        account_subject="subject-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="mailbox-lineage-c",
+        status="connected",
+    )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
     )
@@ -509,7 +514,7 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
             mail.open_source_id(
                 row["last_run"]["sent_source"], key=KEY, owner_user_id="owner"
             ).account
-            == "slot-c"
+            == "mailbox-lineage-c"
         )
 
 
@@ -899,9 +904,6 @@ class Elsewhere:
         self._mode = "thread"
         self._reader_type = reader
         monkeypatch.setattr(mail, "GmailMetadataReader", reader)
-        monkeypatch.setattr(
-            "hushh_mcp.agents.email.chat_tools._loaded_embedding_client", lambda: None
-        )
         self.gene = AsyncMock(side_effect=lambda **kwargs: self._answer(kwargs["prompt"]))
         monkeypatch.setattr(mail, "run_email_gene", self.gene)
         self.answers = {}
@@ -963,6 +965,8 @@ async def test_a_promised_document_that_arrives_in_another_conversation_is_shown
     [query] = world.search.await_args.kwargs["queries"]
     assert query.startswith("from:lab@example.test has:attachment after:")
     assert world.search.await_args.kwargs["read_top_bodies"] == mail._ELSEWHERE_READ
+    # Cloud mail search never hands the ranker a local embedding model.
+    assert world.search.await_args.kwargs.get("embedding_client") is None
     # One question over the candidate, then the document itself read once.
     assert world.asked == ["other:1"] and world.gene.await_count == 2
 
@@ -1084,7 +1088,11 @@ async def _check_with_thanks_only(monkeypatch):
         row("mail:2", "Thanks!", "2026-11-20T11:00:00Z"),
     ]
     held = SimpleNamespace(
-        credential_id="slot-c", account_subject="subject-c", account_id="mail-c", status="connected"
+        credential_id="slot-c",
+        gmail_mailbox_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        status="connected",
     )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
@@ -1164,55 +1172,43 @@ async def test_unreadable_saved_findings_are_no_answer_and_never_fail_the_check(
     assert await _check_with_thanks_only(monkeypatch) == {"source": None, "filename": None}
 
 
-class _SavedWindow:
-    """A saved mailbox whose owner chose a look-back, as the sealed store returns it."""
-
-    def __init__(self, days):
-        self._days = days
-
-    async def load(self, *_args):
-        return SimpleNamespace(window_days=lambda: self._days)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("chosen", [1, 7, 30, 90])
-async def test_a_single_pass_brief_reads_the_window_chosen_in_the_request(monkeypatch, chosen):
-    from hushh_mcp.services import pod_mail_sync_state as saved
-
-    # A request that names the window never needs the saved one.
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: pytest.fail("store read"))
-    selection = SimpleNamespace(scan_window_days=chosen)
-    assert await mail._brief_window_days(selection, "owner", "slot-c", None) == chosen
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("saved_days", [1, 7, 30, 90])
-async def test_a_single_pass_brief_reads_the_window_the_mailbox_already_has(
+@pytest.mark.parametrize("saved_days", [1, 7, 30, 90, 21])
+async def test_a_single_pass_brief_keeps_the_saved_window_even_for_an_old_tab(
     monkeypatch, saved_days
 ):
     from hushh_mcp.services import pod_mail_sync_state as saved
 
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: _SavedWindow(saved_days))
-    selection = SimpleNamespace(scan_window_days=None)
-    assert await mail._brief_window_days(selection, "owner", "slot-c", None) == saved_days
+    store = saved.VolatileStore()
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: store)
+    ledger = await store.load("slot-c", "slot-c", saved.fingerprint(saved.model_identity()), 1.0)
+    ledger.window = {"days": saved_days, "at": 1.0}
+    assert await mail._brief_window_days("owner", "slot-c", None, 7) == saved_days
 
 
 @pytest.mark.asyncio
-async def test_a_single_pass_brief_reads_the_default_when_the_saved_window_cannot_be_read(
-    monkeypatch,
-):
-    from hushh_mcp.services import mail_overview_brief as brief
+async def test_a_single_pass_brief_saves_seven_days_for_a_new_mailbox(monkeypatch):
+    from hushh_mcp.services import pod_mail_sync_state as saved
+
+    store = saved.VolatileStore()
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: store)
+
+    assert await mail._brief_window_days("owner", "slot-c", None) == 7
+    ledger = await store.load("slot-c", "slot-c", saved.fingerprint(saved.model_identity()), 1.0)
+    assert ledger.window["days"] == 7
+
+
+@pytest.mark.asyncio
+async def test_a_single_pass_brief_fails_if_the_saved_window_cannot_be_read(monkeypatch):
     from hushh_mcp.services import pod_mail_sync_state as saved
 
     class Broken:
         async def load(self, *_args):
             raise RuntimeError("the object store is away")
 
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: Broken())
-    selection = SimpleNamespace(scan_window_days=None)
-    assert (
-        await mail._brief_window_days(selection, "owner", "slot-c", None) == brief.BRIEF_WINDOW_DAYS
-    )
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: Broken())
+    with pytest.raises(RuntimeError, match="object store is away"):
+        await mail._brief_window_days("owner", "slot-c", None)
 
 
 # --- the draft as a stream ---------------------------------------------------------------------
@@ -1292,3 +1288,142 @@ async def test_closing_a_draft_stream_stops_the_work():
     await asyncio.sleep(0.05)  # the work has begun
     await stream.aclose()
     await asyncio.wait_for(stopped.wait(), 2)
+
+
+@pytest.mark.parametrize(
+    "counts,days,since",
+    [
+        (False, None, None),
+        (True, None, None),
+        (True, 30, None),
+        (True, None, 1_700_000_123),
+    ],
+)
+async def test_account_reads_only_requested_grant_projection(monkeypatch, counts, days, since):
+    from api.routes.one.pod_mail_followups import REQUEST_TYPES
+    from hushh_mcp.services import pod_mail_sync_state as sync
+
+    now = 1_800_000_000
+    box = {"account": "mail-c", "connection": "slot-c"}
+    held = SimpleNamespace(
+        account_id="mail-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="lineage-c",
+        account_subject="subject-c",
+        status="connected",
+    )
+    ledger = sync.MailboxLedger(held.gmail_mailbox_id, held.account_subject, "version")
+    ledger.start_window(now)
+    if days or since:
+        ledger.choose_history(now, days=days, since=since)
+    load = AsyncMock(return_value=ledger)
+    monkeypatch.setattr(mail, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: held)
+    monkeypatch.setattr(
+        sync, "resolve_store", lambda owner, require_durable: SimpleNamespace(load=load)
+    )
+    profile = AsyncMock(return_value={"email_address": "maya@example.test"})
+    floor = since or now - (days or 7) * 86400
+    labels = AsyncMock(return_value={"inbox": 15, "drafts": 2, "inbox_after": floor})
+    monkeypatch.setattr(
+        mail,
+        "GmailMetadataReader",
+        lambda **kwargs: SimpleNamespace(
+            get_profile_and_history=profile,
+            folder_counts=labels,
+        ),
+    )
+    selection = REQUEST_TYPES["account"].model_validate(
+        {**box, **({"folder_counts": True} if counts else {})}
+    )
+    result = await mail.run_mail(
+        "account",
+        selection,
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=None,
+    )
+    if counts:
+        assert load.await_args.args[:2] == ("lineage-c", "subject-c")
+        labels.assert_awaited_once_with(inbox_after=floor)
+        assert result == {
+            **box,
+            "counts": {**labels.return_value, "inbox_days": None if since else days or 7},
+        }
+        profile.assert_not_awaited()
+
+        # Even if the provider returns valid counts, a changed grant must discard them.
+        def disconnect(**kwargs):
+            monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: None)
+            return labels.return_value
+
+        labels.side_effect = disconnect
+        with pytest.raises(HTTPException) as error:
+            await mail.run_mail(
+                "account",
+                selection,
+                owner="owner",
+                check=AsyncMock(),
+                consent_token=None,
+                model_factory=None,
+            )
+        assert error.value.detail["code"] == "MAIL_CONNECTION_CHANGED"
+    else:
+        assert result == {**box, "address": "maya@example.test"}
+        profile.assert_awaited_once()
+        labels.assert_not_awaited()
+        load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,query,asked",
+    # Recent is the Inbox alone; a search covers all mail.
+    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+)
+async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
+    monkeypatch, operation, query, asked
+):
+    held = SimpleNamespace(
+        credential_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        gmail_mailbox_id="mailbox-c",
+        status="connected",
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda _slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    threads = {"aa01": "cafe01", "aa02": "beef02", "aa03": "cafe01"}
+    listed = []
+
+    async def get(_self, _client, _token, path, params, **_kwargs):
+        if path == "/messages":
+            listed.append((params.get("labelIds"), params.get("q")))
+            return {"messages": [{"id": i, "threadId": t} for i, t in threads.items()]}
+        identity = path.rsplit("/", 1)[1]
+        return {
+            "id": identity,
+            "threadId": threads[identity],
+            "internalDate": "1797606000000",
+            "payload": {"headers": []},
+        }
+
+    async def session(_self, body, **_kwargs):
+        return await body(None, "token")
+
+    monkeypatch.setattr(mail.GmailMetadataReader, "_get", get)
+    monkeypatch.setattr(mail.GmailMetadataReader, "_session", session)
+    monkeypatch.setattr(mail.GmailMetadataReader, "require_current", AsyncMock())
+    result = await mail.run_mail(
+        operation,
+        (mail.Search if query else mail.Selection)(account="mail-c", connection="slot-c", **query),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert listed == [asked]
+    assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
+    assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
+    assert "cafe01" not in str(result) and "beef02" not in str(result)

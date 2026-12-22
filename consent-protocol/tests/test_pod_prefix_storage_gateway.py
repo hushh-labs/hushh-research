@@ -657,3 +657,144 @@ async def test_prefix_gateway_cold_replay_uses_batched_get_many_and_falls_back_o
         )
         fallback_log = PodCommitLog(fallback_store, b"B" * 32, owner_id="ha1_batch_01")
         assert len(await fallback_log.replay()) == 135
+
+
+def test_a_full_batch_reply_stops_reading_and_names_every_unserved_key_by_omission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from api.routes.one import pod_prefix_storage_gateway as gateway
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, "prefix_gateway_full_reply_secret_32b")
+    monkeypatch.setattr(gateway, "_MAX_BATCH_RESPONSE_BYTES", 3_000)
+    reads: list[str] = []
+
+    class _CountingStore(LocalObjectStore):
+        async def get_with_generation(self, key: str):
+            reads.append(key)
+            return await super().get_with_generation(key)
+
+    store = _CountingStore(str(tmp_path / "bucket"))
+    keys = [f"records/{index:012d}-aaaa1111.bin" for index in range(100)]
+    for key in keys:
+        path = store._path(f"pods/ha1_full_01/{key}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"r" * 1_000)
+    set_storage_gateway_overrides_for_tests(
+        store_factory=lambda: store,
+        registry_factory=lambda: _FakeRegistry(
+            {
+                "user_id": "owner-full-01",
+                "hushh_id": "ha1_full_01",
+                "placement_epoch": 1,
+                "status": "provisioned",
+                "backend_metadata": {},
+            }
+        ),
+    )
+    try:
+        app = FastAPI()
+        app.include_router(gateway_router)
+        token, _ = mint_prefix_gateway_token(
+            owner_id="owner-full-01",
+            hushh_id="ha1_full_01",
+            placement_epoch=1,
+            ttl_seconds=600,
+        )
+        with TestClient(app) as client:
+            reply = client.post(
+                "/api/one/pod/storage-gateway/pods/ha1_full_01/records?batch=get",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"keys": keys},
+            )
+    finally:
+        set_storage_gateway_overrides_for_tests()
+
+    assert reply.status_code == 200
+    assert list(reply.json()["items"]) == keys[:3]
+    # A left-out record is never reported as missing: that would read as lost history.
+    assert reply.json()["missing"] == []
+    assert len(reads) <= gateway._BATCH_GET_CONCURRENCY
+
+
+def test_prefix_storage_gateway_read_admission_rejects_immediately_after_revoke_without_5s_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Proof #5: Hub read admission enforces zero-lag revocation/epoch fencing (no 5s cache)."""
+    import api.routes.one.pod_prefix_storage_gateway as gw
+
+    assert gw._READ_ADMISSION_TTL_S == 0.0
+    secret = "prefix_gateway_zero_lag_secret_material_32b"  # noqa: S105
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)
+
+    reg = _FakeRegistry(
+        {
+            "user_id": "owner-zero-lag-01",
+            "hushh_id": "ha1_zerolag_01",
+            "placement_epoch": 1,
+            "status": "provisioned",
+            "backend_metadata": {},
+        }
+    )
+    backing = LocalObjectStore(tmp_path / "zero_lag_store")
+    obj_path = backing._path("pods/ha1_zerolag_01/head.json")
+    obj_path.parent.mkdir(parents=True, exist_ok=True)
+    obj_path.write_bytes(b'{"seq":1}')
+
+    # Exercise the real production _DEFAULT_REGISTRY_FACTORY is None path by patching
+    # PersonalAgentRegistryRepo directly rather than setting registry_factory override.
+    set_storage_gateway_overrides_for_tests(store_factory=lambda: backing, registry_factory=None)
+    monkeypatch.setattr(gw, "PersonalAgentRegistryRepo", lambda: reg)
+    try:
+        app = FastAPI()
+        app.include_router(gateway_router)
+        token, _ = mint_prefix_gateway_token(
+            owner_id="owner-zero-lag-01",
+            hushh_id="ha1_zerolag_01",
+            placement_epoch=1,
+            ttl_seconds=600,
+        )
+        headers = {"Authorization": f"Bearer {token}"}
+        with TestClient(app) as client:
+            first = client.get(
+                "/api/one/pod/storage-gateway/pods/ha1_zerolag_01/head.json",
+                headers=headers,
+            )
+            assert first.status_code == 200
+            assert not gw._READ_ADMISSION_CACHE
+
+            # Bump placement_epoch (revoke old placement) -> very next GET is 403 immediately.
+            reg.row["placement_epoch"] = 2
+            after_epoch_bump = client.get(
+                "/api/one/pod/storage-gateway/pods/ha1_zerolag_01/head.json",
+                headers=headers,
+            )
+            assert after_epoch_bump.status_code == 403
+            assert not gw._READ_ADMISSION_CACHE
+
+            # Re-mint for epoch 2, verify 200, then tombstone owner -> very next read is 403 immediately.
+            token2, _ = mint_prefix_gateway_token(
+                owner_id="owner-zero-lag-01",
+                hushh_id="ha1_zerolag_01",
+                placement_epoch=2,
+                ttl_seconds=600,
+            )
+            headers2 = {"Authorization": f"Bearer {token2}"}
+            assert (
+                client.get(
+                    "/api/one/pod/storage-gateway/pods/ha1_zerolag_01/head.json",
+                    headers=headers2,
+                ).status_code
+                == 200
+            )
+            reg.tombstoned.add("owner-zero-lag-01")
+            after_tombstone = client.get(
+                "/api/one/pod/storage-gateway/pods/ha1_zerolag_01/head.json",
+                headers=headers2,
+            )
+            assert after_tombstone.status_code == 403
+    finally:
+        set_storage_gateway_overrides_for_tests()

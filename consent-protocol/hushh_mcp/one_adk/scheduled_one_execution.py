@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
@@ -48,6 +49,8 @@ from hushh_mcp.services.pod_scheduled_mcp import ScheduledMcpApprovalPort
 
 if TYPE_CHECKING:
     from hushh_mcp.services.pod_scheduled_one import ScheduledOneTask
+
+_SCHEDULED_RUN_TIMEOUT_SECONDS = 240.0
 
 
 class _AccessPlugin(BasePlugin):
@@ -200,6 +203,8 @@ class _Segment:
         self.credential = ""
         self._memory: Any = None
         self._wiki_lib: Any = None
+        # The app's sealed memory.md copy; when there is one it is the only memory.
+        self._document: Any = None
 
     async def check(self):
         await self.lease.check()
@@ -243,8 +248,10 @@ class _Segment:
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
         from hushh_mcp.one_adk.wiki_recall_tools import optional_pod_wiki_library
 
-        memory = resolve_pod_memory_service()
-        wiki_lib = optional_pod_wiki_library()
+        self._document = await self._memory_document()
+        single_memory = self._document is not None
+        memory = None if single_memory else resolve_pod_memory_service()
+        wiki_lib = None if single_memory else optional_pod_wiki_library()
         self._memory = memory
         self._wiki_lib = wiki_lib
 
@@ -254,6 +261,7 @@ class _Segment:
             require_function_call=resolved.binding.provider == "gemini",
             memory_available=memory is not None,
             environment=self.owner.authority.environment,
+            single_memory=single_memory,
         )
         chat_memory = (
             PodChatMemory(self.owner, memory, wiki_library=wiki_lib)
@@ -285,13 +293,28 @@ class _Segment:
             )
         )
 
+    async def _memory_document(self) -> Any:
+        from hushh_mcp.services.pod_memory_document import read_memory_document
+
+        return await read_memory_document(
+            self.lease.journal.log,
+            hushh_id=self.owner.hushh_id,
+            owner_user_id=self.owner.owner,
+            background=True,
+        )
+
     async def _background_state_delta(self) -> tuple[dict[str, Any], list[str]]:
-        """Hydrate Core Files, Personal Wiki, Pod Memory, and Agent-Custody Goals ephemerally."""
+        """Hydrate memory, Pod-local grounding and Agent-Custody Goals ephemerally.
+
+        Memory is the app's sealed memory.md copy when there is one, otherwise the
+        pod's Personal Wiki and saved chat memory.
+        """
         from hushh_mcp.one_adk.agent_tree import (
             STATE_MEMORY_AVAILABLE,
             STATE_MEMORY_DIGEST,
             STATE_PKM_CONTEXT,
         )
+        from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
         from hushh_mcp.one_adk.text_runtime import _memory_digest
         from hushh_mcp.one_adk.wiki_recall_tools import (
             STATE_WIKI_HOT_DIGEST,
@@ -311,7 +334,10 @@ class _Segment:
         delta: dict[str, Any] = {"temp:hussh:split_dynamic_context": True}
         ephemeral_refs: list[str] = []
 
-        wiki_hot = await read_fenced_pod_wiki_hot_digest()
+        single_memory = self._document is not None
+        if single_memory:
+            delta[STATE_SINGLE_MEMORY] = True
+        wiki_hot = "" if single_memory else await read_fenced_pod_wiki_hot_digest()
         if not wiki_hot and self._wiki_lib is not None:
             try:
                 wiki_hot = await build_wiki_hot_digest_context(self._wiki_lib)
@@ -320,7 +346,9 @@ class _Segment:
             except Exception:  # noqa: BLE001 - ordinary empty/unreadable wiki degrades safely
                 wiki_hot = ""
 
-        migration_state = await read_pod_wiki_migration_state(self._wiki_lib)
+        migration_state = (
+            None if single_memory else await read_pod_wiki_migration_state(self._wiki_lib)
+        )
         suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_state)
         if self._memory is not None and not suppress_classic:
             delta[STATE_MEMORY_AVAILABLE] = True
@@ -333,6 +361,8 @@ class _Segment:
             delta[STATE_WIKI_HOT_DIGEST] = wiki_hot
 
         grounding_parts: list[str] = []
+        if single_memory and self._document.markdown:
+            grounding_parts.append(self._document.markdown)
         if not is_wiki_serving_primary(migration_state):
             try:
                 pkm_text = await local_grounding(self.owner.owner, log=self.lease.journal.log)
@@ -409,24 +439,25 @@ class _Segment:
             background_delta, extra_refs = await self._background_state_delta()
             ephemeral_refs.extend(extra_refs)
             async with pending_resume_scope(action_receipt or receipt):
-                async with aclosing(
-                    runner.run_async(
-                        user_id=self.owner.owner,
-                        session_id=self.storage.session_id,
-                        invocation_id=self.storage.invocation_id,
-                        new_message=message,
-                        state_delta={
-                            **background_delta,
-                            "hussh:consent_token": reference,
-                            "temp:one_execution_surface": "scheduled_task",
-                            STATE_MCP_APPROVAL: receipt,
-                            STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
-                        },
-                        run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
-                    )
-                ) as events:
-                    async for _ in events:
-                        pass
+                async with asyncio.timeout(_SCHEDULED_RUN_TIMEOUT_SECONDS):
+                    async with aclosing(
+                        runner.run_async(
+                            user_id=self.owner.owner,
+                            session_id=self.storage.session_id,
+                            invocation_id=self.storage.invocation_id,
+                            new_message=message,
+                            state_delta={
+                                **background_delta,
+                                "hussh:consent_token": reference,
+                                "temp:one_execution_surface": "scheduled_task",
+                                STATE_MCP_APPROVAL: receipt,
+                                STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
+                            },
+                            run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
+                        )
+                    ) as events:
+                        async for _ in events:
+                            pass
             await self.check()
             return await self.outcome()
         finally:

@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from hushh_mcp.one_adk.multimodal_attachments import (
+    CHAT_MESSAGE_MAX_CHARS,
     NativeChatAttachmentRef,
     validate_turn_attachments,
 )
@@ -37,12 +38,14 @@ ForwardedKey = Literal[
     "wikiHotDigest",
     "personSelectionHandle",
     "emailDraftContract",
+    "pendingEmailDraft",
     "calendarReviewContract",
     "emailReadReceiptContract",
     "portfolioSwitchContract",
     "consentContinuation",
     "financeShare",
     "feedAttention",
+    "singleMemory",
 ]
 RunIdentity = Annotated[str, Field(min_length=1, max_length=128)]
 
@@ -61,9 +64,11 @@ class NativePodChatRequest(BaseModel):
     visual_mode: Literal["finance-dev"] | None = Field(default=None, alias="visualMode")
     portfolio_context: StrictBool = Field(default=False, alias="portfolioContext")
     plaid_context: StrictBool = Field(default=False, alias="plaidContext")
+    account_context: StrictBool = Field(default=False, alias="accountContext")
+    receipt_context: StrictBool = Field(default=False, alias="receiptContext")
     thread_id: RunIdentity = Field(alias="threadId")
     run_id: RunIdentity = Field(alias="runId")
-    message: str | None = Field(default=None, min_length=1, max_length=8000)
+    message: str | None = Field(default=None, min_length=1, max_length=CHAT_MESSAGE_MAX_CHARS)
     attachments: list[NativeChatAttachmentRef] = Field(default_factory=list, max_length=10)
     decision: NativeMcpDecisionRequest | None = None
     forwarded_props: dict[ForwardedKey, Any] = Field(alias="forwardedProps", default_factory=dict)
@@ -86,4 +91,8 @@ class NativePodChatRequest(BaseModel):
             raise ValueError("Portfolio reads require a fresh Finance turn.")
         if self.plaid_context and self.decision is not None:
             raise ValueError("Plaid reads require a fresh Finance turn.")
+        if self.account_context and (self.decision is not None or self.visual_mode is not None):
+            raise ValueError("Account reads require a fresh private chat turn.")
+        if self.receipt_context and self.decision is not None:
+            raise ValueError("Receipt reads require a fresh turn.")
         return self

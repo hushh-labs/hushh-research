@@ -497,7 +497,8 @@ def test_preview_resolves_provider_aliases_before_secret_admission(volume):
 
 
 @pytest.mark.parametrize("prefix", ["", "SCOPE_COMMERCE_SANDBOX_"])
-def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix):
+@pytest.mark.parametrize("dark", [False, True])
+def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix, dark):
     import re
 
     backend = (ROOT / "scripts/deploy/backend-deploy.sh").read_text()
@@ -519,6 +520,12 @@ def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix):
             **os.environ,
             **{variable: "fixture" for variable in variables},
             "commerce_preview_prefix": prefix,
+            "_TRAFFIC_POSTURE": "stage_dark" if dark else "live",
+            "_DARK_EDGE_ROUTE": "dark-123-1:fixture" if dark else "",
+            "worker_count": "1",
+            "_DB_POOL_MAX_SIZE": "4",
+            "_DB_SQLALCHEMY_POOL_SIZE": "3",
+            "_DB_SQLALCHEMY_MAX_OVERFLOW": "0",
             "_SECRET_PREFIX": prefix,
         }
         result = subprocess.run(  # noqa: S603 - actual deploy command construction, no cloud execution.
@@ -528,5 +535,10 @@ def test_preview_cloudbuild_preserves_iam_until_workflow_admission(prefix):
             capture_output=True,
             check=True,
         )
-        assert ("--allow-unauthenticated" in result.stdout.splitlines()) is (not prefix)
+        flags = result.stdout.splitlines()
+        assert ("--allow-unauthenticated" in flags) is (not prefix and not dark)
+        if dark:
+            assert not any(flag.startswith(("--max=", "--min=")) for flag in flags)
+            if section == backend:
+                assert "--max-instances=2" in flags and "--min-instances=0" in flags
         assert "--no-allow-unauthenticated" not in result.stdout

@@ -39,7 +39,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { recordLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
@@ -56,6 +56,20 @@ export function normalizeDisplayName(value: string): string {
     .split(/\s+/)
     .filter(Boolean)
     .join(" ");
+}
+
+/** Reject synthetic internal account IDs (e.g. "email_1x0sh0...") from display fields. */
+export function sanitizeDisplayName(
+  value: unknown,
+  ownerId?: string | null,
+): string {
+  const cleaned = String(value ?? "").trim();
+  if (!cleaned) return "";
+  if (ownerId && cleaned === ownerId) return "";
+  if (/^(?:email|phone|anon|acct)_[A-Za-z0-9_-]{8,}$/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
 }
 
 /**
@@ -152,9 +166,9 @@ function initialName(
       ? null
       : storedDisplayName(identity);
   return (
-    String(provided ?? "").trim() ||
-    cached ||
-    String(user.displayName ?? "").trim()
+    sanitizeDisplayName(provided, ownerId) ||
+    sanitizeDisplayName(cached, ownerId) ||
+    sanitizeDisplayName(user.displayName, ownerId)
   );
 }
 

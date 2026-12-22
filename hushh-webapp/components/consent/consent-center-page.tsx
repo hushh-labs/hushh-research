@@ -31,6 +31,7 @@ import {
 } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { openProfilePane } from "@/lib/navigation/profile-pane";
 import {
   ScopeCommerceService,
   formatCommerceMicroUsd,
@@ -154,6 +155,8 @@ import {
 import { isConnectionRequestEntry } from "@/components/consent/connection-request-entry";
 import {
   consentEntryInformationLabel,
+  consentListEmptyMessage,
+  consentOverviewCopy,
   countItems,
   formatConsentDuration,
   formatDecideBy,
@@ -188,14 +191,15 @@ import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { useFeedPendingConsentRefresh } from "@/lib/feed/use-feed-live-refresh";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
 import {
   buildConsentCenterTabRoute,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { cn } from "@/lib/utils";
 import {
   bundleAllowLabel,
@@ -206,7 +210,7 @@ import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
   type VoiceSurfaceActionDefinition,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 
 type ConsentTab = "requests" | "active" | "history" | "connections";
 type ConsentManagerMode = ConsentCenterMode;
@@ -475,11 +479,19 @@ function consentEntryMatchesScope(entry: ConsentCenterEntry, scope: string) {
   );
 }
 
+/**
+ * The grant a Stop names. Two people can hold the same scope, so the scope
+ * stands in only for a grant that carries no request id.
+ */
+function stoppedGrantKey(scope: string, requestId?: string | null) {
+  return requestId?.trim() || scope;
+}
+
 function filterConsentSurfaceEntries(
   source: ConsentCenterEntry[],
   surface: "pending" | "active" | "previous" | "connections",
   locallyHandledRequestIds: Set<string>,
-  locallyRevokedScopes: Set<string>,
+  stoppedGrants: Set<string>,
 ): ConsentCenterEntry[] {
   return source.filter((entry) => {
     // The Connections tab shows active people. Only its selected legacy
@@ -498,9 +510,12 @@ function filterConsentSurfaceEntries(
       return false;
     }
     if (
-      entry.scope &&
-      locallyRevokedScopes.has(entry.scope) &&
-      entry.kind === "active_grant"
+      entry.kind === "active_grant" &&
+      // Never hide by scope a grant that has its own id: it may be someone
+      // else's, and still live.
+      [entry.id, entry.request_id || entry.scope].some(
+        (key) => key && stoppedGrants.has(key),
+      )
     ) {
       return false;
     }
@@ -525,7 +540,9 @@ function applyConsentMutationToList(
     if (
       scope &&
       detail.action === "revoke" &&
-      consentEntryMatchesScope(entry, scope)
+      (requestId
+        ? consentEntryMatchesSelectedId(entry, requestId)
+        : consentEntryMatchesScope(entry, scope))
     ) {
       return false;
     }
@@ -810,7 +827,7 @@ function ConsentEntryRow({
               <Button
                 type="button"
                 variant="plain"
-                size="sm"
+                size="standard"
                 disabled={stopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(entry)}`}
@@ -818,12 +835,12 @@ function ConsentEntryRow({
                   event.stopPropagation();
                   onStop(entry);
                 }}
-                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
                 {stopBusy ? "Stopping…" : "Stop"}
               </Button>
             ) : null}
-            <Badge data-consent-role="status"
+            <Badge data-consent-role="status" data-one-type-role="caption"
               variant="outline"
               className={cn("shrink-0 font-medium", badgeClassName(entry.status))}
             >
@@ -834,6 +851,18 @@ function ConsentEntryRow({
       }
       className={selected ? "bg-accent-surface" : undefined}
     />
+  );
+}
+
+function isPaidCalendarConsentEntry(entry?: ConsentCenterEntry | null): boolean {
+  if (!entry || entry.metadata?.commercial_required !== true) return false;
+  const scope = String(entry.scope || "").toLowerCase();
+  const domain = String(entry.metadata?.domain || "").toLowerCase();
+  const kind = String(entry.kind || "").toLowerCase();
+  return (
+    scope.includes("calendar") ||
+    domain === "calendar" ||
+    kind.includes("calendar")
   );
 }
 
@@ -849,6 +878,7 @@ function ConsentActiveRequestRow({
   selectedId,
   onSelectEntry,
   onStopEntry,
+  onStopEntries,
   isEntryStopBusy,
 }: {
   label: string;
@@ -857,6 +887,7 @@ function ConsentActiveRequestRow({
   selectedId: string | null;
   onSelectEntry: (entry: ConsentCenterEntry) => void;
   onStopEntry?: (entry: ConsentCenterEntry) => void;
+  onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
 }) {
   const head = members[0]!;
@@ -915,22 +946,26 @@ function ConsentActiveRequestRow({
               <Button
                 type="button"
                 variant="plain"
-                size="sm"
+                size="standard"
                 disabled={groupStopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(head)}`}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (onStopEntries) {
+                    onStopEntries(revocableMembers);
+                    return;
+                  }
                   for (const member of revocableMembers) {
                     onStopEntry(member);
                   }
                 }}
-                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
                 {groupStopBusy ? "Stopping…" : "Stop"}
               </Button>
             ) : null}
-            <Badge data-consent-role="status"
+            <Badge data-consent-role="status" data-one-type-role="caption"
               className={cn("shrink-0 capitalize", badgeClassName(head.status))}
             >
               {formatStatus(head.status)}
@@ -959,7 +994,7 @@ function ConsentActiveRequestRow({
                     <Button
                       type="button"
                       variant="plain"
-                      size="sm"
+                      size="standard"
                       disabled={memberBusy}
                       data-testid="consent-active-item-stop"
                       title={`Stop sharing ${consentEntryInformationLabel(member)}`}
@@ -967,7 +1002,7 @@ function ConsentActiveRequestRow({
                         event.stopPropagation();
                         onStopEntry(member);
                       }}
-                      className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                      className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
                     >
                       {memberBusy ? "Stopping…" : "Stop"}
                     </Button>
@@ -986,6 +1021,23 @@ function ConsentActiveRequestRow({
   );
 }
 
+/**
+ * The grant a History "stop" aims at: the trail's latest request for that
+ * scope, so stopping never falls back to a bare scope that several people
+ * may hold.
+ */
+export function historyTrailRequestId(
+  entry: ConsentCenterEntry | null | undefined,
+  scope: string,
+): string | null {
+  if (!entry) return null;
+  const trail = (entry.consent_trails || []).find(
+    (candidate) => candidate?.scope === scope && candidate.latest_request_id,
+  );
+  if (trail?.latest_request_id) return String(trail.latest_request_id);
+  return entry.scope === scope && entry.request_id ? entry.request_id : null;
+}
+
 function ConsentHistoryLifecycleDetails({
   entry,
   onRevokeScope,
@@ -993,9 +1045,9 @@ function ConsentHistoryLifecycleDetails({
   isScopeBusy,
 }: {
   entry: ConsentCenterEntry;
-  onRevokeScope: (scope: string) => void;
+  onRevokeScope: (scope: string, requestId?: string) => void;
   activeAction: ConsentActionState | null;
-  isScopeBusy: (scope?: string | null) => boolean;
+  isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
 }) {
   const trails = sortedConsentTrails(entry);
   if (trails.length === 0) return null;
@@ -1016,7 +1068,13 @@ function ConsentHistoryLifecycleDetails({
             : "Shared information");
         const canRevoke =
           Boolean(trail.scope) && isRevocableConsentStatus(trail.status);
-        const revokeBusy = isScopeBusy(trail.scope);
+        // latest_request_id falls back to a row id; only a real request id
+        // names a grant the server can stop.
+        const requestId =
+          trail.events?.find(
+            (event) => event.request_id === trail.latest_request_id,
+          )?.request_id || undefined;
+        const revokeBusy = isScopeBusy(trail.scope, requestId);
         const trailKey = String(
           trail.id ||
             trail.trail_key ||
@@ -1031,19 +1089,13 @@ function ConsentHistoryLifecycleDetails({
           statusLabel: formatStatus(status),
           statusTone: status,
           actions: canRevoke ? (
-            <Button
-              data-consent-role="compact-action"
-              type="button"
-              variant="none"
-              effect="fade"
-              size="sm"
-              disabled={revokeBusy}
-              onClick={() => onRevokeScope(String(trail.scope))}
+            <ActionButton type="button" variant="danger" size="action" disabled={revokeBusy}
+              onClick={() => onRevokeScope(String(trail.scope), requestId)}
             >
               {revokeBusy && activeAction?.kind === "revoke"
-                ? "Stopping..."
-                : "Stop active access"}
-            </Button>
+                ? "Stopping…"
+                : "Stop sharing"}
+            </ActionButton>
           ) : null,
           events: buildConsentTrailEventItems(events, String(trailIndex)),
         };
@@ -1091,7 +1143,7 @@ function ConsentSharePreviewRow({
       className="min-w-0 space-y-1 sm:col-span-2"
       data-testid="consent-share-preview"
     >
-      <dt data-consent-role="fact-label" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+      <dt data-consent-role="fact-label" data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
         What they&apos;ll see
       </dt>
       <dd
@@ -1153,6 +1205,7 @@ function ConsentEntryDetail({
   onDecideBundle,
   onRevoke,
   onRevokeScope,
+  onSystemLogsCleared,
   activeAction,
   isRequestBusy,
   isScopeBusy,
@@ -1195,10 +1248,11 @@ function ConsentEntryDetail({
   ) => void;
   onDeny: (entry: ConsentCenterEntry) => void;
   onRevoke: (entry: ConsentCenterEntry) => void;
-  onRevokeScope: (scope: string) => void;
+  onRevokeScope: (scope: string, requestId?: string) => void;
+  onSystemLogsCleared?: () => void;
   activeAction: ConsentActionState | null;
   isRequestBusy: (requestId?: string | null) => boolean;
-  isScopeBusy: (scope?: string | null) => boolean;
+  isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
 }) {
   // `expiry_hours` is the key other consent domains use. One Location's
   // contributor writes `requested_duration_hours` (see
@@ -1375,7 +1429,7 @@ function ConsentEntryDetail({
       >
         <SettingsRow
           title="Nothing selected yet"
-          description="Pending, active, and previous items open here."
+          description="Requests, active access, and history open here."
         />
       </SettingsGroup>
     );
@@ -1455,7 +1509,7 @@ function ConsentEntryDetail({
     requestBusy &&
     activeAction?.kind === "deny" &&
     activeAction.requestId === entryRequestId;
-  const revokeBusy = entry.scope ? isScopeBusy(entry.scope) : false;
+  const revokeBusy = isScopeBusy(entry.scope, entry.request_id || entry.id);
   const allowedNextAction = String(entry.allowed_next_action || "").trim();
   const isPendingKind =
     entry.kind === "incoming_request" || isConnectionRequestEntry(entry);
@@ -1473,7 +1527,8 @@ function ConsentEntryDetail({
     !isConnectionDecision &&
     bundleMembers.length > 1 &&
     Boolean(onApproveBundle && onDenyBundle);
-  const denyRestingLabel = isConnectionDecision ? "Decline" : "Don't allow";
+  // One verb per action across Consent: Allow, Decline, Stop sharing.
+  const denyRestingLabel = "Decline";
   // R5: a grouped request is chosen item by item when the page can decide part of it.
   const canChooseItems = isBundleDecision && Boolean(onDecideBundle);
   const bundleChoiceItems = canChooseItems
@@ -1577,6 +1632,20 @@ function ConsentEntryDetail({
     isPendingDecision && formatDecideBy(requestDeadline)
       ? ["Decide by", formatDecideBy(requestDeadline)!]
       : null,
+    entry.kind === "active_grant" &&
+    formatDate(
+      typeof entry.metadata?.last_used_at === "string" ||
+        typeof entry.metadata?.last_used_at === "number"
+        ? entry.metadata.last_used_at
+        : null,
+    )
+      ? [
+          "Last used",
+          formatDate(
+            entry.metadata?.last_used_at as string | number,
+          )!,
+        ]
+      : null,
     entry.kind === "active_grant" && formatDate(entry.expires_at)
       ? ["Ends", formatDate(entry.expires_at)!]
       : null,
@@ -1643,7 +1712,7 @@ function ConsentEntryDetail({
           {detailItems.map(([label, value], index) => (
             <Fragment key={label}>
               <div className="min-w-0 space-y-1">
-                <dt data-consent-role="fact-label" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+                <dt data-consent-role="fact-label" data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
                   {label}
                 </dt>
                 <dd data-consent-role="fact-value" className="text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
@@ -1795,7 +1864,7 @@ function ConsentEntryDetail({
                     }
                   />
                 </SelectTrigger>
-                <SelectContent className="consent-presentation-surface">
+                <SelectContent data-one-type-scale="16-14-12" className="consent-presentation-surface">
                   {durationOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
@@ -1805,7 +1874,7 @@ function ConsentEntryDetail({
               </Select>
             </div>
           ) : null}
-          <Button data-consent-role="task-action"
+          <Button data-consent-role="task-action" data-one-type-role="action"
             variant="blue-gradient"
             effect="fill"
             size="sm"
@@ -1841,16 +1910,12 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_approve"
           >
             {approveBusy
-              ? isConnectionDecision
-                ? "Accepting..."
-                : "Allowing..."
-              : isConnectionDecision
-                ? "Accept"
-                : canChooseItems
-                  ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
-                  : "Allow"}
+              ? "Allowing…"
+              : canChooseItems
+                ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
+                : "Allow"}
           </Button>
-          <Button data-consent-role="task-action"
+          <Button data-consent-role="task-action" data-one-type-role="action"
             variant="none"
             effect="fade"
             size="sm"
@@ -1873,12 +1938,20 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_deny"
           >
             {denyBusy
-              ? isConnectionDecision
-                ? "Declining..."
-                : "Rejecting..."
+              ? "Declining…"
               : denyConfirm.label(denyRestingLabel)}
           </Button>
         </section>
+      ) : null}
+      {isPendingDecision && denyConfirm.armed ? (
+        <p
+          role="status"
+          data-testid="consent-decline-armed-hint"
+          className="text-right type-footnote text-[color:var(--app-destructive)]"
+        >
+          Tap Sure? again to confirm{" "}
+          {isConnectionDecision ? "declining this request" : "denying access"}.
+        </p>
       ) : null}
 
       {canRevokeActive ? (
@@ -1886,18 +1959,23 @@ function ConsentEntryDetail({
         // row, button) around two blurbs. The confirmation below carries the
         // consequence, so the sheet only needs the action.
         <SettingsGroup embedded>
-          <Button data-consent-role="task-action"
-            variant="none"
-            effect="fade"
-            size="sm"
+          <ActionButton variant="destructive" size="flow"
             disabled={revokeBusy}
             onClick={() => setRevokeDialogOpen(true)}
-            className="h-12 w-full justify-start rounded-none px-4 text-[15px] font-medium text-[color:var(--app-destructive)]"
+            className="w-full"
             data-voice-control-id="consent_revoke"
           >
-            {revokeBusy ? "Stopping..." : "Stop sharing"}
-          </Button>
-          <ConsentSharingRevokeDialog open={revokeDialogOpen} onOpenChange={setRevokeDialogOpen} counterpartLabel={resolveCounterpartLabel(entry)} onConfirm={() => onRevoke(entry)} />
+            {revokeBusy ? "Stopping…" : "Stop sharing"}
+          </ActionButton>
+          <ConsentSharingRevokeDialog
+            open={revokeDialogOpen}
+            onOpenChange={setRevokeDialogOpen}
+            counterpartLabel={resolveCounterpartLabel(entry)}
+            informationLabel={consentEntryInformationLabel(entry)}
+            isPaid={entry.metadata?.commercial_required === true}
+            isPaidCalendar={isPaidCalendarConsentEntry(entry)}
+            onConfirm={() => onRevoke(entry)}
+          />
         </SettingsGroup>
       ) : null}
 
@@ -1933,13 +2011,12 @@ function ConsentEntryDetail({
           entry.status === "pod_access_allowed" ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-secondary-surface)] px-4 py-3 dark:border-white/[0.10]">
               <p className="text-xs leading-5 text-muted-foreground">
-                Automatic agent check-ins are non-binding diagnostics and can be cleared without affecting your consent records.
+                Routine agent check-ins can be hidden without affecting your consent records.
               </p>
-              <Button
+              <ActionButton
                 type="button"
-                variant="none"
-                effect="fade"
-                size="sm"
+                variant="danger"
+                size="action"
                 onClick={async () => {
                   try {
                     const idToken = await authUser?.getIdToken?.();
@@ -1948,14 +2025,14 @@ function ConsentEntryDetail({
                       idToken,
                       userId: previewUserId,
                     });
-                    window.location.reload();
+                    onSystemLogsCleared?.();
                   } catch {
                     // Non-blocking cleanup action
                   }
                 }}
               >
-                Clear system logs
-              </Button>
+                Hide routine check-ins
+              </ActionButton>
             </div>
           ) : null}
           <ConsentHistoryLifecycleDetails
@@ -2033,6 +2110,7 @@ function ConsentSurfaceListSection({
   groupByRequest = false,
   decisionFor,
   onStopEntry,
+  onStopEntries,
   isEntryStopBusy,
 }: {
   loading: boolean;
@@ -2047,6 +2125,7 @@ function ConsentSurfaceListSection({
   /** Requests: the ✗ / ✓ a row carries, or null when it cannot decide inline. */
   decisionFor?: (entry: ConsentCenterEntry) => ConsentRowDecision | null;
   onStopEntry?: (entry: ConsentCenterEntry) => void;
+  onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
   pagination: {
     page: number;
@@ -2064,7 +2143,7 @@ function ConsentSurfaceListSection({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]"
       >
         {loading && items.length === 0 ? (
-          <SettingsRow title="Loading consent entries" />
+          <SettingsRow title="Loading…" />
         ) : null}
         {!loading && items.length === 0 ? (
           <SettingsRow title={emptyMessage} className="py-3 min-h-[64px]" />
@@ -2080,6 +2159,7 @@ function ConsentSurfaceListSection({
                   selectedId={selectedId}
                   onSelectEntry={onSelectEntry}
                   onStopEntry={onStopEntry}
+                  onStopEntries={onStopEntries}
                   isEntryStopBusy={isEntryStopBusy}
                 />
               ) : (
@@ -2174,8 +2254,16 @@ function ConsentSurfaceListSection({
             })}
       </div>
       {pagination ? (
-        <div className="shrink-0">
+        // Pagination rides above the Talk to One bar and the navigation while
+        // the list is on screen (QA C12: "Page 1 of 2" was hidden below the
+        // fold). The shared sticky inset is the bottom chrome the scroll root
+        // does not already reserve, so this needs no bar geometry of its own.
+        <div
+          data-consent-pagination="sticky"
+          className="sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-10 shrink-0 bg-[color:var(--app-card-surface-default-solid)]"
+        >
           <PaginatedListFooter
+            buttonSize="action"
             page={pagination.page}
             limit={pagination.limit}
             total={pagination.total}
@@ -2294,7 +2382,16 @@ export function ConsentCenterPage() {
   const [, startPanelUrlSync] = useTransition();
   const routeQuery = searchParams.get("q") || "";
   const [searchValue, setSearchValue] = useState(routeQuery);
+  const searchInputFocusedRef = useRef(false);
+  const pendingRouteQueriesRef = useRef<Set<string>>(new Set());
   const deferredQuery = useDeferredValue(searchValue.trim());
+  const [pendingStopDialog, setPendingStopDialog] = useState<{
+    counterpartLabel: string;
+    informationLabel: string | null;
+    isPaid: boolean;
+    isPaidCalendar: boolean;
+    onConfirm: () => void;
+  } | null>(null);
   const [mutationTick, setMutationTick] = useState(0);
   const retryConsentCenter = () => {
     setMutationTick((value) => value + 1);
@@ -2325,23 +2422,43 @@ export function ConsentCenterPage() {
   const [locallyHandledRequestIds, setLocallyHandledRequestIds] = useState<
     Set<string>
   >(() => new Set());
-  const [locallyRevokedScopes, setLocallyRevokedScopes] = useState<Set<string>>(
+  const [locallyRevokedGrants, setLocallyRevokedGrants] = useState<Set<string>>(
     () => new Set(),
   );
   // Stop sharing leaves Active on the confirming tap, not when the server
   // answers; a failed stop puts the row back, so the owner is never told
   // sharing stopped when it did not.
-  const [stoppingScopes, setStoppingScopes] = useState<Set<string>>(
+  const [stoppingGrants, setStoppingGrants] = useState<Set<string>>(
     () => new Set(),
   );
-  const hiddenActiveScopes = useMemo(
+  const hiddenActiveGrants = useMemo(
     () =>
-      stoppingScopes.size
-        ? new Set([...locallyRevokedScopes, ...stoppingScopes])
-        : locallyRevokedScopes,
-    [locallyRevokedScopes, stoppingScopes],
+      stoppingGrants.size
+        ? new Set([...locallyRevokedGrants, ...stoppingGrants])
+        : locallyRevokedGrants,
+    [locallyRevokedGrants, stoppingGrants],
   );
+  const prevTabRef = useRef(tab);
   useEffect(() => {
+    if (prevTabRef.current !== tab) {
+      prevTabRef.current = tab;
+      searchInputFocusedRef.current = false;
+      pendingRouteQueriesRef.current.clear();
+      setSearchValue(routeQuery);
+    }
+  }, [tab, routeQuery]);
+
+  useEffect(() => {
+    const normalizedRouteQuery = routeQuery.trim();
+    if (pendingRouteQueriesRef.current.has(normalizedRouteQuery)) {
+      pendingRouteQueriesRef.current.delete(normalizedRouteQuery);
+      return;
+    }
+    // Never let a stale async URL echo overwrite buffered keystrokes while the
+    // search input is focused; external navigation/clears still sync when idle.
+    if (searchInputFocusedRef.current) {
+      return;
+    }
     if (routeQuery !== searchValue) {
       setSearchValue(routeQuery);
     }
@@ -2456,8 +2573,8 @@ export function ConsentCenterPage() {
           next.delete(scope);
           return next;
         };
-        setLocallyRevokedScopes(withoutScope);
-        setStoppingScopes(withoutScope);
+        setLocallyRevokedGrants(withoutScope);
+        setStoppingGrants(withoutScope);
       }
     },
     [],
@@ -2542,10 +2659,10 @@ export function ConsentCenterPage() {
     [isGenericRequestBusy, isLocationRequestBusy, isMarketplaceRequestBusy],
   );
   const isScopeBusy = useCallback(
-    (scope?: string | null) =>
-      isGenericScopeBusy(scope) ||
-      isLocationScopeBusy(scope) ||
-      isMarketplaceScopeBusy(scope),
+    (scope?: string | null, requestId?: string | null) =>
+      isGenericScopeBusy(scope, requestId) ||
+      isLocationScopeBusy(scope, requestId) ||
+      isMarketplaceScopeBusy(scope, requestId),
     [isGenericScopeBusy, isLocationScopeBusy, isMarketplaceScopeBusy],
   );
 
@@ -2626,7 +2743,7 @@ export function ConsentCenterPage() {
               "[ConsentCenter] Couldn't accept the connection request:",
               error,
             );
-            toast.error("Could not accept the connection request. Try again.");
+            toast.error("Could not allow the connection request. Try again.");
           }
         })();
         return;
@@ -2715,11 +2832,11 @@ export function ConsentCenterPage() {
         return;
       }
       if (!entry.scope) return;
-      if (entry.request_id) {
-        void handleRevoke(entry.scope, entry.request_id);
-      } else {
-        void handleRevoke(entry.scope);
-      }
+      // Always aim at this person's grant; a bare scope can match several
+      // people, and the server refuses rather than guess.
+      void handleRevoke(entry.scope, entry.request_id || null, {
+        counterpartId: entry.counterpart_id || null,
+      });
     },
     [
       handleLocationRevoke,
@@ -2882,20 +2999,24 @@ export function ConsentCenterPage() {
       );
       const label = consentEntryInformationLabel(entry);
       const scope = entry.scope;
+      const grantKey = stoppedGrantKey(scope, entry.request_id);
       setLocallyGrantedEntries((current) =>
-        current.filter((row) => row.scope !== scope),
+        current.filter(
+          (row) => stoppedGrantKey(row.scope || "", row.request_id) !== grantKey,
+        ),
       );
-      setStoppingScopes((current) => new Set(current).add(scope));
+      setStoppingGrants((current) => new Set(current).add(grantKey));
       void handleRevoke(scope, entry.request_id || undefined, {
         quiet: true,
+        counterpartId: entry.counterpart_id || null,
       })
         .then(() => {
           toast.success(`${name} can no longer see your ${label}.`);
         })
         .catch((error: unknown) => {
-          setStoppingScopes((current) => {
+          setStoppingGrants((current) => {
             const next = new Set(current);
-            next.delete(scope);
+            next.delete(grantKey);
             return next;
           });
           toast.error(
@@ -2917,7 +3038,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.getSummary({
         idToken,
@@ -2942,7 +3063,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       const [center, activeConnections] = await Promise.all([
         selectedId
@@ -2992,7 +3113,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3025,7 +3146,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3057,7 +3178,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3179,9 +3300,9 @@ export function ConsentCenterPage() {
         });
       }
       if (action === "revoke" && scope) {
-        setLocallyRevokedScopes((current) => {
+        setLocallyRevokedGrants((current) => {
           const next = new Set(current);
-          next.add(scope);
+          next.add(stoppedGrantKey(scope, requestId));
           return next;
         });
       }
@@ -3284,13 +3405,13 @@ export function ConsentCenterPage() {
         // answered connection request be filtered out of the live pane.
         tab === "connections" ? "connections" : listSurface,
         locallyHandledRequestIds,
-        hiddenActiveScopes,
+        hiddenActiveGrants,
       ),
     [
       listData?.items,
       locallyGrantedEntries,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
       listSurface,
       connectionItems,
       showLocalGrants,
@@ -3308,7 +3429,7 @@ export function ConsentCenterPage() {
             pendingResource.data?.items || [],
             "pending",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           )
       ).filter((entry) => !rowDecidedIds.has(entry.id)),
     [
@@ -3316,7 +3437,7 @@ export function ConsentCenterPage() {
       items,
       pendingResource.data,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
       rowDecidedIds,
     ],
   );
@@ -3333,7 +3454,7 @@ export function ConsentCenterPage() {
               : activeResource.data?.items || [],
             "active",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
     [
       tab,
@@ -3342,7 +3463,7 @@ export function ConsentCenterPage() {
       locallyGrantedEntries,
       showLocalGrants,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
     ],
   );
   const previousItems = useMemo(
@@ -3353,14 +3474,14 @@ export function ConsentCenterPage() {
             previousResource.data?.items || [],
             "previous",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
     [
       tab,
       items,
       previousResource.data,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
     ],
   );
   const connectionsSurfaceItems = useMemo(
@@ -3371,9 +3492,9 @@ export function ConsentCenterPage() {
             connectionItems,
             "connections",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
-    [tab, items, connectionItems, locallyHandledRequestIds, hiddenActiveScopes],
+    [tab, items, connectionItems, locallyHandledRequestIds, hiddenActiveGrants],
   );
   const selectedEntryFromList = useMemo(() => {
     if (!items.length) return null;
@@ -3486,11 +3607,11 @@ export function ConsentCenterPage() {
       Boolean(listResource?.refreshing) ||
       centerResource.refreshing);
   const accessibilityStatusMessage = activeListLoading
-    ? "Consent entries are loading."
+    ? "Loading Consent Center."
     : activeListRefreshing && !quietlyRefreshing
-      ? "Consent entries are refreshing."
+      ? "Refreshing Consent Center."
       : consentLoadError
-        ? "Consent entries failed to refresh."
+        ? "Could not refresh Consent Center."
         : "";
   const selectedEntry = useMemo(() => {
     if (selectedId) {
@@ -3574,6 +3695,7 @@ export function ConsentCenterPage() {
   const selectedRequestResolving = Boolean(
     selectedId &&
     !selectedEntry &&
+    !selectedRequestMissing &&
     (Boolean(listResource?.loading) ||
       selectedPendingLookupResource.loading ||
       selectedPendingLookupResource.refreshing),
@@ -3822,13 +3944,23 @@ export function ConsentCenterPage() {
   }, [setParam, startPanelUrlSync]);
 
   useEffect(() => {
-    if (deferredQuery === routeQuery.trim()) return;
-    setParam({
-      q: deferredQuery || null,
-      page: "1",
-      requestId: null,
-      selected: null,
-    });
+    const normalizedRoute = routeQuery.trim();
+    if (deferredQuery === normalizedRoute) return;
+    const syncUrl = () => {
+      pendingRouteQueriesRef.current.add(deferredQuery);
+      setParam({
+        q: deferredQuery || null,
+        page: "1",
+        requestId: null,
+        selected: null,
+      });
+    };
+    if (!deferredQuery) {
+      syncUrl();
+      return;
+    }
+    const timer = window.setTimeout(syncUrl, 180);
+    return () => window.clearTimeout(timer);
   }, [deferredQuery, routeQuery, setParam]);
 
   // When the selected request changes (deep link, list selection, or after the
@@ -3846,17 +3978,32 @@ export function ConsentCenterPage() {
         : tab === "history"
           ? "Search history"
           : "Search connections";
-  const emptyListMessage = deferredQuery
-    ? `No ${tab === "active" ? "active access" : tab} matches “${deferredQuery}”.`
-    : tab === "requests"
-      ? sentDocumentRequests
-        ? "No document requests are waiting for a response."
-        : "No requests need your review."
-      : tab === "active"
-        ? "No one currently has active access."
-        : tab === "history"
-          ? "No consent activity has been recorded yet."
-          : "No connections are available yet.";
+  // Each pane names its own empty state from the same search words the
+  // lists are read with, so a swiped-to pane never says "nothing yet" while a
+  // search is filtering it.
+  const emptyMessageFor = (
+    surface: "requests" | "active" | "history" | "connections",
+  ) =>
+    consentListEmptyMessage({
+      surface,
+      query: deferredQuery,
+      sentDocumentRequests: surface === "requests" && sentDocumentRequests,
+    });
+  const consentOverview =
+    summaryData && !deferredQuery
+      ? consentOverviewCopy({
+          activeCount: summaryData.counts.active,
+          pendingCount: summaryData.counts.pending,
+          activeNames: activeSurfaceItems.map((entry) =>
+            resolveCounterpartLabel(entry),
+          ),
+        })
+      : null;
+  const emptyListMessage = emptyMessageFor(
+    tab === "requests" || tab === "active" || tab === "history"
+      ? tab
+      : "connections",
+  );
 
   // Pagination stays URL-backed for whichever surface is the active tab (so
   // links/back-forward keep working exactly as today); a swiped-to-but-not-
@@ -3958,9 +4105,9 @@ export function ConsentCenterPage() {
     actionRow("direction:received", "Received", () => setParam({ requestView: null, page: null, requestId: null, selected: null, bundleId: null }), undefined, !sentDocumentRequests);
     actionRow("direction:sent", "Sent documents", () => setParam({ requestView: "sent", page: null, requestId: null, selected: null, bundleId: null }), undefined, sentDocumentRequests);
   }
-  actionRow("refresh", "Refresh consent entries", retryConsentCenter);
+  actionRow("refresh", "Refresh Consent Center", retryConsentCenter);
   if (isConsentActionRefreshing) nativeRows[nativeRows.length - 1]!.enabled = false;
-  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading consent entries", enabled: false, readOnly: true });
+  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading…", enabled: false, readOnly: true });
   if (!activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("empty"), label: emptyListMessage, enabled: false, readOnly: true });
   if (tab === "active") {
     for (const group of groupActiveConsentEntries(activeSurfaceItems)) {
@@ -4004,15 +4151,15 @@ export function ConsentCenterPage() {
     searchValue.length <= 256 && nativeRows.length <= 200 && nativeRows.every(row => row.label.length > 0 && row.label.length <= 4096 && (!row.detail || row.detail.length <= 4096) && (!row.trailing || row.trailing.length <= 32));
   const nativeActive = customNativePresentationEnabled() && nativeCurrent() && nativeSupported && !nativeChild &&
     !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open;
-  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Consent", enabled: nativeActive, backEnabled: false,
-    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Consent", options: tabOptions },
+  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Consent Center", enabled: nativeActive, backEnabled: false,
+    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Consent Center", options: tabOptions },
     search: { id: searchId, label: searchPlaceholder, query: searchValue, live: true } };
   const nativePhase = useNativeWorkspace({ owner: userId || "", content: nativeContent, actions: nativeActions, current: nativeCurrent,
     back: () => {}, active: nativeActive, presentationOwner: presentation.owner, contentFrame: nativeFrame, activationRevision: nativeActivation });
   const nativeAnchor = useCallback((node: HTMLDivElement | null) => { nativeFrame.current = node?.closest<HTMLElement>(".app-page-shell") ?? null; }, []);
 
   return (
-    <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace">
+    <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace" data-one-type-scale="16-14-12">
       <div ref={nativeAnchor} hidden aria-hidden="true" />
       {nativePhase === "web" && !presentation.status.held && <>
       <TopBarRouteExtension width="agent">
@@ -4025,7 +4172,9 @@ export function ConsentCenterPage() {
               <SettingsGroup
                 embedded
                 separatorInset
-                shellClassName="flex min-h-0 flex-col"
+                // Clip, not hidden: a hidden overflow makes the card the
+                // sticky pagination's scroll container, pinning it nowhere.
+                shellClassName="flex min-h-0 flex-col supports-[overflow:clip]:overflow-clip"
                 contentClassName="flex min-h-0 flex-col"
               >
                 <div className="flex min-h-14 items-center gap-2 border-b border-[color:var(--app-card-border-standard)]/45 px-3 py-2">
@@ -4039,9 +4188,15 @@ export function ConsentCenterPage() {
                       onChange={(event) => {
                         setSearchValue(event.target.value);
                       }}
+                      onFocus={() => {
+                        searchInputFocusedRef.current = true;
+                      }}
+                      onBlur={() => {
+                        searchInputFocusedRef.current = false;
+                      }}
                       aria-label={searchPlaceholder}
                       placeholder={searchPlaceholder}
-                      className="pl-9"
+                      className="h-11 rounded-[14px] pl-9"
                       data-consent-input="true"
                       data-voice-control-id="consent_search"
                     />
@@ -4060,7 +4215,7 @@ export function ConsentCenterPage() {
                     effect="fade"
                     size="sm"
                     onClick={retryConsentCenter}
-                    aria-label="Refresh consent entries"
+                    aria-label="Refresh Consent Center"
                     disabled={isConsentActionRefreshing}
                   >
                     <RefreshCcw
@@ -4077,13 +4232,50 @@ export function ConsentCenterPage() {
                   message={accessibilityStatusMessage}
                 />
 
+                {consentOverview ? (
+                  // The first screen answers who can see my information and
+                  // what needs my decision before any tab is opened.
+                  <SettingsGroup embedded testId="consent-overview">
+                    <SettingsRow
+                      title="Who can see your information"
+                      description={consentOverview.whoCanSee}
+                      chevron
+                      onClick={() => commitConsentTab("active")}
+                      testId="consent-overview-active"
+                    />
+                    <SettingsRow
+                      title="Needs your decision"
+                      description={consentOverview.needsDecision}
+                      chevron
+                      onClick={() => commitConsentTab("requests")}
+                      testId="consent-overview-requests"
+                    />
+                    {/* Access & sharing lives in Memory. Opened from here, its
+                        Back returns to Consent Center, not to Memory. */}
+                    <SettingsRow
+                      title="Access & sharing"
+                      description="Your sharing settings."
+                      chevron
+                      onClick={() =>
+                        openProfilePane(
+                          window.location.pathname,
+                          window.location.search,
+                          { panel: "my-data", detail: "sharing" },
+                          { returnsToOrigin: true },
+                        )
+                      }
+                      testId="consent-overview-sharing"
+                    />
+                  </SettingsGroup>
+                ) : null}
+
                 {showSessionRecovery ? <SessionExpiryRecovery /> : null}
 
                 {showCompactRetryState ? (
                   <ApiRetryState
                     variant="compact"
-                    title="Showing saved consent information"
-                    description="The latest refresh failed. You can keep reviewing cached data or refresh from the page header."
+                    title="Showing your saved list"
+                    description="Could not refresh. Tap Refresh to try again."
                     onRetry={retryConsentCenter}
                     showRetryAction={false}
                   />
@@ -4091,11 +4283,11 @@ export function ConsentCenterPage() {
 
                 {showFullRetryState && !showSessionRecovery ? (
                   <ApiRetryState
-                    title="Consent service is unavailable"
+                    title="Consent Center is unavailable"
                     description={
                       consentLoadError
-                        ? `The consent service did not return the latest access state. ${consentLoadError}`
-                        : "The consent service did not return the latest access state. Refresh from the page header when the backend is available."
+                        ? `Could not load the latest access. ${consentLoadError}`
+                        : "Could not load the latest access. Tap Refresh to try again."
                     }
                     onRetry={retryConsentCenter}
                     showRetryAction={false}
@@ -4133,11 +4325,10 @@ export function ConsentCenterPage() {
                         <div
                           role="group"
                           aria-label="Request direction"
-                          className="mb-3 flex flex-wrap gap-2 px-3"
+                          className="mb-3 mx-3 flex w-fit rounded-[10px] bg-[var(--app-neutral-fill)] p-0.5"
                         >
-                          <Button data-consent-role="row-title"
-                            size="standard"
-                            variant="none"
+                          <button type="button"
+                            className="h-7 rounded-lg px-3 text-[13px] font-medium text-muted-foreground aria-pressed:bg-[var(--app-card-surface-default-solid)] aria-pressed:text-foreground"
                             aria-pressed={!sentDocumentRequests}
                             onClick={() =>
                               setParam({
@@ -4150,10 +4341,9 @@ export function ConsentCenterPage() {
                             }
                           >
                             Received
-                          </Button>
-                          <Button data-consent-role="row-title"
-                            size="standard"
-                            variant="none"
+                          </button>
+                          <button type="button"
+                            className="h-7 rounded-lg px-3 text-[13px] font-medium text-muted-foreground aria-pressed:bg-[var(--app-card-surface-default-solid)] aria-pressed:text-foreground"
                             aria-pressed={sentDocumentRequests}
                             onClick={() =>
                               setParam({
@@ -4166,16 +4356,12 @@ export function ConsentCenterPage() {
                             }
                           >
                             Sent documents
-                          </Button>
+                          </button>
                         </div>
                       ) : null}
                       <ConsentSurfaceListSection
                         loading={pendingResource.loading}
-                        emptyMessage={
-                          tab === "requests"
-                            ? emptyListMessage
-                            : "No requests need your review."
-                        }
+                        emptyMessage={emptyMessageFor("requests")}
                         items={pendingItems}
                         selectedEntry={selectedEntry}
                         selectedId={selectedId}
@@ -4193,23 +4379,58 @@ export function ConsentCenterPage() {
                     </div>
                     <ConsentSurfaceListSection
                       loading={activeResource.loading}
-                      emptyMessage={
-                        tab === "active"
-                          ? emptyListMessage
-                          : "No one currently has active access."
-                      }
+                      emptyMessage={emptyMessageFor("active")}
                       items={activeSurfaceItems}
                       selectedEntry={selectedEntry}
                       selectedId={selectedId}
                       onSelectEntry={(entry) =>
                         setParam({ requestId: consentSelectionId(entry) })
                       }
-                      onStopEntry={revokeEntryCalmly}
+                      onStopEntry={(entry) =>
+                        setPendingStopDialog({
+                          counterpartLabel: resolveCounterpartLabel(entry),
+                          informationLabel: consentEntryInformationLabel(entry),
+                          isPaid: entry.metadata?.commercial_required === true,
+                          isPaidCalendar: isPaidCalendarConsentEntry(entry),
+                          onConfirm: () => {
+                            setPendingStopDialog(null);
+                            revokeEntryCalmly(entry);
+                          },
+                        })
+                      }
+                      onStopEntries={(entries) => {
+                        const head = entries[0];
+                        if (!head) return;
+                        setPendingStopDialog({
+                          counterpartLabel: resolveCounterpartLabel(head),
+                          informationLabel: entries
+                            .map(consentEntryInformationLabel)
+                            .join(", "),
+                          isPaid: entries.some(
+                            (member) =>
+                              member.metadata?.commercial_required === true,
+                          ),
+                          isPaidCalendar: entries.some(
+                            isPaidCalendarConsentEntry,
+                          ),
+                          onConfirm: () => {
+                            setPendingStopDialog(null);
+                            for (const member of entries) {
+                              revokeEntryCalmly(member);
+                            }
+                          },
+                        });
+                      }}
                       isEntryStopBusy={(entry) =>
                         Boolean(
                           (entry.scope &&
-                            (stoppingScopes.has(entry.scope) ||
-                              isScopeBusy(entry.scope))) ||
+                            (stoppingGrants.has(
+                              stoppedGrantKey(entry.scope, entry.request_id),
+                            ) ||
+                              isScopeBusy(
+                                entry.scope,
+                                entry.request_id || entry.id,
+                              ))) ||
                             isRequestBusy(entry.request_id || entry.id),
                         )
                       }
@@ -4218,11 +4439,7 @@ export function ConsentCenterPage() {
                     />
                     <ConsentSurfaceListSection
                       loading={previousResource.loading}
-                      emptyMessage={
-                        tab === "history"
-                          ? emptyListMessage
-                          : "No consent activity has been recorded yet."
-                      }
+                      emptyMessage={emptyMessageFor("history")}
                       items={previousItems}
                       selectedEntry={selectedEntry}
                       selectedId={selectedId}
@@ -4239,51 +4456,64 @@ export function ConsentCenterPage() {
         </AppPageContentRegion>
 
         <SettingsDetailPanel
+          taskSize="detail"
           open={isPanelOpen}
           onOpenChange={(open) => {
             if (!open) {
               closeDetailPanel();
             }
           }}
-          title={
-            isAnswerSelection
-              ? "Request scope"
-              : isQuerySelection
-                ? "Drive question"
-                : isDocumentSelection
-                  ? "Document request"
-                  : selectedEntry
-                    ? resolveCounterpartLabel(selectedEntry)
-                    : "Consent details"
-          }
+          title={isAnswerSelection ? "Request scope" : (
+            <span className="contents" data-one-type-scale="16-14-12">
+              <span data-one-type-role="title">
+                {isQuerySelection
+                  ? "Drive question"
+                  : isDocumentSelection
+                    ? "Document request"
+                    : selectedEntry
+                      ? resolveCounterpartLabel(selectedEntry)
+                      : isExchangeSelection
+                        ? "Shared information"
+                        : "Request details"}
+              </span>
+            </span>
+          )}
           description={
-            isAnswerSelection
-              ? "Memory"
-              : isQuerySelection
-                ? "A question about Google Drive."
-                : isDocumentSelection
-                  ? "Google Drive"
-                  : selectedEntry
-                    ? selectedEntry.kind === "connection"
-                      ? "Connection details"
-                      : selectedEntry.kind === "active_grant"
-                        ? selectedEntry.metadata?.commercial_required === true &&
-                          ["awaiting_payment", "approved_awaiting_payment", "reserved", "preparing"].includes(
-                            String(selectedEntry.metadata?.commerce_status || ""),
-                          )
-                          ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
-                          : "Active access"
-                        : selectedEntry.kind === "history"
-                          ? selectedEntry.status === "pod_access_allowed" ||
-                              String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
-                            ? "Automatic agent check-in"
-                            : formatStatus(selectedEntry.status)
-                          : selectedEntry.status === "pending"
-                            ? "Request awaiting your decision"
-                            : `${formatStatus(selectedEntry.status)} request`
-                    : selectedId
-                      ? "Resolving the selected consent request."
-                      : "Choose a consent entry from the list to review details and next actions."
+            <span className="contents" data-one-type-scale="16-14-12">
+              <span data-one-type-role="caption">
+                {isAnswerSelection
+                  ? "Memory"
+                  : isQuerySelection
+                    ? "A question about Google Drive."
+                    : isDocumentSelection
+                      ? "Google Drive"
+                      : selectedEntry
+                        ? selectedEntry.kind === "connection"
+                          ? "Connection details"
+                          : selectedEntry.kind === "active_grant"
+                            ? selectedEntry.metadata?.commercial_required === true &&
+                              ["awaiting_payment", "approved_awaiting_payment", "reserved", "preparing"].includes(
+                                String(selectedEntry.metadata?.commerce_status || ""),
+                              )
+                              ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
+                              : "Active access"
+                            : selectedEntry.kind === "history"
+                              ? selectedEntry.status === "pod_access_allowed" ||
+                                  String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
+                                ? "Automatic agent check-in"
+                                : formatStatus(selectedEntry.status)
+                              : selectedEntry.status === "pending"
+                                ? "Waiting for your decision"
+                                : formatStatus(selectedEntry.status)
+                        : isExchangeSelection
+                          ? "Information exchange"
+                          : selectedRequestMissing
+                            ? "This request is no longer available."
+                            : selectedRequestResolving
+                              ? "Loading request…"
+                              : "Choose a request from the list."}
+              </span>
+            </span>
           }
           mobilePresentation="sheet"
           // A document request uses the header scale of every dialog in its flow.
@@ -4295,6 +4525,7 @@ export function ConsentCenterPage() {
               : undefined
           }
         >
+          <div className="contents" data-one-type-scale="16-14-12">
           {!isDocumentSelection &&
           !isQuerySelection &&
           !isAnswerSelection &&
@@ -4302,13 +4533,16 @@ export function ConsentCenterPage() {
           selectedEntry?.status === "pending" ? (
             <div
               role="status"
-              className="mb-4 rounded-[var(--app-card-radius-compact)] border border-accent-border bg-accent-surface px-4 py-3 text-sm leading-5 text-foreground"
+              data-one-type-role="caption"
+              className="mb-4 rounded-[var(--app-card-radius-compact)] border border-accent-border bg-accent-surface px-4 py-3 text-one-caption text-foreground"
             >
-              {notificationAction === "review"
-                ? "Opened from a notification. Review the request below."
-                : notificationAction === "approve"
-                  ? "Allow was selected in the notification. Access changes only when you choose Allow below."
-                  : "Don’t allow was selected in the notification. Nothing changes until you decide below."}
+              <span data-one-type-role="caption">
+                {notificationAction === "review"
+                  ? "Opened from a notification. Review the request below."
+                  : notificationAction === "approve"
+                    ? "Allow was selected in the notification. Access changes only when you choose Allow below."
+                    : "Decline was selected in the notification. Nothing changes until you decide below."}
+              </span>
             </div>
           ) : null}
           {isExchangeSelection ? (
@@ -4329,6 +4563,7 @@ export function ConsentCenterPage() {
               <AnswerRequestCard
                 key={`${userId}:${selectedAnswerRequestId}`}
                 requestId={selectedAnswerRequestId}
+                onClose={closeDetailPanel}
               />
             ) : (
               <SettingsRow
@@ -4365,7 +4600,6 @@ export function ConsentCenterPage() {
             <SettingsGroup
               embedded
               title="Request status"
-              description="We’re loading the consent request from this link."
             >
               {selectedRequestResolving ? (
                 <SettingsRow
@@ -4385,7 +4619,7 @@ export function ConsentCenterPage() {
               ) : selectedRequestMissing ? (
                 <SettingsRow
                   title="Request not found"
-                  description="This request may already be approved, denied, expired, or belong to a different consent lane. Use the tabs to check Active Access or History."
+                  description="It may already be allowed, declined, or expired. Check Active or History."
                   trailing={
                     <Button data-consent-role="compact-action"
                       type="button"
@@ -4455,13 +4689,53 @@ export function ConsentCenterPage() {
                 revokeEntryCalmly(entry);
               }}
 
-              onRevokeScope={(scope) => void handleRevoke(scope)}
+              onRevokeScope={(scope, requestId) => {
+                const counterpart = selectedEntry
+                  ? resolveCounterpartLabel(selectedEntry)
+                  : "this person";
+                const isPaid =
+                  selectedEntry?.metadata?.commercial_required === true;
+                const isPaidCalendar =
+                  isPaid &&
+                  (String(scope).toLowerCase().includes("calendar") ||
+                    isPaidCalendarConsentEntry(selectedEntry));
+                setPendingStopDialog({
+                  counterpartLabel: counterpart,
+                  informationLabel: humanizeConsentScope(scope),
+                  isPaid,
+                  isPaidCalendar,
+                  onConfirm: () => {
+                    setPendingStopDialog(null);
+                    void handleRevoke(
+                      scope,
+                      requestId ?? historyTrailRequestId(selectedEntry, scope),
+                      { counterpartId: selectedEntry?.counterpart_id || null },
+                    );
+                  },
+                });
+              }}
+              onSystemLogsCleared={() => {
+                closeDetailPanel();
+                reconcileDocumentRequest();
+              }}
               activeAction={activeAction}
               isRequestBusy={isRequestBusy}
               isScopeBusy={isScopeBusy}
             />
           )}
+          </div>
         </SettingsDetailPanel>
+        <ConsentSharingRevokeDialog
+          open={Boolean(pendingStopDialog)}
+          onOpenChange={(open) => {
+            if (!open) setPendingStopDialog(null);
+          }}
+          counterpartLabel={pendingStopDialog?.counterpartLabel ?? "this person"}
+          informationLabel={pendingStopDialog?.informationLabel ?? null}
+          isPaid={pendingStopDialog?.isPaid ?? false}
+          isPaidCalendar={pendingStopDialog?.isPaidCalendar ?? false}
+          onConfirm={() => pendingStopDialog?.onConfirm()}
+        />
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
       </SettingsPresentationProvider>
       </>}

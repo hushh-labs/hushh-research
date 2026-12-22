@@ -22,6 +22,7 @@ import { connectionAvatarInitials as initialsFor } from "@/components/connection
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Crosshair,
   Eye,
@@ -36,18 +37,18 @@ import { LiveMap } from "@/components/one-location/live-map";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   AvatarBubble,
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { decryptLocationEnvelope } from "@/lib/one-location/encryption";
 import { liveFreshness } from "@/lib/one-location/freshness";
@@ -77,7 +78,7 @@ import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_map";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);
@@ -137,7 +138,7 @@ export function LocationMapScreen() {
   const [focus, setFocus] = useState<MapFocus>({ kind: "self" });
   const [viewportResetKey, setViewportResetKey] = useState(0);
   const [locating, setLocating] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCoarseClock(10_000);
   const [sealedCount, setSealedCount] = useState(0);
   const mountedRef = useRef(true);
   const undecryptableRef = useRef(new Set<string>());
@@ -150,11 +151,6 @@ export function LocationMapScreen() {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 10_000);
-    return () => window.clearInterval(timer);
   }, []);
 
   // Decrypted coordinates never outlive this account's screen.

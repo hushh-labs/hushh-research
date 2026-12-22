@@ -73,14 +73,13 @@ vi.mock("@/lib/pkm/live-activity/live-activity-consolidation", () => ({
   consolidateLiveActivity: (...args: unknown[]) => m.consolidate(...args),
   shouldConsolidateLiveActivity: (stats: { pending: number }) => stats.pending > 0,
 }));
-vi.mock("@/lib/morphy-ux/toast-utils", () => ({
+vi.mock("@hushh/morphy/ui/toast-utils", () => ({
   morphyToast: { info: (...args: unknown[]) => m.toastInfo(...args) },
 }));
 
 import { LiveActivityBridge } from "@/components/profile/live-activity-bridge";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
-const NOTICE = "One now remembers useful things you do in the app.";
 const flush = () => act(async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 });
@@ -121,13 +120,13 @@ describe("LiveActivityBridge", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("attaches on unlock, shows the notice once per owner on this device and detaches on lock", async () => {
+  it("attaches on unlock, silently records notice acknowledgement without popping a toast, and detaches on lock", async () => {
     signIn("owner-notice");
     const view = render(<LiveActivityBridge />);
     await flush();
 
-    expect(m.toastInfo).toHaveBeenCalledTimes(1);
-    expect(m.toastInfo).toHaveBeenCalledWith(NOTICE, expect.objectContaining({ duration: expect.any(Number) }));
+    expect(m.toastInfo).not.toHaveBeenCalled();
+    expect(m.markNoticeSeen).toHaveBeenCalledExactlyOnceWith("owner-notice");
     expect(m.setEnabled).toHaveBeenCalledWith("owner-notice", true);
     expect(m.attach).toHaveBeenCalledWith({ userId: "owner-notice", vaultKey: "fixture-vault-key" });
 
@@ -146,7 +145,7 @@ describe("LiveActivityBridge", () => {
     view.rerender(<LiveActivityBridge />);
     await flush();
     expect(m.attach).toHaveBeenCalledTimes(2);
-    expect(m.toastInfo).toHaveBeenCalledTimes(1);
+    expect(m.toastInfo).not.toHaveBeenCalled();
     expect(m.markNoticeSeen).toHaveBeenCalledExactlyOnceWith("owner-notice");
   });
 

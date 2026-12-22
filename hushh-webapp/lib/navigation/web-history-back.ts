@@ -30,7 +30,7 @@ import {
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { resolveProfilePaneUrlState, profilePaneHistoryDepth, personPreviewHistoryEntry } from "@/lib/navigation/profile-pane";
-import { dismissTopmostOverlay } from "@/lib/navigation/back-layers";
+import { dismissTopmostOverlay, hasBackLayer, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { isPersonProfilePreviewOpen } from "@/lib/connections/person-profile-preview";
 
 export type RouteLocation = { pathname: string; search: string };
@@ -249,6 +249,18 @@ export function useWebHistoryBack(pathname: string, search: string): void {
     const onNavigate = (event: Event) => {
       const traversal = event as BrowserNavigateEvent;
       const currentIndex = navigation?.currentEntry?.index;
+      const loc = { pathname: window.location.pathname, search: window.location.search };
+      const profileGoverned = isProfilePaneGoverned(loc);
+      const inPersonPreview = personPreviewHistoryEntry(window.history.state) !== null;
+      const consumeProfileOrPreview =
+        (inPersonPreview && isOverlayAbovePersonPreview(document)) ||
+        (!inPersonPreview &&
+          (isPersonProfilePreviewOpen(document) || (profileGoverned && isTopmostConfirmationOpen(document))));
+      const consumeRouteOverlayOrLayer =
+        !inPersonPreview &&
+        !profileGoverned &&
+        (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]') !== null ||
+          hasBackLayer(loc.pathname, new URLSearchParams(loc.search)));
       if (
         !event.isTrusted || traversal.navigationType !== "traverse" ||
         !traversal.destination.sameDocument ||
@@ -256,14 +268,14 @@ export function useWebHistoryBack(pathname: string, search: string): void {
         currentIndex == null || currentIndex < 0 ||
         traversal.destination.index < 0 ||
         traversal.destination.index >= currentIndex ||
-        (personPreviewHistoryEntry(window.history.state) !== null && !isOverlayAbovePersonPreview(document)) ||
-        !(isPersonProfilePreviewOpen(document) ||
-          (isProfilePaneGoverned({ pathname: window.location.pathname, search: window.location.search }) && isTopmostConfirmationOpen(document)))
+        (!consumeProfileOrPreview && !consumeRouteOverlayOrLayer)
       ) return;
       // Consume Back before the URL changes, so Next cannot animate the pane
-      // underneath the confirmation. Escape keeps dismissal/refusal owned by it.
+      // underneath the overlay/sheet. Escape keeps dismissal/refusal owned by it.
       event.preventDefault();
-      dismissTopmostOverlay(document);
+      if (!dismissTopmostOverlay(document) && consumeRouteOverlayOrLayer) {
+        unwindBackLayer(loc.pathname, new URLSearchParams(loc.search));
+      }
     };
 
     const onPopState = (event: PopStateEvent) => {

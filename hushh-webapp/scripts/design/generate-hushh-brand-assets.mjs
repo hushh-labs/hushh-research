@@ -465,7 +465,7 @@ const destructiveHex = profileStyles.match(/--app-destructive:\s*(#[0-9a-f]{6})\
 if (!destructiveHex) throw new Error("Missing canonical destructive artwork token");
 const profileLoader = await createServer({
   configFile: false, root: WEB_ROOT, appType: "custom", logLevel: "error",
-  resolve: { alias: { "@": WEB_ROOT } },
+  resolve: { alias: { "@hushh/morphy": WEB_ROOT + "/packages/morphy/src", "@": WEB_ROOT } },
   server: { middlewareMode: true, watch: null },
   oxc: { jsx: { runtime: "automatic" } },
 });
@@ -475,7 +475,7 @@ try {
   for (const entry of [...PROFILE_MENU_GROUPS.flatMap(group => group.entries), ...formIcons]) {
     if (!/^[a-z][a-z-]*$/.test(entry.id)) throw new Error("Invalid authored Profile asset id");
     const glyphSize = entry.size ?? profileGlyphSize;
-    const markup = renderToStaticMarkup(createElement(entry.icon, { size: glyphSize }));
+    const markup = renderToStaticMarkup(createElement(entry.nativeIcon ?? entry.icon, { size: glyphSize }));
     const document = new JSDOM(markup, { contentType: "image/svg+xml" }).window.document;
     const svg = document.documentElement;
     svg.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", "http://www.w3.org/2000/svg");

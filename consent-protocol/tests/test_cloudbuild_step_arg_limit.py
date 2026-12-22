@@ -308,7 +308,8 @@ def test_every_substitution_the_deploy_script_reads_is_fed_through_the_step_env(
         in (root / ".github/workflows/deploy-production.yml").read_text()
     )
     assert any(
-        entry.startswith("_IMAGE_SETTINGS=") and entry.endswith("|${_PHONE_DEPLOY_PHASE}")
+        entry.startswith("_IMAGE_SETTINGS=")
+        and entry.endswith("|${_PHONE_DEPLOY_PHASE}|${_DARK_EDGE_ROUTE}")
         for entry in step["env"]
     )
     assert step.get("args") == ["scripts/deploy/backend-deploy.sh"]

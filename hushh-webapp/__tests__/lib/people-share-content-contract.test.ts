@@ -64,11 +64,11 @@ describe("People Messaging opaque share-content contract (#10600 Phase 1a)", () 
   });
 
   it("produces human-readable previews without exposing raw opaque tokens", () => {
-    expect(peopleSharePreview(formatAnswerRequestReference(UUID_V7))).toBe("Scoped request");
+    expect(peopleSharePreview(formatAnswerRequestReference(UUID_V7))).toBe("Document request");
     expect(peopleSharePreview(formatInfoRequestReference(UUID_V7))).toBe("Information request");
     expect(peopleSharePreview(formatLocationShareReference(UUID_V7))).toBe("Shared location");
 
-    expect(connectionMessagePreview(formatAnswerRequestReference(UUID_V7))).toBe("Scoped request");
+    expect(connectionMessagePreview(formatAnswerRequestReference(UUID_V7))).toBe("Document request");
     expect(connectionMessagePreview(formatInfoRequestReference(UUID_V7))).toBe("Information request");
     expect(connectionMessagePreview(formatLocationShareReference(UUID_V7))).toBe("Shared location");
   });

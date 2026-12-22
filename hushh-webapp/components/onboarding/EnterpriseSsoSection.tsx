@@ -9,7 +9,7 @@ import { ApiService } from "@/lib/services/api-service";
 import { LegalAcceptanceService } from "@/lib/services/legal-acceptance-service";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { isWeb } from "@/lib/capacitor/platform";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -223,7 +223,7 @@ export function EnterpriseSsoSection({
             disabled={busy}
             className="w-full text-center text-sm font-semibold text-[#387BF5] transition-opacity hover:opacity-75 disabled:opacity-40"
           >
-            Use another sign-in option
+            Use another sign-in method
           </button>
         </form>
       ) : (

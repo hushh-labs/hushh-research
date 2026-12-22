@@ -421,12 +421,147 @@ def test_referral_v2_replay_accepts_only_an_intact_later_lineage(referral_replay
                     assert not replay_errors
 
 
+def test_location_duration_replay_preserves_only_validated_circle_trips(referral_replay_postgres):
+    conn, _ = referral_replay_postgres
+    entry = build_manifest_entries(
+        Path(__file__).resolve().parents[1] / "db/migrations",
+        ["150_one_location_until_stopped_grants.sql"],
+    )[0]
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE one_location_share_grants (
+                owner_user_id text, recipient_user_id text, status text, created_at timestamptz,
+                duration_hours numeric(6, 2) NOT NULL, expires_at timestamptz NOT NULL,
+                source_circle_id uuid
+            )
+        """)
+        cur.execute(_replay_sql(entry))
+        insert = """INSERT INTO one_location_share_grants
+            (source_circle_id, duration_hours, expires_at) VALUES (%s, %s, now() - interval '1 day')"""
+        circle = str(uuid.uuid4())
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(insert, (circle, 72))
+        conn.rollback()
+        cur.execute("""
+            ALTER TABLE one_location_share_grants
+                DROP CONSTRAINT one_location_share_grants_duration_contract,
+                ADD CONSTRAINT one_location_share_grants_duration_contract CHECK (
+                    (duration_mode = 'timed' AND duration_hours IS NOT NULL AND duration_hours > 0
+                    AND (duration_hours <= 24 OR (source_circle_id IS NOT NULL AND duration_hours <= 720))
+                    AND expires_at IS NOT NULL)
+                    OR (duration_mode = 'until_stopped' AND duration_hours IS NULL AND expires_at IS NULL)
+                )
+        """)
+        cur.execute(insert, (circle, 720))
+        for _ in range(2):
+            cur.execute(_replay_sql(entry))
+        cur.execute("SELECT duration_hours FROM one_location_share_grants")
+        assert cur.fetchall() == [(720,)]
+        for row in [(None, 25), (circle, 721)]:
+            with pytest.raises(psycopg2.errors.CheckViolation):
+                cur.execute(insert, row)
+            conn.rollback()
+
+
+def test_location_auto_approve_scope_replay_preserves_validated_timed_rules(
+    referral_replay_postgres,
+):
+    conn, _ = referral_replay_postgres
+    migrations_dir = Path(__file__).resolve().parents[1] / "db/migrations"
+    entry = build_manifest_entries(
+        migrations_dir,
+        ["199_one_location_auto_approve_multi_circle_scope.sql"],
+    )[0]
+    migration_466 = (migrations_dir / "466_location_auto_approve_window.sql").read_text(
+        encoding="utf-8"
+    )
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE one_location_auto_approve_preferences (
+                user_id TEXT PRIMARY KEY,
+                enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                scope_kind TEXT,
+                circle_id UUID,
+                enabled_at TIMESTAMPTZ,
+                rule_version BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT one_location_auto_approve_scope_check CHECK (
+                    (NOT enabled AND scope_kind IS NULL AND circle_id IS NULL AND enabled_at IS NULL)
+                    OR (
+                        enabled AND enabled_at IS NOT NULL AND (
+                            (scope_kind = 'all_contacts' AND circle_id IS NULL)
+                            OR (scope_kind = 'circle' AND circle_id IS NOT NULL)
+                        )
+                    )
+                )
+            )
+        """)
+        cur.execute(_replay_sql(entry))
+        circle = str(uuid.uuid4())
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at)
+                VALUES ('u-timed', TRUE, 'timed', NOW())
+                """
+            )
+        conn.rollback()
+        cur.execute(migration_466)
+        cur.execute(
+            """
+            INSERT INTO one_location_auto_approve_preferences
+                (user_id, enabled, scope_kind, circle_ids, enabled_at, expires_at)
+            VALUES (
+                'u-timed',
+                TRUE,
+                'timed',
+                ARRAY[%s::uuid],
+                NOW(),
+                NOW() + INTERVAL '1 hour'
+            )
+            """,
+            (circle,),
+        )
+        conn.commit()
+        for _ in range(2):
+            cur.execute(_replay_sql(entry))
+        cur.execute("SELECT user_id, scope_kind FROM one_location_auto_approve_preferences")
+        assert cur.fetchall() == [("u-timed", "timed")]
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at, expires_at)
+                VALUES ('u-bad', TRUE, 'timed', NOW(), NOW() - INTERVAL '5 minutes')
+                """
+            )
+        conn.rollback()
+
+
+def test_location_auto_approve_scope_replay_preserves_shape_and_ddl():
+    migrations_dir = Path(__file__).resolve().parents[1] / "db/migrations"
+    entry = build_manifest_entries(
+        migrations_dir,
+        ["199_one_location_auto_approve_multi_circle_scope.sql"],
+    )[0]
+    replayed = _replay_sql(entry)
+    assert "ADD COLUMN IF NOT EXISTS circle_ids UUID[];" in replayed
+    assert "DO $auto_approve_scope$" in replayed
+    assert "attname = 'expires_at'" in replayed
+    assert "one_location_auto_approve_scope_check" in replayed
+    assert "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids IS" in replayed
+
+
 @pytest.mark.parametrize(
     "filename",
     (
         "289_one_referral_program_settings_v2.sql",
         "338_one_referral_usd_catalogue.sql",
         "425_account_phone_transfers.sql",
+        "150_one_location_until_stopped_grants.sql",
+        "199_one_location_auto_approve_multi_circle_scope.sql",
         "341_pwm_research_lifecycle.sql",
     ),
 )
@@ -462,13 +597,17 @@ class FakeConnection:
             self.connection.in_transaction = False
             return False
 
-    def transaction(self):
+    def transaction(self, *, readonly=False, isolation=None):
+        self.readonly = readonly
         return self._Transaction(self)
 
     def is_in_transaction(self) -> bool:
         return self.in_transaction
 
     async def fetchval(self, sql: str, *_args):
+        if "to_regclass" in sql:
+            assert self.in_transaction and self.readonly
+            return "present"
         if "pg_try_advisory_lock" in sql:
             if not self.lock_available or self.locked:
                 return False
@@ -553,9 +692,25 @@ async def test_observe_executes_no_migration_bodies(tmp_path: Path):
 
     observed = await apply_manifest_entries(conn, entries, mode=MigrationMode.OBSERVE)
     assert observed == ()
-    assert "SELECT 114" not in conn.executed_sql
-    assert "SELECT 115" not in conn.executed_sql
+    assert conn.executed_sql == []
     assert conn.rows == {}
+    assert not conn.locked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [None, "unknown", "incompatible"])
+async def test_observe_refuses_uncertain_ledger_and_unlocks(tmp_path, state):
+    class UnknownLedger(FakeConnection):
+        async def fetchval(self, sql, *args):
+            if "to_regclass" in sql:
+                return state
+            return await super().fetchval(sql, *args)
+
+    conn = UnknownLedger()
+    with pytest.raises(MigrationAuthorityError, match="ledger"):
+        await apply_manifest_entries(conn, _entries(tmp_path), mode=MigrationMode.OBSERVE)
+    assert conn.executed_sql == []
+    assert not conn.locked
 
 
 @pytest.mark.asyncio

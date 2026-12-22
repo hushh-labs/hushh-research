@@ -102,7 +102,7 @@ test.describe("Contact scroll with the page-enter observer", () => {
         },
       }],
       oxc: { jsx: { runtime: "automatic" } },
-      resolve: { alias: { "@": root } },
+      resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
       define: {
         "process.env.NODE_ENV": JSON.stringify("production"),
         "process.env": "{}",
@@ -395,7 +395,7 @@ for (const dark of [false, true]) {
           expect(action.surfaceFontSize).toBe("12px");
           expect(action.surfaceLineHeight).toBe("18px");
           expect(action.surfaceWeight).toBe("550");
-          expect(action.surfaceFontFamily).toContain("Plus Jakarta Sans");
+          expect(action.surfaceFontFamily).toContain("Google Sans Flex");
           expect(action.surfaceTracking).toBe("normal");
           expect(action.surfaceBorderWidth).toBe("0px");
           expect(action.background).toBe("rgba(0, 0, 0, 0)");

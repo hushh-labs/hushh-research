@@ -24,10 +24,21 @@ application source must be an exact SHA in protected `uat` history. A
 Main-only SHA is not a normal UAT source.
 
 For a direct UAT candidate, inspect prerequisites from `main` first. In Actions,
-select **Deploy to UAT → Run workflow → main → operation=inspect**, leaving
-release inputs at defaults. This uses the governed UAT identity for read-only
-serving observations, without a deployment record or runtime mutation. The
-summary identifies protected tip, serving base and current CI status. Wait for
+select **Deploy to UAT → Run workflow → main → operation=inspect** and leave
+`preserve_paused_drive_worker` off. Leave the remaining inputs at their defaults.
+
+```bash
+gh workflow run deploy-uat.yml --ref main -f operation=inspect -f preserve_paused_drive_worker=false
+```
+
+The workflow defaults this deployment safeguard to `true`. Inspection rejects
+enabled release options before authentication, so it requires an explicit
+`false`. Inspection only reads serving state. It cannot start, stop or resume
+workers and creates no deployment record. Start a separate deployment dispatch
+with the default `true`. Never copy the inspection flag into that dispatch.
+Any deployment override requires the independent Drive checks below.
+
+The summary identifies protected tip, serving base and current CI status. Wait for
 existing pending CI; investigate an existing failure before dispatching more CI.
 Only when missing qualification is reported, run full PR Validation on `uat`
 with the shown base. After success retain that actual SHA, run, attempt and base.
@@ -41,12 +52,34 @@ checks still apply. Never silently substitute the new tip. New deployments rejec
 security/capacity jobs; security clearance and under-lock admission remain required:
 
 ```bash
-gh workflow run deploy-uat.yml --ref main -f operation=inspect
 gh workflow run ci.yml --ref uat -f scope=all -f uat_base_sha=<serving-uat-sha>
 gh workflow run deploy-uat.yml --ref main -f scope=auto \
   -f sha=<validated-uat-sha> -f ci_run_id=<run-id> \
   -f ci_run_attempt=<attempt> -f ci_base_sha=<serving-uat-sha>
 ```
+
+### Match Drive maintenance to the deployment
+
+A successful inspection verifies the pinned candidate and CI. Before the deploy
+command, check the current hosted document configuration, serving drain mode,
+standalone worker inventory and scheduler state in the verified UAT region.
+Treat a failed inventory read as unknown. Keep operator-paused jobs paused.
+
+- The default is `preserve_paused_drive_worker=false`. Pass `true` only when a
+  standalone worker still exists and its jobs are paused on purpose. The
+  workflow refuses `true` before the deployment lock when both workers are
+  retired, and later when hosted copies are configured.
+- When a standalone worker exists and normal maintenance is active, verify the
+  runtime scheduler grant before dispatch.
+- For a backend change with normal maintenance, isolated UAT or
+  `verify_candidate_before_promotion=true` requires a serving
+  `consent-protocol-drive-worker` revision and processor compatibility.
+  An enabled API drain flag cannot supply that proof. If this recovery is
+  required and the worker is retired, stop before dispatch and reconcile
+  the recovery path.
+- Ordinary protected UAT defaults to post-promotion checks. When both
+  standalone workers are retired, record skipped worker and text recovery
+  steps. A healthy receipt alone cannot verify backlog recovery.
 
 The locked release rechecks the exact candidate, current full-CI attempt, both
 observed serving revisions, schema compatibility and qualified rollback. Different

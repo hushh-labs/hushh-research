@@ -31,7 +31,7 @@ test.beforeAll(async () => {
   ({ css, script, walletHero } = await buildWalletWorkspaceFixture(process.cwd()));
 });
 
-type Scenario = { cards?: number; networkCards?: boolean; locked?: boolean; delayMs?: number; cardsPending?: boolean; sharingStatePending?: boolean; saveDelayMs?: number; deletePending?: boolean; profile?: WalletCardPayload; artworkGallery?: boolean; sharingHistory?: boolean; revokeFailure?: boolean; cardRequest?: boolean; walletWideDetails?: boolean };
+type Scenario = { profileShareEligible?: boolean; cards?: number; networkCards?: boolean; locked?: boolean; delayMs?: number; cardsPending?: boolean; sharingStatePending?: boolean; saveDelayMs?: number; deletePending?: boolean; profile?: WalletCardPayload; artworkGallery?: boolean; sharingHistory?: boolean; revokeFailure?: boolean; cardRequest?: boolean; walletWideDetails?: boolean };
 
 const PROBES = `
 window.__walletFrames = [];
@@ -209,10 +209,14 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
       };
     });
     expect(geometry.duplicateHeader).toBe(false);
-    expect(geometry.workspace.width).toBeLessThanOrEqual(1080);
+    // Location's agent column (55rem), not a wider Wallet rail.
+    expect(geometry.workspace.width).toBeLessThanOrEqual(880);
     expect(Math.abs(geometry.workspace.x - (width - geometry.workspace.width) / 2)).toBeLessThanOrEqual(1);
+    // The tab strip and the panes under it share the column's edges.
+    expect(Math.abs(geometry.tablist.x - geometry.workspace.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(geometry.tablist.width - geometry.workspace.width)).toBeLessThanOrEqual(0.5);
     expect(geometry.tablist.y).toBeGreaterThanOrEqual(geometry.spacer.bottom - 1);
-    expect(geometry.tabStyles).toEqual(Array(2).fill({ size: "15px", line: "20px" }));
+    expect(geometry.tabStyles).toEqual(Array(3).fill({ size: "14px", line: "21px" }));
     expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
     await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", "0px");
     await page.screenshot({ path: testInfo.outputPath(`wallet-${width}.png`) });
@@ -305,7 +309,7 @@ for (const width of [320, 1440]) {
     await mount(page);
     const loading = page.getByRole("status", { name: "Opening your wallet" });
     await expect(loading).toBeVisible();
-    const face = loading.locator('[data-slot="skeleton"]').nth(1);
+    const face = loading.locator('[data-slot="skeleton"]').first();
     const box = await face.boundingBox();
     expect(box).not.toBeNull();
     expect(Math.abs(box!.width / box!.height - ISO_RATIO)).toBeLessThan(.01);
@@ -337,6 +341,29 @@ for (const width of [320, 1440]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Share Profile Card uses the accent for the selected recipient", async ({ page }) => {
+  const errors = await open(page, 390, "light", { profileShareEligible: true, sharingHistory: true }, { height: 844, shell: true });
+  await mount(page);
+  await page.getByRole("tab", { name: "Sharing", exact: true }).click();
+  const outbound = page.getByRole("region", { name: "Card sharing history", exact: true });
+  await outbound.getByRole("button", { name: /^Share card/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Profile Card", exact: true });
+  const checkbox = dialog.getByRole("checkbox", { name: "Share with Test Recipient", exact: true });
+  await checkbox.check();
+  await expect(checkbox).toBeChecked();
+  const accent = await checkbox.evaluate(element => {
+    const chip = document.createElement("span");
+    chip.style.backgroundColor = "var(--app-accent)";
+    element.parentElement!.append(chip);
+    const color = getComputedStyle(chip).backgroundColor;
+    chip.remove();
+    return color;
+  });
+  expect(accent).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(checkbox).toHaveCSS("background-color", accent);
+  expect(errors).toEqual([]);
+});
 
 test("Wallet tabs are keyboard accessible and Add cancels its protected draft", async ({ page }) => {
   const errors = await open(page, 393, "light"); await mount(page);

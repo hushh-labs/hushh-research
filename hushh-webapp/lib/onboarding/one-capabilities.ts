@@ -415,6 +415,18 @@ export function getOneCapability(id: string): OneCapability | undefined {
 // Tailwind's static content scanner can find and generate each utility.
 export { ONE_CAPABILITY_ICON_CLASS_BY_TONE };
 
+function isConnectorKillSwitchEnabled(rawValue: string | undefined): boolean {
+  const normalized = (rawValue ?? "").trim().toLowerCase();
+  if (!normalized) return true;
+  return (
+    normalized === "1" ||
+    normalized === "true" ||
+    normalized === "yes" ||
+    normalized === "on" ||
+    normalized === "enabled"
+  );
+}
+
 export function isOneCapabilityEnabled(
   capability: OneCapability | string | undefined | null,
 ): boolean {
@@ -426,6 +438,19 @@ export function isOneCapabilityEnabled(
     resolved.availability === "paused"
   ) {
     return false;
+  }
+  if (resolved.id === "gmail" || resolved.id === "email") {
+    return isConnectorKillSwitchEnabled(process.env.NEXT_PUBLIC_ONE_MAIL_ENABLED);
+  }
+  if (resolved.id === "calendar") {
+    return isConnectorKillSwitchEnabled(
+      process.env.NEXT_PUBLIC_ONE_CALENDAR_ENABLED,
+    );
+  }
+  if (resolved.id === "location") {
+    return isConnectorKillSwitchEnabled(
+      process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED,
+    );
   }
   if (resolved.availability === "local-only") return isLocalCrmBuildEnabled();
   if (resolved.id === "goals") return areGoalsAvailable();

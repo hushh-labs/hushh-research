@@ -6,7 +6,7 @@
  * Surfaces the two consent-preserving ways to add loved ones to a named Circle
  * *in context* (Check-In, SMS contacts, the share composer, …) instead of only
  * from the Circle detail screen:
- *   1. Invite an existing connection (targeted member invite they must accept).
+ *   1. Add existing connections, who join right away.
  *   2. Share the 12-character Circle code via the native/web share sheet.
  *
  * PRESENTATION + LOCAL SELECTION STATE ONLY. Every network mutation is delegated
@@ -15,7 +15,7 @@
  * introduced here — joining a Circle stays relationship-consent only.
  */
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { Check, Loader2, Send, Share2, UserPlus } from "@/components/icons";
@@ -27,7 +27,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetCount, SheetSearch } from "@/components/app-ui/sheet-parts";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { EmptyState } from "@/components/one-location/redesign/primitives";
@@ -58,6 +58,24 @@ function growErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim()
     ? error.message
     : fallback;
+}
+
+export function notifyCircleAddResult(
+  added: number,
+  requested: number,
+  fullMessage = added === 1
+    ? "Added to the Circle."
+    : `${added} people added to the Circle.`,
+): void {
+  const options = { className: connectTypography.toast };
+  if (!added) {
+    toast.warning("No people were added.", options);
+    return;
+  }
+  toast.success(
+    added < requested ? `Added ${added} of ${requested} people.` : fullMessage,
+    options,
+  );
 }
 
 /**
@@ -91,7 +109,7 @@ export function CircleInvitePeopleSheet({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onInvited?: () => void;
 }) {
@@ -230,12 +248,8 @@ export function CircleInvitePeopleSheet({
     submitInFlightRef.current = true;
     setSubmitting(true);
     try {
-      await onInviteConnections(circleId, inviteeUserIds);
-      toast.success(
-        inviteeUserIds.length === 1
-          ? "Circle invitation sent."
-          : `${inviteeUserIds.length} Circle invitations sent.`, { className: connectTypography.toast },
-      );
+      const addedIds = await onInviteConnections(circleId, inviteeUserIds);
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       setSelectedConnections(new Map());
       onInvited?.();
       await load();
@@ -286,7 +300,7 @@ export function CircleInvitePeopleSheet({
         <SheetHeader>
           <SheetTitle>Add people to {circleName}</SheetTitle>
           <SheetDescription>
-            Choose connections. They join after accepting.
+            Choose connections. They join right away.
           </SheetDescription>
         </SheetHeader>
 
@@ -295,13 +309,13 @@ export function CircleInvitePeopleSheet({
 
           <TaskSurfaceBody data-circle-invite-results>
             {loading ? (
-              <div data-connect-role="description" className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <div data-connect-role="description" className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 Loading connections…
               </div>
             ) : loadError ? (
               <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
-                <p data-profile-role="description" className="text-sm text-muted-foreground">{loadError}</p>
+                <p data-profile-role="description" className="text-[12px] text-muted-foreground">{loadError}</p>
                 <Button
                   type="button"
                   variant="outline"
@@ -517,7 +531,7 @@ export function CircleGrowActions({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onInvited?: () => void;
   className?: string;

@@ -94,8 +94,8 @@ async def _complete_native(
     )
 
     await _admit(**authority)
-    current = store.active_connector_credential(
-        recorded.connector_id, account_id=recorded.account_id
+    current = await store.read_login(
+        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
     )
     if current is None or (current.credential_id, current.generation, current.status) != (
         recorded.credential_id,
@@ -108,8 +108,8 @@ async def _complete_native(
     except TransitionRefused:
         return False  # Repeating this exact sealed request retries cleanup only.
     await _admit(**authority)
-    current = store.active_connector_credential(
-        recorded.connector_id, account_id=recorded.account_id
+    current = await store.read_login(
+        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
     )
     if current is None or (current.credential_id, current.generation, current.status) != (
         recorded.credential_id,
@@ -268,12 +268,12 @@ async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool
         result["accountId"] = public_account_id(recorded)
     if not cleanup_confirmed:
         result["legacyCleanup"] = "unconfirmed"
-    elif recorded.connector_id == "gmail" and not recorded.account_id:
+    elif recorded.connector_id == "gmail":
         from hushh_mcp.services.pod_gmail_doorbell import arm_watch_after_connect
 
         # A notification cannot precede confirmed custody transition. Failure
         # leaves the connection intact; authenticated maintenance retries watch.
-        await arm_watch_after_connect()
+        await arm_watch_after_connect(account_id=recorded.account_id)
     return result
 
 
@@ -295,23 +295,16 @@ async def run_connector_delete(
     log = log if log is not None else _log()
     if log is None:
         raise _no_store()
-    leaving = store.active_connector_credential(connector_id)
     try:
         revoked = await connect.disconnect(
             log, hushh_id=_hushh_id(), connector_id=connector_id, post=post
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(status_code=409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
-    if connector_id == "gmail" and leaving is not None:
-        # A disconnected mailbox keeps no saved conversations or checkpoint.
-        from hushh_mcp.services.pod_mail_sync_state import forget_mailbox  # noqa: PLC0415
-        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id  # noqa: PLC0415
-
-        await forget_mailbox(pod_owner_user_id(), leaving.credential_id)
     logger.info("pod_connectors.cleared connector=%s provider_revoked=%s", connector_id, revoked)
     # Provider revocation yielded: a concurrently approved new login must remain
     # visible rather than reporting the old disconnected credential as current.
-    held = store.active_connector_credential(connector_id)
+    held = await store.read_login(store.active_connector_credential, connector_id)
     return {
         "connectorId": connector_id,
         "status": held.status if held else store.STATUS_ABSENT,
@@ -333,21 +326,29 @@ async def run_connector_get(
 
     await _admit(consent_token, verifier, session, SCOPE_POD_STATUS)
     try:
-        held = store.active_connector_credential(connector_id)
+        held = await store.read_login(store.active_connector_credential, connector_id)
         if held is None and connector_id != "calendar":
             extras = store.connector_account_credentials(connector_id)
             held = next(
-                (item for item in extras if item.status == store.STATUS_CONNECTED),
+                (
+                    item
+                    for item in extras
+                    if store.effective_credential_status(item) == store.STATUS_CONNECTED
+                ),
                 extras[0] if extras else None,
             )
     except store.ConnectorCredentialsUnavailable:
         await store.load_connector_credentials(log)  # heal on read
         try:
-            held = store.active_connector_credential(connector_id)
+            held = await store.read_login(store.active_connector_credential, connector_id)
             if held is None and connector_id != "calendar":
                 extras = store.connector_account_credentials(connector_id)
                 held = next(
-                    (item for item in extras if item.status == store.STATUS_CONNECTED),
+                    (
+                        item
+                        for item in extras
+                        if store.effective_credential_status(item) == store.STATUS_CONNECTED
+                    ),
                     extras[0] if extras else None,
                 )
         except store.ConnectorCredentialsUnavailable:
@@ -389,17 +390,18 @@ async def run_connector_get(
         browser["browserClientId"] = client_id
     # The owner's own Google address, so Calendar can name the connected account.
     # Calendar only: the owner session already reads this account's events.
+    held_status = store.effective_credential_status(held)
     account = (
         {"accountEmail": held.account_email}
         if connector_id == "calendar"
         and held is not None
-        and held.status == store.STATUS_CONNECTED
+        and held_status == store.STATUS_CONNECTED
         and held.account_email
         else {}
     )
     return {
         "connectorId": connector_id,
-        "status": held.status if held else store.STATUS_ABSENT,
+        "status": held_status,
         **account,
         **({"unsupportedAccountCount": unsupported_count} if unsupported_count else {}),
         **browser,

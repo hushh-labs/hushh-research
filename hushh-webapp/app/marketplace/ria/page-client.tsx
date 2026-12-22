@@ -1,10 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { Building2, ShieldCheck } from "@/components/icons";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 import { RiaPageShell, RiaSurface } from "@/components/ria/ria-page-shell";
 import { useAuth } from "@/hooks/use-auth";
@@ -16,7 +25,7 @@ import {
 } from "@/lib/services/ria-service";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { trackEvent } from "@/lib/observability/client";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 function verificationBadge(status: string) {
   const normalized = status.toLowerCase();
@@ -54,6 +63,7 @@ export default function MarketplaceRiaProfilePageClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [confirmRequestOpen, setConfirmRequestOpen] = useState(false);
   const trackedProfileViewRef = useRef(false);
   const firmNames = Array.isArray(profile?.firms)
     ? profile.firms
@@ -267,24 +277,22 @@ export default function MarketplaceRiaProfilePageClient() {
           <RiaSurface>
             <div className="flex flex-wrap gap-3">
               {activePersona === "investor" && isConnectable ? (
-                <button
+                <Button
                   type="button"
+                  size="action"
                   data-voice-control-id="marketplace_ria_request_advisory"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background disabled:opacity-50"
-                  onClick={() => void requestAdvisory()}
+                  onClick={() => setConfirmRequestOpen(true)}
                   disabled={actionLoading}
                 >
                   {actionLoading ? "Sending request..." : "Request advisory"}
-                </button>
+                </Button>
               ) : null}
               {activePersona === "ria" ? (
-                <Link
-                  href={ROUTES.RIA_PROFILE}
-                  data-voice-control-id="marketplace_ria_manage_profile"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background"
-                >
-                  Manage your profile
-                </Link>
+                <Button asChild size="action">
+                  <Link href={ROUTES.RIA_PROFILE} data-voice-control-id="marketplace_ria_manage_profile">
+                    Manage your profile
+                  </Link>
+                </Button>
               ) : null}
               <Link
                 href={ROUTES.MARKETPLACE}
@@ -306,6 +314,42 @@ export default function MarketplaceRiaProfilePageClient() {
               ) : null}
             </div>
           </RiaSurface>
+          <Dialog open={confirmRequestOpen} onOpenChange={setConfirmRequestOpen}>
+            <DialogContent
+              className="sm:max-w-md"
+              data-testid="marketplace-ria-connect-confirm-dialog"
+            >
+              <DialogHeader>
+                <DialogTitle>Send advisory request to {profile.display_name}?</DialogTitle>
+                <DialogDescription>
+                  This sends a connection request so {profile.display_name} can review your
+                  introduction. No private portfolio holdings or account details are shared until
+                  you explicitly review and approve a sharing grant.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2 sm:justify-end">
+                <button
+                  type="button"
+                  className="inline-flex min-h-11 items-center justify-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground"
+                  onClick={() => setConfirmRequestOpen(false)}
+                >
+                  Don&apos;t send
+                </button>
+                <button
+                  type="button"
+                  data-testid="marketplace-ria-connect-confirm-send"
+                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background disabled:opacity-50"
+                  disabled={actionLoading}
+                  onClick={() => {
+                    setConfirmRequestOpen(false);
+                    void requestAdvisory();
+                  }}
+                >
+                  Send request
+                </button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </>
       ) : null}
     </RiaPageShell>

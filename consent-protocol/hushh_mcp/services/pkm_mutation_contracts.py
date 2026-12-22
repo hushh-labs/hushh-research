@@ -307,6 +307,8 @@ class PkmMutationPlanV2(BaseModel):
                 or self.sharing_impact.enters_next_export_revision
             ):
                 raise ValueError("requested_workflow_requires_private_location_save")
+        # Mail may merge verified follow-ups or settle them in the private Tasks collection.
+        # Neither writer has authority to share records or claim per-write owner confirmation.
         task_writer = {
             "owner_mail_watch": "one_todo_list_mail_watch",
             "owner_task_reminder": "one_todo_list_task_reminder",

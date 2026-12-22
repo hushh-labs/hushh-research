@@ -3713,18 +3713,290 @@ Content sample:
         if portfolio.total_value > 0:
             kpis["concentration_score"] = round(top_5_value / portfolio.total_value, 2)
 
-        # Risk bucket (based on asset mix and concentration)
-        concentration = kpis.get("concentration_score", 0)
-        stock_pct = asset_mix.get("stock", 0)
-
-        if concentration > 0.7 or stock_pct > 0.9:
-            kpis["risk_bucket"] = "aggressive"
-        elif concentration > 0.5 or stock_pct > 0.7:
-            kpis["risk_bucket"] = "moderate"
-        else:
-            kpis["risk_bucket"] = "conservative"
+        # Multi-factor risk bucket (asset mix + defensive/growth equity mix + concentration)
+        kpis["risk_bucket"] = self._classify_portfolio_risk_bucket(
+            [
+                {
+                    "symbol": getattr(h, "symbol", None),
+                    "name": getattr(h, "name", None),
+                    "market_value": float(getattr(h, "current_value", 0.0) or 0.0),
+                    "sector": getattr(h, "sector", None),
+                    "asset_type": getattr(h, "asset_type", None),
+                }
+                for h in portfolio.holdings
+            ],
+            total_value=float(portfolio.total_value or 0.0),
+        )
 
         return kpis
+
+    @staticmethod
+    def _classify_portfolio_risk_bucket(
+        holdings: list[dict],
+        *,
+        total_value: float = 0.0,
+        extra_cash: float = 0.0,
+    ) -> str:
+        """Multi-factor portfolio risk classifier aligned with frontend derivePortfolioRiskBucket."""
+        fixed_income_syms = {
+            "BND",
+            "AGG",
+            "TLT",
+            "SHY",
+            "IEF",
+            "IEI",
+            "LQD",
+            "HYG",
+            "MUB",
+            "TIP",
+            "VCIT",
+            "VCSH",
+            "VGSH",
+            "VGIT",
+            "VGLT",
+            "BNDX",
+            "SCHZ",
+            "USIG",
+            "JNK",
+            "GOVT",
+        }
+        cash_syms = {
+            "CASH",
+            "MMF",
+            "SWEEP",
+            "SGOV",
+            "BIL",
+            "SPAXX",
+            "FDRXX",
+            "VMFXX",
+            "SWVXX",
+            "FXRXX",
+            "USFR",
+            "TFLO",
+            "SHV",
+            "MINT",
+            "JPST",
+            "QACDS",
+        }
+        broad_etf_syms = {
+            "SPY",
+            "VOO",
+            "VTI",
+            "IVV",
+            "VT",
+            "DIA",
+            "ITOT",
+            "SCHB",
+            "VXUS",
+            "VEA",
+            "VWO",
+        }
+        defensive_syms = {
+            "SCHD",
+            "VYM",
+            "VIG",
+            "DGRO",
+            "HDV",
+            "DVY",
+            "SDY",
+            "VTV",
+            "USMV",
+            "SPLV",
+            "JEPI",
+            "NOBL",
+            "JNJ",
+            "PG",
+            "KO",
+            "PEP",
+            "VZ",
+            "T",
+            "O",
+            "DUK",
+            "SO",
+            "NEE",
+            "MCD",
+            "WMT",
+            "CL",
+            "KMB",
+            "GIS",
+            "MO",
+            "PM",
+            "ED",
+            "XEL",
+            "AEP",
+            "ABBV",
+            "MRK",
+            "BMY",
+            "PFE",
+            "CVS",
+            "CVX",
+            "XOM",
+            "GPC",
+            "MMM",
+            "CLX",
+            "SYY",
+            "K",
+            "HSY",
+            "WEC",
+            "D",
+            "EXC",
+            "SRE",
+            "PCG",
+            "AWK",
+            "PSA",
+            "AMT",
+            "SPG",
+            "VICI",
+            "IBM",
+            "CSCO",
+            "TMUS",
+            "CMCSA",
+        }
+        high_beta_syms = {
+            "TSLA",
+            "NVDA",
+            "AMD",
+            "PLTR",
+            "META",
+            "AMZN",
+            "NFLX",
+            "SHOP",
+            "SNOW",
+            "CRWD",
+            "PANW",
+            "DDOG",
+            "NET",
+            "COIN",
+            "HOOD",
+            "SOFI",
+            "RIVN",
+            "LCID",
+            "NIO",
+            "MARA",
+            "RIOT",
+            "MSTR",
+            "SMCI",
+            "ARM",
+            "APP",
+            "UBER",
+            "ABNB",
+            "ROKU",
+            "ARKK",
+            "QQQ",
+            "QQQM",
+            "VUG",
+            "SMH",
+            "SOXX",
+            "IGV",
+            "XBI",
+            "TQQQ",
+            "SOXL",
+            "CCL",
+            "RCL",
+            "NCLH",
+        }
+        defensive_sectors = {
+            "consumer staples",
+            "utilities",
+            "health care",
+            "healthcare",
+            "real estate",
+            "dividend equity etf",
+            "value equity etf",
+        }
+        growth_sectors = {
+            "technology",
+            "communication services",
+            "consumer discretionary",
+            "growth equity etf",
+            "growth equity",
+        }
+
+        valid = [h for h in holdings if float(h.get("market_value") or 0.0) > 0]
+        if not valid and not (extra_cash > 0):
+            return "unknown"
+        holdings_sum = sum(float(h.get("market_value") or 0.0) for h in valid)
+        cash_in_rows = any(
+            str(h.get("symbol") or "").strip().upper().replace(".NS", "").replace(".BO", "")
+            in cash_syms
+            or "cash" in str(h.get("asset_type") or "").lower()
+            for h in valid
+        )
+        unallocated_cash = extra_cash if (not cash_in_rows and extra_cash > 0) else 0.0
+        denom = max(total_value, holdings_sum + unallocated_cash)
+        if denom <= 0:
+            return "unknown"
+
+        cash_val = unallocated_cash
+        fixed_val = 0.0
+        defensive_val = 0.0
+        broad_val = 0.0
+        growth_val = 0.0
+        core_val = 0.0
+        largest_single = 0.0
+
+        for h in valid:
+            val = float(h.get("market_value") or 0.0)
+            sym = str(h.get("symbol") or "").strip().upper().replace(".NS", "").replace(".BO", "")
+            sector = str(h.get("sector") or "").strip().lower()
+            asset_type = str(h.get("asset_type") or "").strip().lower()
+            name = str(h.get("name") or "").strip().lower()
+
+            if sym in cash_syms or "cash" in asset_type or "money market" in name:
+                cash_val += val
+                continue
+            if sym in fixed_income_syms or any(
+                tok in f"{asset_type} {sector} {name}"
+                for tok in ("fixed income", "bond", "treasury", "muni")
+            ):
+                fixed_val += val
+                continue
+            is_etf = (
+                sym in broad_etf_syms or "etf" in sector or "etf" in name or "index fund" in name
+            )
+            if not is_etf and val > largest_single:
+                largest_single = val
+
+            if sym in defensive_syms or sector in defensive_sectors:
+                defensive_val += val
+            elif sym in high_beta_syms or sector in growth_sectors:
+                growth_val += val
+            elif sym in broad_etf_syms or "broad market" in sector:
+                broad_val += val
+            else:
+                core_val += val
+
+        cash_share = cash_val / denom
+        fixed_share = fixed_val / denom
+        defensive_share = defensive_val / denom
+        broad_share = broad_val / denom
+        growth_share = growth_val / denom
+        core_share = core_val / denom
+        equity_share = defensive_share + broad_share + growth_share + core_share
+        largest_pct = (largest_single / denom) * 100.0
+
+        score = (
+            cash_share * 5.0
+            + fixed_share * 20.0
+            + defensive_share * 40.0
+            + broad_share * 58.0
+            + core_share * 68.0
+            + growth_share * 88.0
+        )
+        if largest_pct >= 35.0 and (defensive_share + fixed_share + cash_share) < 0.6:
+            score += 14.0
+        elif largest_pct >= 22.0 and (defensive_share + fixed_share + cash_share) < 0.6:
+            score += 7.0
+
+        if cash_share + fixed_share >= 0.45:
+            return "conservative"
+        if cash_share + fixed_share + defensive_share >= 0.72 and growth_share <= 0.15:
+            return "conservative"
+        if score >= 68.0 or (equity_share >= 0.85 and growth_share >= 0.45):
+            return "aggressive"
+        if score <= 46.0:
+            return "conservative"
+        return "moderate"
 
     def _derive_enhanced_kpis(self, portfolio: EnhancedPortfolio) -> dict:
         """
@@ -3863,16 +4135,21 @@ Content sample:
         kpis["losers_count"] = losers_count
         kpis["winners_count"] = winners_count
 
-        # Risk bucket
-        concentration = kpis.get("top_5_concentration", 0)
-        stock_allocation = kpis.get("allocation_stock", 0)
-
-        if concentration > 0.7 or stock_allocation > 0.9:
-            kpis["risk_bucket"] = "aggressive"
-        elif concentration > 0.5 or stock_allocation > 0.7:
-            kpis["risk_bucket"] = "moderate"
-        else:
-            kpis["risk_bucket"] = "conservative"
+        # Multi-factor risk bucket aligned with frontend derivePortfolioRiskBucket
+        kpis["risk_bucket"] = self._classify_portfolio_risk_bucket(
+            [
+                {
+                    "symbol": getattr(h, "symbol", None),
+                    "name": getattr(h, "name", None),
+                    "market_value": float(getattr(h, "market_value", 0.0) or 0.0),
+                    "sector": getattr(h, "sector", None),
+                    "asset_type": getattr(h, "asset_type", None),
+                }
+                for h in portfolio.holdings
+            ],
+            total_value=float(value or 0.0),
+            extra_cash=float(getattr(portfolio, "cash_balance", 0.0) or 0.0),
+        )
 
         return kpis
 

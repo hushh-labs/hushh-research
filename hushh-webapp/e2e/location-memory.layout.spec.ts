@@ -1,10 +1,11 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 test.beforeAll(async () => {
@@ -29,7 +30,7 @@ test.beforeAll(async () => {
       { find: "next/navigation", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
       { find: "@/lib/pkm/use-live-mirror-view", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
       { find: "./use-soul-memory-model", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": JSON.stringify({
       NEXT_PUBLIC_FIREBASE_API_KEY: "synthetic-fixture-key",
@@ -39,10 +40,10 @@ test.beforeAll(async () => {
     }) },
     build: {
       outDir, emptyOutDir: false,
-      lib: { entry: path.join(root, "e2e/fixtures/location-memory.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      lib: { entry: path.join(root, "e2e/fixtures/location-memory.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -71,7 +72,7 @@ for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("http://localhost/one/pkm**", (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
     await page.goto("http://localhost/one/pkm");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     await page.getByRole("button", { name: "Location Saved places and visits" }).click();
     await expect(page).toHaveURL("http://localhost/one/pkm/location");
@@ -152,7 +153,7 @@ for (const width of [350, 351, 360, 393, 430, 620, 621, 639, 640, 767, 768, 1024
     page.on("pageerror", error => errors.push(error.message));
     await page.route("http://localhost/one/pkm**", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body style="overflow:auto"><div id="root"></div></body></html>` }));
     await page.goto("http://localhost/one/pkm?workspace=1");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     expect(errors).toEqual([]);
     const panel = page.getByRole("region", { name: "memory.md", exact: true });
@@ -238,7 +239,7 @@ for (const width of [350, 351, 360, 393, 430, 620, 621, 639, 640, 767, 768, 1024
     page.on("pageerror", error => errors.push(error.message));
     await page.route("http://localhost/one/pkm**", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
     await page.goto("http://localhost/one/pkm?workspace=add");
-    await page.addScriptTag({ content: script });
+    await mountBrowserFixtureModule(page, script);
     await awaitProductFont(page);
     await expect(page.getByRole("tab", { name: "Add" })).toHaveAttribute("aria-selected", "true");
     const note = page.getByRole("textbox", { name: "Memory note" });

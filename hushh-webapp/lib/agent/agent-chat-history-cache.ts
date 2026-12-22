@@ -4,6 +4,7 @@ import {
   getAgentChatHistory,
   listAgentChatConversations,
   type AgentChatConversation,
+  type AgentChatConversationList,
   type AgentChatHistoryList,
   type AgentChatMessage,
 } from "@/lib/services/agent-chat-client";
@@ -37,6 +38,7 @@ type ConversationPaginationState = {
 
 type AgentChatHistoryCacheEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Map<string, AgentChatMessage[]>;
   paginationByConversation?: Map<string, ConversationPaginationState>;
   locationRepliesByConversation?: Map<string, AgentChatMessage[]>;
@@ -45,6 +47,7 @@ type AgentChatHistoryCacheEntry = {
 
 type PersistedAgentChatHistoryEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Record<string, AgentChatMessage[]>;
   paginationByConversation?: Record<string, ConversationPaginationState>;
   locationRepliesByConversation?: Record<string, AgentChatMessage[]>;
@@ -54,13 +57,27 @@ export type AgentChatHistorySnapshot = {
   ownerId: string;
   cacheGeneration: string;
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   latestConversationId: string | null;
   latestMessages: AgentChatMessage[];
   isFresh: boolean;
 };
 
 const entriesByUser = new Map<string, AgentChatHistoryCacheEntry>();
-const warmupsByUser = new Map<string, Promise<AgentChatHistorySnapshot>>();
+type HistoryWarmupInput = {
+  userId: string;
+  vaultOwnerToken: string;
+  /** Unlocked vault key; only its derived chat key is sent. */
+  vaultKey: string;
+  force?: boolean;
+};
+
+type HistoryWarmup = {
+  promise: Promise<AgentChatHistorySnapshot>;
+  refresh: (input: HistoryWarmupInput) => void;
+};
+
+const warmupsByUser = new Map<string, HistoryWarmup>();
 const hydrationsByUser = new Map<string, Promise<AgentChatHistorySnapshot | null>>();
 const historyLoadsByKey = new Map<string, Promise<AgentChatMessage[]>>();
 const generationByUser = new Map<string, number>();
@@ -108,6 +125,9 @@ function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatH
     ownerId: userId,
     cacheGeneration: generationFor(userId),
     conversations: [...entry.conversations],
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     latestConversationId,
     latestMessages: latestConversationId
       ? [...(entry.messagesByConversation.get(latestConversationId) || [])]
@@ -123,6 +143,8 @@ function persistEntryToEncryptedCache(
 ): void {
   if (!userId || !canSealOwnerUiCache(vaultKey)) return;
   const boundedConversations = entry.conversations.slice(0, CONVERSATION_LIMIT);
+  const main = entry.conversations.find(item => item.is_main_chat === true);
+  if (main && !boundedConversations.includes(main)) boundedConversations[CONVERSATION_LIMIT - 1] = main;
   const allowedIds = new Set(boundedConversations.map((item) => item.id));
   const messagesByConversation: Record<string, AgentChatMessage[]> = {};
   for (const [convId, msgs] of entry.messagesByConversation.entries()) {
@@ -139,6 +161,9 @@ function persistEntryToEncryptedCache(
   }
   const payload: PersistedAgentChatHistoryEntry = {
     conversations: boundedConversations,
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     messagesByConversation,
     paginationByConversation,
     ...(entry.locationRepliesByConversation?.size ? { locationRepliesByConversation: Object.fromEntries(
@@ -201,6 +226,10 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
       }
       const hydrated: AgentChatHistoryCacheEntry = {
         conversations: stored.value.conversations,
+        ...(typeof stored.value.totalFocusedCount === "number" &&
+        Number.isFinite(stored.value.totalFocusedCount)
+          ? { totalFocusedCount: Math.max(0, Math.trunc(stored.value.totalFocusedCount)) }
+          : {}),
         messagesByConversation: messagesMap,
         paginationByConversation: paginationMap,
         locationRepliesByConversation: new Map(Object.entries(stored.value.locationRepliesByConversation ?? {})
@@ -243,6 +272,7 @@ export function upsertAgentChatHistoryConversation(input: {
   conversationId: string;
   messages: AgentChatMessage[];
   title?: string;
+  isMainChat?: boolean;
   vaultKey?: string;
 }): void {
   const existing = entriesByUser.get(input.userId) ?? {
@@ -266,6 +296,8 @@ export function upsertAgentChatHistoryConversation(input: {
   const normalizedInputTitle =
     typeof input.title === "string" ? input.title.trim() : "";
   const updated: AgentChatConversation = {
+    ...prior,
+    is_main_chat: prior ? prior.is_main_chat : input.isMainChat,
     id: input.conversationId,
     title: normalizedInputTitle || prior?.title || firstUserTitle || "Conversation",
     status: prior?.status || "active",
@@ -284,8 +316,17 @@ export function upsertAgentChatHistoryConversation(input: {
   const locationRepliesByConversation = new Map(existing.locationRepliesByConversation);
   const replies = collectLocationReplies(input.conversationId, locationRepliesByConversation.get(input.conversationId) ?? [], safeMessages);
   if (replies.length) locationRepliesByConversation.set(input.conversationId, replies);
+  const nextTotalFocusedCount =
+    typeof existing.totalFocusedCount === "number"
+      ? !prior && updated.is_main_chat !== true
+        ? existing.totalFocusedCount + 1
+        : existing.totalFocusedCount
+      : undefined;
   const nextEntry: AgentChatHistoryCacheEntry = {
     conversations: nextConversations,
+    ...(typeof nextTotalFocusedCount === "number"
+      ? { totalFocusedCount: nextTotalFocusedCount }
+      : {}),
     messagesByConversation: nextMessagesByConversation,
     locationRepliesByConversation,
     paginationByConversation: existing.paginationByConversation,
@@ -341,13 +382,13 @@ export function evictInMemoryAgentChatHistoryForTests(userId?: string): void {
   hydrationsByUser.clear();
 }
 
-export function warmAgentChatHistoryCache(input: {
-  userId: string;
-  vaultOwnerToken: string;
-  /** Unlocked vault key; only its derived chat key is sent. */
-  vaultKey: string;
-  force?: boolean;
-}): Promise<AgentChatHistorySnapshot> {
+export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<AgentChatHistorySnapshot> {
+  const existing = warmupsByUser.get(input.userId);
+  if (existing) {
+    if (input.force) existing.refresh(input);
+    return existing.promise;
+  }
+
   const cached = entriesByUser.get(input.userId);
   if (!input.force && cached && snapshot(cached, input.userId).isFresh) {
     trackCacheResourceResolved({
@@ -360,9 +401,6 @@ export function warmAgentChatHistoryCache(input: {
     return Promise.resolve(snapshot(cached, input.userId));
   }
 
-  const existing = warmupsByUser.get(input.userId);
-  if (existing) return existing;
-
   const startedAt = Date.now();
   const generation = generationFor(input.userId);
   const hydrationPromise =
@@ -372,15 +410,37 @@ export function warmAgentChatHistoryCache(input: {
           vaultKey: input.vaultKey,
         }).catch(() => null)
       : Promise.resolve(null);
-  const warmup = listAgentChatConversations({
-    userId: input.userId,
-    vaultOwnerToken: input.vaultOwnerToken,
-    vaultKey: input.vaultKey,
-    limit: CONVERSATION_LIMIT,
-  })
-    .then(async (conversations) => {
-      await hydrationPromise;
-      assertCurrentGeneration(input.userId, generation);
+  // Synchronous forced callers share a batch. After dispatch, a mutation
+  // needs a newer list. Keep just one trailing read and never publish its
+  // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  let batching = !!input.force;
+  if (batching) queueMicrotask(() => { batching = false; });
+  let pending: HistoryWarmupInput | undefined;
+  const refresh = (next: HistoryWarmupInput) => {
+    if (!batching) pending = next;
+  };
+
+  const run = async () => {
+    try {
+      let conversations: AgentChatConversationList;
+      for (;;) {
+        try {
+          conversations = await listAgentChatConversations({
+            userId: input.userId,
+            vaultOwnerToken: input.vaultOwnerToken,
+            vaultKey: input.vaultKey,
+            limit: CONVERSATION_LIMIT,
+          });
+          await hydrationPromise;
+          assertCurrentGeneration(input.userId, generation);
+          if (!pending) break;
+        } catch (error) {
+          if (!pending) throw error;
+          assertCurrentGeneration(input.userId, generation);
+        }
+        input = pending;
+        pending = undefined;
+      }
       const previous = entriesByUser.get(input.userId);
       const messagesByConversation = new Map(previous?.messagesByConversation || []);
       const validIds = new Set(conversations.map((conversation) => conversation.id));
@@ -388,8 +448,12 @@ export function warmAgentChatHistoryCache(input: {
         if (!validIds.has(conversationId)) messagesByConversation.delete(conversationId);
       }
 
+      const fetchedFocusedCount = conversations._countMeta?.focusedCount;
       const next: AgentChatHistoryCacheEntry = {
         conversations,
+        ...(typeof fetchedFocusedCount === "number"
+          ? { totalFocusedCount: fetchedFocusedCount }
+          : {}),
         messagesByConversation,
         paginationByConversation: previous?.paginationByConversation,
         locationRepliesByConversation: new Map([...previous?.locationRepliesByConversation ?? []].filter(([id]) => validIds.has(id))),
@@ -408,11 +472,7 @@ export function warmAgentChatHistoryCache(input: {
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
       const primaryConversation =
-        conversations.find(
-          (item) =>
-            typeof item?.title === "string" &&
-            item.title.trim().toLowerCase() === "one",
-        ) ??
+        conversations.find((item) => item?.is_main_chat === true) ??
         conversations[0];
       if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
         // The list is usable as soon as it arrives. Slow transcripts must not
@@ -426,8 +486,7 @@ export function warmAgentChatHistoryCache(input: {
         }).catch(() => undefined);
       }
       return snapshot(next, input.userId);
-    })
-    .catch((error) => {
+    } catch (error) {
       trackWarmupCompleted({
         result: "error",
         resourceClass: "realtime_stream",
@@ -437,15 +496,16 @@ export function warmAgentChatHistoryCache(input: {
         footprintBucket: "none",
       });
       throw error;
-    })
-    .finally(() => {
-      if (warmupsByUser.get(input.userId) === warmup) {
+    } finally {
+      if (warmupsByUser.get(input.userId)?.refresh === refresh) {
         warmupsByUser.delete(input.userId);
       }
-    });
+    }
+  };
 
-  warmupsByUser.set(input.userId, warmup);
-  return warmup;
+  const promise = run();
+  warmupsByUser.set(input.userId, { promise, refresh });
+  return promise;
 }
 
 // Local approvals have no server message ID. Retain a bounded, encrypted
@@ -460,8 +520,14 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
     retained.set(origin ? `origin:${origin.id}` : row.id, {
       id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
-      metadata: { ...(origin ? { locationChatProposal: origin } : {}), ...(reply ? { locationReplyFor: reply } : {}),
-        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}) },
+      metadata: {
+        ...(origin ? { locationChatProposal: origin } : {}),
+        ...(Array.isArray(row.metadata?.locationChatProposals) && row.metadata.locationChatProposals.length
+          ? { locationChatProposals: row.metadata.locationChatProposals }
+          : {}),
+        ...(reply ? { locationReplyFor: reply } : {}),
+        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}),
+      },
     });
   }
   return [...retained.values()].slice(-PERSISTED_MESSAGE_CAP);

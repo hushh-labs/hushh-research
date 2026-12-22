@@ -448,14 +448,15 @@ describe("VaultFlow create validation", () => {
       expect(field).toHaveAttribute("type", "password");
       expect(toggle).toHaveAccessibleName("Show password");
       expect(toggle).toHaveAttribute("title", "Show password");
-      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["false", true]);
+      // The icon shows the action, like the label: an open eye shows, a crossed eye hides.
+      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["false", false]);
 
       fireEvent.click(toggle);
       expect(field).toHaveAttribute("type", "text");
       expect(field).toHaveValue("fixture-password-123");
       expect(toggle).toHaveAccessibleName("Hide password");
       expect(toggle).toHaveAttribute("title", "Hide password");
-      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["true", false]);
+      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["true", true]);
       for (const other of fields.filter(candidate => candidate !== field)) {
         expect(other).toHaveAttribute("type", "password");
       }
@@ -464,7 +465,7 @@ describe("VaultFlow create validation", () => {
       expect(field).toHaveAttribute("type", "password");
       expect(field).toHaveValue("fixture-password-123");
       expect(toggle).toHaveAttribute("title", "Show password");
-      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["false", true]);
+      expect([toggle.getAttribute("aria-pressed"), !!toggle.querySelector('svg path[d="m3 3 18 18"]')]).toEqual(["false", false]);
     }
     expect(createVaultMock).not.toHaveBeenCalled();
     expect(unlockVaultMock).not.toHaveBeenCalled();
@@ -942,6 +943,61 @@ describe("VaultFlow create validation", () => {
     expect(screen.getByRole("button", { name: "Unlock" })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])("waits for web PRF support before automatic unlock (available=%s)", async (available) => {
+    let decide!: (supported: boolean) => void;
+    checkPrfSupportMock.mockReturnValueOnce(new Promise<boolean>((resolve) => { decide = resolve; }));
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(vaultState("generated_default_web_prf", [passphraseWrapper, passkeyWrapper]));
+    unlockGeneratedDefaultVaultMock.mockImplementation(() => new Promise(() => {}));
+    const owner = { uid: "web-deferred-" + available } as typeof user;
+    render(<VaultFlow user={owner} isHardGate onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+    await waitFor(() => expect(checkPrfSupportMock).toHaveBeenCalledOnce());
+    expect(unlockGeneratedDefaultVaultMock).not.toHaveBeenCalled();
+
+    await act(async () => { decide(available); });
+    if (available) {
+      await waitFor(() => expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledOnce());
+      fireEvent(window, new Event("focus"));
+      expect(unlockGeneratedDefaultVaultMock).toHaveBeenCalledOnce();
+    } else {
+      const password = await screen.findByLabelText("Vault password");
+      fireEvent.change(password, { target: { value: "fixture-passphrase" } });
+      expect(screen.getByRole("button", { name: "Unlock" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Recovery key" }));
+      expect(await screen.findByLabelText("Recovery Key")).toBeVisible();
+      expect(unlockGeneratedDefaultVaultMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps recovery selected when web PRF support arrives late", async () => {
+    let decide!: (supported: boolean) => void;
+    checkPrfSupportMock.mockReturnValueOnce(new Promise<boolean>((resolve) => { decide = resolve; }));
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(vaultState("generated_default_web_prf", [passphraseWrapper, passkeyWrapper]));
+    render(<VaultFlow user={{ uid: "web-deferred-recovery" } as typeof user} isHardGate onSuccess={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Recovery key" }));
+    await act(async () => { decide(true); });
+    expect(screen.getByLabelText("Recovery Key")).toBeVisible();
+    expect(unlockGeneratedDefaultVaultMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores late web PRF support from the previous owner", async () => {
+    let resolveFirst!: (supported: boolean) => void;
+    checkPrfSupportMock.mockReturnValueOnce(new Promise<boolean>((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce(false);
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(vaultState("generated_default_web_prf", [passphraseWrapper, passkeyWrapper]));
+    unlockGeneratedDefaultVaultMock.mockImplementation(() => new Promise(() => {}));
+    const view = render(<VaultFlow user={{ uid: "web-deferred-first" } as typeof user} onSuccess={vi.fn()} />);
+    await waitFor(() => expect(checkPrfSupportMock).toHaveBeenCalledOnce());
+    view.rerender(<VaultFlow user={{ uid: "web-deferred-next" } as typeof user} onSuccess={vi.fn()} />);
+    await screen.findByLabelText("Vault password");
+    await act(async () => { resolveFirst(true); });
+    expect(checkPrfSupportMock).toHaveBeenCalledTimes(2);
+    expect(unlockGeneratedDefaultVaultMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Vault password")).toBeVisible();
   });
 
   it("automatically attempts web passkey once on mount, never again on focus", async () => {

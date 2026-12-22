@@ -3,6 +3,7 @@ import {
   isDestinationRoot,
   readDestinationOrigin,
 } from "@/lib/navigation/section-back-origin";
+import { isKnownOneLocationAction } from "@/lib/navigation/back-navigation-graph";
 import {
   resolveTopShellBreadcrumb,
   type TopShellBreadcrumbConfig,
@@ -82,7 +83,7 @@ export function resolveTopShellBackAction(params: {
     );
   const locationActionOpen =
     params.pathname === ROUTES.ONE_LOCATION &&
-    Boolean(params.searchParams?.get("action")?.trim());
+    isKnownOneLocationAction(params.searchParams?.get("action")?.trim() || "");
   // The same shape, on Connect. Circles moved there (#5458) and brought their
   // `?action=` flows with them, but this test named one pathname literally --
   // so on Connect the flow fell through to the section-root branch below and

@@ -9,6 +9,16 @@ import { nativeCardCapture } from "@/lib/capacitor/card-scanner";
 import { nativeDock } from "@/lib/capacitor/native-dock";
 import { walletOperationId } from "@/lib/wallet/wallet-operation-id";
 
+export class NativeAttachmentReadError extends Error {
+  constructor() { super("Could not read the selected attachment."); this.name = "NativeAttachmentReadError"; }
+}
+
+type SelectionOptions = { reportUnreadableSelection?: boolean };
+function readableSelection(files: Array<File | null>, options: SelectionOptions): File[] {
+  if (options.reportUnreadableSelection && files.some(file => file === null)) throw new NativeAttachmentReadError();
+  return files.filter((file): file is File => file !== null);
+}
+
 function isUserPickerCancel(error: unknown): boolean {
   const message =
     error instanceof Error
@@ -125,7 +135,7 @@ export async function captureNativeCameraPhoto(): Promise<File | null> {
   }
 }
 
-export async function captureNativePhotos(limit: number): Promise<File[]> {
+export async function captureNativePhotos(limit: number, options: SelectionOptions = {}): Promise<File[]> {
   if (!Capacitor.isNativePlatform()) return [];
   try {
     const { Camera: CapCamera, CameraResultType, CameraSource } = await import(
@@ -151,7 +161,7 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
             : Promise.resolve(null),
         ),
       );
-      return converted.filter((file): file is File => file !== null);
+      return readableSelection(converted, options);
     }
     const single = await CapCamera.getPhoto({
       quality: 86,
@@ -168,12 +178,13 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
         format: single.format,
         prefix: "one-photo",
       });
-      return file ? [file] : [];
+      return readableSelection([file], options);
     }
     if (single.dataUrl) {
       const file = dataUrlToFile(single.dataUrl, single.format, "one-photo");
-      return file ? [file] : [];
+      return readableSelection([file], options);
     }
+    if (options.reportUnreadableSelection) throw new NativeAttachmentReadError();
     return [];
   } catch (error) {
     if (isUserPickerCancel(error)) return [];
@@ -181,7 +192,7 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
   }
 }
 
-export async function pickNativeIosFiles(limit: number): Promise<File[] | null> {
+export async function pickNativeIosFiles(limit: number, options: SelectionOptions = {}): Promise<File[] | null> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios") {
     return null;
   }
@@ -203,7 +214,7 @@ export async function pickNativeIosFiles(limit: number): Promise<File[] | null> 
           : Promise.resolve(null),
       ),
     );
-    return converted.filter((file): file is File => file !== null);
+    return readableSelection(converted, options);
   } catch (error) {
     if (isUserPickerCancel(error)) return [];
     return null;

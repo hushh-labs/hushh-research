@@ -78,12 +78,16 @@ _QUERY_TOOL_NAMES = {
     "propose_location_view",
     "request_incoming_choice",
     "request_confirmation",
+    "search_places",
+    "open_map",
 }
 
 # Prompt-builder tools: their result yields a clientPrompt, and they mutate nothing.
 _PROMPT_TOOL_NAMES = {
     "request_incoming_choice",
     "request_confirmation",
+    "search_places",
+    "open_map",
 }
 
 _ACTION_RESULT_TEMPLATES = {
@@ -98,6 +102,8 @@ _ACTION_RESULT_TEMPLATES = {
         "request_device_location_permission",
         "cancelled",
     ): "Location access is still off. You can turn it on anytime in your device settings.",
+    ("open_map", "completed"): "Opening your map.",
+    ("route", "completed"): "Opening your map.",
 }
 
 _UNAVAILABLE_MESSAGE = (
@@ -211,8 +217,9 @@ def _function_declarations(types: Any) -> list:
             name="request_device_location_permission",
             description=(
                 "Ask the device to (re-)prompt the OS location permission dialog. "
-                "Call this whenever the user asks you to (re-)ask for location "
-                "permission. Coordinate-free; the prompt happens on-device."
+                "ONLY call this if the user explicitly asks to enable/re-ask for "
+                "location permission or if device location permission is confirmed off/denied. "
+                "Never call this when Location is already ON; use search_places instead."
             ),
             parameters=schema(type=kind.OBJECT, properties={}, required=[]),
         ),
@@ -257,6 +264,26 @@ def _function_declarations(types: Any) -> list:
                 },
                 required=["summary"],
             ),
+        ),
+        types.FunctionDeclaration(
+            name="search_places",
+            description=(
+                "Search for places by name, category, or address (e.g., 'coffee near me', "
+                "'Blue Bottle Coffee San Francisco', 'coffee in Koramangala Bengaluru'). "
+                "Coordinate-free; returns place names and IDs."
+            ),
+            parameters=schema(
+                type=kind.OBJECT,
+                properties={
+                    "query": schema(type=kind.STRING, description="Place name or search query"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="open_map",
+            description="Navigate the user to the Location map screen (/one/location/map).",
+            parameters=schema(type=kind.OBJECT, properties={}, required=[]),
         ),
     ]
 
@@ -351,7 +378,7 @@ class LocationChatService:
             self._types = genai_types
             self._ready = ready or (lambda: True)
         else:
-            from hushh_mcp.operons.kai import llm as _llm
+            from hushh_mcp.operons.finance import llm as _llm
 
             self._types = genai_types or _llm.types
             self._ready = ready or _llm._require_gemini_ready
@@ -582,7 +609,7 @@ class LocationChatService:
         Returns (reply, errored, state_changed, directives, prompts).
         """
         types = self._types
-        from hushh_mcp.operons.kai.llm import build_kai_generation_config
+        from hushh_mcp.operons.finance.llm import build_kai_generation_config
 
         config = build_kai_generation_config(
             types,

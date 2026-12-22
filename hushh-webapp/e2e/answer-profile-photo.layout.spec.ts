@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixture
 // Radix Avatar's untouched Image loader and native HTMLImageElement.decode().
 // Auth, vault controls and server/provider results are synthetic. No Stripe
 // session, Gemini call, outside photo or production account is involved.
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 const URL = "http://localhost/answer-profile-photo";
 const REQUEST_ID = "01234567-89ab-4cde-8fab-0123456789ab";
@@ -34,13 +35,13 @@ test.beforeAll(async () => {
           "@/lib/one-marketplace/service"].map(find => ({
           find, replacement: path.join(root, "e2e/fixtures/answer-profile-photo-boundaries.tsx"),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false,
-        lib: { entry: path.join(root, "e2e/fixtures/answer-profile-photo.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
+        lib: { entry: path.join(root, "e2e/fixtures/answer-profile-photo.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" } },
     });
-    script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+    script = readBrowserFixtureModule(outDir, "fixture.js");
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
@@ -98,7 +99,7 @@ async function mount(page: Page, paid: boolean, prepared = true) {
     return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
   await page.goto(URL);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page).toHaveTitle("Paid answer profile photo fixture");
   await expect(page.getByRole("heading", { name: "Paid answer profile photo" })).toBeVisible();

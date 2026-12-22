@@ -1,3 +1,4 @@
+import { readBrowserFixtureModule, type BrowserFixtureModule } from "./browser-fixture-module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,9 +7,9 @@ import { productFontStyle, stripAppFontFaces } from "./product-font";
 
 export type PersonProfileBrowserFixture = {
   css: string;
-  script: string;
-  requestScript: string;
-  previewScript?: string;
+  script: BrowserFixtureModule | undefined;
+  requestScript: BrowserFixtureModule | undefined;
+  previewScript?: BrowserFixtureModule;
   dispose(): void;
 };
 
@@ -35,15 +36,15 @@ export async function buildPersonProfileBrowserFixture({ includePresentation = t
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       resolve,
       build: { outDir, emptyOutDir: false, lib: {
-        entry: path.join(root, "e2e/fixtures", entry), name: "Fixture", formats: ["iife"], fileName: () => fileName,
+        entry: path.join(root, "e2e/fixtures", entry), name: "Fixture", formats: ["es"], fileName: () => fileName,
         cssFileName: fileName.replace(/\.js$/, ""),
       } },
     });
-    return fs.readFileSync(path.join(outDir, fileName), "utf8");
+    return readBrowserFixtureModule(outDir, fileName);
   };
   try {
     const script = includePresentation
-      ? await buildFixture("person-profile.tsx", "fixture.js", { alias: [{ find: "@", replacement: root }] }) : "";
+      ? await buildFixture("person-profile.tsx", "fixture.js", { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] }) : undefined;
     const ports = path.join(root, "e2e/fixtures/person-profile-request-ports.tsx");
     const boundaries = ["hooks/use-auth", "lib/vault/vault-context", "lib/services/auth-service", "lib/services/api-service", "lib/cache/cache-sync-service", "lib/one-location/key-bootstrap", "lib/one-marketplace/key-bootstrap", "components/vault/vault-flow"];
     const requestScript = includeRequests ? await buildFixture("person-profile-requests.tsx", "request-fixture.js", { alias: [
@@ -51,8 +52,8 @@ export async function buildPersonProfileBrowserFixture({ includePresentation = t
       { find: "next/navigation", replacement: ports },
       { find: /^\.\/auth-service$/, replacement: ports },
       { find: /^\.\/api-service$/, replacement: ports },
-      { find: "@", replacement: root },
-    ] }) : "";
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
+    ] }) : undefined;
     const { compile } = await import("tailwindcss");
     const previewPorts = path.join(root, "e2e/fixtures/person-profile-preview-ports.tsx");
     const previewScript = includePreview ? await buildFixture("person-profile-preview.tsx", "preview-fixture.js", { alias: [
@@ -62,7 +63,7 @@ export async function buildPersonProfileBrowserFixture({ includePresentation = t
       { find: "@/lib/cache/cache-sync-service", replacement: previewPorts },
       { find: "next/navigation", replacement: previewPorts },
       { find: /^\.\/person-profile-page$/, replacement: previewPorts },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] }) : undefined;
     const compiler = await compile(
       fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),

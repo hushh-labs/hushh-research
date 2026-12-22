@@ -3,7 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import {
   classifyClientAttachmentLane,
@@ -191,6 +191,9 @@ export function useChatAttachments(threadId: string | null) {
         status: "ready",
         progress: 100,
         promoted: true,
+        referenceUri: attachment.referenceUri,
+        referenceHref: attachment.referenceHref,
+        inlineText: attachment.inlineText,
       },
     ]);
   }, []);
@@ -250,6 +253,9 @@ export function useChatAttachments(threadId: string | null) {
           expiresAt: item.expiresAt ?? null,
           promoted: Boolean(item.promoted),
           previewUrl: item.previewUrl,
+          ...(item.referenceUri ? { referenceUri: item.referenceUri } : {}),
+          ...(item.referenceHref ? { referenceHref: item.referenceHref } : {}),
+          ...(item.inlineText !== undefined ? { inlineText: item.inlineText } : {}),
         })),
     [pendingAttachments],
   );
@@ -352,6 +358,9 @@ export function useChatAttachments(threadId: string | null) {
         expiresAt: item.expiresAt ?? null,
         promoted: Boolean(item.promoted),
         previewUrl: item.previewUrl,
+        referenceUri: item.referenceUri,
+        referenceHref: item.referenceHref,
+        inlineText: item.inlineText,
       }));
     });
   }, []);

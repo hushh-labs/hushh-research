@@ -408,7 +408,7 @@ export async function buildConfirmedPkmMutationPlanV2(params: {
     throw new Error("A reminder may only claim a due reminder on an existing private Task.");
   }
   if (mailWatch && (domain !== "one_todos" || !["update", "merge"].includes(operation)))
-    throw new Error("Mail watching may only settle an existing Task.");
+    throw new Error("Mail watching may only update private Tasks.");
   if (
     sourceProjection &&
     (domain !== "one_living_sources" || operation === "delete")
@@ -492,7 +492,7 @@ export async function buildConfirmedPkmMutationPlanV2(params: {
     explanation:
       params.explanation ||
       (taskReminder ? "Claimed an owner-scheduled in-app reminder on a private Task."
-        : mailWatch ? "Settled an explicitly watched Task from matching private Mail evidence." : sourceProjection
+        : mailWatch ? "Updated private Tasks from verified Mail evidence." : sourceProjection
         ? "Rebuilt the private encrypted source inventory from owner-scoped source records; no per-write review or sharing is claimed."
         : connectedSourceSync
           ? `Refreshed ${titleize(domain)} / ${titleize(scope)} from a financial connection the owner linked (${connectedSourceSync.connectedSourceProvider}); no per-write review is claimed.`

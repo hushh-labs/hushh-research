@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,7 +129,7 @@ describe("saved on this device, per owner and mailbox", () => {
 
 describe("Recurring screen with no payment service", () => {
   const rent = ["2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01"].map((date, index): ReceiptListItem => ({
-    id: index + 1, gmail_message_id: `m${index}`, source_id: `s${index}`, receipt_key: `s${index}`, merchant_name: "Maple Homes", merchant_domain: "maple.example",
+    ...settledReceipt("INR 24000"), source_kind: "gmail_live", id: index + 1, gmail_message_id: `m${index}`, source_id: `s${index}`, receipt_key: `s${index}`, merchant_name: "Maple Homes", merchant_domain: "maple.example",
     status: "paid", currency: "INR", amount: 24000, transaction_date: date, category: "Bills", category_confidence: 0.95, recurrence: "unknown",
   }) as ReceiptListItem);
   const rows = buildRecentReceiptRows(rent, "acct");
@@ -212,7 +213,7 @@ describe("Tracking several bills at once", () => {
 describe("Phase 2 confirmed 2-point recurring lane & multi-decimal AddBillSheet", () => {
   it("detects 2 confirmed recurring receipts on a monthly cadence while ignoring 2 untagged orders", async () => {
     const confirmedItems: ReceiptListItem[] = ["2026-10-01", "2026-11-01"].map((date, idx) => ({
-      id: 100 + idx,
+      ...settledReceipt("USD 16.00"), source_kind: "gmail_live", id: 100 + idx,
       gmail_message_id: `rec-${idx}`,
       source_id: `rec-${idx}`,
       receipt_key: `rec-${idx}`,
@@ -259,11 +260,16 @@ describe("Phase 2 confirmed 2-point recurring lane & multi-decimal AddBillSheet"
     await waitFor(() => expect(addBtn).toBeEnabled());
     fireEvent.click(addBtn);
     const sheet = await screen.findByTestId("add-bill-sheet");
-    const currencySelect = within(sheet).getByLabelText("Currency") as HTMLSelectElement;
-    const options = Array.from(currencySelect.options).map((opt) => opt.value);
+    const currencySelect = within(sheet).getByLabelText("Currency") as HTMLButtonElement;
+    fireEvent.click(currencySelect);
+    const currencyListbox = await screen.findByRole("listbox");
+    const options = within(currencyListbox)
+      .getAllByRole("option")
+      .map((opt) => opt.textContent?.trim());
     expect(options).toContain("KWD");
     expect(options).toContain("JPY");
     expect(options).toContain("AED");
+    fireEvent.keyDown(currencyListbox, { key: "Escape" });
 
     fireEvent.change(within(sheet).getByLabelText("Bill name"), { target: { value: "Fiber Plan" } });
     fireEvent.change(currencySelect, { target: { value: "JPY" } });

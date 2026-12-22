@@ -10,7 +10,7 @@ import type {
   InvestmentHorizon,
   RiskProfile,
   VolatilityPreference,
-} from "@/lib/services/kai-profile-service";
+} from "@/lib/services/finance-profile-service";
 import { setOnboardingRequiredCookie } from "@/lib/services/onboarding-route-cookie";
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
 

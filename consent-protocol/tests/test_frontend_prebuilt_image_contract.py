@@ -10,6 +10,7 @@ regression shows up as a behaviour change rather than a missing string.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -144,6 +145,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 step["name"], step["env"] = runtime["name"], runtime["env"]
                 changed += 1
         historical["substitutions"]["_ONE_MAIN_CHAT_LOCATION_ENABLED"] = "false"
+        historical["substitutions"]["_ONE_CONNECTOR_SWITCHES"] = "mail=true:calendar=true"
         historical["substitutions"]["_PUPPY_ONE_ENABLED"] = ""
         build_step = next(
             step for step in historical["steps"] if step["id"] == "build-frontend-image"
@@ -156,16 +158,60 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         )
         assert body.count(cache_note) == 1
         body = body.replace(cache_note, "")
+        ga4_note = (
+            "# The analytics measurement id must belong to the environment being\n"
+            "# built. uat.hushh.ai currently ships G-2PCECPSKCR -- the production id\n"
+            "# -- so every UAT session writes into the production GA4 property\n"
+            "# (~1,052 events from 14 devices over a month), and the UAT property\n"
+            "# receives none of the validation traffic it exists for.\n"
+            "#\n"
+            "# The pipeline itself is correct: the id is read from Secret Manager in\n"
+            "# $PROJECT_ID, so each environment already resolves its own secret. The\n"
+            "# wrong value is stored in the secret. This check refuses to bake a\n"
+            "# swapped id into an image, in either direction, so the next occurrence\n"
+            "# fails the build instead of silently polluting a property for months.\n"
+            "#\n"
+            "# Both ids are public -- they ship in the HTML of every page -- and are\n"
+            "# the ones recorded in\n"
+            "# .agents/skills/analytics-observability-governance/references/property-stream-dataset-matrix.md\n"
+        )
+        assert body.count(ga4_note) == 1
+        body = body.replace(
+            ga4_note, "# Refuse cross-environment GA4 measurement IDs (prod vs UAT).\n"
+        )
         line_end = " " + chr(92) + "\n"
         environment_arg = "  --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV}" + line_end
         puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
         assert body.count(environment_arg) == 1
         body = body.replace(environment_arg, environment_arg + puppy_arg)
+        connector_case = (
+            'case "${_ONE_CONNECTOR_SWITCHES}" in\n'
+            '  "") ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=true) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=false) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  mail=false:calendar=true) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=false:calendar=false) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  *) echo "Invalid _ONE_CONNECTOR_SWITCHES (${_ONE_CONNECTOR_SWITCHES})." >&2; exit 1 ;;\n'
+            "esac\n"
+        )
+        docker_auth = "gcloud auth configure-docker gcr.io --quiet || true\n"
+        assert body.count(docker_auth) == 1
+        body = body.replace(docker_auth, connector_case + docker_auth)
         check_in_arg = "  --build-arg NEXT_PUBLIC_ONE_LOCATION_NEARBY_CHECK_IN=${_ONE_LOCATION_NEARBY_CHECK_IN}"
         location_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+        mail_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIL_ENABLED=$$ONE_MAIL_ENABLED_VAL"
+        calendar_arg = "  --build-arg NEXT_PUBLIC_ONE_CALENDAR_ENABLED=$$ONE_CALENDAR_ENABLED_VAL"
         assert body.count(check_in_arg + line_end) == 1
         build_step["args"][1] = body.replace(
-            check_in_arg + line_end, check_in_arg + line_end + location_arg + line_end
+            check_in_arg + line_end,
+            check_in_arg
+            + line_end
+            + location_arg
+            + line_end
+            + mail_arg
+            + line_end
+            + calendar_arg
+            + line_end,
         )
         if path == FRONTEND_BUILD:
             resolve_step = next(
@@ -245,8 +291,12 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 mail_env_tail, 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"'
             )
             cmd_anchor = "cmd=(\n  gcloud run deploy"
+            historical["substitutions"]["_TRAFFIC_POSTURE"] = "live"
             min_parse_prefix = (
-                'if [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
+                'if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then\n'
+                '  [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1\n'
+                '  frontend_min_flags=("--min-instances=0")\n'
+                'elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
                 '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 "  frontend_min_flags=(\n"
                 '    "--min=$${frontend_raw_min%%:*}"\n'
@@ -264,6 +314,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 cmd_anchor, min_parse_prefix + cmd_anchor
             )
             old_min_block = (
+                '  "--max=${_CLOUD_RUN_MAX_INSTANCES}"\n'
                 '  "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 '  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
                 '  "--min-instances=0"\n'
@@ -273,6 +324,16 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             )
             assert deploy_step["args"][1].count(old_min_block) == 1
             deploy_step["args"][1] = deploy_step["args"][1].replace(old_min_block, new_min_block)
+            old_iam = 'if [[ -z "${_SECRET_PREFIX}" ]]; then\n  cmd+=("--allow-unauthenticated")'
+            new_iam = (
+                'if [[ "${_TRAFFIC_POSTURE}" != stage_dark ]]; then\n'
+                '  cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}")\n'
+                "fi\n"
+                'if [[ -z "${_SECRET_PREFIX}" && "${_TRAFFIC_POSTURE}" != stage_dark ]]; then\n'
+                '  cmd+=("--allow-unauthenticated")'
+            )
+            assert deploy_step["args"][1].count(old_iam) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(old_iam, new_iam)
         assert historical == reviewed
     assert changed == 3
 
@@ -1171,3 +1232,491 @@ web_ci_build
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == expected
+
+
+@pytest.mark.parametrize(
+    "environment,secrets,expected_measurement,expected_gtm",
+    [
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-2PCECPSKCR",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-H1KGXGZTCF",
+                "NEXT_PUBLIC_GTM_ID": "GTM-PROD",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            "G-H1KGXGZTCF",
+            "GTM-UAT",
+        ),
+        (
+            "production",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-H1KGXGZTCF",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "G-2PCECPSKCR",
+                "NEXT_PUBLIC_GTM_ID": "GTM-UAT",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "GTM-PROD",
+            },
+            "G-2PCECPSKCR",
+            "GTM-PROD",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK",
+            },
+            "G-FALLBACK",
+            "GTM-FALLBACK",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+                "NEXT_PUBLIC_GTM_ID_STAGING": "GTM-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK",
+            },
+            "G-STAGING",
+            "GTM-STAGING",
+        ),
+        (
+            "dev",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            "G-UAT",
+            "GTM-UAT",
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-FALLBACK-ONLY",
+            },
+            "G-UAT-ONLY",
+            "GTM-FALLBACK-ONLY",
+        ),
+    ],
+)
+def test_sync_frontend_runtime_secrets_prefers_environment_specific_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    secrets: dict[str, str],
+    expected_measurement: str,
+    expected_gtm: str,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    written: dict[str, str] = {}
+    monkeypatch.setattr(sync_script, "_read_secret", lambda _p, name: secrets.get(name, ""))
+    monkeypatch.setattr(
+        sync_script, "_upsert_secret", lambda _p, name, value: written.__setitem__(name, value)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", environment],
+    )
+    assert sync_script.main() == 0
+    assert written == {
+        "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": expected_measurement,
+        "NEXT_PUBLIC_GTM_ID": expected_gtm,
+    }
+
+
+def test_sync_frontend_runtime_secrets_writes_nothing_when_all_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    written: dict[str, str] = {}
+    # Unavailable/failing read returns "" cleanly and skips writing an empty fallback.
+    monkeypatch.setattr(sync_script, "_read_secret", lambda _p, _name: "")
+    monkeypatch.setattr(
+        sync_script, "_upsert_secret", lambda _p, name, value: written.__setitem__(name, value)
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", "uat"]
+    )
+    assert sync_script.main() == 0
+    assert written == {}
+
+
+def test_sync_frontend_runtime_secrets_read_secret_strips_and_fails_on_non_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="  G-TRIMMED\n", stderr=""
+        ),
+    )
+    assert sync_script._read_secret("p", "S") == "G-TRIMMED"
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="ERROR: (gcloud) NOT_FOUND: missing"
+        ),
+    )
+    assert sync_script._read_secret("p", "S") == ""
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="ERROR: PERMISSION_DENIED"
+        ),
+    )
+    with pytest.raises(SystemExit):
+        sync_script._read_secret("p", "S")
+
+
+def test_upsert_gcp_secret_skips_version_add_when_payload_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import upsert_gcp_secret as upsert_script
+    finally:
+        sys.path.pop(0)
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(upsert_script, "_secret_exists", lambda _p, _s: True)
+    monkeypatch.setattr(upsert_script, "_get_latest_payload", lambda _p, _s: "G-H1KGXGZTCF")
+    monkeypatch.setattr(upsert_script, "_run", lambda cmd, **_kw: calls.append(cmd))
+    monkeypatch.setattr(
+        upsert_script.sys,
+        "stdin",
+        type("_Stdin", (), {"read": staticmethod(lambda: "G-H1KGXGZTCF")})(),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["upsert_gcp_secret.py", "--project", "p", "--secret", "S", "--stdin"]
+    )
+    assert upsert_script.main() == 0
+    assert calls == []
+
+
+@pytest.mark.parametrize("source", ["gcloud", "adc"])
+@pytest.mark.parametrize("denied", [False, True])
+def test_bootstrap_profiles_opaque_secret_read(source: str, denied: bool) -> None:
+    bootstrap = ROOT / "scripts" / "env" / "bootstrap_profiles.sh"
+    value = "  synthetic value\t "
+    script = f"""
+set -euo pipefail
+GCLOUD_AVAILABLE="{str(source == "gcloud").lower()}"
+ADC_AVAILABLE="{str(source == "adc").lower()}"
+GCLOUD_TIMEOUT_SECONDS=5
+run_with_timeout() {{ printf '%s' "$FIXTURE"; return "$CODE"; }}
+adc_rest_get() {{ printf '%s' "$FIXTURE"; return "$CODE"; }}
+decode_secret_manager_payload() {{ cat; }}
+eval "$(awk '/^get_secret_value\\(\\)/,/^\\}}/' "{bootstrap}")"
+get_secret_value p DB_PASSWORD
+"""
+    res = _run(script, env={"FIXTURE": value, "CODE": "1" if denied else "0"})
+    assert res.returncode == (1 if denied else 0), res.stderr
+    assert res.stdout == ("" if denied else value)
+
+
+@pytest.mark.parametrize(
+    "profile,secrets,expected",
+    [
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "  \t ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "  G-STAGING\t",
+                "NEXT_PUBLIC_GTM_ID_UAT": "  GTM-UAT  ",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "prod",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "  __MISSING__  ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": " G-GENERIC ",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "\t ",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC"},
+        ),
+        (
+            "prod",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "G-PROD",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "GTM-PROD",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-PROD", "NEXT_PUBLIC_GTM_ID": "GTM-PROD"},
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "dev",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "local",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_STAGING": "GTM-STAGING",
+            },
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-STAGING",
+            },
+        ),
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC-ONLY",
+            },
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-UAT-ONLY",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC-ONLY",
+            },
+        ),
+        (
+            "uat",
+            {
+                "FAIL_READ": "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK"},
+        ),
+        (
+            "uat",
+            {},
+            {},
+        ),
+    ],
+)
+def test_bootstrap_profiles_hydrate_frontend_cloud_precedence(
+    tmp_path: Path,
+    profile: str,
+    secrets: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    bootstrap = ROOT / "scripts" / "env" / "bootstrap_profiles.sh"
+    captured = tmp_path / "captured.env"
+    lookup_cases = "\n".join(
+        f'    "{key}") printf "%s\\n" "{val}" ;;'
+        for key, val in secrets.items()
+        if key != "FAIL_READ" and val
+    )
+    script = f"""
+set -euo pipefail
+FRONTEND_SERVICE="frontend"
+WARNINGS=()
+eval "$(awk '/^is_placeholder_value\\(\\)/,/^\\}}/' "{bootstrap}")"
+eval "$(awk '/^resolve_analytics_id\\(\\)/,/^\\}}/' "{bootstrap}")"
+eval "$(awk '/^hydrate_frontend_cloud\\(\\)/,/^\\}}/' "{bootstrap}")"
+set_if_non_empty() {{
+  if [ -n "$3" ]; then printf '%s=%s\\n' "$2" "$3" >> "$1"; fi
+}}
+upsert_env_value() {{ return 0; }}
+set_secret_key_or_cached() {{ return 0; }}
+set_mapped_secret_key_or_cached() {{ return 0; }}
+run_service_url() {{ echo "https://synthetic.example.test"; }}
+append_missing_required() {{ return 0; }}
+remove_env_keys() {{ return 0; }}
+resolve_cloud_or_cached_secret_value() {{
+  case "$2" in
+{lookup_cases}
+    *) return 1 ;;
+  esac
+}}
+hydrate_frontend_cloud "{captured}" "{profile}" "synthetic-project" ""
+"""
+    res = _run(script)
+    assert res.returncode == 0, res.stderr
+    parsed: dict[str, str] = {}
+    if captured.exists():
+        for line in captured.read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                parsed[k] = v
+    for key in ("NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID", "NEXT_PUBLIC_GTM_ID"):
+        assert parsed.get(key) == expected.get(key)
+
+
+@pytest.mark.parametrize(
+    "measurement_secrets,expected_measurement",
+    [
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-WIN",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-UAT-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "G-STAGING-WIN",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-STAGING-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "   \t  ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": " G-STAGING-WIN ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "G-STAGING-WIN",
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-FALLBACK",
+            },
+            "G-GENERIC-FALLBACK",
+        ),
+        (
+            {},
+            None,
+        ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "DENIED",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "DENIED",
+        ),
+    ],
+)
+def test_materialize_ios_uat_build_contract_measurement_precedence(
+    tmp_path: Path,
+    measurement_secrets: dict[str, str],
+    expected_measurement: str | None,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    github_env = tmp_path / "github_env.txt"
+    plist_b64 = base64.b64encode(b"<plist></plist>").decode("ascii")
+    secrets = {
+        "BACKEND_URL": "https://uat-api.example.test",
+        "APP_FRONTEND_ORIGIN": "https://uat.one.example.test",
+        "NEXT_PUBLIC_FIREBASE_API_KEY": "synthetic-fb-key",
+        "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN": "uat.firebaseapp.com",
+        "NEXT_PUBLIC_FIREBASE_PROJECT_ID": "hushh-uat",
+        "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET": "hushh-uat.appspot.com",
+        "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "123456",
+        "NEXT_PUBLIC_FIREBASE_APP_ID": "1:123456:ios:abc",
+        "NEXT_PUBLIC_FIREBASE_VAPID_KEY": "synthetic-vapid",
+        "NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY": "synthetic-ios-maps",
+        "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY": "synthetic-web-maps",
+        "IOS_GOOGLESERVICE_INFO_PLIST_B64": plist_b64,
+        **measurement_secrets,
+    }
+    secrets_json = json.dumps(secrets)
+    fake_gcloud = bin_dir / "gcloud"
+    fake_gcloud.write_text(
+        f"""#!/usr/bin/env python3
+import json, sys
+secrets = json.loads({secrets_json!r})
+args = sys.argv[1:]
+if args[:3] == ["secrets", "versions", "access"]:
+    name = next((a.split("=", 1)[1] for a in args if a.startswith("--secret=")), "")
+    val = secrets.get(name, "")
+    if val in ("", "DENIED"):
+        sys.exit("ERROR: PERMISSION_DENIED" if val else "ERROR: NOT_FOUND")
+    sys.stdout.write(val)
+    sys.exit(0)
+if args[:2] == ["secrets", "describe"]:
+    name = args[2]
+    sys.exit(0 if name in secrets else 1)
+sys.exit(1)
+""",
+        encoding="utf-8",
+    )
+    fake_gcloud.chmod(0o755)
+    fake_plutil = bin_dir / "plutil"
+    fake_plutil.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_plutil.chmod(0o755)
+
+    ios_script = ROOT / "scripts" / "ci" / "materialize-ios-uat-build-contract.sh"
+    res = _run(
+        f'bash "{ios_script}"',
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "GITHUB_ENV": str(github_env),
+            "GCP_PROJECT_ID": "hushh-pda-uat",
+        },
+    )
+    if expected_measurement == "DENIED":
+        assert res.returncode != 0
+        assert "Could not read GCP secret: NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT" in res.stderr
+        return
+    assert res.returncode == 0, res.stderr
+    emitted = dict(
+        line.split("=", 1)
+        for line in github_env.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+    assert emitted.get("NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID") == expected_measurement
+
+
+@pytest.mark.parametrize("workflow", ["release-ios-appstore.yml", "ship-android-playstore-v1.yml"])
+@pytest.mark.parametrize(
+    "specific,expected",
+    [
+        ("printf ' G-SPECIFIC\\n'", "G-SPECIFIC"),
+        ("printf ' \\t\\n'", "G-GENERIC"),
+        ("echo 'ERROR: NOT_FOUND' >&2; return 1", "G-GENERIC"),
+        ("echo 'ERROR: PERMISSION_DENIED' >&2; return 1", None),
+    ],
+)
+def test_store_workflows_resolve_environment_secret_first_or_fail(
+    workflow: str, specific: str, expected: str | None
+) -> None:
+    source = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    helpers = re.findall(r"^ {10}first_secret\(\) \{\n.*?^ {10}\}\n", source, re.S | re.M)
+    assert len(helpers) == 2
+    for helper in helpers:
+        res = _run(
+            "set -euo pipefail\n"
+            f'gcloud() {{ case "$*" in *_ENV*) {specific} ;; *) echo G-GENERIC ;; esac; }}\n'
+            f'{helper}value="$(first_secret ID_ENV ID)"\nprintf %s "$value"',
+            env={"GCP_PROJECT_ID": "p", "PROD_GCP_PROJECT_ID": "p"},
+        )
+        assert (res.returncode == 0) is (expected is not None), res.stderr
+        assert res.stdout == (expected or "")

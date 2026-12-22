@@ -2,8 +2,8 @@
 
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
@@ -11,13 +11,13 @@ import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
-import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/kai/plaid-vault/wiki-posture-sync";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
+import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/finance/plaid-vault/wiki-posture-sync";
 import {
   connectVaultPlaid,
   refreshVaultConnections,
   vaultConnections,
-} from "@/lib/kai/plaid-vault/vault-sync";
+} from "@/lib/finance/plaid-vault/vault-sync";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { ConnectedSystemsAgentIcon, ExternalLink, LocationAgentIcon } from "@/components/icons";
@@ -762,8 +762,8 @@ export function PlaidConnectorChatCard({
         });
         if (!mounted.current) return;
         const label = result.institutionName
-          ? `${result.institutionName} connected and synced to your financial scopes & Personal Wiki.`
-          : "Bank connected and synced to your financial scopes & Personal Wiki.";
+          ? `${result.institutionName} connected and saved to your vault.`
+          : "Bank connected and saved to your vault.";
         setStatusMessage(label);
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
@@ -808,7 +808,7 @@ export function PlaidConnectorChatCard({
       if (outcome.needsRelink.length > 0) {
         setStatusMessage("One or more institutions need re-authentication.");
       } else if (outcome.refreshed > 0) {
-        setStatusMessage("Balances refreshed, financial scopes & Personal Wiki updated.");
+        setStatusMessage("Balances refreshed and saved to your vault.");
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
           getConnectorAdapter("plaid").buildContinuation({ action: "refreshed" }),

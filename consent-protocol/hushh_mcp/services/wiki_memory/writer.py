@@ -2,9 +2,8 @@
 
 Unifies browser consolidation and pod schema-2 fact review into one single-authority
 writer over ``WikiLibrary``:
-- Explicit opt-in default (``capture_opt_in: False`` until enabled by the owner);
-  opt-in authorizes personal-wiki capture ONLY — never connector reads, external
-  actions, recipient sharing, or third-party provider processing.
+- The owner checkpoint defaults auto-save on and preserves explicit opt-outs.
+  Capture grants no connector, external-action, sharing, or provider-processing authority.
 - Immediate withdrawal and epoch/abort fencing on vault lock or owner withdrawal.
 - Excludes ``consent_derived``, receipt-private, ``history_*``, and assistant-only
   self-citation turns; strips raw secret/credential spans before hashing or storing.

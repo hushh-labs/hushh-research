@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW
 from hushh_mcp.services.email_delegated_read import current_mail_read_offer
 from hushh_mcp.services.gmail_mailbox_actions import (
     LABEL_ACTIONS,
@@ -530,12 +531,12 @@ async def propose_gmail_todo(
             "truncated": bool(preview.get("truncated")),
         },
     }
-    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:todo"] = directive
+    tool_context.state[STATE_GMAIL_TODO_REVIEW] = directive
     return {
         "status": "confirmation_required",
         "count": len(todos),
         "first_matches_only": bool(preview.get("truncated")),
-        "message": "The app is showing the selected emails for confirmation.",
+        "message": "Follow-ups are prepared. The owner must confirm before any tasks are saved.",
     }
 
 

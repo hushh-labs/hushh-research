@@ -69,8 +69,8 @@ vi.mock("@/lib/one-location/one-location-state-resource", () => ({
 vi.mock("@/lib/location/sharing-state", () => ({
   useLocationSharingState: () => sharing,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: toast }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: toast }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/voice/location-voice-actions", () => ({

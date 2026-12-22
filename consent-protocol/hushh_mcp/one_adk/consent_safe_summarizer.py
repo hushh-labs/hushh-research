@@ -33,12 +33,42 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.utils.context_utils import Aclosing
 from google.genai import types as genai_types
 
-from hushh_mcp.one_adk.account_context_contract import PRIVATE_ACCOUNT_ANSWER
+from hushh_mcp.one_adk.account_context_contract import (
+    PRIVATE_ACCOUNT_ANSWER,
+    STATE_ACCOUNT_CONTEXT_PRIVATE,
+)
 from hushh_mcp.one_adk.consent_redaction import (
     CONSENT_ACCESS_ENDED_PREFIX,
     CONSENT_INVOCATIONS_PREFIX,
 )
-from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
+from hushh_mcp.one_adk.portfolio_context_contract import (
+    PRIVATE_PORTFOLIO_ANSWER,
+    STATE_PORTFOLIO_CONTEXT_PRIVATE,
+)
+from hushh_mcp.one_adk.receipt_client_tools import (
+    PRIVATE_DEVICE_READ_TOOLS,
+    PRIVATE_RECEIPT_ANSWER,
+    STATE_RECEIPT_PRIVATE,
+)
+
+PRIVATE_FINANCE_POD_READ_TOOLS = frozenset(
+    {
+        "read_portfolio_snapshot",
+        "read_plaid_financial_posture",
+        "run_portfolio_optimizer",
+        "get_weekly_money_flywheel",
+    }
+)
+_ALL_PRIVATE_FINANCE_OR_DEVICE_TOOLS = PRIVATE_DEVICE_READ_TOOLS | PRIVATE_FINANCE_POD_READ_TOOLS
+_PRIVATE_INVOCATION_STATE_KEYS = frozenset(
+    {
+        STATE_ACCOUNT_CONTEXT_PRIVATE,
+        STATE_PORTFOLIO_CONTEXT_PRIVATE,
+        STATE_RECEIPT_PRIVATE,
+        "hussh:account_private_invocations",
+        "hussh:portfolio_private_invocations",
+    }
+)
 
 logger = logging.getLogger(__name__)
 
@@ -206,10 +236,7 @@ def _collect_revoked_invocations(
                         clean = str(item or "").strip()
                         if clean:
                             bucket.add(clean)
-                elif key in {
-                    "hussh:account_private_invocations",
-                    "hussh:portfolio_private_invocations",
-                } and isinstance(value, list):
+                elif key in _PRIVATE_INVOCATION_STATE_KEYS and isinstance(value, list):
                     for item in value:
                         clean = str(item or "").strip()
                         if clean:
@@ -217,10 +244,23 @@ def _collect_revoked_invocations(
         content = getattr(event, "content", None)
         parts = getattr(content, "parts", None) or []
         for part in parts:
+            fn_call = getattr(part, "function_call", None)
+            fn_resp = getattr(part, "function_response", None)
+            if (
+                fn_call is not None
+                and str(getattr(fn_call, "name", "") or "") in _ALL_PRIVATE_FINANCE_OR_DEVICE_TOOLS
+            ) or (
+                fn_resp is not None
+                and str(getattr(fn_resp, "name", "") or "") in _ALL_PRIVATE_FINANCE_OR_DEVICE_TOOLS
+            ):
+                if inv_id:
+                    revoked.add(inv_id)
+                continue
             txt = getattr(part, "text", None)
             if isinstance(txt, str) and (
                 "BEGIN SHARED-" in txt
-                or txt.strip() in {PRIVATE_ACCOUNT_ANSWER, PRIVATE_PORTFOLIO_ANSWER}
+                or txt.strip()
+                in {PRIVATE_ACCOUNT_ANSWER, PRIVATE_PORTFOLIO_ANSWER, PRIVATE_RECEIPT_ANSWER}
             ):
                 if inv_id:
                     revoked.add(inv_id)

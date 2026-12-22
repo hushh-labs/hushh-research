@@ -10,14 +10,14 @@ import {
   CarouselPrevious,
 } from "@/components/ui/carousel";
 import { ArrowLeft } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { OnboardingHeroBackground } from "@/components/onboarding/OnboardingHeroBackground";
 import { cn } from "@/lib/utils";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
-import { prefersReducedMotion, getGsap } from "@/lib/morphy-ux/gsap";
-import { ensureMorphyGsapReady, getMorphyEaseName } from "@/lib/morphy-ux/gsap-init";
-import { getMotionCssVars } from "@/lib/morphy-ux/motion";
+import { prefersReducedMotion, getGsap } from "@hushh/morphy/ui/gsap";
+import { ensureMorphyGsapReady, getMorphyEaseName } from "@hushh/morphy/ui/gsap-init";
+import { getMotionCssVars } from "@hushh/morphy/tokens/motion";
 
 import { VaultPreviewCompact } from "@/components/onboarding/previews/VaultPreviewCompact";
 import { WorkflowsPreviewCompact } from "@/components/onboarding/previews/WorkflowsPreviewCompact";
@@ -50,7 +50,7 @@ export function PreviewCarouselStep({
         title: "Your world,",
         accent: "kept private",
         subtitle:
-          "Everything lives in an encrypted vault. Only you hold the key, not even we can read it.",
+          "Your vault is encrypted with a key only you hold. Not even we can read it.",
         preview: <VaultPreviewCompact />,
       },
       {

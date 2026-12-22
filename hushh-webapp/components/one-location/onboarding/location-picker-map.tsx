@@ -11,7 +11,8 @@ import {
 } from "react";
 import { useTheme } from "next-themes";
 import { GoogleMap } from "@capacitor/google-maps";
-import { Crosshair, Loader2, MapPin, X } from "@/components/icons";
+import { PickerLocationControl } from "./picker-location-control";
+import { Loader2, MapPin, X } from "@/components/icons";
 
 import {
   useGoogleMaps,
@@ -754,8 +755,8 @@ export function LocationPickerMap({
             onClick={onCancel}
             aria-label="Close map"
             className={cn(
-              "press-scale flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#4b5563] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#aeb8c7]",
-              // 32px circle, 44x44 tappable. The `::after` box is painted, not
+              "press-scale flex h-10 w-10 min-h-10 min-w-10 items-center justify-center rounded-full bg-black/[0.05] text-[#4b5563] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#aeb8c7]",
+              // 40px circle, 44x44 tappable. The `::after` box is painted, not
               // laid out, so the header row does not move.
               "relative after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']",
             )}
@@ -880,30 +881,12 @@ export function LocationPickerMap({
                 </div>
               </div>
 
-              {onRecapture && hasLocationError ? (
-                <button type="button" onClick={onRecapture} data-location-type-role="utility-action" className="absolute bottom-3 right-3 min-h-11 rounded-full bg-white px-4 text-[color:var(--app-accent-deep,#0b62c4)] shadow-sm dark:bg-[#1c2430] dark:text-[#9bc7f5]">Retry location capture</button>
-              ) : onLocateMe || onRecapture ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onLocateMe) void handleLocateMe();
-                    else onRecapture?.();
-                  }}
-                  disabled={locating}
-                  aria-label="Use my current location"
-                  className="press-scale absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-white text-[color:var(--app-accent-deep,#0b62c4)] shadow-[0_4px_14px_rgba(16,24,40,0.22)] disabled:opacity-60 dark:bg-[#1c2430] dark:text-[#9bc7f5]"
-                >
-                  {locating ? (
-                    <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
-                  ) : (
-                    <Crosshair
-                      className="h-5 w-5"
-                      strokeWidth={2.2}
-                      aria-hidden
-                    />
-                  )}
-                </button>
-              ) : null}
+              <PickerLocationControl
+                retry={Boolean(onRecapture && hasLocationError)}
+                locating={locating}
+                onLocate={onLocateMe ? handleLocateMe : undefined}
+                onRecapture={onRecapture}
+              />
             </>
           )}
         </div>

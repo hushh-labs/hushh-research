@@ -12,6 +12,7 @@ from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.gmail_delivery_service import normalize_draft
 from hushh_mcp.services.mail_source_identity import seal_source_id
+from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
 from hushh_mcp.services.pod_mail_followups import Tracked, obligation_key, run_mail
 from hushh_mcp.services.pod_mail_recipients import MAX_EXTRA_RECIPIENTS, recipients_hold
@@ -50,9 +51,8 @@ class ScheduledMailFollowup:
     async def prepare(self, parameters):
         request = MailTerms.model_validate(parameters)
         source, connection, held = await self.envelope(request, self.check)
-        if not connection.modify_permission_granted(
-            connection._fetch_connection_row(user_id=self.grants.owner_id)
-        ):
+        row = await read_login(connection._fetch_connection_row, user_id=self.grants.owner_id)
+        if not await read_login(connection.modify_permission_granted, row):
             raise ScheduleRefused("SCHEDULE_GMAIL_MANAGE_REQUIRED")
         draft = normalize_draft(request.draft.model_dump())
         if (
@@ -109,7 +109,7 @@ class ScheduledMailFollowup:
         sent = seal_source_id(
             key=key,
             owner_user_id=self.grants.owner_id,
-            account=held.credential_id,
+            account=held.gmail_mailbox_id,
             message_id=result["message_id"],
         )
 

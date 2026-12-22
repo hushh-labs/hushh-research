@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
+import { applyWebSecurityHeaders } from "./lib/security/headers";
 import { ROUTES, isPublicRoute } from "./lib/navigation/routes";
 import { resolveProfileRouteState } from "./lib/navigation/profile-routes";
 import { commerceReturnAttempt } from "./lib/services/scope-commerce-return";
@@ -37,6 +38,14 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/chat": ROUTES.HOME,
   [ROUTES.LEGACY_AGENT]: ROUTES.HOME,
   [ROUTES.LEGACY_KAI_HOME]: ROUTES.KAI_HOME,
+  [ROUTES.LEGACY_ONE_KAI_HOME]: ROUTES.KAI_HOME,
+  [ROUTES.LEGACY_ONE_KAI_NEWS]: ROUTES.KAI_NEWS,
+  [ROUTES.LEGACY_ONE_KAI_IMPORT]: ROUTES.KAI_IMPORT,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_HOLDINGS]: ROUTES.KAI_PORTFOLIO_HOLDINGS,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ALLOCATION]: ROUTES.KAI_PORTFOLIO_ALLOCATION,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_PERFORMANCE]: ROUTES.KAI_PORTFOLIO_PERFORMANCE,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ANALYSIS]: ROUTES.KAI_PORTFOLIO_ANALYSIS,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_SOURCES]: ROUTES.KAI_PORTFOLIO_SOURCES,
   [ROUTES.LEGACY_ONE_KAI_MARKET]: ROUTES.KAI_HOME,
   [ROUTES.LEGACY_KAI_ANALYSIS]: ROUTES.KAI_ANALYSIS,
   [ROUTES.LEGACY_KAI_IMPORT]: ROUTES.KAI_IMPORT,
@@ -48,12 +57,17 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   [ROUTES.LEGACY_ONE_KAI_ONBOARDING]: ROUTES.ONE_SETUP_FINANCE,
   [ROUTES.ONE_SETUP_KAI]: ROUTES.ONE_SETUP_FINANCE,
   [ROUTES.LEGACY_KAI_OPTIMIZE_COMPAT]: ROUTES.KAI_PORTFOLIO,
+  [ROUTES.KAI_OPTIMIZE_COMPAT]: ROUTES.KAI_PORTFOLIO,
   [ROUTES.LEGACY_KAI_PORTFOLIO]: ROUTES.KAI_PORTFOLIO,
-  [ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN]: ROUTES.KAI_PLAID_OAUTH_RETURN,
+  [ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN]: ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   "/kai/dashboard": ROUTES.KAI_DASHBOARD,
   "/kai/dashboard/analysis": ROUTES.KAI_ANALYSIS,
   "/one/kai/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/portfolio": ROUTES.KAI_PORTFOLIO,
+  "/one/finance/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/stocks": "/one/finance?tab=analysis",
+  "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
   // always land inside the governed setup and Back-navigation graph.
   "/onboarding": ROUTES.ONE_SETUP,
@@ -62,6 +76,13 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
   "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
   "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
+  [ROUTES.PROFILE_RECEIPTS]: ROUTES.GMAIL,
+  "/profile/receipts": ROUTES.GMAIL,
+  [ROUTES.PROFILE_PKM]: ROUTES.PKM,
+  "/profile/pkm": ROUTES.PKM,
+  [ROUTES.PROFILE_REFERRALS]: ROUTES.ONE_REFERRALS,
+  "/profile/referrals": ROUTES.ONE_REFERRALS,
+  [ROUTES.PKM_LOGINS]: "/one/vault?tab=logins",
 };
 
 function routeRequest(request: NextRequest) {
@@ -208,30 +229,7 @@ function routeRequest(request: NextRequest) {
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
   const response = routeRequest(request);
-  if (!response.headers.has("X-Content-Type-Options")) {
-    response.headers.set("X-Content-Type-Options", "nosniff");
-  }
-  if (!response.headers.has("X-Frame-Options")) {
-    response.headers.set("X-Frame-Options", "SAMEORIGIN");
-  }
-  if (!response.headers.has("Referrer-Policy")) {
-    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  }
-  const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
-    .split(",")[0]
-    ?.trim()
-    .toLowerCase();
-  if (
-    !response.headers.has("Strict-Transport-Security") &&
-    (process.env.NODE_ENV === "production" ||
-      request.nextUrl.protocol === "https:" ||
-      forwardedProto === "https")
-  ) {
-    response.headers.set(
-      "Strict-Transport-Security",
-      "max-age=31536000; includeSubDomains",
-    );
-  }
+  applyWebSecurityHeaders(request, response);
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {
     response.headers.set("x-hushh-web-release", deploySha);

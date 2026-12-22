@@ -14,20 +14,20 @@ import type {
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
 import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
 import type { CustomConnectorAccess } from "@/lib/connections/custom-connector-setup";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
 import {
   connectVaultPlaid,
   disconnectVaultPlaid,
   refreshVaultConnections,
   vaultConnections,
-} from "@/lib/kai/plaid-vault/vault-sync";
+} from "@/lib/finance/plaid-vault/vault-sync";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import {
@@ -238,7 +238,7 @@ export function usePrivatePlaidConnectorModel({
         if (result.status === "connected") {
           const refreshed = await financial.refresh?.({ force: true });
           const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-            "@/lib/kai/plaid-vault/wiki-posture-sync"
+            "@/lib/finance/plaid-vault/wiki-posture-sync"
           );
           await syncPlaidPostureToPersonalWikiBestEffort({
             userId: resolvedAccess.userId,
@@ -287,7 +287,7 @@ export function usePrivatePlaidConnectorModel({
         const refreshed = await financial.refresh?.({ force: true });
         if (outcome.refreshed > 0) {
           const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-            "@/lib/kai/plaid-vault/wiki-posture-sync"
+            "@/lib/finance/plaid-vault/wiki-posture-sync"
           );
           await syncPlaidPostureToPersonalWikiBestEffort({
             userId: resolvedAccess.userId,

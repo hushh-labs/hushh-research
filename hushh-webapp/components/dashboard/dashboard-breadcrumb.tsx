@@ -14,11 +14,12 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { Home } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 
 const pathNameMap: Record<string, string> = {
-  kai: "Kai",
+  finance: "Finance",
+  kai: "Finance",
   dashboard: "Dashboard",
   fashion: "Fashion",
   transactions: "Transactions",
@@ -51,7 +52,7 @@ export function DashboardBreadcrumb() {
           <BreadcrumbItem>
             <BreadcrumbPage className="flex items-center gap-1">
               <Icon icon={Home} size="sm" />
-              Kai
+              Finance
             </BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
@@ -66,7 +67,7 @@ export function DashboardBreadcrumb() {
           <BreadcrumbLink asChild>
             <Link href={ROUTES.KAI_HOME} className="flex items-center gap-1">
               <Icon icon={Home} size="sm" />
-              Kai
+              Finance
             </Link>
           </BreadcrumbLink>
         </BreadcrumbItem>

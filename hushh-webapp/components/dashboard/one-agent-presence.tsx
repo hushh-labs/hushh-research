@@ -11,11 +11,12 @@ import { useState } from "react";
 import { useAuth } from "@/lib/firebase/auth-context";
 
 import { ApiService } from "@/lib/services/api-service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { ownerCloudProvider } from "@/lib/one/owner-cloud";
 import { useVault } from "@/lib/vault/vault-context";
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";
 import { useProactiveAgentWake } from "@/lib/feed/use-proactive-agent-wake";
+import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 /**
@@ -57,14 +58,14 @@ type AgentState = (typeof AGENT_STATES)[number];
  * The sentences this table used to carry (what a pod is, why it sleeps, where it
  * lives) were true and are now said once during setup instead of on every visit.
  */
-const COPY: Record<AgentState, { badge: string; dotClass: string }> = {
-  reserved: { badge: "Reserved", dotClass: "bg-amber-500" },
-  provisioning: { badge: "Setting up", dotClass: "bg-amber-500" },
-  connecting: { badge: "Connecting", dotClass: "bg-amber-500" },
+const COPY: Record<AgentState, { badge: string }> = {
+  reserved: { badge: "Reserved" },
+  provisioning: { badge: "Setting up" },
+  connecting: { badge: "Connecting" },
   // Clear owner-facing ready state matching Agent Chat ("Ready" when active
   // and waiting, "Online" when actively answering, "Asleep" when hibernated).
-  active: { badge: "Ready", dotClass: "bg-emerald-500" },
-  failed: { badge: "Not ready", dotClass: "bg-amber-500" },
+  active: { badge: "Ready" },
+  failed: { badge: "Not ready" },
 };
 
 /**
@@ -151,15 +152,24 @@ function OwnerAgentPresence({
     enabled: !alreadyServingDirectly,
   });
   const isWaking = alreadyServingDirectly ? false : wake.isWaking;
+  const isChecking = alreadyServingDirectly ? false : wake.isChecking;
   const livePresence = alreadyServingDirectly ? ("awake" as const) : wake.livePresence;
   const router = useRouter();
+  const isConnectingOrWaking =
+    state === "active" &&
+    !updateBlocked &&
+    (isWaking || isChecking || livePresence === "waking");
+  const rotatingWakeLine = useRotatingWakeLine(isConnectingOrWaking);
 
   // Nothing known yet, so nothing claimed. Rendering the chip with a fabricated
   // state was the previous behavior and it is what made "Reserved" appear for
   // people who had no agent at all.
   if (state === null) return null;
 
-  const copy = COPY[state];
+  // An inconclusive wake supersedes the deployment snapshot, including cached healthy status.
+  const copy = state === "active" && livePresence === "unknown"
+    ? { badge: isChecking ? rotatingWakeLine : "Reconnecting…" }
+    : COPY[state];
   // Shown ONLY when the backend sent a real verdict. It omits health rather than
   // defaulting to "healthy" (see `personal_agent.py`), and a client that invented one
   // would be making exactly the claim the backend refused to make. Absent stays absent.
@@ -180,7 +190,7 @@ function OwnerAgentPresence({
     state === "active" &&
     (livePresence === null || livePresence === "waking") &&
     isAgentAsleep(health);
-  const waking = state === "active" && (isWaking || livePresence === "waking");
+  const waking = state === "active" && (isWaking || isChecking || livePresence === "waking");
   // A software update in flight. The previous build keeps serving throughout, so
   // this is "still yours, being refreshed", not a warning.
   const updating = state === "active" && update.inProgress && !update.failed;
@@ -192,7 +202,7 @@ function OwnerAgentPresence({
     : updating
       ? "Updating"
       : waking
-        ? "Waking"
+        ? rotatingWakeLine
         : working && state === "active"
           ? "Working"
           : asleep
@@ -200,19 +210,20 @@ function OwnerAgentPresence({
             : online
               ? "Online"
               : copy.badge;
-  const dotClass = updateBlocked ? "bg-amber-500" : notAnswering
-    ? "bg-amber-500"
-    : updating
-      ? "bg-sky-500 motion-safe:animate-pulse"
-      : waking
-        ? "bg-amber-400 motion-safe:animate-pulse"
-        : working && state === "active"
-          ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
-          : asleep
-            ? "bg-emerald-500/50"
-            : online
-              ? "bg-emerald-500"
-              : copy.dotClass;
+  // Presence rides the chip's edge, exactly as on the One pill in chat
+  // (`[data-agent-edge]` in globals.css): a warm amber trail while waking or
+  // reconnecting, a still green edge once it answers, and a still red edge ONLY
+  // for a confirmed fatal fault. Every other state has no edge. No status dot.
+  const edgeState: "starting" | "online" | "error" | null =
+    notAnswering || state === "failed"
+      ? "error"
+      : updateBlocked || updating
+        ? null
+        : waking || (state === "active" && livePresence === "unknown")
+          ? "starting"
+          : (working && state === "active") || (!asleep && online)
+            ? "online"
+            : null;
   const updateNote = updating
     ? "Your current work is finishing before the update is installed."
     : update.failed
@@ -279,14 +290,12 @@ function OwnerAgentPresence({
           : whereItLives
       }
       data-testid="one-agent-presence"
+      data-agent-state={edgeState ?? undefined}
       className={compact
-        ? "one-presence-enter pointer-events-auto inline-flex min-w-0 max-w-full items-center gap-1.5 align-middle"
-        : "one-presence-enter inline-flex items-center gap-2 rounded-full border border-border/60 bg-muted/30 px-3 py-1"}
+        ? "one-presence-enter pointer-events-auto relative inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 align-middle"
+        : `one-presence-enter relative inline-flex items-center gap-2 rounded-full border bg-muted/30 px-3 py-1 ${edgeState ? "border-transparent" : "border-border/60"}`}
     >
-      <span
-        className={`h-2 w-2 shrink-0 rounded-full transition-[background-color,opacity] duration-[150ms] ease-[var(--ease-out)] motion-reduce:transition-none ${dotClass}`}
-        aria-hidden
-      />
+      <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
       <span className={compact ? "sr-only" : "text-[12px] font-medium text-muted-foreground"}>
         Agent One
       </span>

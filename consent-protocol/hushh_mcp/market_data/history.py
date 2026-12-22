@@ -25,17 +25,21 @@ def require_us_equity_listing(listing: dict[str, Any], symbol: str) -> None:
     if (
         listing.get("ticker") != symbol
         or listing.get("currency") != "USD"
-        or listing.get("instrument_type") != "EQUITY"
+        or listing.get("instrument_type") not in {"EQUITY", "ETF", "MUTUALFUND", "TRUST", "FUND"}
         or listing.get("exchange")
         not in {
             "NMS",
             "NGM",
             "NCM",
             "NYQ",
+            "NYS",
+            "NAS",
             "ASE",
             "PCX",
             "BTS",
             "BATS",
+            "ARCA",
+            "MUTF",
             "NASDAQ",
             "NYSE",
             "AMEX",

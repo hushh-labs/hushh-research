@@ -763,7 +763,8 @@ def sms_schema(db):
         CREATE TABLE connection_requests(requester_user_id TEXT,addressee_user_id TEXT,status TEXT,responded_at TIMESTAMPTZ,updated_at TIMESTAMPTZ,metadata JSONB);
         INSERT INTO connections(user_a_id,user_b_id,status,source) VALUES('owner','other','active','request');
         CREATE TABLE one_location_share_grants(id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_user_id TEXT,
-            recipient_user_id TEXT, status TEXT, updated_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ);
+            recipient_user_id TEXT, status TEXT, updated_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+            duration_mode TEXT NOT NULL DEFAULT 'timed', duration_hours NUMERIC(6,2), expires_at TIMESTAMPTZ);
         CREATE TABLE one_location_events(id UUID DEFAULT gen_random_uuid(),owner_user_id TEXT,actor_user_id TEXT,
             recipient_user_id TEXT,event_type TEXT,metadata JSONB);
     """)
@@ -1157,6 +1158,62 @@ async def test_actual_private_share_commits_ciphertext_events_and_audience_recei
         Service().create_grant_with_initial_envelope(
             **{**args, "command_operation_id": None, "share_kind": "sos"}
         )
+
+
+def test_private_share_replacement_receipt_replays_without_touching_other_lanes(db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    service = audience_writer_schema(db, monkeypatch)()
+    now = datetime.now(UTC)
+    args = dict(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=2,
+        duration_mode="timed",
+        share_kind="share",
+        enforce_connection=True,
+        client_operation_id=str(uuid4()),
+        confirmed_at=now,
+        envelope={
+            "algorithm": "ECDH-P256-AES256-GCM",
+            "recipientKeyId": "key",
+            "ciphertext": "synthetic-ciphertext",
+            "iv": "fixture-iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+            "metadata": {"plaintext": False},
+        },
+    )
+    first = service.create_grant_with_initial_envelope(**args)
+    assert first["replacedGrants"] == []
+    protected_ids = []
+    for metadata in [
+        {"share_kind": "sos"},
+        {"share_kind": "pin"},
+        {"share_kind": "share", "starts_at": (now + timedelta(days=1)).isoformat()},
+    ]:
+        protected_id = str(uuid4())
+        protected_ids.append(protected_id)
+        db.execute_raw(
+            """INSERT INTO one_location_share_grants
+            (id,owner_user_id,recipient_user_id,recipient_key_id,duration_hours,expires_at,metadata)
+            VALUES (CAST(:id AS UUID),'owner','other','key',2,NOW()+interval '26 hours',CAST(:metadata AS JSONB))""",
+            {"id": protected_id, "metadata": json_text(metadata)},
+        )
+    second_args = {**args, "client_operation_id": str(uuid4())}
+    second = service.create_grant_with_initial_envelope(**second_args)
+    assert {row["id"] for row in second["replacedGrants"]} == {first["grant"]["id"]}
+    assert all(row["status"] == "revoked" and row["revokedAt"] for row in second["replacedGrants"])
+    replay = service.create_grant_with_initial_envelope(**second_args)
+    assert replay["idempotentReplay"] is True
+    assert replay["replacedGrants"] == second["replacedGrants"]
+    statuses = {
+        str(row["id"]): row["status"]
+        for row in db.execute_raw("SELECT id,status FROM one_location_share_grants").data
+    }
+    assert all(statuses[grant_id] == "active" for grant_id in protected_ids)
 
 
 def test_legacy_request_deadline_repair_skips_deleted_counterparty(db, monkeypatch):

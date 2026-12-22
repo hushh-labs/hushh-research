@@ -121,7 +121,8 @@ for (const [token, value] of [
   ["--type-section-label-line", "20px"],
   ["--type-section-label-weight", "600"],
   ["--type-section-label-tracking", "normal"],
-  ["--type-row-label-size", "17px"],
+  ["--type-row-label-size", "14px"],
+  ["--type-row-label-weight", "550"],
   ["--type-row-label-line", "22px"],
   ["--type-row-label-tracking", "normal"],
   ["--type-row-description-size", "13px"],
@@ -226,9 +227,9 @@ for (const repoPath of [
   "components/ui/tabs.tsx",
   "components/app-ui/stream-progress-panel.tsx",
   "components/app-ui/section-toc.tsx",
-  "lib/morphy-ux/ui/surface-primitives.tsx",
-  "lib/morphy-ux/ui/segmented-tabs.tsx",
-  "lib/morphy-ux/ui/segmented-pill.tsx",
+  "packages/morphy/src/ui/surface-primitives.tsx",
+  "packages/morphy/src/ui/segmented-tabs.tsx",
+  "packages/morphy/src/ui/segmented-pill.tsx",
   "components/dashboard/one-agent-roster.tsx",
   "components/connect/nearby-directory-ui.tsx",
   "components/one-location/activity-dashboard.tsx",
@@ -258,7 +259,7 @@ expectNotIncludes(
 );
 
 for (const repoPath of [
-  "components/kai/shared/kai-typography.ts",
+  "components/finance/shared/finance-typography.ts",
   "components/dashboard/one-agent-roster.tsx",
 ]) {
   const source = read(repoPath);

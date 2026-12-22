@@ -11,7 +11,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _STREAMING_SPEC = importlib.util.spec_from_file_location(
     "kai_streaming_contract_module",
-    _ROOT / "api/routes/kai/_streaming.py",
+    _ROOT / "api/routes/finance/_streaming.py",
 )
 if _STREAMING_SPEC is None or _STREAMING_SPEC.loader is None:
     raise RuntimeError("Unable to load _streaming module for tests")
@@ -138,9 +138,9 @@ def test_portfolio_import_thinking_event_is_optional_telemetry():
 
 
 def test_stream_routes_use_canonical_stream_builder():
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
-    losers_source = (_ROOT / "api/routes/kai/losers.py").read_text(encoding="utf-8")
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
+    losers_source = (_ROOT / "api/routes/finance/losers.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
 
     assert 'CanonicalSSEStream("portfolio_import")' in portfolio_source
     assert 'CanonicalSSEStream("portfolio_optimize")' in losers_source
@@ -148,7 +148,7 @@ def test_stream_routes_use_canonical_stream_builder():
 
 
 def test_portfolio_statement_import_stream_route_stays_available():
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
 
     assert '@router.post("/portfolio/import/stream")' in portfolio_source
     assert "start_or_get_active(" in portfolio_source
@@ -156,7 +156,7 @@ def test_portfolio_statement_import_stream_route_stays_available():
 
 
 def test_portfolio_statement_import_compat_stream_does_not_use_multipart_request_disconnect():
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
 
     assert "class _AlwaysConnectedImportStreamRequest" in portfolio_source
     assert "request=_AlwaysConnectedImportStreamRequest()" in portfolio_source
@@ -169,7 +169,7 @@ def test_portfolio_import_runs_the_fleet_model_with_no_private_knob():
     neither of which any lane set, in front of a constant already equal to the fleet
     model. One answer, one name.
     """
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
 
     assert "KAI_PORTFOLIO_IMPORT_MODEL" not in portfolio_source
     assert "return GEMINI_MODEL" in portfolio_source
@@ -177,7 +177,7 @@ def test_portfolio_import_runs_the_fleet_model_with_no_private_knob():
 
 
 def test_portfolio_import_extraction_uses_manifest_owned_single_turn_runtime():
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
 
     assert "_portfolio_import_extract_gene" in portfolio_source
     assert "run_portfolio_gene(" in portfolio_source
@@ -185,9 +185,9 @@ def test_portfolio_import_extraction_uses_manifest_owned_single_turn_runtime():
 
 
 def test_stream_routes_emit_terminal_events():
-    portfolio_source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
-    losers_source = (_ROOT / "api/routes/kai/losers.py").read_text(encoding="utf-8")
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    portfolio_source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
+    losers_source = (_ROOT / "api/routes/finance/losers.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
 
     assert "stream.event(\n" in portfolio_source
     assert '"complete",' in portfolio_source
@@ -198,7 +198,7 @@ def test_stream_routes_emit_terminal_events():
 
 
 def test_analyze_stream_requires_explicit_round_phase_metadata():
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
 
     assert "def _normalize_analyze_event_payload" in analyze_source
     assert '"round": 1' in analyze_source
@@ -206,14 +206,16 @@ def test_analyze_stream_requires_explicit_round_phase_metadata():
 
 
 def test_analyze_stream_handles_round_start_and_starts_round_one():
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
 
-    assert '{"debate_round", "round_start"}' in analyze_source
-    assert "current_round = 1" in analyze_source
+    assert '"round_start"' in analyze_source
+    assert '"debate_round"' in analyze_source
+    assert '"round": 1' in analyze_source
+    assert "run_adk_committee_debate(" in analyze_source
 
 
 def test_analyze_timeout_is_based_on_stream_inactivity_not_wall_clock():
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
 
     assert "_stream_activity_ctx" in analyze_source
     assert "last_activity_at = loop.time()" in analyze_source
@@ -224,16 +226,18 @@ def test_analyze_timeout_is_based_on_stream_inactivity_not_wall_clock():
 
 
 def test_analyze_stream_emits_agent_start_before_parallel_analysis_calls():
-    analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    analyze_source = (_ROOT / "api/routes/finance/stream.py").read_text(encoding="utf-8")
+    gen_source = analyze_source[analyze_source.index("async def analyze_stream_generator") :]
 
-    gather_index = analyze_source.index("concurrent_results = await asyncio.gather")
-    fundamental_start_index = analyze_source.index('"agent": "fundamental"')
-    sentiment_start_index = analyze_source.index('"agent": "sentiment"')
-    valuation_start_index = analyze_source.index('"agent": "valuation"')
+    committee_index = gen_source.index("debate_engine.run_adk_committee_debate(")
+    dossier_index = gen_source.index("_load_stream_committee_dossier(")
+    fundamental_start_index = gen_source.index('"agent": "fundamental"')
+    sentiment_start_index = gen_source.index('"agent": "sentiment"')
+    valuation_start_index = gen_source.index('"agent": "valuation"')
 
-    assert fundamental_start_index < gather_index
-    assert sentiment_start_index < gather_index
-    assert valuation_start_index < gather_index
+    assert fundamental_start_index < dossier_index < committee_index
+    assert sentiment_start_index < dossier_index < committee_index
+    assert valuation_start_index < dossier_index < committee_index
 
 
 def test_single_repair_pass_inserts_missing_commas_and_balances_braces():

@@ -45,8 +45,10 @@ import {
 import { useAgentDockSurface } from "@/components/agent/agent-dock";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 import { useAuth } from "@/hooks/use-auth";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { isNative } from "@/lib/capacitor/platform";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { isFoundationPublicRoute } from "@/lib/navigation/routes";
 import {
   useVoiceSessionState,
@@ -217,6 +219,19 @@ export function OneVoiceControl({
     session.stop("tap");
   }, [session, state.phase]);
 
+  const handoffTypedToChat = useCallback((text: string) => {
+    setPendingTypedPrompt(null);
+    setTyping(false);
+    setDraft("");
+    setCollapsed(false);
+    useVoiceSessionStore.getState().dispatch({ type: "reset" });
+    useOneConversationSession.getState().createHandoff({
+      reason: "user_requested",
+      transcript: text,
+    });
+    navigateToAgentChat();
+  }, []);
+
   const submitTyped = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = draft.trim();
@@ -227,12 +242,23 @@ export function OneVoiceControl({
       session.sendText(text);
       return;
     }
+    if (!session.enabled) {
+      handoffTypedToChat(text);
+      return;
+    }
     setPendingTypedPrompt(text);
     void session
       .start({ source: "typed" })
-      .then(() => session.sendText(text))
+      .then(() => {
+        const after = useVoiceSessionStore.getState().state;
+        if (after.error !== null) {
+          handoffTypedToChat(text);
+          return;
+        }
+        session.sendText(text);
+      })
       .catch(() => {
-        setPendingTypedPrompt(null);
+        handoffTypedToChat(text);
       });
   };
 

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search, X, CalendarDays } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
@@ -24,6 +25,10 @@ import { FeedRow } from "./feed-row";
 import { FeedActionableRow } from "./feed-actionable-row";
 import { FeedFinanceSearch } from "./feed-finance-search";
 import { FeedDriveSearch } from "./feed-drive-search";
+const FEED_SCOPE_OPTIONS = [
+    { value: "", label: "All agents" },
+    ...availableFeedScopes.map(([id, item]) => ({ value: id, label: item.label })),
+];
 type SearchResult = Awaited<ReturnType<typeof FeedService.searchActivity>>;
 function dateBoundary(value: string, next = false): string | null {
     if (!value)
@@ -264,7 +269,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));
     const stickySearchBar = (
-      <TopBarRouteExtension width="reading">
+      <TopBarRouteExtension width="agent">
       <div
         data-testid="feed-sticky-search"
         data-top-chrome-collapse-consumer=""
@@ -305,31 +310,30 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
                 }
                 changeQuery(next);
               }}
-              className="h-10 min-w-0 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:h-9 sm:text-[14px] [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-11 min-w-0 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:h-11 sm:text-[12px] [&::-webkit-search-cancel-button]:appearance-none"
               data-voice-control-id="feed.search.query"
             />
           </div>
           {open ? (
             <>
-              <select
+              <MorphyCombobox
                 aria-label="Agent scope"
+                size="sm"
+                align="end"
                 value={scope}
-                onChange={event => selectScope(event.target.value)}
-                className="h-10 min-w-0 max-w-[136px] rounded-full border border-[color:var(--app-card-border-standard)] bg-background px-2.5 text-sm sm:h-9"
+                onValueChange={selectScope}
+                options={FEED_SCOPE_OPTIONS}
+                className="h-11 min-w-0 w-auto max-w-[144px] rounded-full border-[color:var(--app-card-border-standard)] bg-background px-2.5 text-xs shadow-none sm:h-11"
+                contentClassName="w-max min-w-[max(13.5rem,var(--radix-popover-trigger-width))] max-w-[min(22rem,calc(100vw-24px))]"
                 data-voice-control-id="feed.search.scope"
-              >
-                <option value="">All agents</option>
-                {availableFeedScopes.map(([id, item]) => (
-                  <option key={id} value={id}>{item.label}</option>
-                ))}
-              </select>
+              />
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 aria-label="Close search"
                 onClick={clear}
-                className="size-9 shrink-0 rounded-full"
+                className="size-11 shrink-0 rounded-full"
               >
                 <X className="size-4" />
               </Button>
@@ -346,21 +350,21 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     <div className="flex items-center gap-2">
       {scope ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => selectScope("")} aria-label={`Remove ${feedScopeLabel(scope)} scope`}>{feedScopeLabel(scope)} ×</Button> : null}
       {query ? <Button variant="ghost" className="min-h-11 px-2 text-xs" onClick={() => changeQuery("")}>Clear search</Button> : null}
-      <Button type="button" variant="ghost" size="icon" aria-label="Dates" aria-expanded={dates} onClick={() => setDates(value => !value)}><CalendarDays className="size-4"/></Button>
+      <Button type="button" variant="ghost" size="icon" aria-label="Dates" aria-expanded={dates} className="size-11 shrink-0 rounded-full" onClick={() => setDates(value => !value)}><CalendarDays className="size-4"/></Button>
       {persona === "ria" && scope === "advisor" ? <Button variant="ghost" className="ml-auto min-h-11 text-sm" onClick={() => navigate("/ria/clients")}>Clients →</Button> : null}
     </div>
     {dates ? <div className="grid grid-cols-2 gap-3 text-sm"><label>From<Input type="date" value={from} onChange={event => setFrom(event.target.value)}/></label><label>Through<Input type="date" min={from || undefined} value={through} onChange={event => setThrough(event.target.value)}/></label></div> : null}
-    {failed ? <Button variant="ghost" onClick={submitCurrent}>Retry search</Button> : null}
+    {failed ? <Button variant="ghost" className="min-h-11 px-3" onClick={submitCurrent}>Retry search</Button> : null}
     {busy ? <p role="status" className="text-xs text-muted-foreground">Searching…</p> : null}
-    {suggestion ? <Button variant="ghost" onClick={() => changeQuery(suggestion)}>Search “{suggestion}”</Button> : null}
+    {suggestion ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery(suggestion)}>Search “{suggestion}”</Button> : null}
     {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset>
       {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}
     </SettingsGroup></section> : null}
     <div aria-label="Activity results">
       {pending.map(item => <FeedActionableRow key={item.id} onNavigate={armFeedSearchReturn} item={{ ...item, href: item.href ? feedResultHref(item.href) : item.href, sourceLabel: feedScopeLabel(item.scopeId || "one") }}/>)}
       {[...dated].map(([date, rows]) => <SettingsGroup key={date} title={date} separatorInset>{rows.map(item => <FeedRow key={item.activity_group_id || item.id} item={item} unread={false} openable onOpen={openResult}/>)}</SettingsGroup>)}
-      {!busy && !failed && !cursor && !visibleHit && !visible.length && !pending.length && (!showFinance || financeCount === 0) && (!showFiles || driveCount === 0) ? <div role="status" className="py-5 text-center text-sm text-muted-foreground"><p>{query ? `No activity for “${query}”` : scope ? `No ${feedScopeLabel(scope)} activity` : "No activity yet"}</p>{scope ? <Button variant="ghost" onClick={() => selectScope("")}>Show all</Button> : query ? <Button variant="ghost" onClick={() => changeQuery("")}>Clear search</Button> : null}</div> : null}
-      {!busy && cursor ? <Button variant="ghost" onClick={() => submitted && void run(submitted, true)}>Load more</Button> : null}
+      {!busy && !failed && !cursor && !visibleHit && !visible.length && !pending.length && (!showFinance || financeCount === 0) && (!showFiles || driveCount === 0) ? <div role="status" className="py-5 text-center text-xs text-muted-foreground"><p>{query ? `No activity for “${query}”` : scope ? `No ${feedScopeLabel(scope)} activity` : "No activity yet"}</p>{scope ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => selectScope("")}>Show all</Button> : query ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery("")}>Clear search</Button> : null}</div> : null}
+      {!busy && cursor ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => submitted && void run(submitted, true)}>Load more</Button> : null}
       {showFinance ? <FeedFinanceSearch key={JSON.stringify([vaultEpoch, submitted?.query, scope, submitted?.fromAt, submitted?.beforeAt])} initialRecords={initialVaultEpoch.current === vaultEpoch && initial?.query === query && initial?.agent === scope && initial?.from === from && initial?.through === through ? initial.financeItems : undefined} onRecords={onFinanceRecords} query={submitted?.query || ""} person="" fromAt={submitted?.fromAt} beforeAt={submitted?.beforeAt} requestRevision={submitted?.revision} excludedOperations={new Set(items.flatMap(item => item.activity_group_id ? [item.activity_group_id] : []))} onResultCount={setFinanceCount} scope={scope}/> : null}
       {showFiles ? <FeedDriveSearch criteria={{ query: named?.effectiveQuery ?? submitted?.query ?? "", personRef: named?.personRef, fromAt: submitted?.fromAt, beforeAt: submitted?.beforeAt }} revision={submitted?.revision} onCount={setDriveCount} /> : null}
     </div>

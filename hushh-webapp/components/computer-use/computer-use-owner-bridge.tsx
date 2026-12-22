@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import { ComputerUseTaskCard } from "./computer-use-task-card";

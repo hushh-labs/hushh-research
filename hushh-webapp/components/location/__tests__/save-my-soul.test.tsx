@@ -77,8 +77,8 @@ vi.mock("@/lib/location/sharing-state", () => ({
 vi.mock("@/lib/one-location/encryption", () => ({
   encryptLocationForRecipient: vi.fn(),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: toast }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: toast }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/voice/location-voice-actions", () => ({
@@ -504,7 +504,7 @@ describe("SaveMySoul", () => {
 
   it("keeps the Location header contract", () => {
     expect(SOURCE).toContain('eyebrow="Location"');
-    expect(SOURCE).toContain('title="Save My Soul"');
+    expect(SOURCE).toContain('title="SMS"');
     expect(SOURCE).not.toContain("fixed inset-0");
     expect(SOURCE).not.toMatch(/\bz-\[\d+\]/);
     expect(SOURCE).not.toContain("100dvh");

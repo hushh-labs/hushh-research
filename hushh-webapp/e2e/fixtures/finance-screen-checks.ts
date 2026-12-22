@@ -116,7 +116,7 @@ export function registerFinanceScreenChecks(
         const value = overview.getByTestId("portfolio-value-card");
         await expect(value.getByText("CSV", { exact: true })).toBeVisible();
         await expect(value.getByRole("button", { name: "View performance" })).toBeVisible();
-        await expect(value.getByText(/\$680.42.*balance change/)).toBeVisible();
+        await expect(value.getByText(/\$1,680\.42.*since you bought/)).toBeVisible();
         await expect(overview.getByText("Investment return", { exact: true })).toHaveCount(0);
         if (width >= 1024) {
           // The workspace should use the available content width rather than
@@ -228,6 +228,18 @@ export function registerFinanceScreenChecks(
 
 export function registerHoldingEntryChecks(mount: (page: Page, width?: number) => Promise<void>): void {
   for (const width of [393, 1440]) {
+    test(`Unpriced holdings keep the valuation gap visible at ${width}px`, async ({ page }) => {
+      await mount(page, width);
+      await page.getByRole("button", { name: "Open unpriced holding" }).click();
+      const holding = page.getByRole("dialog", { name: "TEST", exact: true });
+      await expect(holding.getByTestId("holding-verdict-badge")).toHaveText("Incomplete");
+      await expect(holding.getByText("The saved holding has no price.")).toBeVisible();
+      await expect(holding.getByTestId("holding-advisor-prompt")).toHaveCount(0);
+      await expect(holding.getByText("$21,000.00", { exact: true })).toBeVisible();
+      await expect(holding.getByText("Market value", { exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText("—");
+      expect(await holding.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+
     test("Import review shows four columns and opens the selected holding at " + width + "px", async ({ page }) => {
       await mount(page, width);
       const review = page.getByTestId("import-holdings-review-fixture");

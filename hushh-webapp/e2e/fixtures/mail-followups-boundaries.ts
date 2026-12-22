@@ -247,8 +247,8 @@ export const MailFollowupsService = {
     fixture.sends = String(Number(fixture.sends || 0) + 1);
     return { proposalId: "proposal-" + box.account, source: null };
   },
-  reconcileSend: async (box: FollowupMailbox, input: { source: string }) => {
+  settleSend: async (box: FollowupMailbox, input: { source: string }) => {
     verify(box, input.source);
-    return { state: "not_found" as const };
+    return { state: "not_sent" as const };
   },
 };

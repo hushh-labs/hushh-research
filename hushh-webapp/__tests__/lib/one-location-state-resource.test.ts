@@ -1,12 +1,49 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { OneLocationState } from "@/lib/one-location/types";
+import type { OneLocationGrant, OneLocationState } from "@/lib/one-location/types";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 describe("OneLocationStateResource", () => {
+  it("publishes a replacement and its ended grant together while preserving unrelated lanes", async () => {
+    const userId = "location-resource-owner";
+    const grant = (id: string, extra = {}): OneLocationGrant => ({
+      id, ownerUserId: userId, recipientUserId: "friend", recipientKeyId: "key",
+      status: "active", durationHours: 1, consentScope: "location.live", capabilityScopes: [], ...extra,
+    });
+    const initial = { ownerGrants: [grant("old", { recipientDisplayName: "Friend" }),
+      grant("sos", { shareKind: "sos" }), grant("scheduled"), grant("pin", { shareKind: "pin" })],
+      receivedGrants: [] } as unknown as OneLocationState;
+    OneLocationStateResource.write(userId, initial);
+    const originalRevision = OneLocationStateResource.currentRevision(userId);
+    let finish!: (value: OneLocationState) => void;
+    const stale = OneLocationStateResource.load(userId, () => new Promise(resolve => { finish = resolve; }));
+    const published: OneLocationState[] = [];
+    const unsubscribe = CacheService.getInstance().subscribe(event => {
+      if (event.type === "set" && event.key === OneLocationStateResource.key(userId)) {
+        published.push(OneLocationStateResource.peek(userId)!.data);
+      }
+    });
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("new"), [{
+      id: "old", status: "revoked", revokedAt: "2026-12-14T12:00:00Z", updatedAt: "2026-12-14T12:00:00Z",
+    }])).toBe(true);
+    unsubscribe();
+    expect(published).toHaveLength(1);
+    expect(published[0].ownerGrants.find(row => row.id === "old")).toMatchObject({ status: "revoked", recipientDisplayName: "Friend" });
+    expect(published[0].ownerGrants.filter(row => row.status === "active").map(row => row.id)).toEqual(["new", "sos", "scheduled", "pin"]);
+    finish(initial);
+    await stale;
+    expect(OneLocationStateResource.peek(userId)?.data).toBe(published[0]);
+    // A delayed creation response must not revive the grant B already replaced.
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("old"), [])).toBe(true);
+    expect(OneLocationStateResource.peek(userId)?.data.ownerGrants.find(row => row.id === "old")?.status).toBe("revoked");
+    // Even an unloaded ID must reconcile after another mutation, rather than
+    // inserting an older response whose replacement receipt was not in view.
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("late-unknown"), [], undefined, originalRevision)).toBe(false);
+    expect(OneLocationStateResource.applyCreatedOwnerGrant("other-owner", grant("new"), [])).toBe(false);
+  });
   it.each(["vault", "account"])("rejects a late read across a %s boundary and starts a fresh read", async (boundary) => {
     const userId = "location-resource-owner";
     publishValidatedAuthSessionOwner(userId);
@@ -83,6 +120,52 @@ describe("OneLocationStateResource", () => {
 
     expect(OneLocationStateResource.peek(userId)).toBeNull();
     expect(OneLocationStateResource.readPresentation(userId)).toBe(snapshot);
+  });
+
+  it("immediately publishes the confirmed ask and fences an older state read", async () => {
+    const userId = "asker";
+    const expired = { id: "old", ownerUserId: "peer", requesterUserId: userId, status: "expired" };
+    const initial = { requests: [expired] } as unknown as OneLocationState;
+    OneLocationStateResource.write(userId, initial);
+    let finish!: (state: OneLocationState) => void;
+    const oldRead = OneLocationStateResource.load(userId, () => new Promise(done => { finish = done; }));
+    const revision = OneLocationStateResource.currentRevision(userId);
+    const created = { id: "new", ownerUserId: "peer", requesterUserId: userId,
+      status: "pending", requestedAt: "2026-12-15T10:00:00Z",
+      expiresAt: "2026-12-16T10:00:00Z" } as OneLocationState["requests"][number];
+    expect(OneLocationStateResource.mergeCreatedRequest(userId, created, revision, "peer")).toBe(true);
+    expect(OneLocationStateResource.readPresentation(userId)?.requests).toEqual([created, expired]);
+    finish(initial);
+    await oldRead;
+    expect(OneLocationStateResource.readPresentation(userId)?.requests).toEqual([created, expired]);
+  });
+
+  it("does not publish a wrong-owner or stale creation receipt or revive a resolved request", () => {
+    const userId = "asker";
+    const resolved = { id: "same", ownerUserId: "peer", requesterUserId: userId,
+      status: "cancelled", requestRevision: 2 };
+    OneLocationStateResource.write(userId, { requests: [resolved] } as unknown as OneLocationState);
+    const revision = OneLocationStateResource.currentRevision(userId);
+    const pending = { ...resolved, status: "pending", requestRevision: 1 } as OneLocationState["requests"][number];
+    expect(OneLocationStateResource.mergeCreatedRequest(userId, pending, revision, "peer")).toBe(false);
+    expect(OneLocationStateResource.mergeCreatedRequest(userId, { ...pending, id: "other", requesterUserId: "stranger" }, revision, "peer")).toBe(false);
+    expect(OneLocationStateResource.mergeCreatedRequest(userId, { ...pending, id: "other", ownerUserId: "wrong-peer" }, revision, "peer")).toBe(false);
+    OneLocationStateResource.invalidate(userId);
+    expect(OneLocationStateResource.mergeCreatedRequest(userId, { ...pending, id: "other" }, revision, "peer")).toBe(false);
+    expect(OneLocationStateResource.readPresentation(userId)?.requests).toEqual([resolved]);
+  });
+
+  it.each(["cancelled", "expired"])("accepts a newer authoritative %s outcome", async (status) => {
+    const userId = "asker";
+    OneLocationStateResource.write(userId, { requests: [] } as unknown as OneLocationState);
+    const receipt = { id: "request", ownerUserId: "peer", requesterUserId: userId,
+      status: "pending" } as OneLocationState["requests"][number];
+    expect(OneLocationStateResource.mergeCreatedRequest(
+      userId, receipt, OneLocationStateResource.currentRevision(userId), "peer",
+    )).toBe(true);
+    const actual = { requests: [{ ...receipt, status }] } as OneLocationState;
+    await OneLocationStateResource.load(userId, async () => actual);
+    expect(OneLocationStateResource.readPresentation(userId)?.requests[0].status).toBe(status);
   });
 
   it("discards presentation state at an auth or vault privacy boundary", () => {

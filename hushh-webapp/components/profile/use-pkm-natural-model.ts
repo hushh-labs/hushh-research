@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type NativeTestDataState } from "@/components/app-ui/native-test-beacon";
@@ -19,9 +19,9 @@ import {
   clearAgentPkmContext,
   type AgentPkmPreviewCard,
 } from "@/lib/agent/agent-pkm-memory";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { ROUTES } from "@/lib/navigation/routes";
+import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
@@ -70,6 +70,8 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { useReviewerPkmProof } from "@/lib/testing/use-reviewer-pkm-proof";
 import { useVault } from "@/lib/vault/vault-context";
 
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { downloadMemoryMarkdown } from "@/lib/pkm/memory-pages";
 import { useSoulMemoryModel } from "./use-soul-memory-model";
 import {
   snapshotVaultSessionEpoch,
@@ -155,6 +157,9 @@ export function usePkmNaturalModel({
   locationMemoryId = null,
 }: PkmNaturalModelOptions = {}) {
   const router = useRouter();
+  const rawPathname = usePathname();
+  const activePathname = normalizeStaticExportPathname(rawPathname ?? ROUTES.PKM);
+  const syncsCategoryWithUrl = view === "home" && activePathname === ROUTES.PKM;
   const { user, userId: applicationOwnerId, loading: authLoading, sessionVerificationRequired } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken, tokenExpiresAt } =
     useVault();
@@ -207,15 +212,55 @@ export function usePkmNaturalModel({
     navigationState.owner === presentationOwner
       ? navigationState
       : emptyNavigation;
+  const syncCategoryFromUrl = useCallback(
+    (domainKey: string | null) => {
+      if (presentationOwnerRef.current !== presentationOwner) return;
+      if (!applicationOwnerId || !vaultKey || !isVaultUnlocked) return;
+      setNavigationState((value) => {
+        const current =
+          value.owner === presentationOwner ? value : emptyNavigation;
+        if (current.domainKey === domainKey) return current;
+        return {
+          ...current,
+          domainKey,
+          path: [],
+          card: null,
+        };
+      });
+    },
+    [
+      presentationOwner,
+      applicationOwnerId,
+      vaultKey,
+      isVaultUnlocked,
+      emptyNavigation,
+    ],
+  );
   const setSelectedDomainKey = useCallback(
     (domainKey: string | null) => {
       if (presentationOwnerRef.current !== presentationOwner) return;
       setNavigationState((value) => ({
         ...(value.owner === presentationOwner ? value : emptyNavigation),
         domainKey,
+        path: [],
+        card: null,
       }));
+      if (syncsCategoryWithUrl) {
+        const params = new URLSearchParams(
+          typeof window !== "undefined" ? window.location.search : "",
+        );
+        if (domainKey) {
+          params.set("category", domainKey);
+        } else {
+          params.delete("category");
+        }
+        const query = params.toString();
+        router.replace(query ? `${ROUTES.PKM}?${query}` : ROUTES.PKM, {
+          scroll: false,
+        });
+      }
     },
-    [presentationOwner, emptyNavigation],
+    [presentationOwner, emptyNavigation, router, syncsCategoryWithUrl],
   );
   const setSelectedCard = useCallback(
     (card: PkmMemoryCard | null) => {
@@ -500,10 +545,10 @@ export function usePkmNaturalModel({
   const exportError = currentExport?.error ?? null;
 
   /**
-   * Hand the owner everything One remembers about them, as a file they keep.
+   * Hand the owner their long-term memory as one readable memory.md.
    *
-   * Only possible while the vault is unlocked: the readable half is decrypted in
-   * this browser, because the backend holds ciphertext and no key.
+   * Only possible while the vault is unlocked: the file is decrypted on this
+   * device, because the backend holds ciphertext and no key.
    */
   const handleExportMemory = useCallback(async () => {
     if (!applicationOwnerId || !vaultKey || !vaultOwnerToken || exportBusy) return;
@@ -521,6 +566,21 @@ export function usePkmNaturalModel({
       error: null,
     });
     try {
+      if ((await resolveMemoryFormat(applicationOwnerId)) === "v2") {
+        const file = await downloadMemoryMarkdown({
+          userId: applicationOwnerId, vaultKey, vaultOwnerToken, isCurrent: isEffectCurrent,
+        });
+        if (!isEffectCurrent()) return;
+        if (file.saved) attempt.settled("returned");
+        trackMemoryOutcome(operationOwnerId, "export_saved", file.saved ? "success" : "expected_error");
+        setExportState({
+          session: memoryReadSession, busy: false, error: null,
+          status: file.saved
+            ? `Saved ${file.filename}. It holds your whole memory.`
+            : "Nothing was saved. You can try again whenever you like.",
+        });
+        return;
+      }
       const result = await PkmExportService.downloadMemoryExport({
         userId: applicationOwnerId,
         vaultKey,
@@ -543,10 +603,10 @@ export function usePkmNaturalModel({
         busy: false,
         error: null,
         status: result.saved
-          ? `Saved ${result.filename}. It holds ${result.domainCount} ${
-              result.domainCount === 1 ? "area" : "areas"
-            } of what One remembers.${result.backupIncluded === false ? " The encrypted backup could not be included." : ""}`
-          : "Nothing was saved. You can try again whenever you like.",
+          ? `Saved ${result.filename}.`
+          : result.empty
+            ? "Nothing is saved in your memory yet."
+            : "Nothing was saved. You can try again whenever you like.",
       });
     } catch (error) {
       if (!isEffectCurrent()) return;
@@ -2097,6 +2157,7 @@ export function usePkmNaturalModel({
     isVaultUnlocked,
     locationView,
     setSelectedDomainKey,
+    syncCategoryFromUrl,
     setPathStack,
     metadata,
     bootstrapLoading,

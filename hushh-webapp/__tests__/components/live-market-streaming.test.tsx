@@ -1,13 +1,13 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/cards/stock-detail-content";
-import { overlayLiveQuotesOntoMarketPayload, toIndexStripItems } from "@/components/kai/views/kai-market-preview-view";
+import { StockDetailContent, type StockHistoryLoader } from "@/components/finance/cards/stock-detail-content";
+import { overlayLiveQuotesOntoMarketPayload, toIndexStripItems } from "@/components/finance/views/finance-market-preview-view";
 import {
   formatLiveSecondsAgo,
   indiaMarketRefreshSession,
   isMarketSessionOpen,
-} from "@/lib/kai/use-live-market-quotes";
+} from "@/lib/finance/use-live-market-quotes";
 import type { KaiHomeInsightsV2, KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
@@ -50,7 +50,7 @@ describe("Live market streaming & intraday chart sync", () => {
     expect(formatLiveSecondsAgo(4)).toBe("Updated 4s ago");
   });
 
-  it("streams live 2s quotes into an open stock detail modal and updates the 1D intraday chart", async () => {
+  it("streams live 15s quotes into an open stock detail modal and updates the 1D intraday chart", async () => {
     vi.useFakeTimers();
     // Thursday 15:05:00 UTC = 11:05 AM EDT (US regular trading hours)
     vi.setSystemTime(new Date("2026-10-22T15:05:00Z"));
@@ -132,9 +132,16 @@ describe("Live market streaming & intraday chart sync", () => {
     expect(intradayRead).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "1D" }).getAttribute("aria-pressed")).toBe("true");
 
-    // Advance 2 seconds: live quote ticks up to $243.25 (+$4.25 vs 13:30 open $239.00)
+    // Negative control: 2s elapsed does NOT re-poll under the 15s adaptive cadence.
     await act(async () => {
       vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(liveFn).toHaveBeenCalledTimes(1);
+
+    // Advance remaining 13s (15s total): live quote ticks up to $243.25 (+$4.25 vs 13:30 open $239.00)
+    await act(async () => {
+      vi.advanceTimersByTime(13000);
       await Promise.resolve();
       await Promise.resolve();
     });

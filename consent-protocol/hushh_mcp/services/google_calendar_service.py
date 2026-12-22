@@ -28,6 +28,13 @@ from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import google_calendar_booking as booking
+from hushh_mcp.services.calendar_read_runtime import (
+    calendar_http_client,
+    current_server_timing,
+    invalidate_calendar_reads,
+    read_flights,
+    timed,
+)
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_proposals import (
     CalendarProposalStore,
@@ -219,6 +226,9 @@ class GoogleCalendarService:
     ) -> dict[str, Any]:
         # Include token refresh and grant checks in one wall-clock read budget.
         # Mutations keep their existing timeout and are never retried here.
+        if access != "read":
+            # Nothing remembered for this owner may outlive a write, before or after it lands.
+            invalidate_calendar_reads(user_id)
         try:
             async with asyncio.timeout(
                 CALENDAR_READ_DEADLINE_SECONDS if access == "read" else None
@@ -247,6 +257,9 @@ class GoogleCalendarService:
                 status_code=503,
                 reason_code="calendar_unavailable",
             ) from exc
+        finally:
+            if access != "read":
+                invalidate_calendar_reads(user_id)
 
     async def _request_with_authority(
         self,
@@ -262,11 +275,14 @@ class GoogleCalendarService:
         expected_binding: tuple[str, ...] | None = None,
         before_write: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        before = (
-            await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-            if access == "read" or expected_binding is not None
-            else None
-        )
+        if (timing := current_server_timing()) is not None:
+            timing.mark_once("auth", "request start to first Calendar call")
+        with timed("authority"):
+            before = (
+                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                if access == "read" or expected_binding is not None
+                else None
+            )
         if expected_binding is not None and before != expected_binding:
             raise GoogleConnectionError(
                 "Google Calendar connection changed",
@@ -297,13 +313,14 @@ class GoogleCalendarService:
                 else "calendar_not_connected",
             )
         try:
-            list_token = getattr(self.connections, "calendar_list_access_token", None)
-            if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
-                token = await list_token(user_id=user_id)
-            else:
-                token = await self.connections.access_token(
-                    user_id=user_id, service="calendar", access_level=access
-                )
+            with timed("token"):
+                list_token = getattr(self.connections, "calendar_list_access_token", None)
+                if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
+                    token = await list_token(user_id=user_id)
+                else:
+                    token = await self.connections.access_token(
+                        user_id=user_id, service="calendar", access_level=access
+                    )
         except GoogleConnectionError as exc:
             reason = {
                 "google_not_connected": "calendar_not_connected",
@@ -315,11 +332,12 @@ class GoogleCalendarService:
             raise GoogleConnectionError(
                 str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
             ) from exc
-        current = (
-            await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-            if access == "read" or expected_binding is not None
-            else None
-        )
+        with timed("authority"):
+            current = (
+                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                if access == "read" or expected_binding is not None
+                else None
+            )
         if (access == "read" or expected_binding is not None) and (
             current is None or current != before
         ):
@@ -328,9 +346,11 @@ class GoogleCalendarService:
                 status_code=409,
                 reason_code="calendar_connection_changed",
             )
-        if required_scope and not await self.connections.has_service_scope(
-            user_id=user_id, service="calendar", scope=required_scope
-        ):
+        with timed("authority"):
+            scope_allowed = not required_scope or await self.connections.has_service_scope(
+                user_id=user_id, service="calendar", scope=required_scope
+            )
+        if not scope_allowed:
             raise GoogleConnectionError(
                 "Allow access to your subscribed calendars to use this read",
                 status_code=403,
@@ -339,21 +359,75 @@ class GoogleCalendarService:
         request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         if headers:
             request_headers.update(headers)
+        flights = read_flights()
+        if access == "read" and before_write is None and current is not None:
+            # Identical display reads in flight share one Google call. The key carries the owner and the exact
+            # account grant, so one owner's or one account's answer is never served to another.
+            return await flights.load(
+                flights.key(
+                    user_id=user_id,
+                    binding=current,
+                    method=method,
+                    path=path,
+                    params={"query": params, "body": payload, "headers": headers},
+                ),
+                lambda: self._provider_exchange(
+                    user_id=user_id,
+                    method=method,
+                    path=path,
+                    access=access,
+                    params=params,
+                    payload=payload,
+                    request_headers=request_headers,
+                    current=current,
+                    expected_binding=expected_binding,
+                    before_write=before_write,
+                ),
+            )
+        return await self._provider_exchange(
+            user_id=user_id,
+            method=method,
+            path=path,
+            access=access,
+            params=params,
+            payload=payload,
+            request_headers=request_headers,
+            current=current,
+            expected_binding=expected_binding,
+            before_write=before_write,
+        )
+
+    async def _provider_exchange(
+        self,
+        *,
+        user_id: str,
+        method: str,
+        path: str,
+        access: Literal["read", "manage"],
+        params: dict[str, Any] | None,
+        payload: dict[str, Any] | None,
+        request_headers: dict[str, str],
+        current: tuple[str, ...] | None,
+        expected_binding: tuple[str, ...] | None,
+        before_write: Callable[[], Awaitable[None]] | None,
+    ) -> dict[str, Any]:
         timeout = _CALENDAR_READ_ATTEMPT_TIMEOUT if access == "read" else 20
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        # Reads share one keep-alive client; a write opens its own connection.
+        async with calendar_http_client(reads=access == "read", timeout=timeout) as client:
             for attempt in range(2 if access == "read" else 1):
                 try:
                     if before_write is not None:
                         await before_write()
-                    response = await self._provider_request(
-                        client,
-                        method=method,
-                        path=path,
-                        access=access,
-                        params=params,
-                        payload=payload,
-                        headers=request_headers,
-                    )
+                    with timed("google_api"):
+                        response = await self._provider_request(
+                            client,
+                            method=method,
+                            path=path,
+                            access=access,
+                            params=params,
+                            payload=payload,
+                            headers=request_headers,
+                        )
                 except httpx.TransportError as exc:
                     if access == "read" and attempt == 0:
                         await asyncio.sleep(0.1 + secrets.randbelow(150) / 1000)
@@ -711,9 +785,18 @@ class GoogleCalendarService:
             if isinstance(item, dict)
             and (isinstance(item.get("fileId"), str) or isinstance(item.get("fileUrl"), str))
         ]
+        from hushh_mcp.services.calendar_insights_memory import CHANGE_PROPERTY, FOCUS_PROPERTY
+
+        private = _mapping(_mapping(event.get("extendedProperties")).get("private"))
         return {
             "id": event.get("id"),
             "etag": event.get("etag"),
+            **(
+                {"insights_change_marker": private[CHANGE_PROPERTY]}
+                if private.get(CHANGE_PROPERTY)
+                else {}
+            ),
+            **({"is_focus_block": True} if private.get(FOCUS_PROPERTY) == "1" else {}),
             "title": event.get("summary") or "Untitled event",
             "description": event.get("description") or None,
             "location": event.get("location") or None,
@@ -953,6 +1036,7 @@ class GoogleCalendarService:
         page_token: str | None = None,
         expected_binding: tuple[str, ...] | None = None,
         include_hidden_invitations: bool = False,
+        show_deleted: bool = False,
     ) -> dict[str, Any]:
         """One bounded page of primary-calendar events, honest about truncation.
 
@@ -972,6 +1056,8 @@ class GoogleCalendarService:
             "orderBy": "startTime",
             "maxResults": max(1, min(int(max_results), EVENT_PAGE_MAX)),
         }
+        if show_deleted:
+            params["showDeleted"] = "true"
         if include_hidden_invitations:
             params["showHiddenInvitations"] = "true"
         search = " ".join(str(query or "").split())
@@ -1234,6 +1320,7 @@ class GoogleCalendarService:
         calendar_ids: list[str] | None = None,
         include_subscribed_calendars: bool = False,
         expected_binding: tuple[str, ...] | None = None,
+        extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
     ) -> dict[str, Any]:
         """Return the earliest free slots of a requested duration.
 
@@ -1272,6 +1359,7 @@ class GoogleCalendarService:
                 duration_minutes=duration,
                 limit=max_slots,
                 expected_binding=expected_binding,
+                extra_busy_intervals=extra_busy_intervals,
             )
         availability = await self.freebusy(
             user_id=user_id,
@@ -1287,7 +1375,13 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
-        from hushh_mcp.services.calendar_opening_selection import opening_options
+        if extra_busy_intervals:
+            busy = self.merge_busy_intervals(
+                [*busy, *extra_busy_intervals],
+                range_start=range_start,
+                range_end=range_end,
+            )
+        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
         return {
@@ -1296,12 +1390,41 @@ class GoogleCalendarService:
             "time_zone": availability.get("time_zone"),
             "duration_minutes": duration,
             "coverage_complete": True,
-            **opening_options(
+            **upcoming_opening_options(
                 CalendarScheduleService._free_gaps(range_start, range_end, busy),
                 duration,
                 max_slots,
+                window_start=range_start,
             ),
         }
+
+    @staticmethod
+    def merge_busy_intervals(
+        intervals: list[tuple[datetime, datetime]],
+        *,
+        range_start: datetime | None = None,
+        range_end: datetime | None = None,
+    ) -> list[tuple[datetime, datetime]]:
+        """Optionally clip to [range_start, range_end], sort, and coalesce busy intervals."""
+        clipped: list[tuple[datetime, datetime]] = []
+        for left, right in intervals:
+            if range_start is not None:
+                left = max(left, range_start)
+            if range_end is not None:
+                right = min(right, range_end)
+            if left < right:
+                clipped.append((left, right))
+        if not clipped:
+            return []
+        clipped.sort(key=lambda item: (item[0], item[1]))
+        merged: list[tuple[datetime, datetime]] = [clipped[0]]
+        for left, right in clipped[1:]:
+            prev_left, prev_right = merged[-1]
+            if left <= prev_right:
+                merged[-1] = (prev_left, max(prev_right, right))
+            else:
+                merged.append((left, right))
+        return merged
 
     @classmethod
     def _merged_busy_intervals(
@@ -1399,6 +1522,7 @@ class GoogleCalendarService:
         exclude_event_id: str | None = None,
         expected_binding: tuple[str, ...] | None = None,
         calendar_id: str = "primary",
+        access: Literal["manage", "read"] = "manage",
     ) -> list[dict[str, Any]]:
         """Read the exact overlapping events used to warn the owner."""
         conflicts: list[dict[str, Any]] = []
@@ -1409,7 +1533,7 @@ class GoogleCalendarService:
                 user_id=user_id,
                 method="GET",
                 path=f"/calendars/{quote(calendar_id, safe='')}/events",
-                access="manage",
+                access=access,
                 expected_binding=expected_binding,
                 params={
                     "timeMin": start_at,
@@ -1483,6 +1607,7 @@ class GoogleCalendarService:
         mail_grant: tuple[str, str] | None = None,
         linked_reply: dict[str, Any] | None = None,
         chat_conversation_id: str | None = None,
+        agent_initiated: bool = False,
     ) -> dict[str, Any]:
         if action == "reschedule" and contact_selection is not None:
             additions = payload.get("add_attendees", [])
@@ -1492,6 +1617,8 @@ class GoogleCalendarService:
                 )
             payload = {**payload, "add_attendees": [*additions, *contact_selection[0]]}
         plan = self._validate_plan(action=action, payload=payload)
+        if agent_initiated and action in {"reschedule", "cancel"}:
+            plan["insights_agent"] = True
         if (
             action == "create"
             and isinstance(chat_conversation_id, str)
@@ -1564,6 +1691,31 @@ class GoogleCalendarService:
             self._check_secondary_event_copy(plan, event)
             expected_etag = str(event.get("etag") or "") or None
             plan["current_event"] = self._event_summary(event)
+            if (
+                action == "cancel"
+                and plan.get("cancel_reason")
+                and isinstance(self.proposals, SqlCalendarProposalStore)
+            ):
+                grant_reader = getattr(
+                    getattr(self.connections, "owner", self.connections),
+                    "read_calendar_grant_identity",
+                    None,
+                )
+                grant = (
+                    await grant_reader(user_id=user_id, account_id=plan["account_id"])
+                    if callable(grant_reader)
+                    else None
+                )
+                if not grant or grant.binding != binding:
+                    raise GoogleConnectionError(
+                        "Calendar account changed. Review it again.", status_code=409
+                    )
+                plan["cancellation_subject"] = grant.provider_subject
+
+            if insight_action := payload.get("insights_action"):
+                await self._prepare_insights_edit(
+                    user_id, action, insight_action, payload, plan, event
+                )
             if action == "reschedule":
                 self._stage_reschedule(plan, event)
                 await self._stage_reminders(user_id, plan, event, binding)
@@ -1619,11 +1771,14 @@ class GoogleCalendarService:
                     status_code=409,
                     reason_code="calendar_availability_changed",
                 )
+        if plan.get("named_conflicts") and plan.get("board_conflicts"):
+            plan["alternatives"] = await booking.board_alternatives(self, user_id, plan)
         await self._check_read_binding(user_id, binding)
         plan = proposal_options.seal_review_plan(action=action, plan=plan)
         proposal_id, expires_at = await self.proposals.issue(
             user_id=user_id, action=action, plan=plan, expected_etag=expected_etag
         )
+        plan.pop("cancellation_subject", None)
         await self._check_read_binding(user_id, binding)
         self._check_attendee_grant(plan)
         self._check_mail_attendee_grant(user_id, plan)
@@ -1675,6 +1830,163 @@ class GoogleCalendarService:
                 status_code=422,
                 reason_code="calendar_destination_read_only",
             )
+
+    async def _prepare_insights_edit(
+        self,
+        user_id: str,
+        action: str,
+        kind: str,
+        payload: dict[str, Any],
+        plan: dict[str, Any],
+        event: dict[str, Any],
+    ) -> None:
+        from hushh_mcp.services.calendar_insights_memory import (
+            confirmed_change,
+            event_revision,
+            insights_memory,
+        )
+
+        def refused() -> GoogleConnectionError:
+            return GoogleConnectionError(
+                "This meeting changed. Refresh Insights and review again.", status_code=409
+            )
+
+        revision = event_revision(event.get("etag"))
+        summary = plan["current_event"]
+        fields = {
+            "account_id",
+            "calendar_id",
+            "event_id",
+            "time_zone",
+            "send_updates",
+            "insights_action",
+            "insights_revision",
+        }
+        fields |= {"description"} if kind == "agenda" else {"start_at", "end_at"}
+        if (
+            set(payload) - fields
+            or action != "reschedule"
+            or not revision
+            or payload.get("insights_revision") != revision
+            or not summary.get("is_organizer")
+            or summary.get("attendees_omitted")
+            or event.get("recurrence")
+            or event.get("status") == "cancelled"
+        ):
+            raise refused()
+        if kind == "agenda":
+            if (
+                str(event.get("description") or "").strip()
+                or not plan.get("preserve_time")
+                or not plan.get("description")
+            ):
+                raise refused()
+        elif kind == "shorten":
+            current_start = (event.get("start") or {}).get("dateTime")
+            current_end = (event.get("end") or {}).get("dateTime")
+            if not current_start or not current_end:
+                raise refused()
+            start, end = datetime.fromisoformat(current_start), datetime.fromisoformat(current_end)
+            if (
+                end - start not in {timedelta(minutes=30), timedelta(minutes=60)}
+                or start != datetime.fromisoformat(plan["start_at"])
+                or end - timedelta(minutes=5) != datetime.fromisoformat(plan["end_at"])
+                or start <= datetime.now(UTC)
+            ):
+                raise refused()
+        elif kind == "undo":
+            memory = await insights_memory(
+                self, user_id, plan["account_id"], tuple(plan["connection_binding"])
+            )
+            entries = await memory.read()
+            snapshot = next(
+                (
+                    row
+                    for row in entries
+                    if row["kind"] == "change"
+                    and row["calendar_id"] == plan["calendar_id"]
+                    and row["event_id"] == plan["event_id"]
+                    and confirmed_change(row, revision, summary)
+                ),
+                None,
+            )
+            if (
+                snapshot is None
+                or datetime.fromisoformat(snapshot["start_at"])
+                != datetime.fromisoformat(plan["start_at"])
+                or datetime.fromisoformat(snapshot["end_at"])
+                != datetime.fromisoformat(plan["end_at"])
+            ):
+                raise refused()
+        else:
+            raise refused()
+        plan["insights_action"] = kind
+
+    async def _stage_insights_receipt(
+        self, user_id: str, action: str, plan: dict[str, Any], proposal_id: str
+    ) -> tuple[Any, str, dict[str, Any]] | None:
+        from hushh_mcp.services.calendar_insights_memory import event_revision, insights_memory
+
+        flag = plan.get("insights_action")
+        prior = plan.get("current_event") or {}
+        if action == "reschedule" and (flag == "shorten" or plan.get("insights_agent")):
+            start = (prior.get("start") or {}).get("dateTime")
+            end = (prior.get("end") or {}).get("dateTime")
+            if not start or not end or not plan.get("start_at") or not plan.get("end_at"):
+                return None
+            if datetime.fromisoformat(start) == datetime.fromisoformat(
+                plan["start_at"]
+            ) and datetime.fromisoformat(end) == datetime.fromisoformat(plan["end_at"]):
+                return None
+            fields = {
+                "before": event_revision(prior.get("etag")),
+                "marker": proposal_id,
+                "start_at": start,
+                "end_at": end,
+                "target_start": plan["start_at"],
+                "target_end": plan["end_at"],
+                "agent": bool(plan.get("insights_agent")),
+                "changed_at": datetime.now(UTC).isoformat(),
+            }
+            kind = "change"
+        else:
+            return None
+        fields["pending"] = True
+        memory = await insights_memory(
+            self, user_id, plan["account_id"], tuple(plan["connection_binding"])
+        )
+        await memory.put(
+            kind,
+            calendar_id=plan["calendar_id"],
+            event_id=plan["event_id"],
+            fields=fields,
+            operation_id=proposal_id,
+        )
+        return memory, kind, fields
+
+    @staticmethod
+    async def _settle_insights_receipt(
+        plan: dict[str, Any],
+        response: dict[str, Any],
+        proposal_id: str,
+        receipt: tuple[Any, str, dict[str, Any]] | None,
+    ) -> None:
+        from hushh_mcp.services.calendar_insights_memory import event_revision
+
+        if receipt is None:
+            return
+        memory, kind, fields = receipt
+        try:
+            await memory.put(
+                kind,
+                calendar_id=plan["calendar_id"],
+                event_id=plan["event_id"],
+                fields={**fields, "after": event_revision(response.get("etag")), "pending": False},
+                operation_id=proposal_id,
+            )
+        except Exception:
+            # The durable pending record can still be recognized by Google state on a later read.
+            logger.warning("calendar_insights_memory settlement_unavailable kind=%s", kind)
 
     def _stage_reschedule(self, plan: dict[str, Any], event: dict[str, Any]) -> None:
         """Record what the reviewed reschedule changes on the fetched event."""
@@ -2005,6 +2317,21 @@ class GoogleCalendarService:
         await self._purge_expired_proposals(user_id=user_id)
         proposal = await self.proposals.claim(user_id=user_id, proposal_id=proposal_id)
         if not proposal:
+            receipt_lookup = getattr(self.proposals, "executed_receipt", None)
+            if callable(receipt_lookup):
+                prior = await receipt_lookup(user_id=user_id, proposal_id=proposal_id)
+                if isinstance(prior, dict):
+                    prior_account = str(prior.get("account_id") or "default")
+                    if account_id != prior_account:
+                        raise GoogleConnectionError(
+                            "Calendar account changed. Review the meeting again.",
+                            status_code=409,
+                        )
+                    return {
+                        **prior,
+                        "status": "confirmed",
+                        "alreadyConfirmed": True,
+                    }
             raise GoogleConnectionError(
                 "Calendar proposal expired, was already used, or needs a new review",
                 status_code=409,
@@ -2012,6 +2339,10 @@ class GoogleCalendarService:
         value_epoch = await capture_value_epoch(user_id)
         plan = proposal["plan"]
         gmail_reply = None
+        cancelling_with_receipt = False
+        cancellation_receipt_id: str | None = None
+
+        insights_receipt = None
         try:
             plan = proposal_options.open_review_plan(
                 action=proposal["action"], plan=plan, client_review_contract=client_review_contract
@@ -2046,7 +2377,7 @@ class GoogleCalendarService:
                         reason_code="calendar_selection_changed",
                     )
             action = proposal["action"]
-            if action == "create" and plan.get("booking_source") == "board":
+            if plan.get("booking_source") == "board":
                 await booking.verify_board_execution(self, user_id=user_id, plan=plan)
             if action == "create" and "included_conflicts" in plan:
                 if "availability_calendar_ids" not in plan:
@@ -2089,7 +2420,7 @@ class GoogleCalendarService:
                     raise GoogleConnectionError(
                         "Calendar event changed; review it again before confirming", status_code=409
                     )
-                if action == "reschedule":
+                if action == "reschedule" and plan.get("booking_source") != "board":
                     self._reject_new_conflicts(
                         planned=plan.get("primary_conflicts", plan.get("conflicts")),
                         current=await booking.plan_conflicts(
@@ -2106,6 +2437,14 @@ class GoogleCalendarService:
                         ),
                     )
                 headers = {"If-Match": str(current.get("etag") or "")}
+                try:
+                    insights_receipt = await self._stage_insights_receipt(
+                        user_id, action, plan, proposal_id
+                    )
+                except Exception:
+                    if plan.get("insights_action") == "shorten":
+                        raise
+                    logger.warning("calendar_insights_memory prechange_unavailable")
                 if action == "reschedule":
                     _kept, added, removed = self._attendee_change(plan, current)
                     reviewed = plan.get("attendee_change") or {}
@@ -2119,6 +2458,17 @@ class GoogleCalendarService:
                         self._check_attendee_grant(plan)
 
                     patch_body = self._reschedule_patch(plan, current)
+                    if insights_receipt is not None:
+                        from hushh_mcp.services.calendar_insights_memory import CHANGE_PROPERTY
+
+                        properties = _mapping(current.get("extendedProperties"))
+                        patch_body["extendedProperties"] = {
+                            **properties,
+                            "private": {
+                                **_mapping(properties.get("private")),
+                                CHANGE_PROPERTY: proposal_id,
+                            },
+                        }
                     patch_params = {"sendUpdates": "all" if plan["send_updates"] else "none"}
                     if "conferenceData" in patch_body:
                         patch_params["conferenceDataVersion"] = "1"
@@ -2138,6 +2488,15 @@ class GoogleCalendarService:
                         ),
                     )
                 else:
+                    if plan.get("cancellation_receipt") and isinstance(
+                        self.proposals, SqlCalendarProposalStore
+                    ):
+                        cancellation_receipt_id = await self.proposals.prepare_cancellation(
+                            user_id=user_id, proposal_id=proposal_id, plan=plan
+                        )
+                    cancelling_with_receipt = bool(
+                        plan.get("cancel_reason") or cancellation_receipt_id
+                    )
                     await self._request(
                         user_id=user_id,
                         method="DELETE",
@@ -2148,23 +2507,67 @@ class GoogleCalendarService:
                         headers=headers,
                     )
                     response = {"id": plan["event_id"], "status": "cancelled"}
-            if not isinstance(response.get("id"), str) or not response["id"].strip():
+            if (
+                not isinstance(response.get("id"), str)
+                or not response["id"].strip()
+                or (action != "create" and response["id"] != plan["event_id"])
+            ):
                 raise GoogleConnectionError(
                     "Calendar did not confirm the event. Check Google Calendar before booking again.",
                     status_code=502,
                     reason_code="calendar_mutation_unconfirmed",
                 )
+            await self._settle_insights_receipt(plan, response, proposal_id, insights_receipt)
             if action == "create" and plan.get("linked_gmail_reply"):
                 gmail_reply = await self._complete_linked_reply(
                     user_id=user_id, proposal_id=proposal_id, event_id=response["id"], plan=plan
                 )
+            if cancellation_receipt_id and isinstance(self.proposals, SqlCalendarProposalStore):
+                await self.proposals.settle_cancellation(
+                    user_id=user_id, receipt_id=cancellation_receipt_id, executed=True
+                )
+            execution_result: dict[str, Any] = {
+                "status": "confirmed",
+                "action": action,
+                "account_id": plan["account_id"],
+                "calendar_id": plan["calendar_id"],
+                "event": self._event_summary(response) if response.get("id") else response,
+                **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
+            }
             finish_chat = getattr(self.proposals, "finish_confirmed_chat_booking", None)
+            finish_receipt = getattr(self.proposals, "finish_with_receipt", None)
             if action == "create" and plan.get("chat_conversation_id") and callable(finish_chat):
-                await finish_chat(proposal_id=proposal_id, event_id=response["id"])
+                if callable(finish_receipt):
+                    await finish_receipt(
+                        user_id=user_id,
+                        proposal_id=proposal_id,
+                        receipt=execution_result,
+                        calendar_event_id=response["id"],
+                    )
+                else:
+                    await finish_chat(proposal_id=proposal_id, event_id=response["id"])
+            elif callable(finish_receipt):
+                await finish_receipt(
+                    user_id=user_id,
+                    proposal_id=proposal_id,
+                    receipt=execution_result,
+                )
             else:
                 await self.proposals.finish(user_id=user_id, proposal_id=proposal_id, executed=True)
-        except Exception:
-            await self.proposals.finish(user_id=user_id, proposal_id=proposal_id, executed=False)
+        except Exception as exc:
+            definite_refusal = isinstance(exc, GoogleConnectionError) and exc.status_code < 500
+            if (
+                definite_refusal
+                and cancellation_receipt_id
+                and isinstance(self.proposals, SqlCalendarProposalStore)
+            ):
+                await self.proposals.settle_cancellation(
+                    user_id=user_id, receipt_id=cancellation_receipt_id, executed=False
+                )
+            if not cancelling_with_receipt or definite_refusal:
+                await self.proposals.finish(
+                    user_id=user_id, proposal_id=proposal_id, executed=False
+                )
             raise
 
         await record_calendar_effect(
@@ -2177,13 +2580,7 @@ class GoogleCalendarService:
             await self.proposals.forget_executed(user_id=user_id, proposal_id=proposal_id)
         except Exception:
             logger.warning("Calendar proposal cleanup failed after a confirmed action")
-        return {
-            "action": action,
-            "account_id": plan["account_id"],
-            "calendar_id": plan["calendar_id"],
-            "event": self._event_summary(response) if response.get("id") else response,
-            **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
-        }
+        return execution_result
 
     @staticmethod
     def _reject_board_conflicts(*, planned: object, current: list[dict[str, Any]]) -> None:

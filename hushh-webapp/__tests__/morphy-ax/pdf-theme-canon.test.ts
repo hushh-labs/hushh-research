@@ -30,7 +30,7 @@ import { describe, expect, it } from "vitest";
 import {
   PDF_FORMATTER_THEMES,
   createPdfDocumentFormatter,
-} from "@/lib/morphy-ux/pdf-document-formatter.mjs";
+} from "@hushh/morphy/tokens/pdf-document-formatter.mjs";
 // The REAL resolver, not a copy. A test that reimplements token resolution passes while
 // the resolver is broken -- which is precisely how `dark` survived every prior run.
 import { resolveFormatter } from "../../scripts/reports/export-markdown-pdf.mjs";

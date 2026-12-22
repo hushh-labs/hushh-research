@@ -7,6 +7,7 @@ CWE-209: Internal validation reason strings (e.g. "expired", "revoked",
 "invalid_signature") could reveal internal token structure to callers.
 """
 
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -34,6 +35,23 @@ def _assert_no_reason_leak(response_body: bytes) -> None:
         )
 
 
+@contextmanager
+def _owner_token_rejected(reason: str):
+    """Reject the owner token inside the shared vault-owner dependency.
+
+    Both routes now authenticate through ``require_vault_owner_token`` rather
+    than calling ``validate_token_with_db`` in the route body, so the reason
+    is injected where that dependency validates the token.
+    """
+    validator = AsyncMock(return_value=(False, reason, None))
+    with (
+        patch("api.middleware._validate_token_with_scope_cache", new=validator),
+        patch("api.middleware._raise_if_signed_owner_token_is_tombstoned", new=AsyncMock()),
+    ):
+        yield
+    validator.assert_awaited_once()
+
+
 # ---------------------------------------------------------------------------
 # kai/stream.py
 # ---------------------------------------------------------------------------
@@ -42,7 +60,7 @@ def _assert_no_reason_leak(response_body: bytes) -> None:
 def _make_stream_app():
     from fastapi import FastAPI
 
-    from api.routes.kai import stream as stream_mod
+    from api.routes.finance import stream as stream_mod
 
     app = FastAPI()
     app.include_router(stream_mod.router, prefix="/api/kai")
@@ -55,10 +73,7 @@ def test_stream_token_reason_not_leaked(reason):
     app = _make_stream_app()
     client = TestClient(app, raise_server_exceptions=False)
 
-    with patch(
-        "api.routes.kai.stream.validate_token_with_db",
-        new=AsyncMock(return_value=(False, reason, None)),
-    ):
+    with _owner_token_rejected(reason):
         resp = client.get(
             "/api/kai/analyze/stream",
             params={"user_id": "test-user", "ticker": "AAPL"},
@@ -90,18 +105,10 @@ def test_consent_export_refresh_reason_not_leaked(reason):
     app = _make_consent_app()
     client = TestClient(app, raise_server_exceptions=False)
 
-    with (
-        patch(
-            "api.routes.consent.require_vault_owner_token",
-            new=AsyncMock(return_value={"user_id": "uid123"}),
-        ),
-        patch(
-            "api.routes.consent.validate_token_with_db",
-            new=AsyncMock(return_value=(False, reason, None)),
-        ),
-    ):
+    with _owner_token_rejected(reason):
         resp = client.post(
             "/api/consent/export-refresh/upload",
+            headers={"Authorization": "Bearer HCT:fake_token"},
             json={
                 "userId": "uid123",
                 "consentToken": "HCT:fake_token",

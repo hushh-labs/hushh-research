@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const placement = vi.hoisted(() => vi.fn(async () => false));
@@ -7,6 +8,7 @@ vi.mock('@/lib/services/private-agent-specialist-chat', () => ({ ownerContentIsP
 const mocks = vi.hoisted(() => ({
   native: false,
   privateConnect: vi.fn(),
+  accounts: vi.fn(),
   gmailStartConnect: vi.fn(),
   gmailGetStatus: vi.fn(),
   gmailStartNative: vi.fn(),
@@ -20,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   connectCalendar: vi.fn(),
 }));
 
+vi.mock('@/lib/services/private-google-connections', () => ({ privateGoogleAccounts: mocks.accounts }));
 vi.mock('@/lib/one/google-native-connect', () => ({ connectGoogleConnector: mocks.privateConnect }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => mocks.native },
@@ -160,6 +163,13 @@ describe("connectGmailInPlace (web)", () => {
       vaultOwnerCapability: 'synthetic-capability',
     }));
     expect(mocks.gmailStartConnect).not.toHaveBeenCalled();
+  });
+
+  it('fails a private Gmail recheck without a server verdict', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
+    mocks.gmailGetStatus.mockRejectedValueOnce(new Error('offline'));
+    await expect(connectGmailInPlace({ owner, purpose: 'send' }).result).resolves.toBe('failed');
   });
 
   it('maps GOOGLE_POPUP_BLOCKED on hosted-web private Gmail sign-in to window_blocked instead of failed', async () => {
@@ -380,6 +390,15 @@ describe("connectCalendarInPlace", () => {
     window.localStorage.clear();
   });
 
+  it("reports a blocked private Calendar retry without checking for a grant", async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
+    await expect(start.result).resolves.toBe("window_blocked");
+    expect(mocks.calendarStatus).not.toHaveBeenCalled();
+    expect(mocks.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("keeps a replacement owner's popup and status cache separate from Firebase UID", async () => {
     const ownerId = "acct_" + "a".repeat(32);
     publishValidatedAuthSessionPrincipal({ firebaseUid: owner.uid, ownerId, accountGeneration: 1 });
@@ -553,11 +572,261 @@ describe("connectCalendarInPlace", () => {
   });
 
   it("does not report connected after denied Calendar consent", async () => {
+    mocks.calendarStatus.mockResolvedValue({ connected: true, status: "connected", access_level: "manage" });
     const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
     await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
     const { attemptId } = attemptIn(popup, GOOGLE_ATTEMPT_KEY);
     post(calendarSettlement(attemptId, "cancelled"), popup);
     await expect(start.result).resolves.not.toBe("connected");
+  });
+
+  it.each([
+    ["added", "manage", "connected"],
+    ["added", "read", "not_connected"],
+    ["absent", "manage", "failed"],
+    ["duplicate", "manage", "failed"],
+    ["default", "manage", "failed"],
+  ] as const)("checks the popup's exact secondary %s with %s access", async (id, level, expected) => {
+    const row = { connected: true, status: "connected", access_level: "manage", calendar_list_access: true };
+    mocks.calendarStatus.mockResolvedValue({ accounts: [
+      { ...row, account_id: "default" },
+      { ...row, account_id: "added", access_level: level },
+      { ...row, account_id: "duplicate" },
+      { ...row, account_id: "duplicate" },
+    ] });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", additional: true, includeCalendarList: true });
+    await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+    const { attemptId } = attemptIn(popup, GOOGLE_ATTEMPT_KEY);
+    const calendarAccountHash = createHash("sha256").update(JSON.stringify([attemptId, owner.uid, id])).digest("hex");
+    post({ ...calendarSettlement(attemptId), calendarAccountHash }, popup);
+    await expect(start.result).resolves.toBe(expected);
+  });
+
+  it.each(["empty", "failed"])("rechecks a hosted %s inventory without restarting consent", async mode => {
+    if (mode === "empty") mocks.calendarStatus.mockResolvedValueOnce({ accounts: [] });
+    else mocks.calendarStatus.mockRejectedValueOnce(new Error("offline"));
+    mocks.calendarStatus.mockResolvedValue({ accounts: [
+      { account_id: "default", connected: true, status: "connected", access_level: "manage" },
+    ] });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
+    await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+    post(calendarSettlement(attemptIn(popup, GOOGLE_ATTEMPT_KEY).attemptId), popup);
+    await expect(start.result).resolves.toBe("connected");
+    expect(mocks.calendarStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.calendarStartConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not infer an added account from a successful popup and existing permissions', async () => {
+    mocks.calendarStatus.mockResolvedValue({ accounts: [
+      { account_id: 'default', status: 'connected', connected: true, access_level: 'manage' },
+      { account_id: 'existing', status: 'connected', connected: true, access_level: 'manage' },
+    ] });
+    const start = connectCalendarInPlace({ owner, accessLevel: 'manage', additional: true });
+    await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+    post(calendarSettlement(attemptIn(popup, GOOGLE_ATTEMPT_KEY).attemptId), popup);
+    await expect(start.result).resolves.toBe('failed');
+    expect(inPlaceConnectCopy('calendar', 'failed')).toContain('Refresh Calendar');
+  });
+
+  const primary = {
+    accountId: 'a'.repeat(32), isDefault: true, status: 'connected',
+    capabilities: { read: true, manage: true, calendarList: true },
+  };
+  const secondary = { ...primary, accountId: 'b'.repeat(32), isDefault: false, credentialId: 'synthetic' };
+
+  it.each(["missing", "reauth", "read", "manage", "list", "persistent"])(
+    "rechecks only the delivered secondary Calendar grant (%s)", async mode => {
+      placement.mockResolvedValue(true);
+      mocks.native = true;
+      mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: secondary.accountId });
+      const stale = mode === "missing" ? [primary] : [primary, {
+        ...secondary, status: mode === "reauth" ? "needs_reauth" : "connected",
+        capabilities: { read: mode !== "read", manage: mode !== "manage" && mode !== "persistent", calendarList: mode !== "list" },
+      }];
+      mocks.accounts.mockReset().mockResolvedValueOnce(stale)
+        .mockResolvedValue(mode === "persistent" ? stale : [primary, secondary]);
+      const start = connectCalendarInPlace({ owner, accessLevel: "manage", includeCalendarList: true, additional: true });
+      await expect(start.result).resolves.toBe(mode === "persistent" ? "not_connected" : "connected");
+      expect(mocks.accounts).toHaveBeenCalledTimes(2);
+      expect(mocks.calendarStatus).not.toHaveBeenCalled();
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["recovered", "persistent", "swapped"])(
+    "pins the private primary through inventory and status rechecks (%s)", async mode => {
+      placement.mockResolvedValue(true);
+      mocks.native = true;
+      mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: primary.accountId });
+      mocks.accounts.mockReset().mockResolvedValueOnce([{ ...primary, status: "needs_reauth" }, secondary])
+        .mockResolvedValue(mode === "swapped" ? [{ ...secondary, isDefault: true }] : [primary, secondary]);
+      const grant = { connected: true, status: "connected", access_level: "manage", calendar_list_access: true };
+      const stale = { accounts: [{ ...grant, account_id: "default", access_level: "read" }, { ...grant, account_id: secondary.accountId }] };
+      mocks.calendarStatus.mockResolvedValueOnce(stale)
+        .mockResolvedValue(mode === "persistent" ? stale : { accounts: [{ ...grant, account_id: "default" }] });
+      const start = connectCalendarInPlace({ owner, accessLevel: "manage", includeCalendarList: true });
+      await expect(start.result).resolves.toBe(mode === "swapped" ? "failed" : mode === "persistent" ? "not_connected" : "connected");
+      expect(mocks.accounts).toHaveBeenCalledTimes(2);
+      expect(mocks.calendarStatus).toHaveBeenCalledTimes(mode === "swapped" ? 0 : 2);
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["primary", "secondary", "role-change", "wrong-email", "wrong-id"])(
+    "keeps the explicit private reconnect bound to its original login (%s)", async mode => {
+      placement.mockResolvedValue(true);
+      mocks.native = true;
+      const first = { ...primary, email: "first@example.test", credentialId: "first" };
+      const target = mode === "secondary" || mode === "role-change" ? secondary : first;
+      const stale = { ...target, status: "needs_reauth" };
+      mocks.privateConnect.mockReset().mockResolvedValue({
+        ok: true, accountId: mode === "wrong-id" ? secondary.accountId : target.accountId,
+      });
+      mocks.accounts.mockReset().mockResolvedValueOnce([stale]).mockResolvedValueOnce([stale])
+        .mockResolvedValue(mode === "role-change" ? [{ ...secondary, isDefault: true }] : [first, secondary]);
+      mocks.calendarStatus.mockResolvedValue({ accounts: [{
+        account_id: "default", status: "connected", connected: true, access_level: "manage",
+        google_email: mode === "wrong-email" ? "other@example.test" : first.email,
+      }] });
+      const start = connectCalendarInPlace({ owner, accountId: target.accountId, accessLevel: "manage" });
+      const expected = mode === "wrong-id" || mode === "role-change" ? "failed"
+        : mode === "wrong-email" ? "not_connected" : "connected";
+      await expect(start.result).resolves.toBe(expected);
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+      expect(mocks.accounts).toHaveBeenCalledTimes(mode === "wrong-id" ? 1 : 3);
+      expect(mocks.calendarStatus).toHaveBeenCalledTimes(mode === "primary" ? 1 : mode === "wrong-email" ? 2 : 0);
+    },
+  );
+
+  it.each(["missing", "blank", "recovered", "changed-inventory"])(
+    "retains known primary email across incomplete private reads (%s)", async mode => {
+      placement.mockResolvedValue(true);
+      mocks.native = true;
+      const first = { ...primary, email: "first@example.test", credentialId: "first" };
+      mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: first.accountId });
+      mocks.accounts.mockReset().mockResolvedValueOnce([first]).mockResolvedValue([
+        { ...first, email: mode === "changed-inventory" ? "other@example.test" : null },
+      ]);
+      const status = { connected: true, status: "connected", access_level: "manage" };
+      mocks.calendarStatus.mockResolvedValueOnce(status).mockResolvedValue({
+        ...status, google_email: mode === "recovered" ? "FIRST@example.test" : mode === "blank" ? " " : undefined,
+      });
+      const start = connectCalendarInPlace({ owner, accountId: first.accountId, accessLevel: "manage" });
+      await expect(start.result).resolves.toBe(mode === "recovered" ? "connected" : mode === "changed-inventory" ? "failed" : "not_connected");
+      expect(mocks.calendarStatus).toHaveBeenCalledTimes(mode === "changed-inventory" ? 0 : 2);
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([1, 2])("honors cancellation when authenticated read %i rejects", async read => {
+    placement.mockResolvedValue(true);
+    mocks.native = true;
+    const cancel = new AbortController();
+    mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: secondary.accountId });
+    mocks.accounts.mockReset();
+    if (read === 2) mocks.accounts.mockResolvedValueOnce([primary]);
+    mocks.accounts.mockImplementationOnce(async () => {
+      cancel.abort();
+      throw new Error("offline");
+    });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", additional: true, cancelSignal: cancel.signal });
+    await expect(start.result).resolves.toBe("not_connected");
+    expect(mocks.accounts).toHaveBeenCalledTimes(read);
+    expect(mocks.privateConnect).toHaveBeenCalledOnce();
+  });
+
+  it("never selects a replacement primary when delivery omitted its ID", async () => {
+    placement.mockResolvedValue(true);
+    mocks.native = true;
+    mocks.privateConnect.mockReset().mockResolvedValue({ ok: true });
+    mocks.accounts.mockReset().mockResolvedValueOnce([{ ...primary, status: "needs_reauth" }])
+      .mockResolvedValue([{ ...secondary, isDefault: true }]);
+    mocks.calendarStatus.mockResolvedValue({ connected: true, status: "connected", access_level: "manage" });
+    await expect(connectCalendarInPlace({ owner, accessLevel: "manage" }).result).resolves.toBe("failed");
+    expect(mocks.calendarStatus).not.toHaveBeenCalled();
+    expect(mocks.privateConnect).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks a hosted addition against the attempt hash when only the primary is visible", async () => {
+    const row = { connected: true, status: "connected", access_level: "manage", calendar_list_access: true };
+    const first = { ...row, account_id: "default" };
+    mocks.calendarStatus.mockResolvedValueOnce({ accounts: [first] })
+      .mockResolvedValue({ accounts: [first, { ...row, account_id: "added" }] });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", additional: true, includeCalendarList: true });
+    await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+    const { attemptId } = attemptIn(popup, GOOGLE_ATTEMPT_KEY);
+    const calendarAccountHash = createHash("sha256").update(JSON.stringify([attemptId, owner.uid, "added"])).digest("hex");
+    post({ ...calendarSettlement(attemptId), calendarAccountHash }, popup);
+    await expect(start.result).resolves.toBe("connected");
+    expect(mocks.calendarStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.calendarStartConnect).toHaveBeenCalledOnce();
+  });
+
+  it.each(["empty", "failed", "cancelled", "persistent"])(
+    "bounds the post-delivery inventory retry for %s reads", async mode => {
+      placement.mockResolvedValue(true);
+      mocks.native = true;
+      const cancel = new AbortController();
+      mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: secondary.accountId });
+      mocks.accounts.mockReset().mockImplementationOnce(async () => {
+        if (mode === "cancelled") cancel.abort();
+        if (mode === "failed") throw new Error("offline");
+        return [];
+      }).mockResolvedValue(mode === "persistent" ? [] : [primary, secondary]);
+      const start = connectCalendarInPlace({ owner, accessLevel: "manage", additional: true, cancelSignal: cancel.signal });
+      await expect(start.result).resolves.toBe(
+        mode === "cancelled" ? "not_connected" : mode === "persistent" ? "failed" : "connected"
+      );
+      expect(mocks.accounts).toHaveBeenCalledTimes(mode === "cancelled" ? 1 : 2);
+      expect(mocks.privateConnect).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    [true, true, true, 'connected'],
+    [false, true, true, 'not_connected'],
+    [true, false, true, 'not_connected'],
+    [true, true, false, 'not_connected'],
+  ] as const)('checks the private reconnect target for read=%s manage=%s list=%s', async (read, manage, calendarList, expected) => {
+    placement.mockResolvedValue(true);
+    mocks.native = true;
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected', accountId: secondary.accountId });
+    mocks.accounts.mockResolvedValue([primary, { ...secondary, capabilities: { read, manage, calendarList } }]);
+    const start = connectCalendarInPlace({ owner, accountId: secondary.accountId, accessLevel: 'manage', includeCalendarList: true });
+    await expect(start.result).resolves.toBe(expected);
+    expect(mocks.privateConnect).toHaveBeenCalledWith('calendar', expect.objectContaining({
+      mailAccount: { mode: 'reconnect', accountId: secondary.accountId, credentialId: secondary.credentialId },
+    }));
+  });
+
+  it.each([undefined, primary.accountId, 'c'.repeat(32)])('rejects an unverified added account %s', async accountId => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected', accountId });
+    mocks.accounts.mockResolvedValue([primary, secondary]);
+    mocks.calendarStatus.mockResolvedValue({ accounts: [{ account_id: 'default', status: 'connected', connected: true, access_level: 'manage' }] });
+    await expect(connectCalendarInPlace({ owner, additional: true, accessLevel: 'manage' }).result).resolves.not.toBe('connected');
+  });
+
+  it('fails a private Calendar recheck without a server verdict', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
+    mocks.accounts.mockResolvedValue([primary]);
+    mocks.calendarStatus.mockRejectedValue(new Error('offline'));
+    await expect(connectCalendarInPlace({ owner, accessLevel: 'manage' }).result).resolves.toBe('failed');
+  });
+
+  it("discards a failed inventory after the owner changes", async () => {
+    placement.mockResolvedValue(true);
+    mocks.native = true;
+    mocks.privateConnect.mockReset().mockResolvedValue({ ok: true, accountId: secondary.accountId });
+    mocks.accounts.mockReset().mockImplementationOnce(async () => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: owner.uid, ownerId: "replacement", accountGeneration: 1 });
+      throw new Error("offline");
+    });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage", additional: true });
+    await expect(start.result).resolves.toBe("stale");
+    expect(mocks.accounts).toHaveBeenCalledTimes(1);
+    expect(mocks.privateConnect).toHaveBeenCalledTimes(1);
   });
 
   it("completes 1-account and multi-account hosted-web private Calendar sign-in in Agent Chat and returns connected", async () => {
@@ -573,6 +842,7 @@ describe("connectCalendarInPlace", () => {
         { account_id: "acct_2", connected: true, status: "connected", access_level: "manage", calendar_list_access: true },
       ],
     });
+    mocks.accounts.mockResolvedValue([primary, secondary]);
     const single = connectCalendarInPlace({
       owner,
       accessLevel: "manage",
@@ -588,6 +858,7 @@ describe("connectCalendarInPlace", () => {
       }),
     );
 
+    mocks.privateConnect.mockResolvedValueOnce({ ok: true, status: 'connected', accountId: secondary.accountId });
     const additional = connectCalendarInPlace({
       owner,
       accessLevel: "manage",

@@ -19,7 +19,7 @@ import { peekPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -98,7 +98,7 @@ export function EmailAgentPageClient() {
   const fallback = (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="min-h-[calc(100dvh-var(--app-top-content-offset,6rem)-var(--app-bottom-content-clearance,7rem))]"
       nativeTest={{

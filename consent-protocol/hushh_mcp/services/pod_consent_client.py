@@ -1,8 +1,11 @@
-"""Owner-local token verification with a canonical metadata verifier fallback.
+"""Fail-closed consent verification with live hub revocation enforcement.
 
-A fresh signed grant snapshot belongs to one exact serving incarnation. Reserved
-and commercial grants retain the canonical verifier's additional policy. Neither
-path reads private information from the hub.
+By default, every positive consent verdict is confirmed synchronously against the hub
+(``POST /api/one/pod/consent/verify``) so revoking a grant on the hub blocks the very
+next Private Pod request with zero lag. Local Ed25519 verification
+(``pod_local_consent``) still enforces cryptographic signature, expiry, scope, owner,
+and known-revocation denials immediately, and only grants positive local verdicts when
+an explicit offline snapshot opt-in is configured.
 
 Three failure modes, three different answers -- and conflating any two of them is
 how a consent control quietly stops being one:
@@ -10,9 +13,6 @@ how a consent control quietly stops being one:
     valid       the hub says this token is live and in scope
     invalid     the hub says no. A clean denial. Refuse the turn.
     unavailable the hub could not be asked at all
-
-An Ed25519-signed token is judged inside the agent instead when the agent holds a
-fresh signed revocation list (``pod_local_consent``); a stale list is ``unavailable``.
 
 The third must NEVER collapse into either of the others. Treated as ``invalid`` it
 would turn a hub blip into "your agent refuses to know you", which is alarming and
@@ -127,7 +127,9 @@ async def verify_consent(
         except Exception:  # noqa: BLE001 - a fenced or unreadable lease grants nothing
             return ConsentVerdict(valid=False, available=False, reason="incarnation unavailable")
 
-    # An Ed25519 token this agent can judge itself never leaves the agent.
+    # Validate Ed25519 signature, expiry, scope, owner, and known revocations locally.
+    # By default this returns None for positive verdicts so live revocation status is
+    # verified synchronously against the hub with zero lag.
     from hushh_mcp.services.pod_local_consent import local_ed25519_verdict  # noqa: PLC0415
 
     local = local_ed25519_verdict(token, expected_scope=expected_scope)

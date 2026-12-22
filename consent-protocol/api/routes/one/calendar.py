@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from api.middleware import require_firebase_auth, verify_user_id_match
 from api.middlewares.rate_limit import limiter
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_service import (
     calendar_reads_via_door,
@@ -22,7 +23,11 @@ from hushh_mcp.services.google_connection_service import (
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase, hub_content_owner
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar"])
+router = APIRouter(
+    prefix="/api/one/calendar",
+    tags=["One Calendar"],
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 
 class _UserRequest(BaseModel):
@@ -90,6 +95,12 @@ class CalendarProposal(_UserRequest):
     send_updates: bool = True
     account_id: str = Field(default="default", min_length=1, max_length=128)
     booking_source: Literal["board"] | None = None
+    named_conflicts: StrictBool = False
+    cancel_reason: str | None = Field(default=None, max_length=240)
+
+    focus_block: StrictBool = False
+    insights_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    insights_action: Literal["agenda", "shorten", "undo"] | None = None
     checked_account_ids: list[str] | None = Field(
         default=None, min_length=1, max_length=CALENDAR_ACCOUNT_LIMIT
     )
@@ -97,7 +108,7 @@ class CalendarProposal(_UserRequest):
         default=None, max_length=CALENDAR_ACCOUNT_LIMIT
     )
     selected_date: str | None = Field(default=None, min_length=10, max_length=10)
-    meeting_type: Literal["google_meet", "external_link", "in_person"] | None = None
+    meeting_type: Literal["google_meet", "external_link", "in_person", "phone"] | None = None
     meeting_link: str | None = Field(default=None, max_length=2048)
 
 
@@ -323,13 +334,31 @@ async def availability(payload: CalendarRange, token: dict = Depends(hub_content
 async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:
-        return await _selected_calendar(payload.account_id).propose(
+        review = await _selected_calendar(payload.account_id).propose(
             user_id=token["user_id"],
             action=payload.action,
             payload=payload.model_dump(exclude={"user_id", "action"}, exclude_unset=True),
         )
+        if review.get("plan", {}).get("review_contract") == 2:
+            review["plan"].pop("review_connection_binding", None)
+        return review
     except Exception as exc:
         raise _http(exc) from exc
+
+
+@router.delete("/proposals/{proposal_id}")
+async def cancel_proposal(
+    proposal_id: str = Path(min_length=8, max_length=256),
+    token: dict = Depends(hub_content_owner),
+):
+    """Expire a prepared change the owner rejected. Only ``expired`` means cancelled."""
+    try:
+        status = await get_google_calendar_service().proposals.supersede(
+            user_id=token["user_id"], proposal_id=proposal_id
+        )
+    except Exception as exc:
+        raise _http(exc) from exc
+    return {"proposal_id": proposal_id, "status": status or "unknown"}
 
 
 @router.post("/proposals/execute")

@@ -231,12 +231,12 @@ not enter buyer packet response. [Packet service](../../lib/services/drive-packe
 
 Owners: [Gmail](../../lib/services/gmail-receipts-service.ts) →
 [Kai proxy](../../app/api/kai/[...path]/route.ts) →
-[Gmail backend](../../../consent-protocol/api/routes/kai/gmail.py);
+[Gmail backend](../../../consent-protocol/api/routes/finance/gmail.py);
 [Calendar](../../lib/services/google-calendar-service.ts) → One proxy →
 [Calendar backend](../../../consent-protocol/api/routes/one/calendar.py);
-[Plaid disconnect](../../lib/kai/plaid-vault/vault-sync.ts) /
-[passthrough](../../lib/kai/plaid-vault/vault-client.ts) →
-[Plaid backend](../../../consent-protocol/api/routes/kai/plaid_vault.py).
+[Plaid disconnect](../../lib/finance/plaid-vault/vault-sync.ts) /
+[passthrough](../../lib/finance/plaid-vault/vault-client.ts) →
+[Plaid backend](../../../consent-protocol/api/routes/finance/plaid_vault.py).
 
 ### Custom connector: configuration and tools
 
@@ -324,7 +324,7 @@ Packet detail is local AdaptiveDetailSurface max520 desktop, phone real
 Sheet full-width/max85dvh−keyboard/radius24, inner scroll. Desktop TaskDialog
 width viewport−32 overrides wrapper's authored viewport−24. Close44 has
 task-owned top12/rightpad−6,localz20. Default generic detail max720; explicitly
-important caps win. Source: [task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css),
+important caps win. Source: [task CSS](../../packages/morphy/src/ui/task-surfaces.module.css),
 [surface](../../components/app-ui/settings-ui.tsx).
 
 Web ConnectorConfirm is raw small centered AlertDialog; native bottom Drawer

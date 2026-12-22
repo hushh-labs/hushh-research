@@ -1,19 +1,28 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sendsAsNextTurn, type QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import {
+  advanceTurnSettleReveal,
+  computeSendRevealScrollTop,
+  computeSettledTurnRevealScrollTop,
   countUnseenTranscriptMessages,
   findLatestUserTurn,
+  holdTranscriptAnchor,
   formatTranscriptMessageCount,
   findPendingAssistantTurn,
+  latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
+  resolveTranscriptRevealTopInset,
+  transcriptBottomOccluder,
   transcriptFollowsLatest,
   transcriptRevealScrollTop,
   type TranscriptFollowState,
   type TranscriptRevealGeometry,
+  type TurnSettleRevealPhase,
 } from "@/lib/agent/agent-chat-transcript-scroll";
 
 /**
@@ -124,6 +133,164 @@ describe("transcriptFollowsLatest", () => {
   });
 });
 
+/**
+ * Founder iPhone report (TestFlight 211, One tab): after returning to One or
+ * unlocking the vault the thread painted at its latest message, then moved
+ * about 125 pt one to three seconds later when the history refresh and late
+ * rows landed. The old open pin held for 320 ms and was torn down by the next
+ * `messages` change.
+ */
+describe("holdTranscriptAnchor", () => {
+  type Layout = { scrollHeight: number; clientHeight: number };
+  let observers: Array<{ callback: () => void; targets: Element[]; disconnected: boolean }> = [];
+
+  class FakeResizeObserver {
+    private readonly entry: (typeof observers)[number];
+    constructor(callback: () => void) {
+      this.entry = { callback, targets: [], disconnected: false };
+      observers.push(this.entry);
+    }
+    observe(target: Element) { this.entry.targets.push(target); }
+    disconnect() { this.entry.disconnected = true; }
+    unobserve() {}
+  }
+
+  function transcriptWith(layout: Layout) {
+    const transcript = document.createElement("div");
+    transcript.appendChild(document.createElement("div"));
+    document.body.appendChild(transcript);
+    Object.defineProperty(transcript, "scrollHeight", { get: () => layout.scrollHeight });
+    Object.defineProperty(transcript, "clientHeight", { get: () => layout.clientHeight });
+    return transcript;
+  }
+
+  /** The browser delivering a layout change to every live observer. */
+  function layoutChanged() {
+    for (const observer of observers) if (!observer.disconnected) observer.callback();
+  }
+
+  function hold(transcript: HTMLElement, onReaderInterrupt = vi.fn()) {
+    const writes: number[] = [];
+    const release = holdTranscriptAnchor({
+      transcript,
+      target: () => transcript.scrollHeight - transcript.clientHeight,
+      write: (top) => {
+        writes.push(top);
+        transcript.scrollTop = top;
+      },
+      onReaderInterrupt,
+    });
+    return { writes, release, onReaderInterrupt };
+  }
+
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("keeps the latest message settled while late rows land seconds after the open", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 800 };
+    const transcript = transcriptWith(layout);
+    const { writes } = hold(transcript);
+    // The first frame already sits at the latest message.
+    expect(transcript.scrollTop).toBe(2_200);
+    // It observes the scroller and its content column.
+    expect(observers[0]!.targets).toEqual([transcript, transcript.firstElementChild]);
+
+    // The history refresh lands 1 to 3 s later and adds 125 px of rows.
+    layout.scrollHeight += 125;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_325);
+    // Negative control: without a live hold the measured defect returns,
+    // the end sits 125 px below the fold.
+    expect(layout.scrollHeight - layout.clientHeight - 2_200).toBe(125);
+    expect(writes).toEqual([2_200, 2_325]);
+  });
+
+  it("yields to the reader's first touch and never pulls them back", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 800 };
+    const transcript = transcriptWith(layout);
+    const { onReaderInterrupt } = hold(transcript);
+    transcript.dispatchEvent(new Event("touchstart"));
+    expect(onReaderInterrupt).toHaveBeenCalledTimes(1);
+    transcript.scrollTop = 1_400;
+    layout.scrollHeight += 400;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(1_400);
+  });
+
+  it("does nothing while the tab is hidden, and stops on release", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 0 };
+    const transcript = transcriptWith(layout);
+    transcript.scrollTop = 900;
+    const { writes, release } = hold(transcript);
+    // A hidden tab has no layout box: writing would lose the reader's place.
+    expect(writes).toEqual([]);
+    layout.clientHeight = 800;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_200);
+    release();
+    layout.scrollHeight += 300;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_200);
+    expect(observers[0]!.disconnected).toBe(true);
+  });
+});
+
+/**
+ * Founder iPhone report: a finished answer ended behind the composer with the
+ * "Jump to latest" pill over its last line. Streaming never moves the thread;
+ * the settled turn is revealed once.
+ */
+describe("advanceTurnSettleReveal", () => {
+  const run = (phase: TurnSettleRevealPhase, live: boolean[]) =>
+    live.reduce<{ phase: TurnSettleRevealPhase; reveals: number }>((state, turnLive) => {
+      const step = advanceTurnSettleReveal(state.phase, turnLive);
+      return { phase: step.phase, reveals: state.reveals + Number(step.reveal) };
+    }, { phase, reveals: 0 });
+
+  it("reveals a sent turn exactly once, when it settles", () => {
+    expect(run("armed", [false, true, true, true, false])).toEqual({ phase: "idle", reveals: 1 });
+    expect(run("armed", [true, false, false])).toEqual({ phase: "idle", reveals: 1 });
+  });
+
+  it("never reveals while streaming, before the turn starts, or without a send", () => {
+    expect(run("armed", [true, true])).toEqual({ phase: "live", reveals: 0 });
+    // A refused send never went live: nothing to reveal.
+    expect(run("armed", [false, false])).toEqual({ phase: "armed", reveals: 0 });
+    // A turn the person did not send (a reattached run) settles untouched.
+    expect(run("idle", [true, false])).toEqual({ phase: "idle", reveals: 0 });
+  });
+});
+
+/**
+ * Founder iPhone report: after Send the thread stayed mid-history about
+ * 2.5 s before the person's own message appeared, because the bubble was
+ * first written by the turn runner after the queue's readiness waits.
+ */
+describe("sendsAsNextTurn", () => {
+  const typed: QueuedAgentPrompt = {
+    id: "p1", text: "What is on today?", createdAtMs: 1_000, joinable: true, placement: "waiting",
+  };
+  const idle = { prompt: typed, turnLive: false, agentWaking: false, queuedAhead: 0 };
+
+  it("shows plain typed text as sent from the tap when it goes out next", () => {
+    expect(sendsAsNextTurn(idle)).toBe(true);
+  });
+
+  it("keeps the queued stack for anything that waits or carries its own authority", () => {
+    expect(sendsAsNextTurn({ ...idle, turnLive: true })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, agentWaking: true })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, queuedAhead: 1 })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, prompt: { ...typed, joinable: false } })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, prompt: { ...typed, driveSearchSelection: { jobId: "j", position: 0 } } })).toBe(false);
+  });
+});
+
 describe("findLatestUserTurn and findPendingAssistantTurn", () => {
   it("measures topInsetPx into visibleTop and clamps negative values to viewportTop", () => {
     const transcript = document.createElement("div");
@@ -224,6 +391,26 @@ describe("chat workspace send path", () => {
     expect(source).toContain("const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);");
     expect(source).toContain('"Jump to latest"');
   });
+
+  it("holds the open pin until the reader takes over, and reveals the settled turn once", () => {
+    // The 320 ms timed hold, torn down by the next messages change, is gone.
+    expect(source).not.toContain("initialBottomPinHoldUntilRef");
+    expect(source).toContain("anchorTranscript(() => element.scrollHeight - element.clientHeight);");
+    // A returning tab re-applies the held anchor before its first paint.
+    expect(source).toContain("if (target && !transcriptAnchorReleaseRef.current) anchorTranscript(target);");
+    expect(source).toContain('turnSettleRevealPhaseRef.current = "armed";');
+    expect(source).toContain("advanceTurnSettleReveal(turnSettleRevealPhaseRef.current, transcriptTurnLive)");
+  });
+
+  it("shows the sent bubble from the tap and lands the stored turn under the same id", () => {
+    expect(source).toContain("const latestMessageId = transcriptMessages[transcriptMessages.length - 1]?.id ?? null;");
+    expect(source).toContain("if (sendsAsNextTurn({");
+    expect(source).toContain("outgoingPromptId: current.outgoing ? current.id : undefined,");
+    expect(source).toContain(
+      "id: options.outgoingPromptId ? outgoingPromptMessageId(options.outgoingPromptId) : `msg-${turnId}-user`,",
+    );
+    expect(source).toContain("prompts={queuedStackPrompts}");
+  });
 });
 
 describe("unseen transcript messages", () => {
@@ -265,5 +452,239 @@ describe("unseen transcript messages", () => {
   });
   it("caps the visible count after 99", () => {
     expect([1, 3, 99, 100, 120].map(formatTranscriptMessageCount)).toEqual(["1", "3", "99", "99+", "99+"]);
+  });
+});
+
+describe("resolveTranscriptRevealTopInset", () => {
+  it("clears One's compacted centered face and pill rather than stopping at the compact bar height", () => {
+    const split = document.createElement("section");
+    split.setAttribute("data-one-chat-split-section", "true");
+    const header = document.createElement("header");
+    header.className = "agent-chat-header";
+    header.dataset.oneCenteredHeader = "true";
+    const transcript = document.createElement("div");
+    split.appendChild(header);
+    split.appendChild(transcript);
+    document.body.appendChild(split);
+
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      if (el === transcript) {
+        return {
+          paddingTop: "212px",
+          scrollPaddingTop: "0px",
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-chat-top-bar-height") return "56px";
+            if (prop === "--agent-chat-header-safe-top") return "64px";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (el === header) {
+        return {
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-header-pill-top") return "142px";
+            if (prop === "--one-header-pill-lift") return "26px";
+            if (prop === "--one-header-pill-height") return "40px";
+            if (prop === "--one-header-pill-compact-scale") return "0.85";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      return { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+    });
+
+    try {
+      // Compacted pill bottom = 142 - 26 + 40 * 0.85 = 150px -> +8px = 158px
+      // (Old code used Math.min(212, 56 + 64 + 12) - 8 = 124px, hiding the prompt behind the pill.)
+      expect(resolveTranscriptRevealTopInset(transcript)).toBe(158);
+    } finally {
+      styleSpy.mockRestore();
+      split.remove();
+    }
+  });
+
+  it("clears the live floating header actions cluster (model selector) and header height tokens", () => {
+    const split = document.createElement("section");
+    split.setAttribute("data-one-chat-split-section", "true");
+    const header = document.createElement("div");
+    header.className = "agent-chat-header";
+    const actions = document.createElement("div");
+    actions.setAttribute("data-agent-chat-header-region", "actions");
+    header.appendChild(actions);
+    const transcript = document.createElement("div");
+    split.appendChild(header);
+    split.appendChild(transcript);
+    document.body.appendChild(split);
+
+    const makeRect = (top: number, bottom: number): DOMRect =>
+      ({
+        top,
+        bottom,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    vi.spyOn(transcript, "getBoundingClientRect").mockReturnValue(makeRect(0, 800));
+    vi.spyOn(actions, "getBoundingClientRect").mockReturnValue(makeRect(15, 76));
+
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      if (el === transcript) {
+        return {
+          paddingTop: "83px",
+          scrollPaddingTop: "148px",
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-chat-top-bar-height") return "63px";
+            if (prop === "--agent-chat-header-height") return "67px";
+            if (prop === "--agent-chat-header-safe-top") return "0px";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      return { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+    });
+
+    try {
+      // Live actions (model selector) bottom is 76px -> +12px clearance = 88px,
+      // which is NOT clamped down to the tighter 83px paddingTop fallback.
+      expect(resolveTranscriptRevealTopInset(transcript)).toBe(88);
+    } finally {
+      styleSpy.mockRestore();
+      split.remove();
+    }
+  });
+
+  it("reserves desktop scroll-padding-top, column breathing room, and table scroll-margin-top below floating chrome", async () => {
+    const { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } = await import(
+      "@/components/agent/chat-message-styles"
+    );
+    expect(CHAT_TRANSCRIPT_CLASSNAME).toContain(
+      "scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))]",
+    );
+    expect(CHAT_TRANSCRIPT_CLASSNAME).toContain(
+      "md:scroll-pt-[max(calc(196px_+_var(--agent-chat-header-safe-top,0px)),calc(var(--agent-chat-header-height,67px)_+_1.5rem),calc(var(--top-shell-live-height,0px)_+_1rem))]",
+    );
+    expect(CHAT_COLUMN_CLASSNAME).toContain("pt-2 md:pt-3");
+
+    const markdownSource = readFileSync(
+      join(process.cwd(), "components/agent/agent-markdown.tsx"),
+      "utf8",
+    );
+    expect(markdownSource).toContain("data-agent-table-scroll");
+    expect(markdownSource).toContain(
+      "scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))]",
+    );
+
+    const workspaceSource = readFileSync(
+      join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
+      "utf8",
+    );
+    const revealStart = workspaceSource.indexOf("const revealInTranscript = useCallback(");
+    expect(revealStart).toBeGreaterThan(0);
+    const revealBlock = workspaceSource.slice(revealStart, revealStart + 900);
+    expect(revealBlock).toContain("resolveTranscriptRevealTopInset(transcript)");
+    expect(revealBlock).not.toContain("Math.min(rawTopInset, compactTopInset) - 8");
+  });
+});
+
+describe("computeSettledTurnRevealScrollTop and multi-control latestResponseControlsReached", () => {
+  const rect = (top: number, bottom: number): DOMRect =>
+    ({
+      x: 0,
+      y: top,
+      top,
+      bottom,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: bottom - top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  it("reveals a tall interactive proposal card's bottom CTA row cleanly above the bottom occluder without clamping to maxSafeTop", () => {
+    const transcript = document.createElement("div");
+    Object.defineProperty(transcript, "scrollTop", { value: 1_000, writable: true });
+    Object.defineProperty(transcript, "scrollHeight", { value: 3_000 });
+    Object.defineProperty(transcript, "clientHeight", { value: 844 });
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    // User turn sits near the top below the 158px header inset; tall proposal card extends below composer/pill.
+    const userRow = document.createElement("div");
+    userRow.setAttribute("data-message-role", "user");
+    userRow.getBoundingClientRect = () => rect(174, 230);
+
+    const cardCta = document.createElement("div");
+    cardCta.setAttribute("data-chat-latest-controls", "true");
+    cardCta.getBoundingClientRect = () => rect(700, 748);
+
+    const messagesEnd = document.createElement("div");
+    messagesEnd.getBoundingClientRect = () => rect(768, 768);
+
+    transcript.append(userRow, cardCta, messagesEnd);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock); // visibleBottom = 650
+
+    // Negative control: send reveal clamps to maxSafeTop (1000), leaving CTA row under the pill (700..748 > 650).
+    const sendTop = computeSendRevealScrollTop(transcript, messagesEnd, occluder, 158);
+    expect(sendTop).toBe(1_000);
+
+    // Settled turn reveal scrolls down so CTA row and card end sit cleanly above visibleBottom - 16 (634).
+    const settledTop = computeSettledTurnRevealScrollTop(transcript, messagesEnd, occluder, 158);
+    expect(settledTop).toBe(1_134);
+    const ctaBottomAfter = 748 - (settledTop - 1_000);
+    expect(ctaBottomAfter).toBeLessThanOrEqual(634);
+  });
+
+  it("preserves maxSafeTop clamping for long plain-text answers with no active interactive controls", () => {
+    const transcript = document.createElement("div");
+    Object.defineProperty(transcript, "scrollTop", { value: 1_000, writable: true });
+    Object.defineProperty(transcript, "scrollHeight", { value: 3_000 });
+    Object.defineProperty(transcript, "clientHeight", { value: 844 });
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    const userRow = document.createElement("div");
+    userRow.setAttribute("data-message-role", "user");
+    userRow.getBoundingClientRect = () => rect(174, 230);
+
+    const messagesEnd = document.createElement("div");
+    messagesEnd.getBoundingClientRect = () => rect(1_100, 1_100);
+
+    transcript.append(userRow, messagesEnd);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock);
+
+    expect(computeSettledTurnRevealScrollTop(transcript, messagesEnd, occluder, 158)).toBe(
+      computeSendRevealScrollTop(transcript, messagesEnd, occluder, 158),
+    );
+  });
+
+  it("checks the last visible controls row when older controls exist earlier in the transcript", () => {
+    const transcript = document.createElement("div");
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    const oldControls = document.createElement("div");
+    oldControls.setAttribute("data-chat-latest-controls", "true");
+    oldControls.getBoundingClientRect = () => rect(120, 164);
+
+    const newestControls = document.createElement("div");
+    newestControls.setAttribute("data-chat-latest-controls", "true");
+    newestControls.getBoundingClientRect = () => rect(720, 764);
+
+    transcript.append(oldControls, newestControls);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock); // visibleBottom = 650
+
+    // Newest controls are still covered (top 720 >= 650), so not reached yet.
+    expect(latestResponseControlsReached(transcript, occluder)).toBe(false);
+
+    // Once scrolled into view above the pill slot (top 580 < 650), reached is true.
+    newestControls.getBoundingClientRect = () => rect(580, 624);
+    expect(latestResponseControlsReached(transcript, occluder)).toBe(true);
   });
 });

@@ -35,26 +35,33 @@ The workflow runs from reviewed `main`; the application comes from protected
 the exact protected UAT tip against the actual accepted serving base. Main smoke
 alone cannot qualify a Main-only application SHA.
 
-Governed Write/Maintain operators can discover prerequisites entirely in Actions:
-**Deploy to UAT → Run workflow → uat → operation=inspect**. Leave other inputs
-at defaults. This reads protected source and serving revision metadata through
-the existing UAT workload identity, creates no deployment record or acceptance,
-and changes no runtime state. The summary provides the application/base and
-existing CI status. Wait for an in-flight run; inspect a failed run before retrying.
-
-When qualification is missing, run **PR Validation** on **uat**, `scope=all`,
-using the shown `uat_base_sha`. After success inspect again to obtain verified
-current run/attempt/base pins. Then select `operation=deploy` from the protected UAT caller:
+Use the Main-owned **Deploy to UAT** workflow with `operation=inspect`.
+Leave `preserve_paused_drive_worker` off for this read-only inspection. Its validator
+rejects enabled release options before authentication. Inspection reports
+the protected source, serving revisions and current CI status. It cannot
+change workers or deploy services.
 
 ```bash
-gh workflow run deploy-uat.yml --ref uat -f operation=inspect
-# Only when the inspection requires new qualification:
-gh workflow run ci.yml --ref uat -f scope=all -f uat_base_sha=<observed-serving-base>
-# Inspect again after success, then use its exact pins:
-gh workflow run deploy-uat.yml --ref uat -f operation=deploy -f scope=auto \
-  -f sha=<qualified-protected-uat-tip> -f ci_run_id=<run-id> \
-  -f ci_run_attempt=<current-attempt> -f ci_base_sha=<qualified-serving-base> \
-  -f approved_scope='<serving-backend-SHA>:<serving-frontend-SHA>:<PR-number>=<PR-head-SHA>'
+gh workflow run deploy-uat.yml --ref main -f operation=inspect -f preserve_paused_drive_worker=false
+```
+
+Wait for any current qualification to finish. Investigate a failed check before
+retrying. When inspection reports missing qualification, run **PR Validation**
+on the protected UAT branch using the observed serving base. Inspect again
+after success to obtain the exact run, attempt and base.
+
+```bash
+gh workflow run ci.yml --ref uat -f scope=all -f uat_base_sha="$SERVING_BASE"
+```
+
+Start a separate deployment from Main with the verified pins. Keep the deployment
+default `preserve_paused_drive_worker=false` unless the independent
+[Drive checks](../.agents/skills/uat-scoped-deploy/references/deploy-proof.md) find paused standalone workers to preserve.
+
+```bash
+gh workflow run deploy-uat.yml --ref main -f operation=deploy -f scope=auto \
+  -f sha="$QUALIFIED_UAT_SHA" -f ci_run_id="$CI_RUN_ID" \
+  -f ci_run_attempt="$CI_RUN_ATTEMPT" -f ci_base_sha="$SERVING_BASE"
 ```
 
 New deployments require all qualification pins and validate them before security,
@@ -65,11 +72,12 @@ admin login or copy of its credential. An inspection result grants no release au
 
 `scope=auto` compares each serving service with the selected application and covers
 accumulated changes. Force a lane only with complete target-to-serving delta proof.
-Deployment requires an explicit SHA and approved scope. The governed dispatcher
-attests the reviewed release PR and both observed service bases. Review the full
+Ordinary UAT requires an explicit qualified SHA. Review the full
 PR delta from the serving base before merging. If other developers' changes
 would be included, obtain explicit approval for the identified PRs or prepare
-an isolated candidate. The landed tree must match the pinned PR head, and the
+an isolated candidate. The legacy isolated path also requires
+`approved_scope='<serving-backend-SHA>:<serving-frontend-SHA>:<PR-number>=<PR-head-SHA>'`.
+There the landed tree must match the pinned PR head, and the
 PR comparison base must match the qualified serving tree. A concurrent landing
 that changes the approved delta or a serving-base change requires requalification.
 Use the separately protected `uat-isolated` source when the shared branch
@@ -89,7 +97,7 @@ Each selected lane tests a disposable checkout at the application SHA with
 reviewed Main validation tooling. Deployment uses the original application
 tree and rechecks shared build recipes, credentialed migration controls, the
 exact Main CI attempt and both serving revisions. Set `source_branch=uat-isolated`
-on inspection and deployment from the protected `uat` caller. Both sources
+on inspection and deployment from the protected `main` caller. Both sources
 share the same UAT runtime and release lock.
 
 A failed first deploy attempt can be ignored during selection only with complete,

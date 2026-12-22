@@ -50,10 +50,12 @@ from .location import public_router as public_location_router
 from .location import router as location_router
 from .location_chat import router as location_chat_router
 from .location_chat_plans import router as location_chat_plans_router
+from .location_circle_roles import router as location_circle_roles_router
 from .location_settings import router as location_settings_router
 from .mail_overview import router as mail_overview_router
 from .marketplace_catalog import router as marketplace_catalog_router
 from .marketplace_requests import router as marketplace_requests_router
+from .message_preferences import router as message_preferences_router
 from .messages import router as messages_router
 from .metrics import router as metrics_router
 from .models import router as models_router
@@ -73,6 +75,7 @@ from .pod_capability_broker import router as pod_capability_broker_router
 from .pod_consent import router as pod_consent_router
 from .pod_heartbeat import router as pod_heartbeat_router
 from .pod_lifecycle import router as pod_lifecycle_router
+from .pod_market_screening import router as pod_market_screening_router
 from .pod_mcp_approval import router as pod_mcp_approval_router
 from .pod_owner_feed import router as pod_owner_feed_router
 from .pod_prefix_storage_gateway import router as pod_prefix_storage_gateway_router
@@ -109,10 +112,12 @@ router.include_router(advisors_router)
 router.include_router(advisor_reviews_router)
 router.include_router(agent_chat_router)
 router.include_router(agent_prompt_router)
+router.include_router(pod_market_screening_router)
 router.include_router(connections_router)
 router.include_router(connection_presence_router)
 router.include_router(area_discovery_router)
 router.include_router(messages_router)
+router.include_router(message_preferences_router)
 router.include_router(calls_router)
 router.include_router(wallet_card_access_router)
 router.include_router(finance_sharing_router)
@@ -145,6 +150,7 @@ router.include_router(location_router)
 router.include_router(public_location_router)
 router.include_router(location_chat_router)
 router.include_router(location_chat_plans_router)
+router.include_router(location_circle_roles_router)
 router.include_router(location_settings_router)
 router.include_router(lifecycle_reminders_router)
 router.include_router(identity_verification_router)

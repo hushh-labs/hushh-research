@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBObjectStore as FakeObjectStore } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
@@ -8,6 +9,7 @@ import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeRece
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
 import { applyReceiptPreferencesToSnapshot, buildOwnerScanHints, emptyReceiptPreferences, loadReceiptPreferences, loadReceiptPreferencesWithRevision, mergeReceiptPreferences, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, type ReceiptPreferencesV1 } from "@/lib/mail/receipt-preferences";
 import { PrivateMailStateService } from "@/lib/services/private-mail-state-service";
+import { ApiService, webFetchTimeoutMsForPath } from "@/lib/services/api-service";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
@@ -24,7 +26,7 @@ const coverage = { partial: false, truncated: false, source_count: 3, window_fro
 const receipt = (id: number, extra: Partial<ReceiptListItem> = {}): ReceiptListItem => ({
   id, source_id: `gmail_live_RAW_MESSAGE_${id}`, receipt_key: `gmail_live_RAW_MESSAGE_${id}`, source_kind: "gmail_live",
   gmail_message_id: `RAW_MESSAGE_${id}`, gmail_thread_id: "RAW_THREAD", subject: "RAW_SUBJECT", from_name: "RAW_SENDER", from_email: "raw@example.com", preview: "RAW_BODY", snippet: "RAW_SNIPPET", cleaned_preview: "RAW_PASSAGE", short_detail: "RAW_DETAIL",
-  source_evidence: [{ kind: "amount", text: "RAW_EVIDENCE" }], merchant_name: "Amazon", merchant_domain: "amazon.com", sender_domain: "amazon.com",
+  ...settledReceipt(`RAW_EVIDENCE ${extra.currency ?? "USD"} ${extra.amount ?? 0.1}`, extra.status), merchant_name: "Amazon", merchant_domain: "amazon.com", sender_domain: "amazon.com",
   category: "Shopping", category_confidence: 0.99, status: "paid", event_type: "purchase", document_kind: "receipt",
   amount: 0.1, amount_decimal: "0.10", currency: "USD", transaction_date: "2026-10-01T12:00:00Z", identifiers: [{ kind: "order", value: `ORDER-${id}` }], ...extra,
 });
@@ -255,6 +257,7 @@ describe("canonical receipt storage boundary", () => {
 
 const session = { userId: "owner", vaultKey: key, vaultOwnerToken: "owner-token" };
 const checkpoint = (letter: string) => "grc1_" + letter.repeat(64);
+const legacyItem = (item: ReceiptListItem): ReceiptListItem => ({ ...item, owner_settlement: null, amount_provenance: null });
 const stableReceipt = (id: number, extra: Partial<ReceiptListItem> = {}) => receipt(id, { event_id: id.toString(16).repeat(64), ...extra });
 function scanPage(items: ReceiptListItem[], extra: Partial<GmailLiveReceiptScanResponse> = {}): GmailLiveReceiptScanResponse {
   return { items: items as GmailLiveReceiptScanResponse["items"], page: 1, per_page: 6, returned_count: items.length,
@@ -356,6 +359,47 @@ describe("incremental event grouping and durable continuation", () => {
     scan.mockResolvedValueOnce(scanPage([stableReceipt(1)], { sync_mode: "delta", checkpoint: checkpoint("c") }));
     expect((await Resource.refresh(session, "account", async () => "synthetic")).snapshot.rows[0]?.status).toBe("delivered");
   });
+  it("does not overwrite a newer receipt snapshot when an older reader rejects its evidence fields", async () => {
+    const snapshot = await mergeReceiptSnapshot(null, [stableReceipt(1)], "account", scanPage([]), [], true);
+    const resourceKey = RECEIPT_SNAPSHOT_PREFIX + snapshot.account_binding;
+    const newer = { ...snapshot, sync: { ...snapshot.sync!, settlement_version: 2 } };
+    const expected = await receiptStoreVersion("owner", "account");
+    await Durable.write({ ...session, resourceKey, value: newer, expected, isCurrent: () => true });
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts");
+    await expect(Resource.refresh(session, "account", async () => "synthetic")).rejects.toBeInstanceOf(DurableResourceError);
+    expect(scan).not.toHaveBeenCalled();
+    await expect(writeReceiptSnapshot(session, snapshot, expected)).rejects.toBeInstanceOf(DurableResourceError);
+    expect((await Durable.read("owner", resourceKey, key))?.value).toEqual(newer);
+  });
+
+  it("rechecks old payments once and resumes the new bootstrap across a reload", async () => {
+    const old = await mergeReceiptSnapshot(null, [legacyItem(stableReceipt(1)), legacyItem(stableReceipt(2))],
+      "account", scanPage([]), [], true);
+    delete old.sync!.settlement_version;
+    old.sync!.pending = { cursor: "old-delta", page: 4, started_at: Date.now(), prior_partial: false };
+    await writeReceiptSnapshot(session, old, { generation: 0, revision: 0 });
+    expect(receiptSnapshotRows(old).every(row => !row.paymentConfirmed)).toBe(true);
+    const first = scanPage([stableReceipt(1)], { has_more: true, next_cursor: "bootstrap-next", checkpoint: null });
+    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error("second page unavailable"));
+    await expect(Resource.refresh(session, "account", async () => "synthetic")).rejects.toThrow();
+    expect(scan.mock.calls[0]![0]).toMatchObject({ page: 1, checkpoint: null, cursor: null });
+    const partial = (await loadReceiptSnapshot(session, "account"))!.value;
+    expect(partial.sync).toMatchObject({ settlement_version: 1, checkpoint: null, pending: { cursor: "bootstrap-next" } });
+    expect(receiptSnapshotRows(partial).filter(row => row.paymentConfirmed)).toHaveLength(1);
+    Resource.clear("owner");
+    scan.mockResolvedValueOnce(scanPage([], { page: 2, checkpoint: checkpoint("b") }));
+    const { snapshot } = await Resource.refresh(session, "account", async () => "synthetic");
+    expect(scan.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2, cursor: "bootstrap-next" });
+    expect(snapshot.rows).toHaveLength(2);
+    expect(receiptSnapshotRows(snapshot).filter(row => row.paymentConfirmed)).toHaveLength(1);
+    expect(snapshot.sync).toMatchObject({ checkpoint: checkpoint("b"), pending: null });
+    Resource.clear("owner");
+    scan.mockResolvedValueOnce(scanPage([], { sync_mode: "delta", checkpoint: checkpoint("c") }));
+    await Resource.refresh(session, "account", async () => "synthetic");
+    expect(scan.mock.calls.at(-1)?.[0]).toMatchObject({ page: 1, checkpoint: checkpoint("b") });
+  });
+
   it("restores a verified partial page and resumes its cursor after a failed second page", async () => {
     const first = scanPage([stableReceipt(1)], { has_more: true, next_cursor: "synthetic-signed-cursor", checkpoint: null });
     const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(first).mockRejectedValueOnce(new Error("synthetic dependency"));
@@ -494,13 +538,13 @@ describe("receipt continuity failure boundaries", () => {
 
   it("computes exact ISO-4217 BigInt sums for JPY/KWD/AED and preserves v2 rollback safety while writing v3", async () => {
     // Seed an existing v2 snapshot (Phase 1 format) directly under mail_receipts.v2:
-    const v2Seed = await mergeReceiptSnapshot(null, [stableReceipt(1)], "account", scanPage([]), [], true);
+    const v2Seed = await mergeReceiptSnapshot(null, [legacyItem(stableReceipt(1))], "account", scanPage([]), [], true);
     const legacyV2 = {
       ...v2Seed,
       schema: "mail_receipt_snapshot.v2" as const,
       rows: v2Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest }) => rest),
       sync: {
-        ...v2Seed.sync!,
+        ...v2Seed.sync!, settlement_version: undefined,
         records: v2Seed.sync!.records.map((rec) => {
           const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest } = rec.row;
           return { ...rec, row: rest };
@@ -848,7 +892,7 @@ describe("receipt continuity failure boundaries", () => {
     const r3 = receipt(43, { event_id: "43".repeat(32), merchant_name: "Apple", amount: 25, amount_decimal: "25.00", currency: "USD", transaction_date: "2026-10-04T10:00:00Z" });
 
     // Seed V1 snapshot (legacy schema) directly under mail_receipts.v1:
-    const v1Snap = await captureReceiptSnapshot([r1, r2, r3], "v1-acct", { ...coverage, source_count: 3 });
+    const v1Snap = await captureReceiptSnapshot([r1, r2, r3].map(legacyItem), "v1-acct", { ...coverage, source_count: 3 });
     expect(v1Snap.schema).toBe("mail_receipt_snapshot.v1");
     await Durable.write({ ...session, resourceKey: LEGACY_RECEIPT_SNAPSHOT_PREFIX + v1Snap.account_binding, value: v1Snap, expected: { generation: 0, revision: 0 }, isCurrent: () => true });
 
@@ -871,37 +915,26 @@ describe("receipt continuity failure boundaries", () => {
     const projectedV1 = applyReceiptPreferencesToSnapshot(v1Snap, prefs);
     const directV1 = analyzeReceipts("receipt_spending", { ...request, group_by: "category" }, projectedV1, 1);
     expect(directV1.status).toBe("ok");
-    expect(directV1.results).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
-        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
-      ]),
-    );
+    expect(directV1).toMatchObject({ matched_count: 3, included_count: 0, results: [] });
 
     // runReceiptFunction on V1 snapshot supports receipt_spending, highest_receipt_spend, and list_recent_receipts.
     const v1Spend = await runReceiptFunction(session, "receipt_spending", { ...request, group_by: "category" }, "v1-acct");
-    expect(v1Spend.results).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
-        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
-        expect.objectContaining({ label: "Shopping", paid_amount: "25.00" }),
-      ]),
-    );
+    expect(v1Spend).toMatchObject({ matched_count: 3, included_count: 0, results: [] });
     const v1Highest = await runReceiptFunction(session, "highest_receipt_spend", { ...request, group_by: "category" }, "v1-acct");
-    expect((v1Highest.results as Array<{ label: string }>)[0]?.label).toBe("Dev Infra");
+    expect(v1Highest.results).toEqual([]);
     const v1List = await runReceiptFunction(session, "list_recent_receipts", { from_date: request.from_date, to_date: request.to_date, timezone: request.timezone }, "v1-acct");
     expect((v1List.results as Array<{ category: string }>).map((r) => r.category)).toEqual(
       expect.arrayContaining(["AI Tools", "Dev Infra", "Shopping"]),
     );
 
     // Also verify V2 snapshot + privateMailbox prefs loading in runReceiptFunction.
-    const v3Seed = await mergeReceiptSnapshot(null, [r1, r2], "v2-acct", scanPage([]), [], true);
+    const v3Seed = await mergeReceiptSnapshot(null, [r1, r2].map(legacyItem), "v2-acct", scanPage([]), [], true);
     const v2Snap = {
       ...v3Seed,
       schema: "mail_receipt_snapshot.v2" as const,
       rows: v3Seed.rows.map(({ line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest }) => rest),
       sync: {
-        ...v3Seed.sync!,
+        ...v3Seed.sync!, settlement_version: undefined,
         records: v3Seed.sync!.records.map((rec) => {
           const { line_items: _li, extraction_tier: _et, amount_provenance: _ap, icon_hint: _ih, ...rest } = rec.row;
           return { ...rec, row: rest };
@@ -918,12 +951,18 @@ describe("receipt continuity failure boundaries", () => {
       "v2-acct",
     );
     expect(remoteRead).toHaveBeenCalledOnce();
-    expect(v2Spend.results).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
-        expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
-      ]),
-    );
+    expect(v2Spend).toMatchObject({ matched_count: 2, included_count: 0, results: [] });
+
+    // The same overrides remain effective once Gmail has confirmed payment.
+    const verified = await captureReceiptSnapshot([r1, r2, r3], "v1-acct", { ...coverage, source_count: 3 });
+    const updated = applyReceiptPreferencesToSnapshot(verified, prefs);
+    const spend = analyzeReceipts("receipt_spending", { ...request, group_by: "category" }, updated, 2);
+    expect(spend.results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "AI Tools", paid_amount: "50.00" }),
+      expect.objectContaining({ label: "Dev Infra", paid_amount: "75.00" }),
+      expect.objectContaining({ label: "Shopping", paid_amount: "25.00" }),
+    ]));
+    expect(analyzeReceipts("highest_receipt_spend", { ...request, group_by: "category" }, updated, 2).results[0]).toMatchObject({ label: "Dev Infra" });
   });
 
   it("filters 1-char merchants from scan hints, merges conflicts by updated_at without resurrecting promoted receipt overrides, keeps newest past cap 60, and evicts oldest past 32 KiB", async () => {
@@ -1266,4 +1305,86 @@ describe("receipt continuity failure boundaries", () => {
     }
     expect(performance.now() - started).toBeLessThan(2_000);
   }, 20_000);
+
+  it("aligns /receipts/resolve web fetch timeouts (hub + pod), retries PrivateMailStateService.write on cold pod 503, and isolates manual resolve from background auto-enrich abort", async () => {
+    // 1. Timeout alignment: /receipts/resolve on both hub and private pod gets 80s (> 65s RESOLVE_OPERATION_MS).
+    expect(webFetchTimeoutMsForPath("/api/kai/gmail/receipts/resolve")).toBe(80_000);
+    expect(
+      webFetchTimeoutMsForPath("/api/one/pod/connectors/gmail/accounts/acct_1/receipts/resolve"),
+    ).toBe(80_000);
+    expect(
+      webFetchTimeoutMsForPath(
+        "https://pod.example.test/u/h1/api/one/pod/connectors/gmail/accounts/acct_1/receipts/resolve?x=1",
+      ),
+    ).toBe(80_000);
+
+    // 2. PrivateMailStateService.write retries through sendWhileAgentWakes when the pod returns 503 while waking.
+    const ownerPodSpy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "waking" }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ revision: 1 }), { status: 200 }));
+    const rev = await PrivateMailStateService.write(
+      session,
+      { accountId: "acct-wake", credentialId: "cred-wake" },
+      "receipt_prefs",
+      { schema: "mail_receipt_prefs.v1" },
+      0,
+    );
+    expect(rev).toBe(1);
+    expect(ownerPodSpy).toHaveBeenCalledTimes(2);
+    ownerPodSpy.mockRestore();
+
+    // 3. Manual resolve joining a shorter 20s background auto-enrich flight survives when auto-enrich aborts.
+    const unresolved = receipt(77, {
+      event_id: "7".repeat(64),
+      merchant_name: "Slow Invoice Vendor",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      status: null,
+      attention_state: "needs_review",
+      durable_source_ref: "grs1_" + "7".repeat(40),
+      resolvable_signals: ["attachment_ocr"],
+    });
+    vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(
+      scanPage([unresolved], { checkpoint: checkpoint("iso") }),
+    );
+    await Resource.refresh(session, "iso-acct", async () => "synthetic");
+
+    let capturedSignal: AbortSignal | undefined;
+    let finishResolve!: (value: { status: "resolved"; item: typeof unresolved; tools_used: string[] }) => void;
+    const resolveSpy = vi.spyOn(GmailReceiptsService, "resolveReceipt").mockImplementationOnce(
+      (params) =>
+        new Promise((resolve) => {
+          capturedSignal = params.signal;
+          finishResolve = resolve;
+        }),
+    );
+
+    const autoAbort = new AbortController();
+    const manualAbort = new AbortController();
+    const autoFlight = Resource.resolveReceipt(session, "iso-acct", "7".repeat(64), async () => "synthetic", {
+      signal: autoAbort.signal,
+      timeoutMs: 20_000,
+    });
+    const manualFlight = Resource.resolveReceipt(session, "iso-acct", "7".repeat(64), async () => "synthetic", {
+      signal: manualAbort.signal,
+    });
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+
+    // Background auto-enrich aborts (e.g. at 20s) -> underlying flight MUST stay alive for manual caller!
+    autoAbort.abort(new DOMException("Auto-enrich timed out.", "TimeoutError"));
+    await expect(autoFlight).rejects.toThrow();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    finishResolve({
+      status: "resolved",
+      item: { ...unresolved, amount: 99, amount_decimal: "99.00", currency: "USD", status: "paid" },
+      tools_used: ["attachment_ocr"],
+    });
+    const manualOutcome = await manualFlight;
+    expect(manualOutcome.status).toBe("resolved");
+    expect(manualOutcome.item?.amount_decimal).toBe("99.00");
+    resolveSpy.mockRestore();
+  });
 });

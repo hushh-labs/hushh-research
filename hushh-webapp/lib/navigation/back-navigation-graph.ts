@@ -20,6 +20,7 @@
 
 import {
   buildOneSetupCapabilityRoute,
+  buildOneVaultRoute,
   KAI_MARKET_PATH,
   normalizeInternalRouteHref,
   resolveOnboardingCapabilityForRoute,
@@ -76,34 +77,46 @@ function titleizeSegment(segment: string): string {
     .join(" ");
 }
 
+const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
+  share: "Share location",
+  ask: "Ask for location",
+  invite: "Invite to Circle",
+  "temp-link": "Public link",
+  "check-in": "Check-In",
+  "places-visited": "Places you've been",
+  "private-check-in": "Private Check-In",
+  "active-shares": "Active shares",
+  "shared-with-me": "Shared with me",
+  "needs-review": "Needs review",
+  sos: "SMS",
+  sms: "SMS",
+  "sms-contacts": "Emergency contacts",
+  settings: "Settings",
+  privacy: "Settings",
+  "create-circle": "New circle",
+  "join-circle": "Join circle",
+  "circle-detail": "Circle",
+  "invite-circle": "Invite to circle",
+  "live-share-duration": "Live share duration",
+  ratings: "Ratings",
+};
+
+export function isKnownOneLocationAction(action: string): boolean {
+  const normalized = action.trim();
+  if (!normalized) return false;
+  return (
+    Object.prototype.hasOwnProperty.call(ONE_LOCATION_ACTION_LABELS, normalized) ||
+    normalized === "event-check-in"
+  );
+}
+
 /**
  * Human label for an open Location quick-action flow (the `?action=…` slug).
  * Used as the third breadcrumb crumb while the flow is open so the top-bar
  * reads "One › Location › Check-In" etc. Falls back to a titleized slug.
  */
 export function oneLocationActionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    share: "Share location",
-    ask: "Ask for location",
-    invite: "Invite to Circle",
-    "temp-link": "Public link",
-    "check-in": "Check-In",
-    "places-visited": "Places you've been",
-    "private-check-in": "Private Check-In",
-    "active-shares": "Active shares",
-    "shared-with-me": "Shared with me",
-    "needs-review": "Needs review",
-    sos: "Save My Soul",
-    "sms-contacts": "Emergency contacts",
-    settings: "Settings",
-    privacy: "Settings",
-    "create-circle": "New circle",
-    "join-circle": "Join circle",
-    "circle-detail": "Circle",
-    "invite-circle": "Invite to circle",
-    ratings: "Ratings",
-  };
-  return labels[action] ?? titleizeSegment(action);
+  return ONE_LOCATION_ACTION_LABELS[action] ?? titleizeSegment(action);
 }
 
 /**
@@ -120,7 +133,7 @@ export function oneLocationActionLabel(action: string): string {
 export function resolveSmsContactsBackAction(
   source: string | null | undefined,
 ): "sos" | "settings" {
-  return source === "sos" ? "sos" : "settings";
+  return source === "sos" || source === "sms" ? "sos" : "settings";
 }
 
 function profilePanelLabel(panel: ProfilePanel | null): string | null {
@@ -182,6 +195,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.PKM]: "Memory",
     [ROUTES.PKM_RECENT]: "Recently learned",
     [ROUTES.PKM_LOGINS]: "Website logins",
+    [ROUTES.ONE_VAULT]: "Vault & Secrets",
     [ROUTES.PKM_LOCATION]: "Location",
     [ROUTES.PKM_LOCATION_DETAIL]: "Detail",
     [ROUTES.ONE_MARKETPLACE]: "Marketplace",
@@ -309,7 +323,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.ONE_WALLET) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "content",
+        // Location's agent column: the top bar, the tab strip and the cards
+        // under it are one measure.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Wallet" }],
@@ -442,7 +458,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const setupBackHref = resolveCapabilitySetupBackHref(pathname, originHref);
       return {
         backHref: setupBackHref || ROUTES.ONE_HOME,
-        width: "content",
+        // Finance renders in Location's agent column, so its top bar does too.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Finance" }],
@@ -455,7 +472,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.KAI_NEWS) return undefined;
       return {
         backHref: ROUTES.KAI_HOME,
-        width: "content",
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -479,7 +496,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         if (pathname === route) {
           return {
             backHref: ROUTES.KAI_PORTFOLIO,
-            width: "content",
+            width: "agent",
             align: "center",
             items: [
               { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -496,14 +513,14 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "ria-home",
     resolve: (pathname) => {
       if (pathname !== ROUTES.RIA_HOME && pathname !== ROUTES.RIA_PROFILE) return undefined;
-      return { backHref: ROUTES.ONE_HOME, width: "content", align: "center", items: [] };
+      return { backHref: ROUTES.ONE_HOME, width: "agent", align: "center", items: [] };
     },
   },
   {
     id: "ria-picks-exact",
     resolve: (pathname) => {
       if (pathname !== ROUTES.RIA_PICKS) return undefined;
-      return { backHref: ROUTES.RIA_PROFILE, width: "content", align: "center", items: [] };
+      return { backHref: ROUTES.RIA_PROFILE, width: "agent", align: "center", items: [] };
     },
   },
   {
@@ -519,7 +536,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         if (pathname === route || pathname.startsWith(`${route}/`)) {
           return {
             backHref: ROUTES.RIA_PROFILE,
-            width: "content",
+            width: route === ROUTES.RIA_WORKSPACE ? "agent" : "content",
             align: "center",
             items: [
               { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -624,7 +641,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const setupBackHref = originHref || managementReturn || ROUTES.ONE_SETUP;
       return {
         backHref: setupBackHref,
-        width: "content",
+        width: pathname === ROUTES.ONE_SETUP_CLOUD || pathname === ROUTES.ONE_SETUP_CALENDAR ? "agent" : "content",
         align: "center",
         hideBack: false,
         items: [
@@ -654,7 +671,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         normalizeInternalRouteHref(searchParams?.get("return_to")) || ROUTES.HOME;
       return {
         backHref: returnHref,
-        width: "content",
+        width: "agent",
         align: "center",
         hideBack: true,
         items: [],
@@ -733,7 +750,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const backHref = resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME;
       return {
         backHref,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -762,7 +779,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           fromProfile
@@ -777,7 +794,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "one-identity-verification",
     resolve: (pathname) => pathname === ROUTES.ONE_IDENTITY_VERIFICATION ? {
       backHref: ROUTES.ONE_HOME,
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Identity verification" }],
     } : undefined,
@@ -803,16 +820,17 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
   },
   {
     id: "one-location-map",
-    resolve: (pathname) => {
-      if (pathname !== ROUTES.ONE_LOCATION_MAP) return undefined;
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_LOCATION_MAP && pathname !== ROUTES.ONE_LOCATION_CHECK_IN) return undefined;
+      const checkIn = pathname === ROUTES.ONE_LOCATION_CHECK_IN;
       return {
-        backHref: ROUTES.ONE_LOCATION,
-        width: "profile",
+        backHref: checkIn && searchParams?.get("from") === "map" ? ROUTES.ONE_LOCATION_MAP : ROUTES.ONE_LOCATION,
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Location", href: ROUTES.ONE_LOCATION },
-          { label: "Your Map" },
+          { label: checkIn ? "Check in" : "Your Map" },
         ],
       };
     },
@@ -825,7 +843,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       const action = String(searchParams?.get("action") || "").trim();
 
-      if (action) {
+      if (action && isKnownOneLocationAction(action)) {
         const returnToNearbyCheckIn =
           action === "private-check-in" && searchParams?.get("source") === "nearby";
         const nearbyReturnToken =
@@ -845,9 +863,12 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
               fromProfile
                 ? { label: "Profile", href: ROUTES.PROFILE }
                 : { label: "Dashboard", href: ROUTES.ONE_HOME },
-              { label: "Location", href: ROUTES.ONE_LOCATION },
               {
-                label: smsContactsSource === "sos" ? "Save My Soul" : "Settings",
+              label: "Location",
+              href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+            },
+              {
+                label: smsContactsSource === "sos" ? "SMS" : "Settings",
                 href: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
               },
               { label: "Emergency contacts" },
@@ -886,7 +907,10 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
             fromProfile
               ? { label: "Profile", href: ROUTES.PROFILE }
               : { label: "Dashboard", href: ROUTES.ONE_HOME },
-            { label: "Location", href: ROUTES.ONE_LOCATION },
+            {
+              label: "Location",
+              href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+            },
             { label: oneLocationActionLabel(action) },
           ],
         };
@@ -924,7 +948,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           fromProfile
@@ -942,7 +966,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const selectedRecord = ["funding_event", "statement_id", "institution_id", "analysis_id", "attention_case"].find(key => searchParams?.get(key) !== null && searchParams?.get(key) !== undefined);
       if (selectedRecord) return {
         backHref: ROUTES.ONE_FEED,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [{ label: "Feed", href: ROUTES.ONE_FEED }, { label: selectedRecord === "attention_case" ? "Case" : selectedRecord === "analysis_id" ? "Analysis" : selectedRecord === "statement_id" ? "Statement" : selectedRecord === "institution_id" ? "Institution" : "Transfer" }],
       };
@@ -950,7 +974,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           fromProfile
@@ -968,7 +992,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // Mail's workspace shares Location's agent column (see gmail-receipts-page.tsx).
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Mail" }],
       };
@@ -981,7 +1006,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // The page is an `agent` shell (880px). The top bar frame and its tab strip take their
+        // measure from this width, so "profile" left them 16px narrower than the Schedule cards.
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };
@@ -991,7 +1018,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "one-goals",
     resolve: (pathname) => pathname === ROUTES.ONE_GOALS ? {
       backHref: ROUTES.ONE_HOME,
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Goals" }],
     } : undefined,
@@ -1004,7 +1031,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const goalReturnHref = goalHref(searchParams?.get("goal"));
       return {
         backHref: fromGoals ? goalReturnHref : ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: fromGoals
           ? [{ label: "Goals", href: goalReturnHref }, { label: "Tasks" }]
@@ -1019,7 +1046,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory" }],
@@ -1034,7 +1061,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const detail = pathname === ROUTES.PKM_LOCATION_DETAIL;
       return {
         backHref: detail ? ROUTES.PKM_LOCATION : ROUTES.PKM,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -1051,7 +1078,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.PKM_RECENT) return undefined;
       return {
         backHref: ROUTES.PKM,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
@@ -1062,11 +1089,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     },
   },
   {
+    id: "one-vault",
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_VAULT) return undefined;
+      const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
+      return {
+        backHref: originHref || ROUTES.PKM,
+        width: "agent",
+        align: "center",
+        suppressFallbackTitle: true,
+        items: [
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
+          { label: "Vault & Secrets" },
+        ],
+      };
+    },
+  },
+  {
     id: "pkm-logins",
     resolve: (pathname) => {
       if (pathname !== ROUTES.PKM_LOGINS) return undefined;
-      return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
-        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+      return { backHref: buildOneVaultRoute("logins"), width: "profile", align: "center", items: [
+        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Vault & Secrets", href: ROUTES.ONE_VAULT }, { label: "Website logins" },
       ] };
     },
   },
@@ -1131,7 +1175,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       return {
         backHref: CONNECT_CIRCLES_LIST_HREF,
         backLabel: isFocusedTask ? "Back to Circles" : undefined,
-        width: "profile",
+        width: "agent",
         align: "center",
         hideBack: false,
         items: isFocusedTask
@@ -1161,7 +1205,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.CONNECT) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         hideBack: false,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Connect" }],
@@ -1191,7 +1235,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.MARKETPLACE) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         hideBack: false,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Connect" }],

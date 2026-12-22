@@ -150,7 +150,7 @@ def setup(monkeypatch, count: int, target: str, limit: int | None = None):
 
     async def provider(**kwargs):
         writes.append(kwargs)
-        return {"id": "created-on-selected-account", "summary": "Bug Bash"}
+        return {**writes[0]["payload"], "status": "confirmed"}
 
     monkeypatch.setattr(service, "_request", provider)
     return owner, store, service, writes
@@ -193,15 +193,115 @@ async def test_review_rechecks_every_account_and_writes_once_to_selected_account
     }
     assert len(owner.reads) == count
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
-    assert len(owner.reads) == 2 * count
-    assert owner.picture_requests == [False, False, False, False]
-    assert len(writes) == 1
+    # The review's calendar read is seconds old, so confirming does not repeat it; only the local checks run.
+    assert len(owner.reads) == count
+    assert owner.picture_requests == [False, False, False]
+    assert [call["method"] for call in writes] == ["POST", "GET"]
     assert writes[0]["method"] == "POST" and writes[0]["path"] == "/calendars/primary/events"
     assert service.connections.account_id == target
     assert store.finished == [True]
     with pytest.raises(GoogleConnectionError, match="already used"):
         await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("count,target", [(1, "default"), (3, "third")])
+@pytest.mark.asyncio
+async def test_confirm_reads_calendars_again_only_when_the_review_is_old(
+    monkeypatch, count, target
+):
+    owner, store, service, writes = setup(monkeypatch, count, target)
+    review = await service.propose(user_id="owner", action="create", payload=payload(owner, target))
+    assert isinstance(store.plan["board_checked_at"], float)
+    # Negative control: an old review is read in full again, so it sees what changed since.
+    store.plan["board_checked_at"] -= 120
+    await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
+    assert len(owner.reads) == 2 * count
+    assert owner.picture_requests == [False, False, False, False]
+    assert store.finished == [True]
+    # A review with no stamp (made before this field existed) is treated as old.
+    owner, store, service, writes = setup(monkeypatch, count, target)
+    review = await service.propose(user_id="owner", action="create", payload=payload(owner, target))
+    del store.plan["board_checked_at"]
+    await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
+    assert len(owner.reads) == 2 * count
+
+
+@pytest.mark.asyncio
+async def test_fresh_review_that_listed_an_overlap_is_still_read_again(monkeypatch):
+    owner, store, service, writes = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+    store.plan["board_conflicts"] = [
+        {
+            "account_id": "default",
+            "account_email": "default@example.com",
+            "start_at": "2030-10-21T12:00:00Z",
+            "end_at": "2030-10-21T13:00:00Z",
+        }
+    ]
+    owner.busy["default"] = [
+        (datetime(2030, 10, 21, 12, tzinfo=UTC), datetime(2030, 10, 21, 13, tzinfo=UTC))
+    ]
+    with pytest.raises(GoogleConnectionError):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+        )
+    assert not writes
+
+
+@pytest.mark.asyncio
+async def test_fresh_review_still_refuses_a_disconnected_or_added_account(monkeypatch):
+    owner, store, service, writes = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+    owner.accounts[0]["connected"] = False
+    with pytest.raises(GoogleConnectionError, match="accounts changed"):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+        )
+    assert not writes
+
+    owner, store, service, writes = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+    owner.accounts.append(
+        {
+            "account_id": "third",
+            "google_email": "third@example.com",
+            "status": "connected",
+            "connected": True,
+        }
+    )
+    with pytest.raises(GoogleConnectionError, match="accounts changed"):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+        )
+    assert not writes
+
+
+def test_board_review_freshness_window_is_short_and_strict():
+    from hushh_mcp.services.google_calendar_booking import (
+        BOARD_REVIEW_FRESH_SECONDS,
+        board_review_is_fresh,
+    )
+
+    assert BOARD_REVIEW_FRESH_SECONDS <= 60
+    now = 1_000_000.0
+    assert board_review_is_fresh({"board_checked_at": now - 10}, now=now)
+    assert board_review_is_fresh({"board_checked_at": now - BOARD_REVIEW_FRESH_SECONDS}, now=now)
+    assert not board_review_is_fresh(
+        {"board_checked_at": now - BOARD_REVIEW_FRESH_SECONDS - 1}, now=now
+    )
+    assert not board_review_is_fresh(
+        {"board_checked_at": now + 5}, now=now
+    )  # a clock in the future is not fresh
+    assert not board_review_is_fresh({}, now=now)
+    assert not board_review_is_fresh({"board_checked_at": True}, now=now)
+    assert not board_review_is_fresh({"board_checked_at": "now"}, now=now)
 
 
 @pytest.mark.parametrize(
@@ -254,7 +354,7 @@ async def test_booking_checks_connected_accounts_in_parallel(monkeypatch):
     assert not writes
     all_started.clear()
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id="third")
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.asyncio
@@ -266,7 +366,7 @@ async def test_lone_additional_account_can_be_destination(monkeypatch):
     )
     assert [item["account_id"] for item in review["plan"]["board_accounts"]] == ["second"]
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id="second")
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.asyncio
@@ -278,6 +378,7 @@ async def test_other_account_conflict_or_changed_grant_refuses_confirmation(monk
     owner.busy["second"] = [
         (datetime(2030, 10, 21, 12, tzinfo=UTC), datetime(2030, 10, 21, 13, tzinfo=UTC))
     ]
+    store.plan["board_checked_at"] -= 120  # an older review is read again in full
     with pytest.raises(GoogleConnectionError, match="no longer free"):
         await service.execute(
             user_id="owner", proposal_id=review["proposal_id"], account_id="third"
@@ -487,13 +588,16 @@ def test_booking_event_id_follows_the_intent_not_the_review():
         {"location": "Other"},
         {"description": "Changed"},
         {"attendees": [{"email": "other@example.com"}]},
+        {"attendeesOmitted": True},
+        {"recurrence": ["RRULE:FREQ=WEEKLY"]},
         {"start": {"dateTime": "2030-10-21T11:00:00Z"}},
         {"id": "wrong"},
         {"reminders": {"useDefault": False}},
         {"conferenceData": None},
     ],
 )
-async def test_collision_never_reinserts(monkeypatch, change):
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_create_verifies_reviewed_event_without_reinserting(monkeypatch, change, duplicate):
     owner, store, service, writes = setup(monkeypatch, 2, "second")
     review = await service.propose(
         user_id="owner", action="create", payload=payload(owner, "second")
@@ -502,6 +606,8 @@ async def test_collision_never_reinserts(monkeypatch, change):
     async def provider(**kwargs):
         writes.append(kwargs)
         if kwargs["method"] == "POST":
+            if not duplicate:
+                return {"id": kwargs["payload"]["id"]}
             raise GoogleConnectionError(
                 "Duplicate", status_code=409, reason_code="calendar_event_exists"
             )
@@ -522,7 +628,39 @@ async def test_collision_never_reinserts(monkeypatch, change):
     else:
         assert (await confirm)["event"]["id"] == writes[0]["payload"]["id"]
     assert [item["method"] for item in writes] == ["POST", "GET"]
+    assert writes[1]["path"] == f"/calendars/primary/events/{writes[0]['payload']['id']}"
+    assert (
+        writes[1]["expected_binding"] == writes[0]["expected_binding"] == owner.bindings["second"]
+    )
+    assert writes[1]["user_id"] == writes[0]["user_id"] == "owner"
     assert store.finished == [not change]
+
+
+@pytest.mark.parametrize(
+    "failure", ["wrong_insert_id", "calendar_timeout", "calendar_connection_changed"]
+)
+async def test_unconfirmed_create_never_follows_another_id_or_repeats_write(monkeypatch, failure):
+    owner, store, service, calls = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+
+    async def provider(**kwargs):
+        calls.append(kwargs)
+        if kwargs["method"] == "POST":
+            return {"id": "another" if failure == "wrong_insert_id" else kwargs["payload"]["id"]}
+        raise GoogleConnectionError("Cannot verify", status_code=409, reason_code=failure)
+
+    monkeypatch.setattr(service, "_request", provider)
+    with pytest.raises(GoogleConnectionError) as error:
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+        )
+    assert error.value.reason_code == "calendar_mutation_unconfirmed"
+    assert [call["method"] for call in calls] == (
+        ["POST"] if failure == "wrong_insert_id" else ["POST", "GET"]
+    )
+    assert store.finished == [False]
 
 
 @pytest.mark.parametrize("all_day", [False, True])

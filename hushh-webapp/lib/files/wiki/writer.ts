@@ -2,8 +2,8 @@
  * Canonical personal-wiki knowledge writer for Shared / Browser execution.
  *
  * Mirrors `consent-protocol/hushh_mcp/services/wiki_memory/writer.py`:
- * - Explicit opt-in default (`capture_opt_in: false` until owner opts in); opt-in
- *   grants zero connector, external-action, sharing, or provider-processing authority.
+ * - The owner checkpoint defaults auto-save on and preserves explicit opt-outs.
+ *   Capture grants no connector, external-action, sharing, or provider-processing authority.
  * - Immediate withdrawal and `AbortController` / epoch fencing on vault lock or tab close.
  * - Excludes `consentDerived`, `receiptPrivate`, `history_*`, and assistant-only
  *   self-citation turns; strips raw credentials/secrets before hashing or saving.

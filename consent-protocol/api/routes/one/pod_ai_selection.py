@@ -112,7 +112,7 @@ async def run_ai_selection_put(
     keypair = pod_keypair()
     try:
         # Lenient: a damaged newest record must never stop the owner replacing it.
-        _current, floor = store.selection_from_records(await log.replay(), hushh_id=hushh_id)
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=hushh_id)
         opened = open_ai_selection(
             envelope,
             pod_private_key=keypair.private_key,
@@ -199,7 +199,7 @@ async def run_ai_selection_deactivate(
     verified: dict[str, Any] = {}
     try:
         # Lenient: a damaged record must never block deactivating back to built-in AI.
-        _prior, floor = store.selection_from_records(await log.replay(), hushh_id=owner_id)
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=owner_id)
         if verify_default:
             verified = await _verify_default_for_clear(
                 consent_token=consent_token, verifier=verifier, session=session
@@ -257,9 +257,7 @@ async def run_ai_selection_activate(
     if log is None:
         raise _no_store()
     now = now_ms if now_ms is not None else int(time.time() * 1000)
-    saved_map, _active, _floor, _retired = store.selection_state_from_records(
-        await log.replay(), hushh_id=hushh_id
-    )
+    saved_map, _active, _floor, _retired = await store.read_selection_state(log, hushh_id=hushh_id)
     saved = saved_map.get(provider)
     if saved is None:
         raise HTTPException(status_code=404, detail={"code": "AI_SELECTION_NOT_CONFIGURED"})
@@ -354,7 +352,7 @@ async def run_ai_selection_delete(
     owner_id = (os.environ.get("HUSSH_ID") or "").strip()
     try:
         # Lenient: a damaged record must never block clearing back to built-in AI.
-        _prior, floor = store.selection_from_records(await log.replay(), hushh_id=owner_id)
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=owner_id)
         if verify_default:
             verified = await _verify_default_for_clear(
                 consent_token=consent_token, verifier=verifier, session=session
@@ -403,8 +401,25 @@ async def run_ai_selection_get(
         answer_runtime = paid_answer_runtime(connection=connection)
     except ValueError:
         answer_runtime = None
+    from hushh_mcp.services.pod_config import active_pod_config  # noqa: PLC0415
+    from hushh_mcp.services.pod_text_model import owner_text_model_choices  # noqa: PLC0415
+
+    choices = owner_text_model_choices(
+        connection.get("provider"), owner_key=store.current_ai_selection() is not None
+    )
     return {
         "answerRuntime": answer_runtime,
+        # Written through POST /config {"changes": {"text_model": id}}; "" follows the default.
+        "selectedTextModel": (active_pod_config().text_model or None) if choices else None,
+        "textModelChoices": [
+            {
+                "model_id": choice.model_id,
+                "label": choice.label,
+                "is_default": choice.is_default,
+                "is_active": choice.model_id == connection.get("model"),
+            }
+            for choice in choices
+        ],
         **store.public_selection(store.current_ai_selection()),
         "savedProviders": store.public_saved_selections(),
         "retiredProvider": store.retired_ai_provider(),

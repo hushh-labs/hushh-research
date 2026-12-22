@@ -1293,4 +1293,83 @@ describe("EmailDraftCard", () => {
       ),
     );
   });
+
+  it("hides schedule-send controls on Private Pod custody so users never hit PrivateGoogleUnsupportedError", async () => {
+    const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+    const { rememberPrivateConnectorCustody, resetConnectorCustodyForTests } = await import(
+      "@/lib/one/connector-custody"
+    );
+    resetConnectorCustodyForTests();
+    publishValidatedAuthSessionOwner("private-owner-1");
+    rememberPrivateConnectorCustody("private-owner-1");
+
+    try {
+      render(
+        <EmailDraftCard
+          initialInstruction="Schedule this email for tomorrow morning"
+          initialDraft={{
+            to: "ravi@example.com",
+            cc: "",
+            bcc: "",
+            subject: "Launch plan",
+            body: "Here is the update.",
+          }}
+          primaryAction="schedule"
+          initialScheduledSendAt="2026-12-05T03:30:00Z"
+          initialScheduledSendDisplay="5 Dec, 9:00 AM IST"
+          getAuth={getAuth}
+          onRequireVault={vi.fn()}
+          onDismiss={vi.fn()}
+          onSent={vi.fn()}
+        />,
+      );
+
+      expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-picker")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("one-email-draft-schedule-confirm")).not.toBeInTheDocument();
+      expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
+      expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+      expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
+    } finally {
+      resetConnectorCustodyForTests();
+      publishValidatedAuthSessionOwner(null);
+    }
+  });
+
+  it("converts a racing PrivateGoogleUnsupportedError on scheduleSend into a clean notice without throwing", async () => {
+    const { PrivateGoogleUnsupportedError } = await import(
+      "@/lib/services/private-google-connections"
+    );
+    vi.mocked(EmailDeliveryService.scheduleSend).mockRejectedValueOnce(
+      new PrivateGoogleUnsupportedError("This shared email operation"),
+    );
+
+    render(
+      <EmailDraftCard
+        initialInstruction="Schedule this email"
+        initialDraft={{
+          to: "ravi@example.com",
+          cc: "",
+          bcc: "",
+          subject: "Launch plan",
+          body: "Here is the update.",
+        }}
+        primaryAction="schedule"
+        initialScheduledSendAt="2026-12-05T03:30:00Z"
+        getAuth={getAuth}
+        onRequireVault={vi.fn()}
+        onDismiss={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("one-email-draft-schedule-confirm"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+    );
+    expect(screen.queryByTestId("one-email-draft-schedule-picker")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("one-email-draft-schedule-toggle")).not.toBeInTheDocument();
+  });
 });

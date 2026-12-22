@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { connectGoogleConnector } from "@/lib/one/google-native-connect";
+import { connectGoogleConnector, connectRefusalMessage } from "@/lib/one/google-native-connect";
 
 const { request, prepare } = vi.hoisted(() => ({ request: vi.fn(), prepare: vi.fn() }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: request, apiFetch: prepare } }));
@@ -17,6 +17,7 @@ let refused: (error?: { type?: string }) => void;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  advanceVaultSessionEpoch();
   publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
   vi.stubGlobal("google", { accounts: { oauth2: { initCodeClient: (options: { callback: typeof callback; error_callback: typeof refused }) => {
     callback = options.callback;
@@ -24,10 +25,10 @@ beforeEach(() => {
     return { requestCode };
   } } } });
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  request.mockImplementation(async (_route, init) => Response.json(init.method === "GET"
-    ? { connectorId: "gmail", browserClientId: id, status: "absent" }
+  request.mockImplementation(async (route, init) => Response.json(init.method === "GET"
+    ? { connectorId: route.split("/").at(-1), browserClientId: id, status: "absent" }
     : { status: "connected" }));
-  prepare.mockResolvedValue(Response.json({ status: "ready", transition: { id: "gct_" + "a".repeat(32), nonce: "b".repeat(43) } }));
+  prepare.mockImplementation(async () => Response.json({ status: "ready", transition: { id: "gct_" + "a".repeat(32), nonce: "b".repeat(43) } }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -77,4 +78,170 @@ it("resumes a blocked Mail popup directly from the next click without another di
   expect(prepare).toHaveBeenCalledTimes(1);
   callback({ code: "example-code" });
   expect(await retry).toMatchObject({ ok: true });
+});
+
+it("reopens a blocked Calendar popup from the original Connect action without a dialog", async () => {
+  const options = { ...opts, includeCalendarList: true };
+  const pending = connectGoogleConnector("calendar", options);
+  await popup();
+  refused({ type: "popup_failed_to_open" });
+  expect(await pending).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+  expect(document.querySelector("dialog")).toBeNull();
+
+  const retry = connectGoogleConnector("calendar", options);
+  expect(requestCode).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  callback({ code: "example-calendar-code" });
+  expect(await retry).toMatchObject({ ok: true });
+  const [route, init] = request.mock.calls[1];
+  expect(route).toBe("connectors/calendar");
+  expect(JSON.parse(init.body).scopes).toEqual([
+    "openid", "email", "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.freebusy",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  ]);
+});
+
+it("does not resume a blocked Calendar attempt for a different permission request", async () => {
+  const first = connectGoogleConnector("calendar", { ...opts, includeCalendarList: true });
+  await popup();
+  refused({ type: "popup_failed_to_open" });
+  expect(await first).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+
+  const next = connectGoogleConnector("calendar", opts);
+  expect(requestCode).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(requestCode).toHaveBeenCalledTimes(2));
+  expect(prepare).toHaveBeenCalledTimes(2);
+  callback({ code: "example-calendar-code" });
+  expect(await next).toMatchObject({ ok: true });
+  expect(JSON.parse(request.mock.calls[2][1].body).scopes)
+    .not.toContain("https://www.googleapis.com/auth/calendar.calendarlist.readonly");
+});
+
+it.each([true, false])("uses the new Calendar click guard for a prepared retry (current=%s)", async keepCurrent => {
+  let requestId = 1;
+  const first = connectGoogleConnector("calendar", { ...opts, isCurrent: () => requestId === 1 });
+  await popup();
+  refused({ type: "popup_failed_to_open" });
+  expect(await first).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+
+  requestId = 2;
+  const retry = connectGoogleConnector("calendar", { ...opts, isCurrent: () => requestId === 2 });
+  expect(requestCode).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenCalledOnce();
+  if (!keepCurrent) requestId = 3;
+  callback({ code: "retried-calendar-code" });
+  expect(await retry).toMatchObject({ ok: keepCurrent });
+  expect(request).toHaveBeenCalledTimes(keepCurrent ? 2 : 1);
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("keeps client initialization failure separate from popup blocking", async () => {
+  request.mockResolvedValueOnce(Response.json({ connectorId: "calendar", browserClientId: id, status: "absent" }));
+  vi.stubGlobal("google", { accounts: { oauth2: { initCodeClient() { throw new Error("init"); } } } });
+  await expect(connectGoogleConnector("calendar", opts)).resolves.toEqual({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+async function blockCalendarPopup() {
+  const first = connectGoogleConnector("calendar", opts);
+  await popup();
+  const firstCallback = callback;
+  refused({ type: "popup_failed_to_open" });
+  expect(await first).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+  expect(document.querySelector("dialog")).toBeNull();
+  return firstCallback;
+}
+
+it.each([
+  ["popup_failed_to_open", "GOOGLE_POPUP_BLOCKED"],
+  ["popup_closed", "SIGN_IN_CANCELLED"],
+  ["unknown", "SIGN_IN_INCOMPLETE"],
+  ["access_denied", "SIGN_IN_CANCELLED"],
+  ["server_error", "SIGN_IN_INCOMPLETE"],
+  ["exception", "SIGN_IN_INCOMPLETE"],
+] as const)("reports Calendar %s after the initial popup was blocked", async (failure, code) => {
+  await blockCalendarPopup();
+  if (failure === "exception") requestCode.mockImplementationOnce(() => { throw new Error("init"); });
+  const pending = connectGoogleConnector("calendar", opts);
+  expect(requestCode).toHaveBeenCalledTimes(2);
+  if (failure === "access_denied" || failure === "server_error") callback({ error: failure });
+  else if (failure !== "exception") refused({ type: failure });
+  expect(await pending).toEqual({ ok: false, code });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("explains how to recover a blocked popup without directing Calendar users to Mail", () => {
+  const message = connectRefusalMessage("GOOGLE_POPUP_BLOCKED", "Google Calendar");
+  expect(message).toMatch(/allow pop-ups/i);
+  expect(message).not.toMatch(/mail/i);
+});
+
+it("lets Drive cancel its popup retry dialog without submitting credentials", async () => {
+  const pending = connectGoogleConnector("drive", opts);
+  await popup();
+  refused({ type: "popup_failed_to_open" });
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="Connect Google Drive"]');
+  expect(dialog?.open).toBe(true);
+  const cancel = Array.from(dialog!.querySelectorAll("button")).find(button => button.textContent === "Cancel");
+  expect(cancel).toBeDefined();
+  cancel!.click();
+  expect(await pending).toEqual({ ok: false, code: "SIGN_IN_CANCELLED" });
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(requestCode).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("accepts only the retried Calendar authorization", async () => {
+  const firstCallback = await blockCalendarPopup();
+  const pending = connectGoogleConnector("calendar", opts);
+  firstCallback({ code: "stale" });
+  callback({ code: "current" });
+  expect(await pending).toMatchObject({ ok: true });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls[1]![0]).toBe("connectors/calendar");
+  expect(JSON.parse(request.mock.calls[1]![1].body).code).toBe("current");
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it.each(["owner", "lock"])("rejects a late Calendar retry after %s changes", async (change) => {
+  await blockCalendarPopup();
+  const pending = connectGoogleConnector("calendar", opts);
+  if (change === "lock") advanceVaultSessionEpoch();
+  else publishValidatedAuthSessionPrincipal({ firebaseUid: "other", ownerId: "other", accountGeneration: 1 });
+  callback({ code: "late" });
+  expect(await pending).toEqual({ ok: false, code: change === "lock" ? "PRIVATE_AGENT_UNLOCK_REQUIRED" : "POD_OWNER_CHANGED" });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("recovers quickly when the Google popup closes silently and focus returns to the app", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = connectGoogleConnector("gmail", opts);
+    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await pending).toEqual({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("still completes sign-in if the OAuth code arrives during the focus-return grace window", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = connectGoogleConnector("gmail", opts);
+    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    callback({ code: "arrived-on-return" });
+    expect(await pending).toMatchObject({ ok: true });
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

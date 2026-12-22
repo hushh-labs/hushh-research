@@ -5,7 +5,7 @@ import { Code2, Lock, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiService } from "@/lib/services/api-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 const DEFAULT_WORKSPACE_ID = "ws_default";
 
@@ -92,8 +92,8 @@ export function WorkspaceTerminalPanel({
         setStatus(null);
         setUnavailableMessage(
           response.status === 404 || response.status === 503
-            ? "Terminal is available when connected to your sandbox workspace."
-            : "Couldn't read sandbox terminal state right now.",
+            ? "Terminal is available when connected to your private workspace."
+            : "Couldn't read workspace terminal state right now.",
         );
         return;
       }
@@ -119,7 +119,7 @@ export function WorkspaceTerminalPanel({
       });
     } catch {
       if (!signal?.aborted) {
-        setUnavailableMessage("Terminal is available when connected to your sandbox workspace.");
+        setUnavailableMessage("Terminal is available when connected to your private workspace.");
       }
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -200,13 +200,13 @@ export function WorkspaceTerminalPanel({
         podId,
       );
       if (!response.ok) {
-        morphyToast.error("Couldn't execute that command in the sandbox.");
+        morphyToast.error("Couldn't execute that command in your workspace.");
         return;
       }
       setCommandInput("");
       await loadStatus();
     } catch {
-      morphyToast.error("Couldn't execute that command in the sandbox.");
+      morphyToast.error("Couldn't execute that command in your workspace.");
     } finally {
       setSubmitting(false);
     }

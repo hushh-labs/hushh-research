@@ -20,8 +20,11 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
-import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
+import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
+import { emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
+import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
+import { noteStoredMemoryV2, resolveMemoryFormat } from "@/lib/pkm/memory-format";
 
 export const MARKDOWN_MEMORY_DOMAIN = "one_memory";
 export const MARKDOWN_MEMORY_SCHEMA = "one.memory.md.v1";
@@ -210,6 +213,103 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
+type StoredDocument = NonNullable<ReturnType<typeof readStoredDocument>>;
+
+/**
+ * The stored document in the owner's current format. The one paged memory.md
+ * lives in its own private slot, so the classic document beside it stays as it
+ * was. A Confidential Sandbox owner without that slot starts fresh, with only
+ * their onboarding answers carried over; own-cloud owners keep the classic one.
+ */
+async function openStoredDocument(userId: string, data: unknown): Promise<StoredDocument | null> {
+  const root = record(data);
+  const slot = record(root[MEMORY_V2_SLOT]);
+  if (typeof slot.markdown === "string") {
+    noteStoredMemoryV2(userId);
+    return pagedDocument(root, repairMemoryV2(omitCredentialsFromMemory(slot.markdown)),
+      readSourceSummaries(slot._source_summaries), readChatCheckpoint(slot._chat_memory));
+  }
+  const stored = readStoredDocument(data);
+  if (!stored || await resolveMemoryFormat(userId) !== "v2") return stored;
+  return pagedDocument(root, onboardingMemoryV2(stored), {}, stored.chatMemoryCheckpoint);
+}
+
+/** The paged document with the control fields both formats share. */
+function pagedDocument(root: Record<string, unknown>, markdown: string, sourceSummaries: SourceSummaries,
+  chatMemoryCheckpoint: ChatMemoryCheckpoint): StoredDocument {
+  return { markdown, identityMarkdown: "", soulMarkdown: "", styleMarkdown: "", verbatimMarkdown: true,
+    sourceSummaries, chatMemoryCheckpoint, ...sharedControlFields(root) };
+}
+
+/** Room left for real memory, however many onboarding statements were accepted. */
+const ONBOARDING_MAX_CHARS = 32_000;
+
+/**
+ * A fresh memory holding only what the owner told us while setting up: the
+ * profile details and the research statements they accepted. Before any chat
+ * has been remembered, every other saved fact came from setup too. Undated and
+ * deterministic, so a compare-and-swap against a reread is stable.
+ */
+function onboardingMemoryV2(stored: StoredDocument): string {
+  const onlySetup = Boolean(stored.kycIntakeCompletedAt) && !Object.keys(stored.chatMemoryCheckpoint.conversations).length;
+  const generated = new Set(Object.values(stored.sourceSummaries).flatMap(source => source.facts));
+  const profile = new Map([stored.identityMarkdown, stored.markdown].flatMap(text => [...readLabelledSoulFacts(text)]));
+  const deleted = new Set(stored.deletedFactLabels.map(soulFactKey));
+  const facts = [
+    ...[...profile].filter(([key, fact]) => IDENTITY_LABELS.has(key) && !deleted.has(key) && fact.value.toLowerCase() !== "not set")
+      .map(([, fact]) => `${fact.label}: ${fact.value}`),
+    ...(onlySetup ? scanSoulBullets(stored.markdown).map(bullet => bullet.target.slice(2)).filter(fact => !generated.has(fact)) : []),
+    ...Object.values(stored.pwmClaims).filter(claim => (claim.decision === "accepted" || claim.decision === "edited") &&
+        findMarkdownMemoryBullet(stored.markdown, claim.text) !== null)
+      .sort((a, b) => a.key < b.key ? -1 : 1).map(claim => claim.text),
+  ];
+  let room = ONBOARDING_MAX_CHARS;
+  return insertFactsIntoPages(emptyMemoryV2(), facts.filter(fact => (room -= fact.length + 4) > 0)).markdown;
+}
+
+/** Where a document is written back: a paged one only ever touches its own slot. */
+function storedDocumentFields(current: unknown, document: {
+  markdown: string; sourceSummaries: SourceSummaries; checkpoint?: ChatMemoryCheckpoint;
+  revisions?: MemoryV2Revision[]; updatedAt: string;
+}): Record<string, unknown> {
+  const root = record(current);
+  if (!isMemoryV2Markdown(document.markdown)) return {
+    markdown: document.markdown,
+    ...(Object.keys(document.sourceSummaries).length || root._source_summaries ? { _source_summaries: document.sourceSummaries } : {}),
+    ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
+  };
+  const slot = record(root[MEMORY_V2_SLOT]);
+  return {
+    // Apps from before the paged document need the classic field to exist.
+    markdown: typeof root.markdown === "string" ? root.markdown : "",
+    [MEMORY_V2_SLOT]: {
+      ...slot, schema_version: MEMORY_V2_SCHEMA, markdown: document.markdown,
+      _source_summaries: document.sourceSummaries,
+      ...(document.checkpoint ? { _chat_memory: document.checkpoint } : {}),
+      ...(document.revisions ? { _revisions: document.revisions } : {}),
+      updated_at: document.updatedAt,
+    },
+  };
+}
+
+/** What an owner with nothing stored starts from. */
+async function blankDocument(userId: string): Promise<string> {
+  const cached = peekMarkdownMemory(userId);
+  if (cached && isMemoryV2Markdown(cached.markdown)) {
+    noteStoredMemoryV2(userId);
+    return emptyMemoryV2();
+  }
+  return await resolveMemoryFormat(userId) === "v2" ? emptyMemoryV2() : "";
+}
+
+/** Keeps the sandbox's read-only copy current for scheduled tasks and voice. */
+function copyToSandbox(userId: string, markdown: string, updatedAt: string): void {
+  if (!isMemoryV2Markdown(markdown)) return;
+  void import("@/lib/services/pod-memory-document-sync")
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown, updatedAt }))
+    .catch(() => undefined);
+}
+
 function readStoredDocument(data: unknown): { markdown: string; identityMarkdown: string; soulMarkdown: string; styleMarkdown: string; verbatimMarkdown: boolean; updatedAt: string | null; kycIntakeCompletedAt: string | null; sourceSummaries: SourceSummaries; deletedFactLabels: string[]; pwmClaims: PwmClaims; chatMemoryCheckpoint: ChatMemoryCheckpoint } | null {
   const root = record(data);
   const hasAnyMarkdown =
@@ -240,12 +340,18 @@ function readStoredDocument(data: unknown): { markdown: string; identityMarkdown
     soulMarkdown,
     styleMarkdown,
     verbatimMarkdown,
+    sourceSummaries: readSourceSummaries(root._source_summaries),
+    chatMemoryCheckpoint,
+    ...sharedControlFields(root),
+  };
+}
+
+function sharedControlFields(root: Record<string, unknown>) {
+  return {
     updatedAt: typeof root.updated_at === "string" ? root.updated_at : null,
     kycIntakeCompletedAt: typeof root._kyc_intake_completed_at === "string" ? root._kyc_intake_completed_at : null,
-    sourceSummaries: readSourceSummaries(root._source_summaries),
     deletedFactLabels: Array.isArray(root._deleted_fact_labels) ? root._deleted_fact_labels.filter((label): label is string => typeof label === "string") : [],
     pwmClaims: readPwmClaims(root._pwm_claims),
-    chatMemoryCheckpoint,
   };
 }
 
@@ -293,10 +399,74 @@ function storedFactKeys(markdown: string): Set<string> {
   return keys;
 }
 
+/** One-per-person profile labels. They live on the identity page, one line each. */
+const IDENTITY_LABELS = new Set([
+  "legal name", "full name", "name", "preferred name", "date of birth", "sex", "gender", "citizenship",
+  "nationality", "employment status", "location", "timezone", "occupation", "job title", "employer",
+]);
+
+function appendFactsToPages(markdown: string, facts: readonly SoulFact[]): { markdown: string; saved: number } {
+  const { markdown: base, saved } = insertFactsIntoPages(markdown, facts);
+  if (!saved) return { markdown, saved: 0 };
+  const next = stampMemoryV2(markdown, base);
+  if (next.length > MAX_MARKDOWN_MEMORY_CHARS) throw new Error("Memory is full. Review it before adding more information.");
+  return { markdown: next, saved };
+}
+
+/** v2: a fact goes on the memory page, or the identity page for a profile detail; never past a page marker. */
+function insertFactsIntoPages(markdown: string, facts: readonly SoulFact[]): { markdown: string; saved: number } {
+  let base = repairMemoryV2(markdown);
+  const keys = storedFactKeys(base);
+  let saved = 0;
+  const replaceLine = (index: number, text: string | null) => {
+    const lines = base.split("\n");
+    lines.splice(index, 1, ...(text === null ? [] : [`- ${text}`]));
+    base = lines.join("\n");
+  };
+  const additions: Array<{ page: "memory" | "identity"; section: string; text: string }> = [];
+  for (const raw of facts) {
+    const text = normalizeFact(raw);
+    const key = factKey(text);
+    const usable = Boolean(text && key && text !== "[credential omitted]");
+    if (typeof raw !== "string" && raw.mutation) {
+      if (!isSoulFact(raw)) throw new Error("Invalid memory mutation.");
+      const { kind, target } = raw.mutation;
+      const offered = scanSoulBullets(base).filter(candidate => candidate.target === target);
+      if (offered.length !== 1) throw new Error("Memory changed during preparation. Reassess before updating it.");
+      // A correction stays on the page the fact already lives on.
+      replaceLine(offered[0]!.lineIndex, kind === "correct" && usable && !keys.has(key) ? text : null);
+      if (usable) keys.add(key);
+      saved += 1;
+      continue;
+    }
+    if (!usable || keys.has(key)) continue;
+    keys.add(key);
+    saved += 1;
+    const label = /^([^:\n]{1,64}?)\s*:\s*\S/.exec(text)?.[1];
+    if (label && IDENTITY_LABELS.has(soulFactKey(label))) {
+      // Only on the core pages: a topic page may carry somebody else's "Location".
+      const topics = base.split("\n").findIndex(line => /^<!--\s*PAGE:(?!\s*(?:memory|identity|soul)\b)/.test(line));
+      const same = scanSoulBullets(base).filter(candidate => (topics < 0 || candidate.lineIndex < topics) &&
+        readLabelledSoulFacts(candidate.target).has(soulFactKey(label))).at(-1);
+      if (same) { replaceLine(same.lineIndex, text); continue; }
+      additions.push({ page: "identity", section: "Owner Profile", text });
+    } else additions.push({ page: "memory", section: typeof raw === "string" ? "Facts" : raw.section, text });
+  }
+  if (additions.length) {
+    const parsed = parseMemoryV2(base);
+    if (!parsed.ok) throw new Error("Memory pages could not be read.");
+    base = serializeMemoryV2(parsed.pages.map(page => ({ ...page,
+      body: additions.filter(item => item.page === page.slug)
+        .reduce((body, item) => insertSoulFacts(body, item.section, [item.text]), page.body) })));
+  }
+  return { markdown: base, saved };
+}
+
 function appendFactsToMarkdown(markdown: string, facts: readonly SoulFact[]): {
   markdown: string;
   saved: number;
 } {
+  if (isMemoryV2Markdown(markdown)) return appendFactsToPages(markdown, facts);
   let base = normalizeSoulDocument(markdown).trim() || emptySoulDocument().trim();
   let mutations = 0;
   for (const fact of facts) {
@@ -401,6 +571,9 @@ function cacheDocument(params: {
     vaultEpoch: snapshotVaultSessionEpoch(),
   };
   cache.set(params.userId, entry);
+  if (isMemoryV2Markdown(entry.markdown)) {
+    noteStoredMemoryV2(params.userId);
+  }
   notifyMemory(params.userId);
   return entry;
 }
@@ -450,13 +623,15 @@ async function readMarkdownMemory(params: {
     !isVaultSessionEpochCurrent(epoch) ||
     !isMarkdownMemoryGenerationCurrent(generation)
   ) return null;
-  const stored = snapshot ? readStoredDocument(snapshot.data) : null;
+  const stored = snapshot ? await openStoredDocument(params.userId, snapshot.data) : null;
+  const blank = stored ? "" : await blankDocument(params.userId);
+  if (!isVaultSessionEpochCurrent(epoch) || !isMarkdownMemoryGenerationCurrent(generation)) return null;
   if (snapshot && !stored) throw new Error("memory.md document is invalid.");
   // A local fact may have arrived while this cold/remote read was in flight.
   const pendingJobs = syncQueues.get(params.userId)?.jobs ?? [];
   const current = peekMarkdownMemory(params.userId);
   if (current !== beforeRead && !pendingJobs.length) return current;
-  const pending = applyPendingMemory(stored?.markdown ?? "", stored?.sourceSummaries ?? {}, pendingJobs);
+  const pending = applyPendingMemory(stored?.markdown ?? blank, stored?.sourceSummaries ?? {}, pendingJobs);
   return cacheDocument({
     userId: params.userId,
     markdown: pending.markdown,
@@ -534,6 +709,9 @@ export function markdownFactsFromCards(cards: readonly AgentPkmPreviewCard[], ca
     });
 }
 
+/** Page markers carry app-managed dates and flags, not the owner's text. */
+const withoutMarkers = (markdown: string) => markdown.split("\n").filter(line => !line.startsWith("<!-- PAGE:")).join("\n");
+
 /** Explicit deletions suppress older structured facts until the owner supplies them again. */
 function deletedLabelsAfter(before: string, after: string, previous: readonly string[] = []): string[] {
   const beforeFacts = readLabelledSoulFacts(before);
@@ -566,7 +744,7 @@ export async function appendMarkdownMemoryFacts(params: {
   if (facts.length === 0 && !params.completeKycIntake && !params.replaceSource && !params.pwmClaim) {
     return { success: true, saved: 0, markdown: peekMarkdownMemory(params.userId)?.markdown ?? null };
   }
-  const seed = peekMarkdownMemory(params.userId)?.markdown ?? emptySoulDocument();
+  const seed = peekMarkdownMemory(params.userId)?.markdown ?? (await blankDocument(params.userId) || emptySoulDocument());
   const seedSourceSummaries = peekMarkdownMemory(params.userId)?.sourceSummaries ?? {};
   const generation = snapshotMarkdownMemoryGeneration();
   const epoch = snapshotVaultSessionEpoch();
@@ -590,8 +768,8 @@ export async function appendMarkdownMemoryFacts(params: {
     beforeEffect: async () => { await params.beforeEffect?.(); await assertReceiptWriteFence(params); },
     idempotencyScope: params.idempotencyScope,
     mayPublish,
-    build: (context) => {
-      const stored = readStoredDocument(context.currentDomainData);
+    build: async (context) => {
+      const stored = await openStoredDocument(params.userId, context.currentDomainData);
       if (stored?.chatMemoryCheckpoint) {
         chatMemoryCheckpoint = stored.chatMemoryCheckpoint;
       }
@@ -613,11 +791,11 @@ export async function appendMarkdownMemoryFacts(params: {
         domainData: {
           ...record(context.currentDomainData),
           schema_version: MARKDOWN_MEMORY_SCHEMA,
-          markdown: appended.markdown,
+          ...storedDocumentFields(context.currentDomainData, { markdown: appended.markdown, sourceSummaries,
+            ...(isMemoryV2Markdown(appended.markdown) ? { checkpoint: stored?.chatMemoryCheckpoint } : {}), updatedAt }),
           _deleted_fact_labels: deletedFactLabels,
           updated_at: updatedAt,
           ...(kycIntakeCompletedAt ? { _kyc_intake_completed_at: kycIntakeCompletedAt } : {}),
-          ...(Object.keys(sourceSummaries).length ? { _source_summaries: sourceSummaries } : {}),
           ...(Object.keys(pwmClaims).length ? { _pwm_claims: pwmClaims } : {}),
         },
         summary: {
@@ -651,6 +829,7 @@ export async function appendMarkdownMemoryFacts(params: {
     });
   }
   if (result.idempotentReplay) requestMemoryReconciliation(params.userId);
+  else if (mayPublish()) copyToSandbox(params.userId, writtenMarkdown, result.updatedAt ?? new Date().toISOString());
   return { success: true, saved, markdown: writtenMarkdown };
 }
 
@@ -743,7 +922,7 @@ async function flushMarkdownMemory(userId: string, queue: SyncQueue): Promise<vo
 /** Publish accepted facts immediately; encryption and CAS commits run in parallel with chat. */
 export async function stageMarkdownMemoryFacts(params: Omit<AppendParams, "pwmClaim"> & { recoveryKey?: string; stagingOrder?: number; onCommitted?: () => void }): Promise<MarkdownMemoryAppendResult> {
   await params.beforeEffect?.();
-  if (!params.replaceSource && !params.completeKycIntake) {
+  if (!params.replaceSource && !params.completeKycIntake && await resolveMemoryFormat(params.userId) !== "v2") {
     try {
       const { peekActiveSharedWiki } = await import("@/lib/files/wiki/active-shared-wiki");
       const activeWiki = peekActiveSharedWiki();
@@ -949,6 +1128,9 @@ export function renewMarkdownMemorySession(params: {
   const entry = cache.get(params.userId);
   if (!entry || entry.vaultEpoch !== params.previousEpoch) return;
   cache.set(params.userId, { ...entry, vaultEpoch: snapshotVaultSessionEpoch() });
+  if (isMemoryV2Markdown(entry.markdown)) {
+    noteStoredMemoryV2(params.userId);
+  }
   observeMemoryChanges(params);
   const queue = syncQueues.get(params.userId);
   if (queue) {
@@ -973,8 +1155,10 @@ export async function replaceMarkdownMemoryDocument(params: {
   expectedMarkdown: string;
   expectedPersisted: boolean;
   beforeEffect: () => Promise<void>;
+  /** Version-history label for the document this write replaces. */
+  revisionReason?: "owner_edit" | "restore";
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
-  return replaceMarkdownMemory({ ...params,
+  return replaceMarkdownMemory({ ...params, revisionReason: params.revisionReason ?? "owner_edit",
     confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" } });
 }
 
@@ -984,8 +1168,21 @@ export async function replaceChatMarkdownMemory(params: {
   markdown: string; expectedMarkdown: string; expectedPersisted: boolean;
   expectedCheckpoint: ChatMemoryCheckpoint; checkpoint: ChatMemoryCheckpoint;
   confirmation: PkmWriteAuthorization; beforeEffect: () => Promise<void>;
+  /** v2 version-history label for the document this write replaces. */
+  revisionReason?: string;
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
   return replaceMarkdownMemory(params);
+}
+
+/** The bounded v2 version history (newest first). Read straight from the encrypted domain. */
+export async function loadMemoryV2Revisions(params: {
+  userId: string; vaultKey: string; vaultOwnerToken: string;
+}): Promise<MemoryV2Revision[]> {
+  const snapshot = await PkmDomainResourceService.getStaleFirst({
+    userId: params.userId, domain: MARKDOWN_MEMORY_DOMAIN, vaultKey: params.vaultKey,
+    vaultOwnerToken: params.vaultOwnerToken, forceRefresh: true, backgroundRefresh: false,
+  });
+  return readMemoryV2Revisions(record(record(snapshot?.data)[MEMORY_V2_SLOT])._revisions);
 }
 
 async function replaceMarkdownMemory(params: {
@@ -993,13 +1190,16 @@ async function replaceMarkdownMemory(params: {
   markdown: string; expectedMarkdown: string; expectedPersisted: boolean;
   confirmation: PkmWriteAuthorization; beforeEffect: () => Promise<void>;
   expectedCheckpoint?: ChatMemoryCheckpoint; checkpoint?: ChatMemoryCheckpoint;
+  revisionReason?: string;
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
   const local = peekMarkdownMemory(params.userId);
   if (local && local.markdown !== params.expectedMarkdown) return { success: false, conflict: true, message: "memory.md changed while you were editing. Your draft is still here." };
   const previousQueue = syncQueues.get(params.userId);
   if (previousQueue?.running || previousQueue?.jobs.length) return { success: false, message: "Your latest memories haven't finished syncing. Your draft is still here; retry sync before saving changes." };
   const cleaned = omitCredentialsFromMemory(params.markdown).trimEnd();
-  const markdown = cleaned.trim() ? `${cleaned}\n` : "";
+  // A paged document stays paged whatever the writer sent, so a lost marker can never reset it.
+  const markdown = isMemoryV2Markdown(params.expectedMarkdown) ? repairMemoryV2(`${cleaned}\n`)
+    : cleaned.trim() ? `${cleaned}\n` : "";
   if (markdown.length > MAX_MARKDOWN_MEMORY_CHARS) {
     return { success: false, message: "memory.md is too long. Shorten it before saving." };
   }
@@ -1030,8 +1230,8 @@ async function replaceMarkdownMemory(params: {
     confirmation: params.confirmation,
     beforeEffect: params.beforeEffect,
     mayPublish: () => isVaultSessionEpochCurrent(epoch),
-    build: (context) => {
-      const stored = readStoredDocument(context.currentDomainData);
+    build: async (context) => {
+      const stored = await openStoredDocument(params.userId, context.currentDomainData);
       kycIntakeCompletedAt = stored?.kycIntakeCompletedAt ?? kycIntakeCompletedAt;
       sourceSummaries = stored?.sourceSummaries ?? sourceSummaries;
       deletedFactLabels = stored?.deletedFactLabels ?? deletedFactLabels;
@@ -1045,12 +1245,21 @@ async function replaceMarkdownMemory(params: {
         throw new Error("Markdown memory changed during editing.");
       }
       deletedFactLabels = deletedLabelsAfter(currentMarkdown, markdown, deletedFactLabels);
+      // Chat facts still waiting are withdrawn so they cannot bring back what the
+      // owner removed. A paged edit that only adds lines removed nothing.
+      const removesNothing = isMemoryV2Markdown(currentMarkdown) && onlyAddsTo(withoutMarkers(currentMarkdown), withoutMarkers(markdown));
       chatMemoryCheckpoint = params.checkpoint ?? { ...chatMemoryCheckpoint,
-        editGeneration: chatMemoryCheckpoint.editGeneration + 1 };
+        editGeneration: chatMemoryCheckpoint.editGeneration + (removesNothing ? 0 : 1) };
       const updatedAt = new Date().toISOString();
+      // v2: keep a bounded version history of the document being replaced.
+      const priorRevisions = record(record(context.currentDomainData)[MEMORY_V2_SLOT])._revisions;
+      const revisions = isMemoryV2Markdown(currentMarkdown) && currentMarkdown !== markdown
+        ? pushMemoryV2Revision(priorRevisions, currentMarkdown, params.revisionReason ?? "update")
+        : readMemoryV2Revisions(priorRevisions);
       return {
-        domainData: { ...context.currentDomainData, schema_version: MARKDOWN_MEMORY_SCHEMA, markdown,
-          _deleted_fact_labels: deletedFactLabels, _chat_memory: chatMemoryCheckpoint, updated_at: updatedAt,
+        domainData: { ...context.currentDomainData, schema_version: MARKDOWN_MEMORY_SCHEMA,
+          ...storedDocumentFields(context.currentDomainData, { markdown, sourceSummaries, checkpoint: chatMemoryCheckpoint, revisions, updatedAt }),
+          _deleted_fact_labels: deletedFactLabels, updated_at: updatedAt,
           ...(Object.keys(pwmClaims).length ? { _pwm_claims: pwmClaims } : {}) },
         summary: { schema_version: MARKDOWN_MEMORY_SCHEMA, storage_mode: "encrypted_markdown", character_count: markdown.length, updated_at: updatedAt },
       };
@@ -1068,6 +1277,7 @@ async function replaceMarkdownMemory(params: {
     kycIntakeCompletedAt: queue.jobs.some(job => job.completeKycIntake)
       ? peekMarkdownMemory(params.userId)?.kycIntakeCompletedAt ?? kycIntakeCompletedAt : kycIntakeCompletedAt });
   releaseQueue();
+  copyToSandbox(params.userId, markdown, result.updatedAt ?? new Date().toISOString());
   return { success: true, markdown };
 }
 
@@ -1082,13 +1292,16 @@ export function markdownMemoryToAgentContext(
   // #9370 Decision 5: `memory.md` and `identity.md` are owner evidence only;
   // `soul.md` persona/voice routes strictly through the closed OwnerStyleSettings
   // channel so freeform Markdown can never act as authored system instructions.
+  // v2: the single document already contains every page (memory, identity,
+  // soul and wiki pages). Legacy per-file fields are retired and never sent.
+  const paged = isMemoryV2Markdown(markdown);
   const extraSections: string[] = [];
-  if (memory.identityMarkdown?.trim()) {
+  if (!paged && memory.identityMarkdown?.trim()) {
     extraSections.push(`## Identity (identity.md)\n\n${memory.identityMarkdown.trim()}`);
   }
   const combinedText = extraSections.length > 0
     ? [markdown.trimEnd(), ...extraSections].filter(Boolean).join("\n\n").slice(0, MAX_MARKDOWN_MEMORY_CHARS)
-    : markdown;
+    : paged && isMemoryV2Blank(markdown) ? "" : markdown;
   const bulletCount = combinedText.split("\n").filter((line) => /^\s*[-*]\s+/.test(line)).length;
   const usedChars = combinedText.length;
   return {

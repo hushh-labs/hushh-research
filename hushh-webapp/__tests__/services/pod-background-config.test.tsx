@@ -18,7 +18,7 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", async (original) => ({
+vi.mock("@hushh/morphy/ui/morphy", async (original) => ({
   ...(await original<object>()),
   morphyToast: { error: vi.fn(), success: vi.fn() },
 }));
@@ -136,14 +136,14 @@ describe("Stage 2a pod-background-config & Session-only lockdown UI", () => {
     render(<PodSessionLockdownControl />);
     const control = await screen.findByTestId("pod-session-only-lockdown");
     expect(control).toHaveTextContent(
-      "Off · One quietly prepares drafts and memory updates while you are away.",
+      "On · One finishes tasks, drafts, and memory updates while you are away.",
     );
 
-    const toggle = screen.getByRole("switch", { name: "Session-only lockdown" });
+    const toggle = screen.getByRole("switch", { name: "Work in the background" });
     fireEvent.click(toggle);
 
     await waitFor(() => {
-      expect(control).toHaveTextContent("Paused · One runs only while your app is open.");
+      expect(control).toHaveTextContent("Off · One works only while you have the app open.");
     });
   });
 });

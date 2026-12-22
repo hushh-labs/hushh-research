@@ -1,4 +1,4 @@
-import { ConnectTypeScale } from "../../lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "../../packages/morphy/src/ui/connect-type-scale";
 import { MoonIcon } from "../../components/icons";
 import { FeedRow } from "../../components/feed/feed-row";
 import { presentFeedItem } from "../../lib/feed/feed-item-renderers";
@@ -45,6 +45,7 @@ function Workspace() {
       onAddPeople={async (_id, userIds) => {
         circle.current = { ...circle.current, memberCount: circle.current.memberCount + userIds.length,
           members: [...circle.current.members, ...initial.members.filter((member) => userIds.includes(member.userId))] };
+        return userIds;
       }} onComplete={() => {
         setMemberSetup(false);
         setCreating(false);
@@ -65,6 +66,7 @@ function Workspace() {
       onInviteConnections={async (_id, userIds) => {
         circle.current = { ...circle.current, memberCount: circle.current.memberCount + userIds.length,
           members: [...circle.current.members, ...initial.members.filter((member) => userIds.includes(member.userId))] };
+        return userIds;
       }} onCancelMemberInvite={async () => {}} onLeave={async () => {}} onDelete={async () => {}}
       renderChat={(loaded, { active, readingBlocked }) => <CircleChat session={session} circleName={loaded.name} initialOpen active={active} readingBlocked={readingBlocked} collapsible={false} />}
     />

@@ -33,6 +33,8 @@ export type BriefEvidence = {
   sourceId: string;
   /** "You" for the owner's own message, otherwise the sender as the mail names them. */
   from: string;
+  /** Exact received From address projected from the mail header, when available. */
+  senderAddress?: string;
   /** The day the message was sent, `YYYY-MM-DD`. */
   on: string;
   direction: "sent" | "received";
@@ -67,7 +69,9 @@ export type DueRole = "promised" | "needed_by" | "due";
 
 /** One independent request or promise inside a conversation. A card holds all of its conversation's. */
 export type Obligation = {
+  autoTrack?: boolean;
   rescheduleMissed?: boolean;
+  requestType?: "meeting_request" | "document_or_information" | "other";
   id: string;
   kind: AttentionKind;
   title: string;
@@ -175,17 +179,8 @@ export type BriefReminder = {
   revised?: { from: string; fromText: string | null };
 };
 
-/** How far back a mailbox's first scan reads, in days. The owner chooses once. */
-export const SCAN_WINDOW_CHOICES = [1, 7, 30, 90] as const;
-export type ScanWindowDays = (typeof SCAN_WINDOW_CHOICES)[number];
-export const RECOMMENDED_SCAN_WINDOW: ScanWindowDays = 7;
-
-export type ScanWindow = {
-  /** The window this mailbox is read with. Null while it is waiting for the owner's choice. */
-  days: number | null;
-  /** True for a mailbox that was just connected: nothing is read until the owner chooses. */
-  needed: boolean;
-};
+export type SharedMailHistoryDays = 7 | 30 | 90;
+export type MailHistoryChoice = { days: SharedMailHistoryDays | 180 | 365 } | { since: number };
 
 export type MailBrief = {
   account: string;
@@ -198,13 +193,21 @@ export type MailBrief = {
   scanPaused?: boolean;
   /** Conversations read so far, and about how many the mailbox holds when that is known. */
   scanProgress?: { checked: number; total: number | null };
-  coverage: { messages: number; windowDays: number; mayBePartial: boolean };
+  lastSyncedAt?: number | null;
+  coverage: {
+    messages: number; windowDays: number; mayBePartial: boolean;
+    syncComplete?: boolean;
+    historySince?: number | null;
+    mixedWindows?: boolean;
+    initialBootstrapCompleted?: boolean;
+    coveredSince?: number | null;
+    extendingSince?: number | null;
+    uncoveredGaps?: Array<{from: number; to: number}>;
+  };
   attention: AttentionItem[];
   updates: UpdateItem[];
   /** Upcoming dates the mail states. Empty from a source that does not offer them. */
   reminders: BriefReminder[];
-  /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
-  window?: ScanWindow;
   incomplete?: ("attention" | "updates" | "reminders")[];
   /**
    * Reminders a later email closed (the delivery arrived, the request was withdrawn). A reminder the
@@ -256,7 +259,12 @@ function parseEvidence(value: unknown): BriefEvidence {
     throw malformed();
   }
   const role = row.role === "original" || row.role === "update" ? row.role : undefined;
-  return { sourceId, from, on, direction: row.direction, quote, ...(role && { role }) };
+  const senderAddress = row.direction === "received" ? nullableText(row.sender_address) : null;
+  return {
+    sourceId, from, on, direction: row.direction, quote,
+    ...(senderAddress && senderAddress.length <= 254 && { senderAddress }),
+    ...(role && { role }),
+  };
 }
 
 function parseEvidenceList(value: unknown): BriefEvidence[] {
@@ -319,6 +327,9 @@ function parseObligation(value: unknown): Obligation {
     due: parseDue(item.due),
     term,
     status: item.status,
+    ...(item.auto_track === true && item.status === "open" && { autoTrack: true }),
+    ...(item.request_type === "meeting_request" || item.request_type === "document_or_information" || item.request_type === "other"
+      ? { requestType: item.request_type } : {}),
     ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,
@@ -540,19 +551,6 @@ function parseReminder(value: unknown): BriefReminder | null {
   };
 }
 
-function parseWindow(value: unknown): ScanWindow | undefined {
-  const row = record(value);
-  if (!row || typeof row.needed !== "boolean") return undefined;
-  // A mailbox read before the choice existed reports the window it was read with (21 days).
-  const days = typeof row.days === "number" && Number.isInteger(row.days) && row.days > 0 && row.days <= 365 ? row.days : null;
-  return { days, needed: row.needed };
-}
-
-function windowOf(root: Record<string, unknown>): { window?: ScanWindow } {
-  const window = parseWindow(root.window);
-  return window ? { window } : {};
-}
-
 function unique<T extends { id: string }>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
@@ -562,6 +560,23 @@ function scanProgress(scan: Record<string, unknown> | null): { scanProgress?: Ma
   if (!scan || scan.complete !== false || typeof scan.checked !== "number" || !Number.isFinite(scan.checked)) return {};
   const total = typeof scan.total === "number" && Number.isFinite(scan.total) && scan.total >= scan.checked ? scan.total : null;
   return { scanProgress: { checked: scan.checked, total } };
+}
+
+// Remove once supported hubs and owner pods no longer return the first-scan choice gate.
+export const LEGACY_BRIEF_WINDOW = { scan_window_days: 7 } as const;
+
+export function legacyBriefNeedsWindow(wire: unknown): boolean {
+  return record(record(wire)?.window)?.needed === true;
+}
+
+type BriefResponse = { brief: MailBrief; needsLegacyWindow: boolean };
+
+function briefResponse(wire: unknown, expectedAccount?: string | null): BriefResponse {
+  const brief = parseMailBrief(wire);
+  if (expectedAccount && brief.account !== expectedAccount) {
+    throw new MailOverviewError("account_changed");
+  }
+  return { brief, needsLegacyWindow: legacyBriefNeedsWindow(wire) };
 }
 
 export function parseMailBrief(body: unknown): MailBrief {
@@ -589,10 +604,27 @@ export function parseMailBrief(body: unknown): MailBrief {
     ...(record(root.scan)?.complete === false && {scanInProgress: true}),
     ...(record(root.scan)?.paused === true && record(root.scan)?.complete === false && {scanPaused: true}),
     ...scanProgress(record(root.scan)),
+    ...(root.last_synced_at === null || typeof root.last_synced_at === "number"
+      ? { lastSyncedAt: root.last_synced_at } : {}),
     coverage: {
       messages: coverage.messages,
       windowDays: coverage.window_days,
       mayBePartial: coverage.may_be_partial,
+      ...(record(root.scan)?.stored === false ? { syncComplete: false }
+        : typeof coverage.sync_complete === "boolean" && {
+            syncComplete: coverage.sync_complete && record(root.scan)?.complete !== false,
+          }),
+      ...(typeof coverage.history_since === "number" && { historySince: coverage.history_since }),
+      ...(typeof coverage.initial_bootstrap_completed === "boolean" && {
+        initialBootstrapCompleted: coverage.initial_bootstrap_completed,
+        coveredSince: typeof coverage.covered_since === "number" ? coverage.covered_since : null,
+        extendingSince: typeof coverage.extending_since === "number" ? coverage.extending_since : null,
+        uncoveredGaps: Array.isArray(coverage.uncovered_gaps) ? coverage.uncovered_gaps.flatMap(value => {
+          const gap = record(value);
+          return typeof gap?.from === "number" && typeof gap.to === "number" && gap.to > gap.from
+            ? [{from: gap.from, to: gap.to}] : [];
+        }) : [],
+      }),
     },
     incomplete: Array.isArray(root.incomplete)
       ? root.incomplete.filter((key): key is "attention" | "updates" | "reminders" => key === "attention" || key === "updates" || key === "reminders")
@@ -606,7 +638,6 @@ export function parseMailBrief(body: unknown): MailBrief {
       }),
     ),
     ...closedRemindersOf(root),
-    ...windowOf(root),
     ...verificationOf(root),
   };
 }
@@ -670,17 +701,32 @@ const BRIEF_STAGES: ReadonlySet<string> = new Set(["connecting", "reading", "ass
  * second model run.
  */
 export async function fetchMailBrief(
-  input: Auth & { scanWindowDays?: ScanWindowDays | null; onStage?: (stage: BriefStage) => void },
+  input: Auth & { onStage?: (stage: BriefStage) => void; historyDays?: SharedMailHistoryDays },
 ): Promise<MailBrief> {
-  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
-  // answer and ignores any later one, so a repeat is harmless.
-  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
-  const body = { ...accountField(input), ...choice };
-  if (input.onStage) {
-    const streamed = await streamBrief(body, input, input.onStage);
-    if (streamed) return streamed;
+  if (input.historyDays !== undefined && !input.expectedAccount) throw new MailOverviewError("account_changed");
+  const body = { ...accountField(input), ...(input.historyDays !== undefined && { history_days: input.historyDays }) };
+  const onStage = input.onStage;
+  const plainBrief = async (fields: Record<string, unknown>, auth: Auth) =>
+    briefResponse(
+      await overviewPost("/brief", fields, { ...auth, timeoutMs: BRIEF_TIMEOUT_MS }),
+      auth.expectedAccount,
+    );
+  const streamed = onStage ? await streamBrief(body, input, onStage) : null;
+  const first = streamed ?? await plainBrief(body, input);
+  if (input.historyDays !== undefined && (first.needsLegacyWindow || first.brief.coverage.windowDays !== input.historyDays)) {
+    throw malformed();
   }
-  return parseMailBrief(await overviewPost("/brief", body, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }));
+  if (!first.needsLegacyWindow) return first.brief;
+
+  // The older hub has read nothing. Retry once on the same transport and mailbox.
+  if (input.signal?.aborted) throw new MailOverviewError("aborted");
+  const auth = { ...input, expectedAccount: first.brief.account };
+  const fields = { ...accountField(auth), ...LEGACY_BRIEF_WINDOW };
+  const retried = streamed && onStage
+    ? await streamBrief(fields, auth, onStage)
+    : await plainBrief(fields, auth);
+  if (!retried || retried.needsLegacyWindow) throw malformed();
+  return retried.brief;
 }
 
 /** The brief over the hub's stream, or `null` when this hub has none (the caller then reads it plainly). */
@@ -688,7 +734,7 @@ async function streamBrief(
   body: Record<string, unknown>,
   input: Auth,
   onStage: (stage: BriefStage) => void,
-): Promise<MailBrief | null> {
+): Promise<BriefResponse | null> {
   const vaultOwnerToken = String(input.vaultOwnerToken || "").trim();
   if (!vaultOwnerToken) throw new MailOverviewError("auth_missing");
   // The plain read gives up after BRIEF_TIMEOUT_MS; a stream that keeps its heartbeat but never answers must too.
@@ -747,7 +793,7 @@ async function streamBrief(
   const decoder = new TextDecoder();
   let buffer = "";
   // Held in an object: the closure below assigns it, which control-flow analysis does not follow.
-  const got: { brief: MailBrief | null } = { brief: null };
+  const got: { brief: BriefResponse | null } = { brief: null };
   const dispatch = (frame: { event: string; data: string }) => {
     let payload: Record<string, unknown> | null;
     try {
@@ -765,7 +811,7 @@ async function streamBrief(
         messages: typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null,
       });
     } else if (frame.event === "result") {
-      got.brief = parseMailBrief(payload.brief);
+      got.brief = briefResponse(payload.brief, input.expectedAccount);
     } else if (frame.event === "error") {
       const code = typeof payload.code === "string" ? payload.code : null;
       const status = typeof payload.status === "number" ? payload.status : 0;

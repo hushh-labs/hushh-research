@@ -1,4 +1,4 @@
-import { ConnectTypeScale } from "@/lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { startFramePacingProbe } from "../../lib/perf/frame-pacing";
 import React, { useState } from "react";
 import { CircleMemberActionsMenu } from "../../components/one-location/redesign/circles/circle-member-actions-menu";
@@ -6,7 +6,7 @@ import { Dialog, DialogTitle } from "../../components/ui/dialog";
 import { CreateCirclePeopleStep } from "../../components/one-location/redesign/circles/create-circle-people-step";
 import { Sheet, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
 import { AlertDialog, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "../../components/ui/alert-dialog";
-import { AdaptiveSheetContent, TaskDialogContent, TaskAlertDialogContent, taskSurfaceStyles } from "../../lib/morphy-ux/ui/task-surfaces";
+import { AdaptiveSheetContent, TaskDialogContent, TaskAlertDialogContent, taskSurfaceStyles } from "../../packages/morphy/src/ui/task-surfaces";
 import { LivingCirclePanel } from "../../components/connect/circles/living-circle-panel";
 import { createRoot } from "react-dom/client";
 import { CircleInvitePeopleSheet } from "../../components/one-location/redesign/circles/circle-grow-actions";
@@ -60,7 +60,7 @@ function Fixture() {
     circleId="trusted"
     circleName="Trusted"
     onLoadEligibleConnections={async () => ({ eligibleConnections, pendingInvites: [], remainingCapacity: 50 })}
-    onInviteConnections={async () => {}}
+    onInviteConnections={async (_id, userIds) => userIds}
     onCancelMemberInvite={async () => {}}
   />
   );

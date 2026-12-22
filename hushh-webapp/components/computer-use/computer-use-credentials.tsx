@@ -15,7 +15,7 @@ import { WebsiteCredentialError, type WebsiteLoginSummary } from "@/lib/pkm/webs
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 
@@ -245,7 +245,7 @@ export function WalletCheckoutBlindBrokerCard({
         </p>
       ) : cards.length === 0 ? (
         <p role="status" className="text-xs text-muted-foreground">
-          No Blind Broker cards are enabled in Wallet. Choose Type myself or enable Blind Broker in Vault &amp; Secrets.
+          No autofill cards are enabled in Wallet. Choose Type myself or allow checkout autofill in Wallet.
         </p>
       ) : (
         <div className="space-y-2">

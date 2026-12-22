@@ -46,7 +46,7 @@ vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: mocks.user, userId: mocks.userId, loading: mocks.loading }),
 }));
 
-vi.mock("@/lib/stores/kai-session-store", () => ({
+vi.mock("@/lib/stores/finance-session-store", () => ({
   useKaiSession: (selector: (state: unknown) => unknown) =>
     selector({
       setLastKaiPath: mocks.setLastKaiPath,

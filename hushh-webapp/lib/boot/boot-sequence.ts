@@ -33,8 +33,8 @@ export const BOOT_STAGES = [
 
 export type BootStage = (typeof BOOT_STAGES)[number];
 
-/** Primary waking title shared across the boot surface and Chat header capsule. */
-export const BOOT_TITLE = "Your agent is waking up";
+/** App guards run before Chat knows whether an agent needs to start. */
+export const BOOT_TITLE = "Opening Hussh…";
 export const BOOT_STUCK_TEXT = "This is taking longer than usual.";
 export const BOOT_RETRY_LABEL = "Try again";
 
@@ -99,6 +99,16 @@ export function createShuffledWakeOrder(
 
 export const BOOT_WAKE_ROTATE_START_MS = 1_600;
 export const BOOT_WAKE_ROTATE_INTERVAL_MS = 2_400;
+
+/**
+ * Rotating agent-wake copy belongs exclusively to workspace startup
+ * (`stage === "workspace"`), never to pre-vault session, vault, phone, or
+ * setup gates — otherwise a slow pre-vault bootstrap reads as if the app is
+ * warming up the Private Pod before letting the person unlock their Vault.
+ */
+export function shouldRotateBootWakeMessages(stage: BootStage | null): boolean {
+  return stage === "workspace";
+}
 
 /**
  * Timing contract.

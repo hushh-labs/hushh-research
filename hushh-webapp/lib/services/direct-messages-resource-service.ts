@@ -28,10 +28,27 @@ export class DirectMessagesResourceService {
     return session;
   }
 
+  /** Route-token writers survive message mutations and fence only on user sign-out or cache clear. */
+  static beginRouteRequest(owner: string): object {
+    const key = CACHE_KEYS.DIRECT_MESSAGE_ROUTE_SESSION(owner);
+    const existing = cache().get<object>(key);
+    if (existing) return existing;
+    const session = {};
+    cache().set(key, session, TTL);
+    return session;
+  }
+
   static readThread(owner: string, selection: string): ThreadSnapshot | null {
     const entry = cache().get<ThreadSnapshot[]>(CACHE_KEYS.DIRECT_MESSAGE_THREADS(owner))
       ?.find((item) => item.selection === selection && Date.now() - item.savedAt <= TTL);
     return entry ?? null;
+  }
+
+  static readAllThreads(owner: string): ThreadSnapshot[] {
+    const entries = cache().get<ThreadSnapshot[]>(CACHE_KEYS.DIRECT_MESSAGE_THREADS(owner));
+    if (!entries?.length) return [];
+    const now = Date.now();
+    return entries.filter((item) => now - item.savedAt <= TTL);
   }
 
   static writeThread(owner: string, session: object, selection: string, thread: DirectMessageThread, messages: DirectMessage[]): void {
@@ -58,7 +75,9 @@ export class DirectMessagesResourceService {
   }
 
   static writeRoute(owner: string, session: object, route: DirectMessageSelection & { token: string }): void {
-    if (cache().get(CACHE_KEYS.DIRECT_MESSAGE_SESSION(owner)) !== session) return;
+    const routeSession = cache().get(CACHE_KEYS.DIRECT_MESSAGE_ROUTE_SESSION(owner));
+    const messageSession = cache().get(CACHE_KEYS.DIRECT_MESSAGE_SESSION(owner));
+    if (routeSession !== session && messageSession !== session) return;
     const key = CACHE_KEYS.DIRECT_MESSAGE_ROUTES(owner);
     const previous = cache().get<RouteSnapshot[]>(key) ?? [];
     cache().set(key, [...previous.filter((item) => item.token !== route.token && Date.now() - item.savedAt <= TTL),

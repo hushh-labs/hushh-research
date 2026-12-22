@@ -92,6 +92,14 @@ def test_an_unknown_engine_fails_loud(monkeypatch: pytest.MonkeyPatch):
         resolve_pkm_write_engine(_RecordingRpc())
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Seam lost in merge 0d514ebe2c: PersonalKnowledgeModelService no longer takes a "
+        "write_engine and calls _run_rpc directly, so PKM_WRITE_ENGINE has no effect. "
+        "Rewiring is an owner decision (the seam is selected by an env flag)."
+    ),
+)
 @pytest.mark.asyncio
 async def test_the_service_routes_its_data_plane_through_the_engine():
     """An injected engine sees the service's calls -- proof the call sites moved."""

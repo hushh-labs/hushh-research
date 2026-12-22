@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { RiaPicksList, mergeMarketCompanyFacts } from "@/components/kai/cards/renaissance-market-list";
+import { RiaPicksList, mergeMarketCompanyFacts } from "@/components/finance/cards/renaissance-market-list";
 import type { KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 
@@ -143,7 +143,7 @@ describe("RiaPicksList detail", () => {
     const detail = within(dialog);
 
     expect(dialog.querySelector('[data-symbol-avatar="true"]')).toBeTruthy();
-    expect(detail.getByText(/NVDA • Semiconductors/i)).toBeTruthy();
+    expect(detail.getByText(/NVDA • Technology/i)).toBeTruthy();
     expect(detail.getByText("USD · Quoted", { exact: false })).toBeTruthy();
     expect(detail.queryByText(/Advisor list detail/i)).toBeNull();
     expect(detail.queryByText(/Symbol repaired/i)).toBeNull();

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Brain,
@@ -16,8 +16,8 @@ import {
 } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { HelperText } from "@/components/app-ui/typography";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { StreamingCursor } from "@/lib/morphy-ux/streaming-cursor";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { StreamingCursor } from "@hushh/morphy/ui/streaming-cursor";
 import { cn } from "@/lib/utils";
 
 /** `waiting` is paused on the person (e.g. a review), neither running nor done. */
@@ -158,6 +158,58 @@ export function groupStreamProgressItems(
   });
 }
 
+const HUMAN_TOOL_BADGE_LABELS: Readonly<Record<string, string>> = {
+  propose_calendar_event: "Calendar proposal",
+  propose_calendar_reschedule: "Calendar reschedule",
+  propose_calendar_cancellation: "Calendar cancellation",
+  confirm_prepared_calendar_proposal: "Calendar confirmation",
+  calendar_free_slots: "Free times",
+  calendar_shared_free_slots: "Shared free times",
+  calendar_availability: "Availability check",
+  calendar_events: "Calendar events",
+  calendar_summary: "Schedule summary",
+  calendar_calendars: "Calendars",
+  calendar_event_detail: "Event details",
+  calendar_invitations: "Invitations",
+  open_calendar_invitation: "Invitation review",
+  calendar_opening_detail: "Time option",
+  calendar_insights: "Schedule insights",
+  calendar_changes: "Calendar changes",
+  calendar_meeting_notes: "Meeting notes",
+  calendar_evidence_check: "Meeting check",
+  gmail_search_mail: "Mail search",
+  gmail_scan_receipts: "Receipt scan",
+  gmail_read_thread: "Mail thread",
+  gmail_read_attachment: "Mail attachment",
+  gmail_list_needs_reply: "Needs reply",
+  gmail_mailbox_insights: "Mailbox insights",
+  gmail_manage_labels: "Mail labels",
+  gmail_manage_drafts: "Mail draft",
+  gmail_manage_settings: "Mail settings",
+  open_gmail_email_draft: "Email draft",
+  open_gmail_reply_draft: "Reply draft",
+  open_gmail_forward_draft: "Forward draft",
+  propose_gmail_mailbox_change: "Mailbox change",
+  propose_gmail_todo: "Email follow-up",
+  search_my_contacts: "Contacts search",
+  list_my_connections: "Connections",
+  start_browser_task: "Web task",
+};
+
+export function humanizeToolBadge(badge: string): string {
+  if (Object.hasOwn(HUMAN_TOOL_BADGE_LABELS, badge)) {
+    return HUMAN_TOOL_BADGE_LABELS[badge]!;
+  }
+  const words = badge
+    .replace(/^(propose|open|list|get|read|run)_/, "")
+    .split(/[._-]+/)
+    .filter(Boolean);
+  if (words.length === 0) return badge;
+  return words
+    .map((word, index) => (index === 0 ? word[0]!.toUpperCase() + word.slice(1) : word))
+    .join(" ");
+}
+
 function StreamStepRow({
   item,
   compactLabel = false,
@@ -195,9 +247,9 @@ function StreamStepRow({
           {item.toolBadge ? (
             <span
               data-adk-tool-badge={item.toolBadge}
-              className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground/45"
+              className="ml-1.5 text-[11px] font-normal text-muted-foreground/55"
             >
-              {item.toolBadge}
+              {humanizeToolBadge(item.toolBadge)}
             </span>
           ) : null}
         </p>
@@ -217,6 +269,7 @@ function StreamStepRow({
 function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
   const [open, setOpen] = useState(true);
   const [showAllSubsteps, setShowAllSubsteps] = useState(false);
+  const pointerCommittedAtRef = useRef(0);
   const visibleItems =
     showAllSubsteps || group.items.length <= PHASE_VISIBLE_SUBSTEP_CAP
       ? group.items
@@ -228,8 +281,24 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="group/phase flex w-full items-center justify-between gap-2 rounded-md py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        onPointerDown={(event) => {
+          if (event.button !== 0 || (event.pointerType && !event.isPrimary)) return;
+          pointerCommittedAtRef.current =
+            typeof performance !== "undefined" ? performance.now() : Date.now();
+          setOpen((current) => !current);
+        }}
+        onClick={(event) => {
+          const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+          if (
+            event.detail > 0 &&
+            pointerCommittedAtRef.current > 0 &&
+            now - pointerCommittedAtRef.current < 450
+          ) {
+            return;
+          }
+          setOpen((current) => !current);
+        }}
+        className="group/phase flex w-full items-center justify-between gap-2 rounded-[8px] py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span className="shrink-0" aria-hidden="true">
@@ -382,8 +451,8 @@ export function AppStreamSection({
         className={cn(
           "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
-            ? "-ml-2 min-h-7 rounded-lg bg-transparent px-2 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
-            : "w-full justify-between rounded-xl px-3 py-2",
+            ? "min-h-7 rounded-[8px] bg-transparent px-2.5 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
+            : "w-full justify-between rounded-[12px] px-3 py-2",
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}
       >
@@ -421,7 +490,7 @@ export function AppStreamSection({
             </span>
           ) : null}
           <ChevronDown
-            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
+            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[170ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
             aria-hidden="true"
           />
         </span>
@@ -437,7 +506,7 @@ export function AppStreamSection({
           "group/trace",
           appearance === "plain"
             ? "bg-transparent"
-            : "rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none",
+            : "rounded-[16px] border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 p-1 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[color-mix(in_oklab,var(--background)_92%,white_8%)] dark:shadow-none",
           className,
         )}
       >
@@ -574,9 +643,9 @@ export function AppStreamPanel({
   // or whenever a step needs attention, and collapse to one summary pill on done.
   const activityNeedsAttention = progressItems.some(
     (item) =>
-      item.status === "waiting" ||
       item.status === "error" ||
-      item.attentionOnDone === true,
+      item.attentionOnDone === true ||
+      (showActivityTrace && item.status === "waiting"),
   );
   const showActivity = progressItems.length > 0 &&
     (showActivityTrace || (!isStreaming && activityNeedsAttention));
@@ -622,7 +691,7 @@ export function AppStreamPanel({
         : formatConciseStepSummary(liveFocusStep)
       : undefined;
   const finishedSummaryTitle =
-    !isStreaming && progressItems.length > 0
+    !isStreaming && progressItems.length > 0 && showActivityTrace
       ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
           totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
         }${summaryDomains.length > 0 && progressItems.length >= 2 ? ` · ${summaryDomains.join(", ")}` : ""}`
@@ -652,6 +721,7 @@ export function AppStreamPanel({
               )
             ) : null}
             {showActivity ? (
+              showActivityTrace ? (
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
@@ -663,6 +733,21 @@ export function AppStreamPanel({
                   settledClosed={!isStreaming && !resolvedActivityOpen}
                   onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
+              ) : (
+                <div className="space-y-1">
+                  {progressItems
+                    .filter((item) => item.status === "error" || item.attentionOnDone === true)
+                    .map((item) => (
+                      <p
+                        key={item.id}
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {item.message || item.label}
+                      </p>
+                    ))}
+                </div>
+              )
             ) : null}
           </div>
         ) : null}

@@ -14,15 +14,28 @@
  * duplicate backend grants/requests or duplicate opaque thread messages.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { HelperText } from "@/components/app-ui/typography";
+import { MessageWalletCardSetup } from "./message-wallet-card-setup";
+import {
+  IllustratedRequestContent,
+  IllustratedRequestBody,
+  IllustratedRequestActions,
+} from "@/components/app-ui/illustrated-request-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   snapshotVaultSessionEpoch,
   isVaultSessionEpochCurrent,
+  subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
+  AnswerRequestAlreadyPendingError,
+  ANSWER_REQUEST_HELPER,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
 import {
@@ -32,16 +45,15 @@ import {
 } from "@/lib/services/person-profile-service";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
 import { PersonInformationRequestDialog } from "@/components/connections/person-information-request-dialog";
+import { messageInformationField, messageInformationGroup } from "@/lib/direct-messages/information-field-presentation";
 import { useLocationAccountSettings } from "@/lib/location/account-settings";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
-import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationEncryptedEnvelope,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
-import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
 import {
@@ -59,20 +71,20 @@ import {
 } from "@/lib/services/wallet-card-share-service";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   TaskDialogContent,
   TaskSurfaceBody,
   TaskSurfaceFooter,
   TaskSurfaceHeader,
-} from "@/lib/morphy-ux/ui/task-surfaces";
+} from "@hushh/morphy/ui/task-surfaces";
 import {
   formatAnswerRequestReference,
+  peopleShareMessageId,
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
-import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function defaultDateWindow(): { start: string; end: string } {
   const end = new Date();
@@ -108,9 +120,9 @@ function tagEnvelopePrecision(
 }
 
 const FORMAT_OPTIONS: Array<{ value: AnswerFormatPreference; label: string }> = [
-  { value: "either", label: "Answer or doc" },
-  { value: "pdf", label: "Document / PDF" },
-  { value: "structured", label: "Scoped answer" },
+  { value: "either", label: "Either" },
+  { value: "pdf", label: "Document" },
+  { value: "structured", label: "Answer" },
 ];
 
 type LocationDurationChoice = "1" | "4" | "24" | "until_stopped";
@@ -144,125 +156,183 @@ export function DirectMessageAnswerRequestDialog({
   peerPersonRef,
   peerDisplayName,
   onSendOpaqueMessage,
+  presentation,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   peerPersonRef: string;
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  /** Messages exposes a single-purpose card; existing callers retain format choice. */
+  presentation?: "question" | "document";
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
+  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const scope = useRef({ user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation });
+  scope.current = { user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation };
+  const lifetime = useRef(0);
+  const inFlight = useRef<symbol | null>(null);
+  const questionId = useId();
+  const questionHintId = useId();
   const [question, setQuestion] = useState("");
-  const [formatPreference, setFormatPreference] =
+  const [chosenFormat, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
+  const formatPreference = presentation === "document" ? "pdf" : presentation === "question" ? "either" : chosenFormat;
   const [submitting, setSubmitting] = useState(false);
+  const [alreadyRequested, setAlreadyRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Keep one idempotent request+message pair per unchanged draft so retry never duplicates.
   const idempotencyRef = useRef<{
     fingerprint: string;
     clientRequestId: string;
-    clientMessageId: string;
+    period: { start: string; end: string };
   } | null>(null);
+
+  useEffect(() => {
+    const retire = () => { lifetime.current += 1; inFlight.current = null; setSubmitting(false); };
+    retire();
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => { lifetime.current += 1; inFlight.current = null; stopAuth(); stopVault(); };
+  }, [user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation]);
 
   useEffect(() => {
     if (!open) {
       setError(null);
+      setAlreadyRequested(false);
       return;
     }
   }, [open]);
+  useEffect(() => { setAlreadyRequested(false); }, [peerPersonRef, userId]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting;
+  const canSubmit = Boolean(user && userId && isVaultUnlocked && vaultOwnerToken && trimmed.length >= 8 && trimmed.length <= 500 && !submitting && !alreadyRequested);
 
   const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
-    const fingerprint = `${peerPersonRef}:${formatPreference}:${trimmed}`;
+    if (!user || !userId || !canSubmit || inFlight.current || !vaultOwnerToken) return;
+    const principal = snapshotValidatedAuthSessionOwner();
+    if (!principal || principal.userId !== userId || !isValidatedAuthSessionOwnerCurrent(principal)) return;
+    const revision = lifetime.current;
+    const generation = getAuthSessionGeneration();
+    const epoch = snapshotVaultSessionEpoch();
+    const operation = Symbol();
+    inFlight.current = operation;
+    const isCurrent = () => lifetime.current === revision && inFlight.current === operation &&
+      scope.current.open && scope.current.user === user && scope.current.userId === userId &&
+      scope.current.peerPersonRef === peerPersonRef && scope.current.presentation === presentation &&
+      scope.current.isVaultUnlocked && scope.current.vaultOwnerToken === vaultOwnerToken &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      getAuthSessionGeneration() === generation && isVaultSessionEpochCurrent(epoch);
+    const fingerprint = JSON.stringify([userId, peerPersonRef, formatPreference, trimmed]);
     if (idempotencyRef.current?.fingerprint !== fingerprint) {
       idempotencyRef.current = {
         fingerprint,
         clientRequestId: stableUuid(),
-        clientMessageId: stableUuid(),
+        period: defaultDateWindow(),
       };
     }
-    const { clientRequestId, clientMessageId } = idempotencyRef.current;
+    const { clientRequestId, period: { start, end } } = idempotencyRef.current;
     setSubmitting(true);
     setError(null);
     try {
+      if (presentation === "question") {
+        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, isCurrent });
+        if (!isCurrent()) return;
+      }
       const idToken = await user.getIdToken();
-      const { start, end } = defaultDateWindow();
+      if (!isCurrent()) return;
       const { requestId } = await AnswerRequestService.create(
         idToken,
         peerPersonRef,
         {
           question: trimmed,
-          periodStart: start,
-          periodEnd: end,
+          ...(presentation === "question" ? {} : { periodStart: start, periodEnd: end }),
           engagementMode: "owner_deferred",
           formatPreference,
         },
-        { clientRequestId },
+        { clientRequestId, preventPendingDuplicate: true, isEffectCurrent: isCurrent },
       );
+      if (!isCurrent()) return;
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
-        clientMessageId,
+        peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
       );
+      if (!isCurrent()) return;
       idempotencyRef.current = null;
       setQuestion("");
       onOpenChange(false);
     } catch (caught) {
+      if (!isCurrent()) return;
+      if (caught instanceof AnswerRequestAlreadyPendingError) {
+        idempotencyRef.current = null;
+        setAlreadyRequested(true);
+      }
       setError(
         caught instanceof Error && caught.message
           ? caught.message
           : "Could not send this request. Retry to safely check the same request.",
       );
     } finally {
-      setSubmitting(false);
+      if (inFlight.current === operation) { inFlight.current = null; setSubmitting(false); }
     }
   };
 
   return (
     <Dialog modal open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <TaskDialogContent className="consent-presentation-surface">
-        <TaskSurfaceHeader>
-          <DialogTitle>Request answer or document from {peerDisplayName}</DialogTitle>
-          <DialogDescription>
-            {peerDisplayName} reviews your request first and taps Prepare with One when ready. No background wake-ups or silent access.
-          </DialogDescription>
-        </TaskSurfaceHeader>
-        <TaskSurfaceBody>
-          <div className="space-y-3">
-            <label className="block space-y-1.5 text-sm font-medium">
-              What do you need?
+      <IllustratedRequestContent
+        className="consent-presentation-surface"
+        intent={formatPreference === "pdf" ? "files" : "question"}
+        title={formatPreference === "pdf" ? "Request a document" : "Ask a question"}
+        description={`To ${peerDisplayName}`}
+        showCloseButton={!submitting}
+      >
+        <IllustratedRequestBody>
+          {!isVaultUnlocked ? <p role="status" className="text-sm text-muted-foreground">Unlock your vault to send this request.</p> : null}
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor={questionId} className="block font-medium">
+                {formatPreference === "pdf" ? "Which document do you need?" : "Your question"}
+              </label>
               <Textarea
+                id={questionId}
                 value={question}
                 onChange={(event) => {
                   setQuestion(event.target.value);
                   setError(null);
+                  setAlreadyRequested(false);
                 }}
                 disabled={submitting}
                 rows={3}
-                minLength={6}
+                minLength={8}
                 maxLength={500}
-                placeholder="e.g. Please share your latest W-9 PDF or confirm your current billing address."
+                placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What is the best way to contact you?"}
+                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              <span className="text-xs font-normal text-muted-foreground">
-                At least 6 characters. Shared as a live encrypted card in this thread.
-              </span>
-            </label>
+              {trimmed.length > 0 && trimmed.length < 8 ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
+              ) : null}
+            </div>
 
-            <fieldset disabled={submitting} className="space-y-1.5">
-              <legend className="text-sm font-medium">Preferred format</legend>
+            {!presentation ? <fieldset disabled={submitting} className="space-y-1.5">
+              <legend className="font-medium">Response</legend>
               <SegmentedControl
                 ariaLabel="Preferred format"
                 value={formatPreference}
                 options={FORMAT_OPTIONS}
-                onValueChange={(value) =>
-                  setFormatPreference(value as AnswerFormatPreference)
-                }
-                size="sm"
+                onValueChange={(value) => {
+                  setFormatPreference(value as AnswerFormatPreference);
+                  setAlreadyRequested(false);
+                  setError(null);
+                }}
+                className="h-auto w-full [&>button]:min-h-11"
               />
-            </fieldset>
+            </fieldset> : null}
+
+            {presentation === "question" ? <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText> : <p className="text-sm text-muted-foreground">They choose what to share.</p>}
+            {presentation === "question" ? <HelperText as="p">
+              Zero-wake arrival: {peerDisplayName}&apos;s agent stays asleep until they tap Check with One.
+            </HelperText> : null}
 
             {error ? (
               <p role="alert" className="text-sm text-destructive">
@@ -270,29 +340,37 @@ export function DirectMessageAnswerRequestDialog({
               </p>
             ) : null}
           </div>
-        </TaskSurfaceBody>
-        <TaskSurfaceFooter>
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            disabled={submitting}
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="blue-gradient"
-            effect="fill"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-            data-testid="dm-answer-request-submit"
-          >
-            {submitting ? "Sending…" : "Send request"}
-          </Button>
-        </TaskSurfaceFooter>
-      </TaskDialogContent>
+        </IllustratedRequestBody>
+        <IllustratedRequestActions>
+          <FlowActionGroup
+            secondary={
+              <Button
+                type="button"
+                data-consent-role="primary-action"
+                variant="none"
+                effect="fade"
+                disabled={submitting}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+            }
+            primary={
+              <Button
+                type="button"
+                data-consent-role="primary-action"
+                variant={canSubmit ? "blue-gradient" : "muted"}
+                effect="fill"
+                disabled={!canSubmit}
+                onClick={() => void handleSubmit()}
+                data-testid="dm-answer-request-submit"
+              >
+                {submitting ? "Sending…" : "Send request"}
+              </Button>
+            }
+          />
+        </IllustratedRequestActions>
+      </IllustratedRequestContent>
     </Dialog>
   );
 }
@@ -310,10 +388,12 @@ export function DirectMessageInfoRequestLauncher({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const { isVaultUnlocked } = useVault();
-  const infoRequest = usePersonInformationRequest(peerPersonRef);
+  const infoRequest = usePersonInformationRequest(peerPersonRef, { preventPendingDuplicate: true });
+  const resetDuplicate = infoRequest.resetDuplicate;
   const [availableScopes, setAvailableScopes] = useState<RequestablePersonScope[]>([]);
+  const [visibleScopeCount, setVisibleScopeCount] = useState(12);
   const [selectedScopeRefs, setSelectedScopeRefs] = useState<string[]>([]);
   const [loadingScopes, setLoadingScopes] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -332,7 +412,9 @@ export function DirectMessageInfoRequestLauncher({
 
   useEffect(() => {
     if (!open) {
+      setVisibleScopeCount(12);
       pendingSubmissionRef.current = null;
+      resetDuplicate?.();
       setSendError(null);
       setSendingMessage(false);
       return;
@@ -360,14 +442,26 @@ export function DirectMessageInfoRequestLauncher({
     return () => {
       active = false;
     };
-  }, [open, peerPersonRef, user]);
+  }, [open, peerPersonRef, user, resetDuplicate]);
 
+  const displayScopes = useMemo(() => availableScopes.map(messageInformationField), [availableScopes]);
   const selectedScopes = useMemo(
-    () => availableScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
-    [availableScopes, selectedScopeRefs],
+    () => displayScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
+    [displayScopes, selectedScopeRefs],
   );
+  const scopeGroups = useMemo(() => {
+    const groups = new Map<string, RequestablePersonScope[]>();
+    for (const scope of displayScopes.slice(0, visibleScopeCount)) {
+      const label = messageInformationGroup(scope);
+      const group = groups.get(label);
+      if (group) group.push(scope);
+      else groups.set(label, [scope]);
+    }
+    return [...groups];
+  }, [displayScopes, visibleScopeCount]);
 
   const toggleScope = (scopeRef: string) => {
+    resetDuplicate?.();
     setSendError(null);
     setSelectedScopeRefs((prev) =>
       prev.includes(scopeRef)
@@ -385,19 +479,20 @@ export function DirectMessageInfoRequestLauncher({
       selectedScopes.length <= 50 &&
       purpose.trim().length >= 8 &&
       purpose.trim().length <= 500 &&
+      !infoRequest.isAlreadyRequested?.({ scopeRefs: selectedScopes.map(scope => scope.scopeRef), purpose, durationHours }) &&
       !busy,
   );
 
   const handleSubmit = async () => {
-    if (busy) return;
+    if (!canSubmit || !userId) return;
     setSendError(null);
     const scopeRefs = selectedScopes.map((s) => s.scopeRef);
     const fingerprint = JSON.stringify([
+      userId,
       peerPersonRef,
       [...scopeRefs].sort(),
       purpose.trim(),
       durationHours,
-      price?.binding ?? null,
     ]);
 
     let pending =
@@ -416,7 +511,7 @@ export function DirectMessageInfoRequestLauncher({
       pending = {
         fingerprint,
         bundleId: submitted.bundle.bundleId,
-        clientMessageId: stableUuid(),
+        clientMessageId: peopleShareMessageId(userId, peerPersonRef, formatInfoRequestReference(submitted.bundle.bundleId)),
       };
       pendingSubmissionRef.current = pending;
     }
@@ -455,10 +550,12 @@ export function DirectMessageInfoRequestLauncher({
       purpose={purpose}
       durationHours={durationHours}
       onPurposeChange={(next) => {
+        resetDuplicate?.();
         setPurpose(next);
         setSendError(null);
       }}
       onDurationChange={(next) => {
+        resetDuplicate?.();
         setDurationHours(next);
         setSendError(null);
       }}
@@ -469,7 +566,7 @@ export function DirectMessageInfoRequestLauncher({
     >
       {!isVaultUnlocked ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Unlock your vault before sending a scoped information request.
+          Unlock your vault before sending an information request.
         </p>
       ) : loadingScopes ? (
         <p role="status" className="text-sm text-muted-foreground">
@@ -484,17 +581,20 @@ export function DirectMessageInfoRequestLauncher({
           {peerDisplayName} has not listed any requestable profile scopes yet. Use &ldquo;Ask or request doc&rdquo; instead.
         </p>
       ) : (
-        <div className="space-y-1.5">
+        <div className="mt-3 space-y-2.5">
           <p className="text-xs font-medium text-muted-foreground">
             Choose fields to request
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {availableScopes.slice(0, 12).map((scope) => {
+          {scopeGroups.map(([group, scopes]) => <section key={group} aria-label={group} className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">{group}</p>
+            <div className="flex flex-wrap gap-1.5">
+            {scopes.map((scope) => {
               const active = selectedScopeRefs.includes(scope.scopeRef);
               return (
                 <button
                   key={scope.scopeRef}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleScope(scope.scopeRef)}
                   className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
@@ -502,11 +602,17 @@ export function DirectMessageInfoRequestLauncher({
                       : "border-border bg-card text-foreground hover:bg-muted"
                   }`}
                 >
-                  {scope.label || scope.scopeRef}
+                  {scope.label}
                 </button>
               );
             })}
-          </div>
+            </div>
+          </section>)}
+          {visibleScopeCount < displayScopes.length ? (
+            <Button type="button" variant="none" effect="fade" onClick={() => setVisibleScopeCount(count => count + 12)}>
+              Show more fields
+            </Button>
+          ) : null}
         </div>
       )}
       {infoRequest.error ? (
@@ -551,7 +657,9 @@ export function DirectMessageLocationShareDialog({
   const { userId } = useAuth();
   const { vaultOwnerToken, isVaultUnlocked } = useVault();
   const account = useLocationAccountSettings();
-  const sharedLedger = useDirectMessageSharedLedger();
+  const currentScope = useRef({ userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open });
+  currentScope.current = { userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open };
+  const lifetime = useRef(0);
 
   const [recipient, setRecipient] = useState<OneLocationRecipient | null>(null);
   const [loadingRecipient, setLoadingRecipient] = useState(false);
@@ -564,6 +672,23 @@ export function DirectMessageLocationShareDialog({
     clientMessageId: string;
     grantId: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    const retire = () => {
+      lifetime.current += 1;
+      pendingShareRef.current = null;
+      setSubmitting(false);
+      setError(null);
+    };
+    retire();
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => {
+      lifetime.current += 1;
+      stopAuth();
+      stopVault();
+    };
+  }, [isVaultUnlocked, open, peerPersonRef, userId, vaultOwnerToken]);
 
   const precision: "precise" | "approximate" =
     account.settings?.precision === "approximate" ? "approximate" : "precise";
@@ -636,6 +761,13 @@ export function DirectMessageLocationShareDialog({
 
   const handleSubmit = async () => {
     if (!canSubmit || !vaultOwnerToken || !userId || !recipient) return;
+    const generation = lifetime.current;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => lifetime.current === generation && currentScope.current.open &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch) &&
+      currentScope.current.userId === userId && currentScope.current.vaultOwnerToken === vaultOwnerToken &&
+      currentScope.current.isVaultUnlocked && currentScope.current.peerPersonRef === peerPersonRef;
     const fingerprint = `${peerPersonRef}:${recipient.userId}:${recipient.keyId}:${duration}:${precision}`;
     if (pendingShareRef.current?.fingerprint !== fingerprint) {
       pendingShareRef.current = {
@@ -654,6 +786,7 @@ export function DirectMessageLocationShareDialog({
         const point = await OneLocationService.captureCurrentPosition({
           fresh: true,
         });
+        if (!isCurrent()) return;
         const coarsened = coarsenPoint(point, precision);
         const envelope = tagEnvelopePrecision(
           await encryptLocationForRecipient({
@@ -663,6 +796,7 @@ export function DirectMessageLocationShareDialog({
           }),
           precision,
         );
+        if (!isCurrent()) return;
         const durationFields =
           duration === "until_stopped"
             ? { durationMode: "until_stopped" as const }
@@ -679,24 +813,25 @@ export function DirectMessageLocationShareDialog({
           confirmedAt: new Date().toISOString(),
           envelope,
           shareKind: "share",
+          isEffectCurrent: isCurrent,
         });
+        if (!isCurrent()) return;
         grantId = created.grant.id;
         pending.grantId = grantId;
-        if (sharedLedger) {
-          sharedLedger.location.applyOwnerGrant(created.grant);
-        } else {
-          OneLocationStateResource.invalidate(userId);
-        }
-        dispatchFeedStateChanged("action");
+        // The service publishes the receipt under its captured actor/epoch.
+        // Mounted cards observe that resource; this callback must not replay
+        // an older active result over a newer replacement or Stop response.
       }
 
       await onSendOpaqueMessage(
         formatLocationShareReference(grantId),
         pending.clientMessageId,
       );
+      if (!isCurrent()) return;
       pendingShareRef.current = null;
       onOpenChange(false);
     } catch (caught) {
+      if (!isCurrent()) return;
       const code = apiErrorCode(caught);
       if (code === "LOCATION_SHARING_OFF") {
         setError(
@@ -710,7 +845,7 @@ export function DirectMessageLocationShareDialog({
         );
       }
     } finally {
-      setSubmitting(false);
+      if (isCurrent()) setSubmitting(false);
     }
   };
 
@@ -720,18 +855,18 @@ export function DirectMessageLocationShareDialog({
       open={open}
       onOpenChange={(next) => !submitting && onOpenChange(next)}
     >
-      <TaskDialogContent className="consent-presentation-surface">
+      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
           <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
           <DialogDescription>
-            Your position is coarsened to your {precision} precision setting, encrypted for {peerDisplayName}&apos;s key, and shared as a live revocable card in this thread.
+            Choose how long to share your {precision === "approximate" ? "approximate" : "precise"} location. You can stop sharing anytime.
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
           <div className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Unlock your vault before sharing your live location.
+                Unlock to share your live location.
               </p>
             ) : sharingOff ? (
               <p role="alert" className="text-sm text-destructive">
@@ -739,17 +874,19 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : loadingRecipient ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Checking {peerDisplayName}&apos;s encrypted location key…
+                Checking whether {peerDisplayName} can receive your location…
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to unlock Hussh once before receiving an encrypted location share.
+                {peerDisplayName} needs to open and unlock One before you can share your location.
               </p>
             ) : (
               <fieldset disabled={submitting} className="space-y-1.5">
                 <legend className="text-sm font-medium">Duration</legend>
                 <SegmentedControl
                   ariaLabel="Location share duration"
+                  mobileColumns={2}
+                  className="w-full !grid !grid-cols-2"
                   value={duration}
                   options={LOCATION_DURATION_OPTIONS}
                   onValueChange={(value) => {
@@ -760,6 +897,9 @@ export function DirectMessageLocationShareDialog({
                 />
                 <p className="text-xs text-muted-foreground">
                   Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sharing again replaces your existing live share with {peerDisplayName}.
                 </p>
               </fieldset>
             )}
@@ -826,13 +966,38 @@ export function DirectMessageWalletShareDialog({
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
 
   const [shareableCards, setShareableCards] = useState<WalletCardSummary[]>([]);
+  const walletVisit = useMemo(() => ({ open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef }),
+    [open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef]);
+  const currentWalletVisit = useRef(walletVisit); currentWalletVisit.current = walletVisit;
+  const [setup, setSetup] = useState<{ visit: object; mode: "add" | "configure" } | null>(null);
+  const setupMode = setup?.visit === walletVisit ? setup.mode : null;
+  const setupWrite = useRef<{ visit: object; pending: boolean } | null>(null);
+  const setupTrigger = useRef<HTMLButtonElement | null>(null);
+  const walletPicker = useRef<HTMLDivElement | null>(null);
+  const pendingSetupFocus = useRef<object | null>(null);
+  const previousSetup = useRef<{ visit: object; mode: "add" | "configure" | null } | null>(null);
+  const [cardRevision, setCardRevision] = useState(0);
   const [totalCardCount, setTotalCardCount] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [durationValue, setDurationValue] = useState<string>("15");
-  const [loadingCards, setLoadingCards] = useState(false);
+  const [loadingCardRead, setLoadingCards] = useState(false);
+  const [cardSnapshot, setCardSnapshot] = useState<{ visit: object; revision: number } | null>(null);
+  const loadingCards = loadingCardRead || cardSnapshot?.visit !== walletVisit || cardSnapshot.revision !== cardRevision;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attemptRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousSetup.current;
+    previousSetup.current = { visit: walletVisit, mode: setupMode };
+    if (previous?.visit !== walletVisit) pendingSetupFocus.current = null;
+    else if (previous.mode && !setupMode) pendingSetupFocus.current = walletVisit;
+    if (pendingSetupFocus.current === walletVisit && !setupMode && !loadingCards) {
+      pendingSetupFocus.current = null;
+      const target = setupTrigger.current ?? walletPicker.current?.querySelector<HTMLElement>('button[aria-pressed="true"],button:not([disabled])');
+      target?.focus();
+    }
+  }, [walletVisit, setupMode, loadingCards]);
 
   useEffect(() => {
     if (!open) {
@@ -863,6 +1028,7 @@ export function DirectMessageWalletShareDialog({
         );
         setTotalCardCount(summaries.length);
         setShareableCards(eligible);
+        setCardSnapshot({ visit: walletVisit, revision: cardRevision });
         setSelectedCardId((prev) =>
           prev && eligible.some((card) => card.cardId === prev)
             ? prev
@@ -871,7 +1037,9 @@ export function DirectMessageWalletShareDialog({
       } catch {
         if (active) {
           setShareableCards([]);
+          setTotalCardCount(0);
           setSelectedCardId(null);
+          setCardSnapshot({ visit: walletVisit, revision: cardRevision });
           setError("Could not load your shareable Wallet cards right now.");
         }
       } finally {
@@ -881,7 +1049,7 @@ export function DirectMessageWalletShareDialog({
     return () => {
       active = false;
     };
-  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken]);
+  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken, cardRevision, walletVisit]);
 
   const selectedCard = useMemo(
     () => shareableCards.find((card) => card.cardId === selectedCardId) ?? null,
@@ -913,7 +1081,7 @@ export function DirectMessageWalletShareDialog({
     }
     // Fail-closed re-check of Plane C governance posture before creating a lease.
     if (normalizeVaultGovernance(selectedCard.governance, "card").shareable !== true) {
-      setError("Only cards explicitly marked shareable in your Vault may be shared.");
+      setError("Only cards you allow for sharing in your vault can be sent.");
       return;
     }
 
@@ -983,17 +1151,33 @@ export function DirectMessageWalletShareDialog({
     <Dialog
       modal
       open={open}
-      onOpenChange={(next) => !submitting && onOpenChange(next)}
+      onOpenChange={(next) => {
+        if (!next && setupMode) {
+          if (setupWrite.current?.visit !== walletVisit || !setupWrite.current.pending) setSetup(null);
+          return;
+        }
+        if (!submitting) onOpenChange(next);
+      }}
     >
-      <TaskDialogContent className="consent-presentation-surface">
+      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
-          <DialogTitle>Share a Wallet card with {peerDisplayName}</DialogTitle>
+          <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
           <DialogDescription>
-            Only cards you explicitly marked shareable in Vault governance appear here. Access is end-to-end encrypted, time-bounded, and revocable from this chat card.
+            {setupMode ? "Nothing is sent until you choose Share card." : "Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime."}
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
-          <div className="space-y-3">
+          {setupMode ? <MessageWalletCardSetup initialMode={setupMode} peerPersonRef={peerPersonRef}
+            onCancel={() => setSetup(null)} onRetire={() => onOpenChange(false)}
+            onBusyChange={pending => {
+              if (currentWalletVisit.current === walletVisit) setupWrite.current = { visit: walletVisit, pending };
+            }}
+            onConfigured={cardId => {
+              if (currentWalletVisit.current !== walletVisit) return;
+              setSelectedCardId(cardId);
+              setSetup(null);
+              setCardRevision(value => value + 1);
+            }} /> : <div ref={walletPicker} className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
                 Unlock your vault before sharing a Wallet card.
@@ -1003,20 +1187,28 @@ export function DirectMessageWalletShareDialog({
                 Loading shareable cards…
               </p>
             ) : shareableCards.length === 0 ? (
-              <p
+              <><p
                 role="status"
                 data-testid="dm-wallet-share-empty"
                 className="text-sm text-muted-foreground"
               >
                 {totalCardCount > 0
-                  ? "None of your saved Wallet cards are marked shareable yet. Cards stay private by default; enable Shareable in your Vault settings first."
-                  : "You have no shareable Wallet cards yet."}
+                  ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
+                  : "Add a card to your wallet before sharing it here."}
               </p>
+              {error ? <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
+                : <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" disabled={!userId || !vaultKey || !vaultOwnerToken}
+                  onClick={() => {
+                    setSetup({ visit: walletVisit, mode: totalCardCount ? "configure" : "add" });
+                  }}>
+                  {totalCardCount ? "Choose a card" : "Add a card"}
+                </Button>}
+              </>
             ) : (
               <>
                 <div className="space-y-1.5">
                   <p className="text-xs font-medium text-muted-foreground">
-                    Choose a shareable card
+                    Choose a card
                   </p>
                   <div className="space-y-1.5">
                     {shareableCards.map((card) => {
@@ -1079,9 +1271,9 @@ export function DirectMessageWalletShareDialog({
                 {error}
               </p>
             ) : null}
-          </div>
+          </div>}
         </TaskSurfaceBody>
-        <TaskSurfaceFooter>
+        {!setupMode ? <TaskSurfaceFooter>
           <Button
             type="button"
             variant="none"
@@ -1093,7 +1285,7 @@ export function DirectMessageWalletShareDialog({
           </Button>
           <Button
             type="button"
-            variant="blue-gradient"
+            variant={canSubmit ? "blue-gradient" : "muted"}
             effect="fill"
             disabled={!canSubmit}
             onClick={() => void handleSubmit()}
@@ -1101,7 +1293,7 @@ export function DirectMessageWalletShareDialog({
           >
             {submitting ? "Sharing…" : "Share card"}
           </Button>
-        </TaskSurfaceFooter>
+        </TaskSurfaceFooter> : null}
       </TaskDialogContent>
     </Dialog>
   );

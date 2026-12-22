@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
@@ -47,7 +47,13 @@ function summarizeOrigins(origins: string[]): string {
   return `${primary} +${origins.length - 1} more`;
 }
 
-export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: string } = {}) {
+export function WebsiteLoginsWorkspace({
+  searchQuery = "",
+  secondaryAddAction = false,
+}: {
+  searchQuery?: string;
+  secondaryAddAction?: boolean;
+} = {}) {
   const model = useWebsiteLogins();
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
@@ -190,7 +196,8 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
-              size="compact"
+              variant={secondaryAddAction ? "secondary" : "default"}
+              size={secondaryAddAction ? "action" : "flow"}
               disabled={actionsDisabled}
               onClick={() => setEditor({ item: null, input: null })}
               data-voice-control-id="website-login-add"
@@ -268,7 +275,7 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
             .map((item) => {
               const gov = normalizeVaultGovernance(item.governance, "login");
               const accessTag =
-                gov.agentAccess === "never" ? "Vault-only" : "Blind Broker";
+                gov.agentAccess === "never" ? "Vault-only" : "Protected sign-in";
               const sharingTag = gov.shareable ? "Sharing opt-in" : null;
               const updateLoginGovernance = async (patch: Partial<VaultItemGovernance>) => {
                 if (!userId || !vaultKey || !vaultOwnerToken) return;
@@ -349,7 +356,7 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
                             }}
                           >
                             {gov.agentAccess === "never"
-                              ? "Allow Blind Broker sign-in"
+                              ? "Allow protected sign-in"
                               : "Set to Vault-only (block agent sign-in)"}
                           </DropdownMenuItem>
                           <DropdownMenuItem

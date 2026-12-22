@@ -1,0 +1,33 @@
+.banner {
+  display: grid;
+  grid-template-columns: clamp(80px, 22%, 180px) minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 120px;
+  padding-right: 24px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: radial-gradient(ellipse 121px 82px at 4% 100%, #82d2ca45 99%, transparent),
+    radial-gradient(ellipse 75px 72px at 113px 15%, #a3e1ce44 99%, transparent), #d2e8d6;
+  color: #17382b;
+  --banner-link: #0755a8;
+}
+.art { width: 100%; height: auto; }
+.summary { text-align: start; padding: 12px 6px 12px 0; overflow-wrap: anywhere; }
+.summary h2, .summary p { margin: 0; font: 600 16px/22px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
+.summary p { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
+.trailing { --s-ink: var(--banner-link); color: var(--banner-link); }
+.trailing h2 { margin: 0; }
+.trailing button, .trailing .link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  gap: 6px; border: 0; border-radius: 9px; padding: 0; background: transparent; color: var(--banner-link);
+  font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
+}
+.trailing button svg { color: currentColor; }
+.pending { display: inline-block; width: 1.4em; border-radius: 4px; background: currentColor; opacity: .14; }
+:global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
+@media (max-width: 540px) {
+  .banner { padding-right: 12px; min-height: 108px; }
+}
+@media (max-width: 360px) {
+  .banner { grid-template-columns: 60px minmax(0,1fr) auto; padding-right: 8px; }
+}

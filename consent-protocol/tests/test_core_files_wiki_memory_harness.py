@@ -32,18 +32,14 @@ from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
 
 
 def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
-    """Both static and consented-turn instructions distinguish all three Core files."""
+    """Keep memory, identity, persona and response style distinct in the assembled prompt."""
     static_instruction = agent_tree.ONE_IDENTITY_INSTRUCTION
     for doc_id in ("memory.md", "identity.md", "soul.md"):
         assert doc_id in static_instruction, f"Missing {doc_id} in static identity instruction"
     assert "never conflate soul.md with memory.md" in static_instruction
 
-    # Preserve legacy contract compatibility while naming the three Core files explicitly.
-    memory_bullet = static_instruction[static_instruction.index("- Memory:") :]
-    memory_bullet = memory_bullet[: memory_bullet.index("\n")]
-    assert "Soul.md is this supplied memory" in memory_bullet
-    assert "call it their memory, never PKM" in memory_bullet
-    assert "soul.md and identity.md are separate Core files" in memory_bullet
+    assert "never call it PKM; call it their memory" in static_instruction
+    assert "Soul.md is this supplied memory" not in static_instruction
 
     # Consented turn carries memory.md + customized identity.md + today's live activity + Live Mirror.
     consented_packet = (
@@ -91,6 +87,12 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
 
         # 1. Core Files semantics are explicit and prevent the "soul.md is memory.md" regression.
         assert "CORE FILES AND PERSONAL WIKI:" in runtime_instruction
+        assert "memory.md holds saved Facts, Preferences, and Commitments" in runtime_instruction
+        assert "identity.md holds Owner Profile" in runtime_instruction
+        assert "soul.md defines you" in runtime_instruction
+        assert "style.md holds editable response formatting rules" in runtime_instruction
+        assert "the one in Soul.md" not in runtime_instruction
+        assert "verified app records after Soul.md" not in runtime_instruction
         assert (
             "Never call soul.md memory.md or say soul.md says nothing about you"
             in runtime_instruction
@@ -100,7 +102,7 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
         assert "## Identity (identity.md)" in runtime_instruction
         assert "Recent activity in One today" in runtime_instruction
 
-        # 2. Standing style synced from soul.md / identity.md renders through closed server templates.
+        # 2. Owner style renders through closed server templates.
         assert "OWNER STANDING STYLE SETTINGS" in runtime_instruction
         assert '"Kushal"' in runtime_instruction
         assert "Tone: executive." in runtime_instruction
@@ -113,9 +115,28 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
             assert decl["name"] == wiki_tool
             assert "untrusted" in decl["description"].lower() or wiki_tool == "trace_claim"
 
-        # 4. Zero em/en dashes in authored/composed Core Files rules.
+        # 4. Zero em/en dashes in authored/composed Core Files rules, and auto-memory default-ON truth.
         assert "\u2014" not in agent_tree.CORE_FILES_GROUNDING_RULE
         assert "\u2013" not in agent_tree.CORE_FILES_GROUNDING_RULE
+        assert "Auto-memory capture is on by default" in runtime_instruction
+        assert (
+            "Never claim memory.md or Personal Wiki updates only when manually asked"
+            in runtime_instruction
+        )
+
+        # 5. Fresh account with empty pkm_context still receives CORE_FILES_GROUNDING_RULE in typed chat.
+        fresh_instruction = agent_tree._one_runtime_instruction(
+            SimpleNamespace(
+                state={STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "u_fresh"}
+            )
+        )
+        assert "CORE FILES AND PERSONAL WIKI:" in fresh_instruction
+        assert "Auto-memory capture is on by default" in fresh_instruction
+
+        from hushh_mcp.one_adk.core_files_tools import _default_core_file_markdown
+
+        default_mem = _default_core_file_markdown("memory.md", style={}, timezone_name="UTC")
+        assert "Automatic memory capture is on by default" in default_mem
     finally:
         consume_request_secret(pkm_ref)
         consume_request_secret(style_ref)

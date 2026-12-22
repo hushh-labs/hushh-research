@@ -8,13 +8,13 @@ import {
   SpinnerGapIcon as Loader2,
   TrashIcon as Trash2,
 } from "@/components/icons";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { SettingsGroup } from "@/components/profile/settings-ui";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   CLAUDE_RUNTIME_CREDENTIAL_REF,
   GEMINI_RUNTIME_CREDENTIAL_REF,
@@ -248,7 +248,7 @@ export function RuntimeSecretSettingsCard({
       const message =
         error instanceof Error
           ? error.message
-          : "Couldn't update Kai model access.";
+          : "Couldn't update Finance model access.";
       toast.error(message);
     } finally {
       setSavingMode(false);

@@ -1,0 +1,114 @@
+/* Schedule day timeline. Typography is the One 16/14/12 scale: titles 14, meta 12. Weights stay at
+   400/600/700, the only faces Plus Jakarta Sans ships. */
+.card {
+  --tl-card: #fff;
+  --tl-rule: #dfe3e7;
+  --tl-ink: #1d1d1f;
+  --tl-muted: #454949;
+  --tl-gutter: 2px;
+  --tl-sky-edge: #169ee6;
+  --tl-sky-ink: #09669e;
+  --tl-solid: #0956cf;
+  --tl-now: #e5484d;
+  --tl-bar: color-mix(in srgb, var(--tl-muted) 55%, transparent);
+  /* A fixed height: the page never stretches to midnight; the card scrolls inside itself. */
+  position: relative;
+  min-width: 0;
+  height: 232px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--tl-card);
+  color: var(--tl-ink);
+  font-family: var(--font-app-body), Inter, system-ui, sans-serif;
+}
+/* The scroller fills the card: a slim vertical bar on the right edge, no horizontal scroll, and no scroll chaining to the page. */
+.scroller {
+  height: 100%;
+  padding: 12px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tl-bar) transparent;
+  border-radius: inherit;
+}
+.scroller:focus-visible { outline: 2px solid var(--tl-solid); outline-offset: -2px; }
+@supports not (scrollbar-width: thin) {
+  .scroller::-webkit-scrollbar { width: 8px; }
+  .scroller::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--tl-bar); background-clip: padding-box; }
+}
+:global(.dark) .card {
+  --tl-card: #222a33; --tl-rule: #45515d; --tl-ink: #f2f7fc; --tl-muted: #c8d5df;
+  --tl-sky-edge: #38bdf8; --tl-sky-ink: #bae6fd; --tl-solid: #135fbc;
+}
+
+/* The plot reserves a 54px axis; the hour rules and blocks live in the field to its right. */
+.plot { position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr); }
+.axis { position: relative; }
+.hour {
+  position: absolute; right: 10px; transform: translateY(-50%);
+  color: var(--tl-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.field { position: relative; min-width: 0; }
+.rule { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--tl-rule); pointer-events: none; }
+
+/* The current-time line sits behind the meeting blocks (z-1 under z-5); only its left-edge dot
+   stays visible where a block covers the rest of the line. */
+.now { position: absolute; inset-inline: 0; z-index: 1; height: 0; border-top: 1.5px solid var(--tl-now); pointer-events: none; }
+.now i { position: absolute; left: -4px; top: -5px; z-index: 2; width: 8px; height: 8px; border-radius: 50%; background: var(--tl-now); box-shadow: 0 0 0 2px var(--tl-card); }
+
+.blocks { position: absolute; inset: 0; z-index: 5; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+.item {
+  --dot: #2563eb;
+  position: absolute; z-index: 5; box-sizing: border-box; min-height: 22px; overflow: hidden; pointer-events: auto;
+  border-radius: 6px; border: 1.5px solid var(--tl-sky-edge); background: var(--tl-card); color: var(--tl-sky-ink);
+}
+.item:not([data-variant="sky"]) { border-color: var(--tl-solid); background: var(--tl-solid); color: #fff; }
+.item:hover { filter: brightness(.94); }
+.item[data-declined] { opacity: .72; }
+.item[data-declined] .title { text-decoration: line-through; text-decoration-thickness: 1px; }
+.item[data-variant="solid"][data-ended], .item[data-variant="solid"][data-declined] { opacity: .85; }
+
+.block {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; min-width: 0; margin: 0;
+  padding: 0 18px 0 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.block:focus-visible { outline: 2px solid var(--tl-solid); outline-offset: -2px; }
+.item:not([data-variant="sky"]) .block:focus-visible { outline-color: #fff; }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-label-size, 14px); line-height: 1.3; font-weight: 600; }
+.meta { display: inline-flex; max-width: 60%; align-items: center; gap: 6px; min-width: 0; font-size: var(--one-type-caption-size, 12px); line-height: 1.2; font-weight: 400; font-variant-numeric: tabular-nums; opacity: .9; }
+.meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The reference spells the hours in capitals: 11:00–11:30 PM. */
+.meta .range { text-transform: uppercase; }
+.status { flex: 0 1 auto; min-width: 0; font-weight: 600; }
+.status::before { content: "·"; margin-inline-end: 6px; font-weight: 400; }
+.meta :is(img, svg) { width: 14px; height: 14px; flex: none; }
+/* Which account owns the meeting: a dot on the right edge, white on the solid blue block. */
+.dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); pointer-events: none; }
+.dot { box-shadow: 0 0 0 1px var(--tl-card); }
+
+/* Over the frame, not the scrolled plot, so it stays in view whatever the scroll position. */
+.empty { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; margin: 0; color: var(--tl-muted); font-size: var(--one-type-label-size, 14px); line-height: 1.4; pointer-events: none; }
+
+@media (max-width: 540px) {
+  .card { --tl-gutter: 4px; }
+  .scroller { padding-block: 12px; }
+  .plot { grid-template-columns: 52px minmax(0, 1fr); }
+  .hour { right: 8px; }
+  .item[data-stack] .block { display: grid; align-content: center; gap: 2px; padding-inline: 6px; }
+  .item[data-stack] .title { padding-right: 12px; }
+  .item[data-stack] .meta { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .item { transition: none; } }
+@media (forced-colors: active) {
+  .item { border: 1px solid CanvasText; }
+  .item[data-variant="solid"] { background: Highlight; color: HighlightText; }
+}
+
+/* The loading card: the timeline's own frame, rules where the hour rules sit, and two muted blocks. */
+.loadingPlot { position: relative; height: 100%; margin-left: 54px; }
+.loadingRule { position: absolute; left: 0; right: 0; height: 1px; background: var(--tl-rule); }
+.loadingBlock { position: absolute; left: var(--tl-gutter); right: 12%; border-radius: 10px; background: var(--tl-rule); opacity: .8; }
+@media (prefers-reduced-motion: no-preference) { .loadingBlock { animation: tlPulse 1.4s ease-in-out infinite; } }
+@keyframes tlPulse { 50% { opacity: .45; } }
+@media (max-width: 540px) { .loadingPlot { margin-left: 52px; } }

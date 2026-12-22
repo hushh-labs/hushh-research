@@ -1,4 +1,9 @@
 import { Capacitor } from "@capacitor/core";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { OneLocationStateResource } from "./one-location-state-resource";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 
 import { HushhLocation } from "@/lib/capacitor";
 import {
@@ -54,6 +59,7 @@ import type {
   OneLocationRateableVisit,
   OneLocationSosVoicePreference,
   OneLocationGrant,
+  OneLocationReplacedGrant,
   OneLocationMapPreferences,
   OneLocationGeofenceRule,
   OneLocationRequestBlock,
@@ -299,7 +305,7 @@ function withinAge(capturedAt: string, maxAgeMs: number): boolean {
   const capturedMs = Date.parse(capturedAt);
   if (!Number.isFinite(capturedMs)) return false;
   const age = Date.now() - capturedMs;
-  return age >= 0 && age <= maxAgeMs;
+  return age >= -5_000 && age <= maxAgeMs;
 }
 
 /** Live bus-backed watches, keyed by the id handed to the caller. */
@@ -441,8 +447,10 @@ export class OneLocationService {
     const state = LocationBus.getState();
 
     const latestSnapshot = state.status === "ready" ? state.snapshot ?? snapshot : snapshot;
+    // Allow up to 90s for OS-cached geolocation timestamps right after a fresh
+    // permission grant on laptops/mobile Safari, preventing false first-capture failures.
     if (latestSnapshot && state.status === "ready" &&
-        (!options?.requireMeasurement || withinAge(latestSnapshot.capturedAt, 30_000))) return toPlainPoint(latestSnapshot);
+        (!options?.requireMeasurement || withinAge(latestSnapshot.capturedAt, 90_000))) return toPlainPoint(latestSnapshot);
 
     // The device failed and we are holding a position. A failed refresh is not
     // a location we do not have, and until now the two were indistinguishable
@@ -581,6 +589,7 @@ export class OneLocationService {
       "/api/one/location/state",
       {
         headers: jsonAuthHeaders(vaultOwnerToken),
+        cache: "no-store",
       },
     );
     return {
@@ -917,6 +926,7 @@ export class OneLocationService {
     name?: string;
     kind?: OneLocationCircleKind;
     customTypeLabel?: string;
+    description?: string | null;
   }): Promise<OneLocationCircleDetail> {
     const response = await apiJson<{ circle: OneLocationCircleDetailApiResponse }>(
       `/api/one/location/circles/${encodeURIComponent(params.circleId)}`,
@@ -927,6 +937,7 @@ export class OneLocationService {
           ...(params.name ? { name: params.name } : {}),
           ...(params.kind ? { kind: params.kind } : {}),
           ...(params.customTypeLabel ? { customTypeLabel: params.customTypeLabel } : {}),
+          ...(params.description !== undefined ? { description: params.description } : {}),
         }),
       },
     );
@@ -1058,6 +1069,22 @@ export class OneLocationService {
       {
         method: "DELETE",
         headers: authHeaders(params.vaultOwnerToken),
+      },
+    );
+  }
+
+  static async setNamedCircleMemberRole(params: {
+    vaultOwnerToken: string;
+    circleId: string;
+    memberUserId: string;
+    role: "admin" | "member";
+  }): Promise<{ circleId: string; memberUserId: string; role: "admin" | "member" }> {
+    return apiJson(
+      `/api/one/location/circles/${encodeURIComponent(params.circleId)}/members/${encodeURIComponent(params.memberUserId)}/role`,
+      {
+        method: "PATCH",
+        headers: authHeaders(params.vaultOwnerToken),
+        body: JSON.stringify({ role: params.role }),
       },
     );
   }
@@ -1399,6 +1426,8 @@ export class OneLocationService {
     vaultOwnerToken: string;
     durationHours: number;
     locationSnapshot: PlainLocationPoint;
+    linkLabel?: string;
+    intendedAudience?: string;
     commandOperationId?: string;
     commandBinding?: Record<string, unknown>;
   }): Promise<{
@@ -1415,6 +1444,8 @@ export class OneLocationService {
     reused?: boolean;
     operationReceipt?: import("@/lib/one-location/types").PublicLinkOperationReceipt;
   }> {
+    const cleanedLinkLabel = params.linkLabel?.trim() || undefined;
+    const cleanedIntendedAudience = params.intendedAudience?.trim() || undefined;
     return apiJsonWithRetry(
       "/api/one/location/public-invites",
       {
@@ -1423,6 +1454,8 @@ export class OneLocationService {
         body: JSON.stringify({
           durationHours: params.durationHours,
           locationSnapshot: params.locationSnapshot,
+          ...(cleanedLinkLabel ? { linkLabel: cleanedLinkLabel } : {}),
+          ...(cleanedIntendedAudience ? { intendedAudience: cleanedIntendedAudience } : {}),
           ...(params.commandOperationId ? {commandOperationId:params.commandOperationId,commandBinding:params.commandBinding} : {}),
         }),
       },
@@ -1502,14 +1535,47 @@ export class OneLocationService {
     commandOperationId?: string;
     commandBinding?: Record<string, unknown>;
   }): Promise<OneLocationPublicInvite> {
-    const response = await apiJson<{ invite: OneLocationPublicInvite }>(
-      `/api/one/location/public-invites/${encodeURIComponent(params.inviteId)}`,
-      {
-        method: "DELETE",
-        headers: jsonAuthHeaders(params.vaultOwnerToken),
-        ...(params.commandOperationId ? {body:JSON.stringify({commandOperationId:params.commandOperationId,commandBinding:params.commandBinding})} : {}),
-      },
-    );
+    const hasBody = Boolean(params.commandOperationId);
+    const attemptRevoke = async (): Promise<{ invite: OneLocationPublicInvite }> => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15_000);
+      try {
+        return await apiJson<{ invite: OneLocationPublicInvite }>(
+          `/api/one/location/public-invites/${encodeURIComponent(params.inviteId)}`,
+          {
+            method: "DELETE",
+            headers: hasBody
+              ? jsonAuthHeaders(params.vaultOwnerToken)
+              : authHeaders(params.vaultOwnerToken),
+            signal: controller.signal,
+            ...(hasBody
+              ? {
+                  body: JSON.stringify({
+                    commandOperationId: params.commandOperationId,
+                    commandBinding: params.commandBinding,
+                  }),
+                }
+              : {}),
+          },
+        );
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
+    let response: { invite: OneLocationPublicInvite };
+    try {
+      response = await attemptRevoke();
+    } catch (error) {
+      const isTimeoutAbort =
+        error instanceof Error &&
+        (error.name === "AbortError" ||
+          error.message.toLowerCase().includes("abort"));
+      if (!isTransientOneLocationError(error) && !isTimeoutAbort) {
+        throw error;
+      }
+      await wait(450);
+      response = await attemptRevoke();
+    }
     return response.invite;
   }
 
@@ -1588,6 +1654,7 @@ export class OneLocationService {
     reason?: string;
     shareKind?: string;
     sourceCircleId?: string;
+    notifyWithoutLocation?: boolean;
     isEffectCurrent?: () => boolean;
   }): Promise<OneLocationGrant> {
     const response = await apiJson<{ grant: OneLocationGrant }>(
@@ -1608,6 +1675,7 @@ export class OneLocationService {
           ...(params.sourceCircleId
             ? { sourceCircleId: params.sourceCircleId }
             : {}),
+          ...(params.notifyWithoutLocation ? { notifyWithoutLocation: true } : {}),
         }),
       },
     );
@@ -1633,8 +1701,9 @@ export class OneLocationService {
   static async sendSosEmails(params: {
     vaultOwnerToken: string;
     grantIds: string[];
-    latitude: number;
-    longitude: number;
+    latitude?: number | null;
+    longitude?: number | null;
+    withoutLocation?: boolean;
     accuracyM?: number | null;
     /**
      * When the position was measured. Save my Soul sends the last known
@@ -1679,8 +1748,9 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
         body: JSON.stringify({
           grantIds: params.grantIds,
-          latitude: params.latitude,
-          longitude: params.longitude,
+          ...(typeof params.latitude === "number" ? { latitude: params.latitude } : {}),
+          ...(typeof params.longitude === "number" ? { longitude: params.longitude } : {}),
+          ...(params.withoutLocation ? { withoutLocation: true } : {}),
           ...(typeof params.accuracyM === "number"
             ? { accuracyM: params.accuracyM }
             : {}),
@@ -1728,12 +1798,17 @@ export class OneLocationService {
     envelope: OneLocationEncryptedEnvelope;
     idempotentReplay: boolean;
     recipientAlerted?: boolean | null;
+    replacedGrants?: OneLocationReplacedGrant[];
   }> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const revision = actor ? OneLocationStateResource.currentRevision(actor.userId) : undefined;
     const created = await apiJsonWithRetry<{
       grant: OneLocationGrant;
       envelope: OneLocationEncryptedEnvelope;
       idempotentReplay: boolean;
       recipientAlerted?: boolean | null;
+      replacedGrants?: OneLocationReplacedGrant[];
     }>(
       "/api/one/location/grants/with-envelope",
       {
@@ -1759,7 +1834,17 @@ export class OneLocationService {
       },
       1,
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch) &&
+      (!params.isEffectCurrent || params.isEffectCurrent())) {
+      const applied = created.replacedGrants !== undefined &&
+        OneLocationStateResource.applyCreatedOwnerGrant(
+          actor.userId, created.grant, created.replacedGrants, undefined, revision,
+        );
+      if (!applied) OneLocationStateResource.invalidate(actor.userId);
+      CacheSyncService.onConsentMutated(actor.userId);
+      dispatchConsentStateChanged({ reconcile: true, source: "location_share" });
+      announceFeedActivity();
+    }
     return created;
   }
 
@@ -2246,6 +2331,8 @@ export class OneLocationService {
     vaultOwnerToken: string;
     grantId: string;
   }): Promise<OneLocationGrant> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<{ grant: OneLocationGrant }>(
       `/api/one/location/grants/${encodeURIComponent(params.grantId)}`,
       {
@@ -2253,7 +2340,16 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
       },
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {
+      if (response.grant.id === params.grantId) {
+        OneLocationStateResource.mergeStoppedGrant(actor.userId, response.grant);
+      }
+      CacheSyncService.onConsentMutated(actor.userId);
+      // No generic revoke/scope: other peers and emergency grants share that
+      // scope. Consent Center must reconcile the owning ledger independently.
+      dispatchConsentStateChanged({ reconcile: true, source: "location_stop" });
+      announceFeedActivity();
+    }
     return response.grant;
   }
 
@@ -2494,6 +2590,7 @@ export class OneLocationService {
     vaultOwnerToken: string;
     includeSos?: boolean;
     includePublicLinks?: boolean;
+    includeNearbyCheckIn?: boolean;
   }): Promise<RevokeAllGrantsResponse> {
     const response = await apiJson<RevokeAllGrantsResponse>(
       "/api/one/location/grants/revoke-all",
@@ -2504,6 +2601,7 @@ export class OneLocationService {
         body: JSON.stringify({
           includeSos: params.includeSos ?? false,
           includePublicLinks: params.includePublicLinks ?? true,
+          ...(params.includeNearbyCheckIn ? { includeNearbyCheckIn: true } : {}),
         }),
       },
     );

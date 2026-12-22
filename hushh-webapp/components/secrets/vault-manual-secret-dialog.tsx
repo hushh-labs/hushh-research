@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -93,7 +93,7 @@ export function VaultManualSecretDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
-      <DialogContent className="sm:max-w-md" data-testid="vault-manual-secret-dialog">
+      <TaskDialogContent size="form" data-testid="vault-manual-secret-dialog">
         <DialogHeader>
           <DialogTitle>{initial?.id ? "Edit Vault item" : "Add to Vault & Secrets"}</DialogTitle>
           <DialogDescription>
@@ -126,7 +126,10 @@ export function VaultManualSecretDialog({
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Vault item type">
               <Button
                 type="button"
-                variant={preset === "api_key" ? "default" : "secondary"}
+                variant="secondary"
+                role="radio"
+                aria-checked={preset === "api_key"}
+                className="aria-checked:ring-1 aria-checked:ring-primary"
                 size="compact"
                 onClick={() => handlePresetChange("api_key")}
               >
@@ -134,7 +137,10 @@ export function VaultManualSecretDialog({
               </Button>
               <Button
                 type="button"
-                variant={preset === "identity_or_note" ? "default" : "secondary"}
+                variant="secondary"
+                role="radio"
+                aria-checked={preset === "identity_or_note"}
+                className="aria-checked:ring-1 aria-checked:ring-primary"
                 size="compact"
                 onClick={() => handlePresetChange("identity_or_note")}
               >
@@ -152,7 +158,7 @@ export function VaultManualSecretDialog({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               placeholder={preset === "api_key" ? "e.g. OpenAI Production Key" : "e.g. Passport number or recovery note"}
-              className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm"
+              className="h-11 w-full rounded-[14px] border border-border bg-background px-3 text-base sm:text-sm"
               data-testid="vault-secret-label-input"
             />
           </label>
@@ -167,7 +173,7 @@ export function VaultManualSecretDialog({
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 placeholder="Paste key, ID number, or private value"
-                className="h-10 w-full rounded-xl border border-border bg-background pl-3 pr-10 font-mono text-sm"
+                className="h-11 w-full rounded-[14px] border border-border bg-background pl-3 pr-10 font-mono text-base sm:text-sm"
                 data-testid="vault-secret-value-input"
               />
               <button
@@ -188,8 +194,8 @@ export function VaultManualSecretDialog({
               maxLength={2048}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Account, scope, or rotation reminder"
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              placeholder="Account, category, or rotation reminder"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-base sm:text-sm"
               data-testid="vault-secret-notes-input"
             />
           </label>
@@ -200,8 +206,8 @@ export function VaultManualSecretDialog({
                 <p className="font-medium text-foreground">Agent access</p>
                 <p className="text-muted-foreground">
                   {agentAccess === "blind_broker_only"
-                    ? "Blind Broker only (requires your approval; value hidden from model)"
-                    : "Vault-only (never accessible to One or browser adapters)"}
+                    ? "Protected fill only (requires your approval; value stays hidden from model)"
+                    : "Vault-only (never accessible to One or browser tools)"}
                 </p>
               </div>
               <Button
@@ -215,7 +221,7 @@ export function VaultManualSecretDialog({
                   )
                 }
               >
-                {agentAccess === "blind_broker_only" ? "Blind Broker" : "Vault-only"}
+                {agentAccess === "blind_broker_only" ? "Protected fill" : "Vault-only"}
               </Button>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2">
@@ -223,7 +229,7 @@ export function VaultManualSecretDialog({
                 <p className="font-medium text-foreground">Consent sharing</p>
                 <p className="text-muted-foreground">
                   {shareable
-                    ? "Eligible for explicit, time-bounded, revocable PKM sharing"
+                    ? "Eligible for explicit, time-bounded, revocable sharing"
                     : "Private only (cannot be requested or shared)"}
                 </p>
               </div>
@@ -242,8 +248,8 @@ export function VaultManualSecretDialog({
           <DialogFooter>
             <Button
               type="button"
-              variant="ghost"
-              size="compact"
+              variant="secondary"
+              size="action"
               disabled={busy}
               onClick={() => onOpenChange(false)}
             >
@@ -251,7 +257,7 @@ export function VaultManualSecretDialog({
             </Button>
             <Button
               type="submit"
-              size="compact"
+              size="flow"
               disabled={!canSave}
               data-testid="vault-secret-save-button"
             >
@@ -259,7 +265,7 @@ export function VaultManualSecretDialog({
             </Button>
           </DialogFooter>
         </form>
-      </DialogContent>
+      </TaskDialogContent>
     </Dialog>
   );
 }

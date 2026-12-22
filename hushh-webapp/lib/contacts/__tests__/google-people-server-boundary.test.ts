@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const WEB_ROOT = path.resolve(__dirname, "../../..");
 const SERVER_ROOTS = ["pages", "lib/server"];
-const GRAPH_ROOTS = ["app", "pages", "lib", "components", "hooks"];
+const GRAPH_ROOTS = ["app", "pages", "lib", "components", "hooks", "packages"];
 const SOURCE_EXTENSIONS = [".js", ".jsx", ".mjs", ".ts", ".tsx"] as const;
 const SOURCE_EXTENSION_SET = new Set<string>(SOURCE_EXTENSIONS);
 const SOURCE_CACHE = new Map<string, string>();

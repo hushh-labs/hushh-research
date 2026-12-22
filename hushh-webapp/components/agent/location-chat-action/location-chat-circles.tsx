@@ -3,6 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -58,6 +59,12 @@ type Confirmation = {
   run: (signal: AbortSignal) => Promise<string>;
 };
 
+const CIRCLE_KIND_OPTIONS: ReadonlyArray<{ value: OneLocationCircleKind; label: string }> = [
+  { value: "family", label: "Family" },
+  { value: "friends", label: "Friends" },
+  { value: "other", label: "Other" },
+];
+
 function dateLabel(value: string | null | undefined): string | null {
   const time = Date.parse(value ?? "");
   return Number.isFinite(time) ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(time) : null;
@@ -76,7 +83,7 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [editSource, setEditSource] = useState<OneLocationCircleOverview | null>(null);
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<OneLocationCircleKind>("family");
+  const [kind, setKind] = useState<OneLocationCircleKind>("other");
   const [customType, setCustomType] = useState("");
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<OneLocationCircleInvitePreview | null>(null);
@@ -384,11 +391,16 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
         <label className="block space-y-1 text-sm" htmlFor={`${id}-name`}>Circle name
           <Input id={`${id}-name`} value={name} maxLength={80} onChange={(event) => setName(event.target.value)} required disabled={busy} />
         </label>
-        <label className="block space-y-1 text-sm" htmlFor={`${id}-kind`}>Circle type
-          <select className="block rounded-md border bg-background p-2" id={`${id}-kind`} value={kind} onChange={(event) => setKind(event.target.value as OneLocationCircleKind)} disabled={busy}>
-            <option value="family">Family</option><option value="friends">Friends</option><option value="other">Other</option>
-          </select>
-        </label>
+        <div className="space-y-1 text-sm">
+          <label className="block" htmlFor={`${id}-kind`}>Circle type</label>
+          <MorphyCombobox
+            id={`${id}-kind`}
+            value={kind}
+            disabled={busy}
+            options={CIRCLE_KIND_OPTIONS}
+            onValueChange={(val) => setKind(val as OneLocationCircleKind)}
+          />
+        </div>
         {kind === "other" ? <label className="block space-y-1 text-sm" htmlFor={`${id}-type`}>Custom type (optional)
           <Input id={`${id}-type`} maxLength={MAX_CIRCLE_TYPE_LABEL_LENGTH} value={customType} onChange={(event) => setCustomType(event.target.value)} disabled={busy} />
         </label> : null}

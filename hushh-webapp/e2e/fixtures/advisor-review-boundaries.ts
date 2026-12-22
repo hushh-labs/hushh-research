@@ -91,6 +91,8 @@ export const AdvisorReviewService = {
   send: async (context: { userId: string }, body: { requestId: string }) => { const calls = Number(document.body.dataset.advisorSends || 0) + 1; document.body.dataset.advisorSends = String(calls); document.body.dataset.advisorSentId = body.requestId; if (calls === 1 && document.body.dataset.advisorAck === "uncertain") throw new AdvisorReviewError("ADVISOR_UNCERTAIN", 503); return sampleReview(context.userId); },
 };
 
+export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = "one:private-google-connector-changed";
+
 export const GoogleCalendarService = {
   status: async (_token: string, userId: string) => document.body.dataset.advisorCalendar === "connected"
     ? { status: "connected", connected: true, access_level: "manage", google_email: `${userId}@example.test` }

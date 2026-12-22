@@ -16,7 +16,7 @@ import { WalletCollectionSkeleton } from "./wallet-collection-skeleton";
 import { WalletCardFace } from "./wallet-card-face";
 import { isCardNetworkId } from "@/lib/wallet/card-validation";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import browserStyles from "./wallet-card-browser.module.css";
@@ -337,10 +337,10 @@ export function WalletSharingHistory({ ownerId, active, getContext, direction = 
       onCloseAutoFocus={event => { if (opened || selection) { event.preventDefault(); return; } restoreFocus(event, returnTarget.current?.element ?? null); }}
       title={detail ? direction === "outgoing" ? detail.recipientName : detail.senderName : "Share details"}
       description={detail?.displayLabel} eyebrow={direction === "outgoing" ? "Shared card" : "Received card"}
-      leading={<Button ref={detailBack} variant="ghost" size="icon-touch" aria-label="Back to sharing history" disabled={Boolean(busy)} onClick={() => { setSelection(null); setOpened(null); }}><ArrowLeft aria-hidden="true" className="size-5 text-[var(--app-accent)]" /></Button>} showCloseButton={false} headerTextOverflow="wrap" surfaceClassName={`${styles.history} ${styles.historyDetail} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`}
+      leading={<Button ref={detailBack} variant="ghost" size="icon-touch" aria-label="Back to sharing history" disabled={Boolean(busy)} onClick={() => { setSelection(null); setOpened(null); }}><ArrowLeft aria-hidden="true" className="size-5 text-[var(--app-accent)]" /></Button>} showCloseButton={false} taskSize="detail" headerTextOverflow="wrap" surfaceClassName={`${styles.history} ${styles.historyDetail} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`}
       bodyClassName="space-y-5"
       footer={detail && direction === "outgoing" && detail.status === "active" ? <Button ref={revokeButton} size="compact" variant="destructive" className={presentationStyles.modalAction} aria-label={`Revoke ${detail.displayLabel} shared with ${detail.recipientName}`} disabled={Boolean(busy)} onClick={() => beginRevoke(detail)}>Revoke access</Button> : undefined}>
-      {detail ? <>
+      {detail ? <div data-one-type-scale="16-14-12" className="contents">
         {presentation === "cards" ? <><SharedCardPreview item={detail} /><div className={styles.receivedDetailCaption}><span>From {detail.senderName}</span><span className={styles.accessStatus} data-ended={detail.status !== "active"}>{accessLabel(detail, current!.page.serverNow)}</span></div></> : null}
         {direction === "received" ? <>
           {detail.status === "active" ? <>{Capacitor.isNativePlatform() ? <p className="text-sm text-muted-foreground">Open this card in your browser to view its details.</p> : <Button className="w-full" onClick={() => setViewer(previous => ({ ownerId, grantId: detail.id, request: (previous?.request ?? 0) + 1 }))}>View card</Button>}</> : <p role="status" className="py-3 text-sm text-muted-foreground">{detail.status === "revoked" ? "The owner stopped sharing this card." : "This share has expired. Ask the sender for a new share."}</p>}
@@ -359,11 +359,11 @@ export function WalletSharingHistory({ ownerId, active, getContext, direction = 
           {detail.activity.filter((event, index, events) => event.event !== "SHARE_OPENED" || index === events.findIndex(candidate => candidate.event === "SHARE_OPENED")).map((event, index) => <SettingsRow key={`${event.event}:${event.at}:${index}`} title={event.event.toLowerCase().replaceAll("_", " ")} description={<time dateTime={event.at}>{date(event.at)}</time>} />)}
           {!detail.activity.length ? <SettingsRow title="No activity yet" /> : null}
         </SettingsGroup>
-      </> : null}
+      </div> : null}
     </SettingsDetailPanel>
     {viewer?.ownerId === ownerId && active ? <Suspense fallback={<p role="status">Opening card…</p>}><WalletCardAccessMessage key={`${ownerId}:${viewer.grantId}`} grantId={viewer.grantId} compact hideTrigger openRequest={viewer.request} /></Suspense> : null}
     <AlertDialog open={Boolean(selection && current)} onOpenChange={value => { if (!value && !busy) setSelection(null); }}>
-      <AlertDialogContent className={`${profileStyles.accountDialog} ${presentationStyles.walletDialog}`} onCloseAutoFocus={event => {
+      <AlertDialogContent data-one-type-scale="16-14-12" className={`${profileStyles.accountDialog} ${presentationStyles.walletDialog}`} onCloseAutoFocus={event => {
         if (selection || !detail) { event.preventDefault(); return; }
         restoreFocus(event, revoked.current ? detailBack.current : revokeButton.current ?? detailBack.current);
       }}><AlertDialogHeader><AlertDialogTitle>Revoke this card share?</AlertDialogTitle><AlertDialogDescription>This stops future access for {selection?.recipientName}. Information already viewed cannot be taken back.</AlertDialogDescription></AlertDialogHeader>

@@ -22,7 +22,7 @@ import {
 } from "@/lib/auth/session-owner";
 import { useAuth } from "@/hooks/use-auth";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
@@ -36,6 +36,7 @@ import {
   type OwnerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { ApiService } from "@/lib/services/api-service";
+import { PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
   parseHostedSourceRetirementStatus,
@@ -315,7 +316,7 @@ export function HusshPodsActiveCard({
             {compactBelowPicker ? (
               <p className="min-w-0 text-xs font-medium text-[var(--app-text-secondary)]">
                 {isPersonalSandbox
-                  ? "Isolated Confidential Sandbox on Google Cloud · Built-in AI ready"
+                  ? "Private Sandbox on Google Cloud · Built-in AI ready"
                   : provider === "azure"
                     ? "Hussh Pods · Microsoft Azure"
                     : provider === "gcp"
@@ -327,7 +328,7 @@ export function HusshPodsActiveCard({
                 <p className="text-sm font-semibold text-foreground">{title}</p>
                 <p className="text-xs text-[var(--app-text-secondary)]">
                   {isPersonalSandbox
-                    ? "Isolated Confidential Sandbox on Google Cloud"
+                    ? "Isolated container on Google Cloud, operated by Hussh"
                     : "Dedicated private agent managed by Hussh"}
                 </p>
               </div>
@@ -348,7 +349,7 @@ export function HusshPodsActiveCard({
               : provider === "gcp"
                 ? "Your agent runs on Google Cloud in a dedicated pod managed by Hussh."
                 : isPersonalSandbox
-                  ? "Your isolated Confidential Sandbox runs on Google Cloud with built-in AI."
+                  ? "Your Private Sandbox runs on Google Cloud with built-in AI. Hussh operates it."
                   : "Your dedicated private agent is active on Hussh Pods."}
           </p>
         ) : null}
@@ -386,7 +387,7 @@ export function HusshPodsActiveCard({
                 <p className="text-xs text-[var(--app-text-secondary)]">
                   {activeGraceItem.graceExpired
                     ? `3-day safety window complete · Confirm comfort on ${
-                        isPersonalSandbox ? "Confidential Sandbox" : "Azure"
+                        isPersonalSandbox ? "Private Sandbox" : "Azure"
                       } to retire the prior pod.`
                     : `${activeGraceItem.daysRemaining}d left in 3-day safety window`}
                 </p>
@@ -413,7 +414,7 @@ export function HusshPodsActiveCard({
           <AlertDialogContent size="default">
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {isPersonalSandbox ? "Confirm your Confidential Sandbox?" : "Confirm your new Azure pod?"}
+                {isPersonalSandbox ? "Confirm your Private Sandbox?" : "Confirm your new Azure pod?"}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 Your prior setup ({activeGraceItem.sourceLabel}) stays untouched until its 3-day
@@ -765,24 +766,24 @@ export function PooledSandboxSwitchCard({
 
   const switchSteps = [
     hasAssignedCloudPod ? "Locking prior pod" : "Preparing workspace",
-    "Waking Confidential Sandbox",
+    "Waking Private Sandbox",
     "Syncing encrypted history",
     "Opening live session",
   ] as const;
 
   const title = hasAssignedCloudPod
-    ? "Switch to Hussh Confidential Sandbox"
-    : "Start in Hussh Confidential Sandbox";
+    ? "Switch to Hussh Private Sandbox"
+    : "Start in Hussh Private Sandbox";
   const body = hasAssignedCloudPod
-    ? "Switch to an instant Hussh-managed Confidential Sandbox on Google Cloud with built-in AI. Encrypted conversations sync automatically when your previous pod is reachable (or start fresh automatically if it is offline), while your encrypted Vault stays intact."
-    : "Skip custom cloud setup and start right away in an isolated Confidential Sandbox on Google Cloud with built-in AI.";
+    ? `Switch to Google Cloud with built-in AI. ${PRIVATE_SANDBOX_TRUST_NOTE} Your history moves over when your previous pod is reachable, and your Vault stays intact.`
+    : `Start right away on Google Cloud with built-in AI. ${PRIVATE_SANDBOX_TRUST_NOTE}`;
   const buttonLabel = hasAssignedCloudPod
     ? busy
-      ? "Switching to Confidential Sandbox…"
-      : "Switch to Confidential Sandbox"
+      ? "Switching to Private Sandbox…"
+      : "Switch to Private Sandbox"
     : busy
-      ? "Starting Confidential Sandbox…"
-      : "Start in Confidential Sandbox";
+      ? "Starting Private Sandbox…"
+      : "Start in Private Sandbox";
 
   const performSwitch = async () => {
     if (busyRef.current || typeof ApiService.adoptPooledSandbox !== "function") return;
@@ -816,13 +817,13 @@ export function PooledSandboxSwitchCard({
       });
       toastHandle = morphyToast.promiseText(request, {
         loading: hasAssignedCloudPod
-          ? "Switching to Hussh Confidential Sandbox…"
-          : "Starting Hussh Confidential Sandbox…",
+          ? "Switching to Hussh Private Sandbox…"
+          : "Starting Hussh Private Sandbox…",
         success: "Personal Sandbox is ready",
         error: (err) =>
           err instanceof Error && err.message
             ? err.message
-            : "Could not switch to Hussh Confidential Sandbox right now. Your existing setup is unchanged.",
+            : "Could not switch to Hussh Private Sandbox right now. Your existing setup is unchanged.",
         isCurrent: isEffectCurrent,
       });
       const adopted = (await toastHandle.unwrap()) as Awaited<typeof request> | undefined;
@@ -869,7 +870,7 @@ export function PooledSandboxSwitchCard({
         setErrorMessage(
           err instanceof Error && err.message
             ? err.message
-            : "Could not switch to Hussh Confidential Sandbox right now. Your existing setup is unchanged.",
+            : "Could not switch to Hussh Private Sandbox right now. Your existing setup is unchanged.",
         );
       }
     } finally {
@@ -1011,11 +1012,11 @@ export function PooledSandboxSwitchCard({
         <AlertDialog open={confirmOpen} onOpenChange={(open) => !busy && setConfirmOpen(open)}>
           <AlertDialogContent size="default">
             <AlertDialogHeader>
-              <AlertDialogTitle>Switch to Hussh Confidential Sandbox?</AlertDialogTitle>
+              <AlertDialogTitle>Switch to Hussh Private Sandbox?</AlertDialogTitle>
               <AlertDialogDescription>
                 {sourceCloudLabel
-                  ? `Switch from ${sourceCloudLabel} to an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI.`
-                  : "Switch to an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI."}
+                  ? `Switch from ${sourceCloudLabel} to a Hussh Private Sandbox on Google Cloud. ${PRIVATE_SANDBOX_TRUST_NOTE}`
+                  : `Switch to a Hussh Private Sandbox on Google Cloud. ${PRIVATE_SANDBOX_TRUST_NOTE}`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <p className="text-sm text-[var(--app-text-secondary)]">

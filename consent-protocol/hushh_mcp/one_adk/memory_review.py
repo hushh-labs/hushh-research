@@ -155,24 +155,13 @@ class MemoryReviewResult:
 
     @property
     def written(self) -> int:
-        """Records this review actually wrote.
-
-        ``ops`` counts what the model QUEUED, which equalled what was written on
-        every outcome until ``refused_authority`` existed: that one applies nothing
-        at all, so reading its queued ``remember`` count as a write would report a
-        fact that is not in the log. ``failed`` is deliberately NOT zeroed here --
-        an apply that raised part-way may have written some of them, and reporting
-        zero would be the same lie in the other direction.
-        """
-        if self.outcome == "refused_authority":
+        """Count confirmed Wiki writes. A failed classic batch may have partially applied."""
+        if self.outcome == "refused_authority" or self.ops.get("wiki_unconfirmed"):
             return 0
         return int(self.ops.get("remember", 0)) + int(self.ops.get("supersede", 0))
 
     def as_dict(self) -> dict[str, Any]:
-        """The report shape. ``ops`` is what the model QUEUED, which is what was
-        applied on every outcome but ``refused_authority``, where nothing was:
-        there ``written`` and ``pkmProposals`` are the zeroes and ``ops`` is the
-        record of what the reviewer asked for and did not get."""
+        """Keep queued operations separate from confirmed writes and released proposals."""
         return {
             "outcome": self.outcome,
             "reason": self.reason,
@@ -776,31 +765,28 @@ async def run_memory_review(
             if active_wiki is not None
             else "v1_markdown_only"
         )
-        wiki_opted_in = False
-        if active_wiki is not None:
+        # Migration determines the writer. An opt-out or unreadable permission
+        # must never fall back to a retired store. The writer rechecks capture.
+        if active_wiki is not None and is_classic_writer_retired(migration_state):
             try:
-                wiki_opted_in = bool((await active_wiki.read_capture_checkpoint()).capture_opt_in)
-            except Exception:  # noqa: BLE001
-                wiki_opted_in = False
-
-        retire_classic_writer = (
-            active_wiki is not None and wiki_opted_in and is_classic_writer_retired(migration_state)
-        )
-        if retire_classic_writer:
-            try:
-                await _sync_sink_to_optional_pod_wiki(
+                receipt = await _sync_sink_to_optional_pod_wiki(
                     sink,
                     facts=facts,
                     through_seq=through_seq,
                     memory_service=memory_service,
                     wiki_library=active_wiki,
                 )
-                ops["classic_writer_retired"] = 1
             except Exception as exc:  # noqa: BLE001 - sole writer failure must hold checkpoint
                 logger.warning(
                     "one_memory_review.wiki_primary_failed reason=%s", type(exc).__name__
                 )
+                receipt = None
+            # A retry can already be saved without new page IDs. Only a durable receipt
+            # lets the sole writer consume these records and release the proposals.
+            if not receipt or receipt.get("status") != "saved":
+                ops["wiki_unconfirmed"] = 1
                 return finish("failed", through_seq=through_seq, records=len(records), ops=ops)
+            ops["classic_writer_retired"] = 1
         else:
             try:
                 await _apply_sink(

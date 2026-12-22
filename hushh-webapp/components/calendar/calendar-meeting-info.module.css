@@ -5,12 +5,12 @@
 .row:first-child { border-top: 0; }
 .icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 10px; background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); }
 .icon svg { width: 1.2rem; height: 1.2rem; }
-.row dt { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); line-height: var(--profile-type-label-line, 21px); }
-.row dd { display: grid; gap: .1rem; margin: 0; color: var(--app-label, inherit); font-size: 17px; font-weight: 500; line-height: 24px; overflow-wrap: anywhere; }
-.row dd small { color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); font-weight: 400; line-height: 21px; }
-.ended { margin-inline-start: .6rem; color: var(--app-secondary-label); font-size: var(--profile-type-label-size, 14px); font-weight: 500; }
+.row dt { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); }
+.row dd { display: grid; gap: .1rem; margin: 0; color: var(--app-label, inherit); font-size: var(--one-type-label-size); font-weight: 500; line-height: 21px; overflow-wrap: anywhere; }
+.row dd small { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); font-weight: 400; line-height: var(--profile-type-description-line, 18px); }
+.ended { margin-inline-start: .6rem; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); font-weight: 500; }
 .agenda { border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 22%, transparent); }
-.agenda summary { display: flex; align-items: center; gap: .5rem; min-height: 56px; color: var(--app-accent); font-size: 18px; font-weight: 600; cursor: pointer; list-style: none; }
+.agenda summary { display: flex; align-items: center; gap: .5rem; min-height: 56px; color: var(--app-accent); font-size: var(--one-type-title-size); font-weight: 600; cursor: pointer; list-style: none; }
 .agenda summary::-webkit-details-marker { display: none; }
 .agenda summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 5px solid transparent; border-inline-start: 8px solid currentColor; transition: transform 140ms ease; }
 .agenda[open] > summary::before { transform: rotate(90deg); }

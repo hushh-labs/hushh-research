@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-import hushh_mcp.operons.kai.fetchers as fetchers
+import hushh_mcp.operons.finance.fetchers as fetchers
 from tests.helpers.market_runtime import (  # noqa: F401
     _unexpected_validate,
     _valid_token,
@@ -92,7 +92,7 @@ async def test_market_data_falls_back_from_finnhub_to_pmp(monkeypatch):
 async def test_fmp_quote_budget_counts_every_attempt_once(monkeypatch, failure):
     monkeypatch.setenv("PMP_API_KEY", "fixture-key")
     monkeypatch.setattr(fetchers, "_provider_in_cooldown", lambda _key: False)
-    monkeypatch.setattr(fetchers, "_mark_provider_cooldown", lambda *_args: None)
+    monkeypatch.setattr(fetchers, "_mark_provider_cooldown", lambda *_args, **_kwargs: None)
     recorded = []
     monkeypatch.setattr(fetchers, "record_fmp_call", lambda **kwargs: recorded.append(kwargs))
 
@@ -410,7 +410,7 @@ async def test_yahoo_fast_uses_chart_quote_time_without_inventing_yield(monkeypa
 
 
 def test_market_only_fundamentals_keep_unknown_distinct_from_measured_zero():
-    from hushh_mcp.agents.kai.fundamental_agent import FundamentalAgent
+    from hushh_mcp.agents.finance.fundamental_agent import FundamentalAgent
 
     agent = FundamentalAgent(processing_mode="offline")
     missing = agent._build_market_only_analysis("TEST", {})["key_metrics"]

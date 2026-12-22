@@ -45,6 +45,21 @@ describe("Next proxy root-entry contract", () => {
     expect(target.searchParams.get("source")).toBe("legacy");
   });
 
+  it.each([
+    ["/one/profile/receipts", "/one/gmail", null],
+    ["/profile/receipts", "/one/gmail", null],
+    ["/one/profile/pkm", "/one/pkm", null],
+    ["/one/profile/referrals", "/one/referrals", null],
+    ["/one/pkm/logins", "/one/vault", "logins"],
+  ])("redirects retired destination %s directly to %s without collapsing into profile_pane", (source, expectedPath, expectedTab) => {
+    const response = proxy(request(source));
+    expect(response.status).toBe(307);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.pathname).toBe(expectedPath);
+    expect(target.searchParams.get("profile_pane")).toBeNull();
+    expect(target.searchParams.get("tab")).toBe(expectedTab);
+  });
+
   it("does not pretend that proxy auth is available for protected app routes", () => {
     const response = proxy(request("/one"));
 
@@ -121,6 +136,7 @@ it.each(
 });
 
 it("attaches baseline OWASP security headers on web responses", () => {
+  vi.stubEnv("NODE_ENV", "production");
   const response = proxy(request("/welcome"));
   expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   expect(response.headers.get("x-frame-options")).toBe("SAMEORIGIN");
@@ -128,4 +144,50 @@ it("attaches baseline OWASP security headers on web responses", () => {
   expect(response.headers.get("strict-transport-security")).toBe(
     "max-age=31536000; includeSubDomains",
   );
+  const permissions = response.headers.get("permissions-policy") || "";
+  expect(permissions).toContain("microphone=(self)");
+  expect(permissions).toContain("geolocation=(self)");
+  expect(permissions).toContain("camera=(self)");
+  expect(permissions).toContain("usb=()");
+
+  const csp = response.headers.get("content-security-policy") || "";
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  expect(csp).toContain("frame-ancestors 'self'");
+  expect(csp).toContain("https://*.run.app");
+  expect(csp).toContain("wss://*.run.app");
+  expect(csp).toContain("https://*.azurecontainerapps.io");
+  expect(csp).toContain("wss://*.azurecontainerapps.io");
+  expect(csp).toContain("upgrade-insecure-requests");
+  expect(csp).not.toContain("'unsafe-eval'");
+
+  // Regression guard: Firebase custom authDomain iframe handback (id.hussh.ai / id.hussh.si).
+  const frameSrcDirective = csp.split("; ").find((d) => d.startsWith("frame-src ")) || "";
+  const formActionDirective = csp.split("; ").find((d) => d.startsWith("form-action ")) || "";
+  for (const origin of ["https://id.hussh.ai", "https://id.hussh.si", "https://id.hushh.ai", "https://id.hushh.si"]) {
+    expect(frameSrcDirective).toContain(origin);
+    expect(formActionDirective).toContain(origin);
+  }
+
+  // Negative control: untrusted or injected NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN must be rejected.
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", "evil.example; script-src 'unsafe-eval'");
+  const injectedCsp = proxy(request("/login")).headers.get("content-security-policy") || "";
+  expect(injectedCsp).not.toContain("evil.example");
+  expect(injectedCsp).not.toContain("'unsafe-eval'");
+});
+
+it("scopes API CSP strictly and preserves one-copy sandbox handler CSP", () => {
+  const apiResp = proxy(request("/api/auth/session"));
+  expect(apiResp.headers.get("content-security-policy")).toBe(
+    "default-src 'none'; frame-ancestors 'none'",
+  );
+
+  // Negative control: one-copy binary content proxy owns its stricter `sandbox; default-src 'none'` header.
+  const oneCopyResp = proxy(
+    request(
+      "/api/connectors/google_drive/sharing/requests/11111111-1111-4111-8111-111111111111/one-copy/files/22222222-2222-4222-8222-222222222222/content",
+    ),
+  );
+  expect(oneCopyResp.headers.get("content-security-policy")).toBeNull();
 });

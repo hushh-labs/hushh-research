@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -93,6 +94,41 @@ def queue_entries(repository, branch):
         "Queue membership inventory is incomplete",
     )
     return entries
+
+
+def first_parent_chain(base, head, parents=git):
+    """Return [base, M_1, ..., M_k=head] along first-parent synthetic queue commits."""
+    current, chain, seen = head, [head], set()
+    while current != base:
+        require(len(chain) <= MAX_MEMBERS and current not in seen, "Queue merge chain is unbounded")
+        seen.add(current)
+        row = parents("show", "-s", "--format=%P", current).split()
+        require(len(row) == 2 and all(SHA.fullmatch(item) for item in row),
+                "Queue strategy or merge shape is unsupported")
+        current = row[0]
+        chain.append(current)
+    return list(reversed(chain))
+
+
+def queue_merge_chain(live_base, group_base, group_head, parents=git):
+    """Resolve the synthetic queue first-parent chain spanning live_base, group_base, and group_head.
+
+    On speculative entries (pos >= 2), GitHub sets merge_group.base_sha to the
+    predecessor entry's synthetic head while refs/heads/<branch> (live_base)
+    remains earlier on the same first-parent queue chain until predecessors land.
+    On batched entries after partial settlement, live_base can advance past
+    group_base along group_chain. Divergent out-of-chain destination commits fail
+    closed.
+    """
+    group_chain = first_parent_chain(group_base, group_head, parents)
+    require(len(group_chain) >= 2, "Queue group is empty or repeats a PR")
+    if live_base in group_chain[:-1]:
+        return group_chain
+    try:
+        prefix = first_parent_chain(live_base, group_base, parents)
+    except Refused:
+        raise Refused("Destination advanced; validate the rebuilt merge group") from None
+    return prefix[:-1] + group_chain
 
 
 def members(base, head, entries, branch, parents=git):
@@ -173,6 +209,44 @@ def policy_fingerprint(policy, branch):
                             if key != "restrict_writes_to_merge_users"}
     return hashlib.sha256(json.dumps(material, sort_keys=True, separators=(",", ":"),
                                      allow_nan=False).encode()).hexdigest()
+
+
+def settled_queue_state(recorded, observed):
+    """Accept exact unchanged state or an exact first-parent predecessor prefix settlement."""
+    if same_queue_state(recorded, observed):
+        return True
+    if not all(SHA.fullmatch(str(state.get("policy_revision", ""))) for state in (recorded, observed)):
+        return False
+    fingerprint = recorded.get("policy_fingerprint")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+        return False
+    if any(
+        recorded.get(key) != observed.get(key)
+        for key in ("repository", "branch", "policy_fingerprint", "head", "tree")
+    ):
+        return False
+    rec_members = recorded.get("members")
+    obs_members = observed.get("members")
+    if not (isinstance(rec_members, list) and isinstance(obs_members, list) and obs_members):
+        return False
+    split_idx = len(rec_members) - len(obs_members)
+    if not 1 <= split_idx < len(rec_members):
+        return False
+    return (
+        rec_members[split_idx - 1].get("combined") == observed.get("base")
+        and rec_members[split_idx:] == obs_members
+    )
+
+
+def settled_validations(recorded_state, recorded_validations, observed_state, observed_validations):
+    if recorded_state.get("base") == observed_state.get("base"):
+        return recorded_validations == observed_validations
+    obs_members = observed_state.get("members")
+    if not (isinstance(obs_members, list) and isinstance(recorded_validations, list)):
+        return False
+    remaining = {m.get("number") for m in obs_members if isinstance(m, dict)}
+    expected = [v for v in recorded_validations if isinstance(v, dict) and v.get("number") in remaining]
+    return len(expected) == len(obs_members) and expected == observed_validations
 
 
 def same_queue_state(recorded, observed):
@@ -267,28 +341,95 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
     return included
 
 
+def destination_head(branch):
+    destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
+    require(
+        len(destination) == 2
+        and destination[1] == f"refs/heads/{branch}"
+        and SHA.fullmatch(destination[0]),
+        "Destination ref could not be verified",
+    )
+    return destination[0]
+
+
+def _settle_destination(repository, branch, head, chain, live_base, included,
+                        policy_revision, policy):
+    """Follow only exact in-chain predecessor landings; anything else refuses."""
+    after = destination_head(branch)
+    if after == live_base:
+        return live_base, included, policy_revision, policy
+    require(
+        live_base in chain
+        and after in chain[:-1]
+        and chain.index(after) > chain.index(live_base),
+        "Destination advanced; validate the rebuilt merge group",
+    )
+    included = members(after, head, queue_entries(repository, branch), branch)
+    policy_revision, policy = authority_policy(repository, branch, after)
+    require(bool(policy.get("authorization", {}).get("native_teams")),
+            "Queue authority mode changed while predecessors landed")
+    return after, included, policy_revision, policy
+
+
 def snapshot():
     repository, branch, group = event_context()
-    included = members(group["base_sha"], group["head_sha"], queue_entries(repository, branch), branch)
-    policy_revision, policy = authority_policy(repository, branch, group["base_sha"])
-    if policy.get("authorization", {}).get("native_teams"):
-        from github_team_authority import request_queue_authority
-        decision = request_queue_authority(dict(os.environ), os.environ.get("QUEUE_AUTHORIZATION_PHASE", "admission"))
-        require(all(decision.get(key) == value for key, value in {
-            "repository": repository, "branch": branch, "base": group["base_sha"], "head": group["head_sha"]}.items()),
-            "Main merge permission does not match this combined source")
-        included = decision["members"]
-    else:
-        authorize(repository, branch, group["base_sha"], included, policy=policy, authority_revision=policy_revision)
     # A replaced queue ref must not retain this run's authority.
     head_ref = str(group.get("head_ref", ""))
     require(head_ref.startswith(f"refs/heads/gh-readonly-queue/{branch}/"), "Unexpected queue ref")
     remote = git("ls-remote", "origin", head_ref).split()
     require(len(remote) == 2 and remote == [group["head_sha"], head_ref], "Queue group changed during validation")
-    destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
-    require(destination == [group["base_sha"], f"refs/heads/{branch}"],
-            "Destination advanced; validate the rebuilt merge group")
-    return {"repository": repository, "branch": branch, "base": group["base_sha"],
+    live_base = destination_head(branch)
+    chain = queue_merge_chain(live_base, group["base_sha"], group["head_sha"])
+    included = members(live_base, group["head_sha"], queue_entries(repository, branch), branch)
+    policy_revision, policy = authority_policy(repository, branch, live_base)
+    if policy.get("authorization", {}).get("native_teams"):
+        from github_team_authority import request_queue_authority
+        decision = request_queue_authority(dict(os.environ), os.environ.get("QUEUE_AUTHORIZATION_PHASE", "admission"))
+        # The Main permission run can wait minutes for a runner. Predecessors
+        # that land meanwhile advance the destination along this group's own
+        # first-parent chain; settle to that newer base instead of refusing.
+        live_base, included, policy_revision, policy = _settle_destination(
+            repository, branch, group["head_sha"], chain, live_base, included,
+            policy_revision, policy,
+        )
+        decision_base = decision.get("base")
+        require(
+            decision.get("repository") == repository
+            and decision.get("branch") == branch
+            and decision.get("head") == group["head_sha"]
+            and decision_base in chain[: chain.index(live_base) + 1],
+            "Main merge permission does not match this combined source",
+        )
+        decision_members = decision["members"]
+        if decision_base == live_base:
+            included = decision_members
+        else:
+            split_idx = next(
+                (idx + 1 for idx, item in enumerate(decision_members) if item.get("combined") == live_base),
+                None,
+            )
+            require(
+                split_idx is not None
+                and 0 < split_idx < len(decision_members)
+                and [
+                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
+                    for m in decision_members[split_idx:]
+                ]
+                == [
+                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
+                    for m in included
+                ],
+                "Main merge permission does not match settled predecessor prefix",
+            )
+            included = decision_members[split_idx:]
+    else:
+        authorize(repository, branch, live_base, included, policy=policy, authority_revision=policy_revision)
+    after_destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
+    require(
+        after_destination == [live_base, f"refs/heads/{branch}"],
+        "Destination advanced; validate the rebuilt merge group",
+    )
+    return {"repository": repository, "branch": branch, "base": live_base,
             "policy_revision": policy_revision,
             "policy_fingerprint": policy_fingerprint(policy, branch),
             "head": group["head_sha"], "tree": git("rev-parse", "HEAD^{tree}"),
@@ -373,6 +514,75 @@ def _fork_pull_matches_run(
     return matches[0] if len(matches) == 1 else None
 
 
+def _landed_pull_matches_run(repository, record, member, branch, read):
+    """Resolve a queued PR that landed while this group was being inspected.
+
+    GitHub lists only open PRs in run['pull_requests'], so a predecessor that the
+    queue merges during authorization reads back as []. Accept it only when the
+    server reports that exact PR merged into this destination at this group's
+    own synthetic commit for it, from the run's head repository and branch at
+    the member head, and no other PR on that branch could own the run.
+    """
+    combined = member.get("combined")
+    if (record.get("event") != "pull_request" or record.get("head_sha") != member.get("head")
+            or not SHA.fullmatch(str(combined)) or branch not in DESTINATIONS):
+        return False
+    head_repo = record.get("head_repository")
+    if not isinstance(head_repo, dict):
+        return False
+    head_full_name = head_repo.get("full_name")
+    head_owner = (head_repo.get("owner") or {}).get("login")
+    if (not isinstance(head_full_name, str) or not isinstance(head_owner, str)
+            or head_full_name.split("/", 1)[0] != head_owner
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", head_owner)):
+        return False
+    head_branch = record.get("head_branch")
+    if (not isinstance(head_branch, str) or not head_branch or len(head_branch) > 255
+            or ".." in head_branch
+            or any(ch in head_branch for ch in ("\0", "\r", "\n", " ", "?", "#"))):
+        return False
+    run_created = _parse_iso_utc(record.get("created_at"))
+    if run_created is None:
+        return False
+    encoded_head = quote(f"{head_owner}:{head_branch}", safe=":")
+    rows = read(f"repos/{repository}/pulls?state=all&head={encoded_head}&per_page=100")
+    if (not isinstance(rows, list) or len(rows) >= 100
+            or not all(isinstance(row, dict) for row in rows)):
+        return False
+    landed = 0
+    for row in rows:
+        number = row.get("number")
+        if type(number) is not int or number <= 0:
+            return False
+        pr_head = row.get("head") or {}
+        pr_base = row.get("base") or {}
+        if number == member.get("number"):
+            pr_created = _parse_iso_utc(row.get("created_at"))
+            if not (
+                (pr_head.get("repo") or {}).get("full_name") == head_full_name
+                and pr_head.get("ref") == head_branch
+                and pr_head.get("sha") == member["head"]
+                and (pr_base.get("repo") or {}).get("full_name") == repository
+                and pr_base.get("ref") == branch
+                and row.get("state") == "closed"
+                and _parse_iso_utc(row.get("merged_at")) is not None
+                and row.get("merge_commit_sha") == combined
+                and pr_created is not None and pr_created <= run_created
+            ):
+                return False
+            landed += 1
+            continue
+        # Any other PR from this branch must have closed, at another head,
+        # before the run existed; otherwise it could own this evidence.
+        closed_at = _parse_iso_utc(row.get("closed_at"))
+        if (row.get("state") != "closed"
+                or pr_head.get("sha") == member["head"]
+                or closed_at is None
+                or closed_at >= run_created):
+            return False
+    return landed == 1
+
+
 def current_validations(state, read=api):
     """Every included PR must retain its latest successful, complete attempt."""
     owner = _module("verify-queue-entry-reuses-pr-validation.py", "queue_attempt_owner")
@@ -403,7 +613,15 @@ def current_validations(state, read=api):
                 expected_number=member["number"], expected_branch=state["branch"],
             ) is not None
         )
-        require(direct_match or fork_match, "Validation run does not identify this queued PR")
+        # A predecessor in this group may land mid-inspection; GitHub then
+        # drops it from pull_requests. Prove it landed at this group's commit.
+        landed_match = (
+            isinstance(pulls, list) and not pulls and not fork_match
+            and isinstance(state.get("branch"), str)
+            and _landed_pull_matches_run(state["repository"], record, member, state["branch"], read)
+        )
+        require(direct_match or fork_match or landed_match,
+                "Validation run does not identify this queued PR")
         require(record.get("run_attempt") == run.attempt
                 and record.get("status") == "completed" and record.get("conclusion") == "success",
                 "Validation attempt changed during queue inspection")
@@ -426,11 +644,16 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Preflight Gate",
     "Web Core (Next.js)",
     "Web Targeted Contracts (node)",
+    "iOS Web Export (Linux)",
     "iOS Native (Xcode)",
     "Android Native (Gradle)",
     "Protocol (Python)",
-    "Protocol Database (1/2)",
-    "Protocol Database (2/2)",
+    "Protocol (Python) (2/3)",
+    "Protocol (Python) (3/3)",
+    "Protocol Database (1/4)",
+    "Protocol Database (2/4)",
+    "Protocol Database (3/4)",
+    "Protocol Database (4/4)",
     "MCP Package",
     "Integration",
     "CI Status Gate",
@@ -609,7 +832,13 @@ def record_receipt():
             and git("rev-parse", "HEAD") == os.environ["GITHUB_SHA"]
             and len(parents) == 2 and parents[1] == head,
             "Receipt requires the actual tested PR merge")
-    exact = parents[0] == base and exact_selection(base)
+    # A PR to dev may defer expensive or rarely affected lanes to the merge queue.
+    # That run proved less than the queue requires, so it can never stand in
+    # for combined validation. Missing or unknown values fail closed.
+    lanes_complete = os.environ.get("QUEUE_LANES_DEFERRED") == "false"
+    exact = parents[0] == base and lanes_complete and exact_selection(base)
+    if not lanes_complete:
+        print("Some lanes were deferred to the merge queue; this run is not queue proof.")
     print("PR selection matches the tested combined inputs." if exact else
           "PR selection is not reusable; queue will validate its combined inputs.")
     return {"version": 2, "repository": os.environ["GITHUB_REPOSITORY"],
@@ -788,7 +1017,66 @@ def owner_admin_merge(number, expected_head, receipt, apply=False):
     next_step = "Main smoke remains required; " if proof["state"]["branch"] == "main" else ""
     print(f"Owner-approved PR merged at {landed}. {next_step}No deployment requested.")
 
+SUPERSEDED_CANCEL_WAIT_SECONDS = 120
+
+
+def queue_group_superseded():
+    """True only on positive proof that GitHub replaced or deleted this group ref.
+
+    `git ls-remote --exit-code` returns 2 when the ref is absent. Any other
+    failure is unknown and never treated as superseded.
+    """
+    _, _, group = event_context()
+    head_ref = str(group.get("head_ref", ""))
+    if not head_ref.startswith("refs/heads/gh-readonly-queue/"):
+        return False
+    result = subprocess.run(["git", "ls-remote", "--exit-code", "origin", head_ref],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode == 2 and not result.stdout.strip():
+        return True
+    if result.returncode != 0:
+        return False
+    rows = [line.split() for line in result.stdout.strip().splitlines()]
+    return (len(rows) == 1 and len(rows[0]) == 2 and rows[0][1] == head_ref
+            and SHA.fullmatch(rows[0][0]) is not None and rows[0][0] != group["head_sha"])
+
+
+def cancel_superseded_run(error, *, sleep=None):
+    """End a replaced group as cancelled instead of failed.
+
+    GitHub only merges the current group ref, so this run can no longer admit
+    anything. Cancellation is never an approval: if the cancel request fails
+    or does not take effect, the original refusal is raised unchanged.
+    """
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", run_id) or repository != "hushh-labs/hushh-research":
+        raise error
+    print(f"Queue group was replaced by GitHub ({error}); cancelling this superseded run.")
+    result = subprocess.run(["gh", "api", "--method", "POST",
+                             f"repos/{repository}/actions/runs/{run_id}/cancel"],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        raise error
+    (sleep or time.sleep)(SUPERSEDED_CANCEL_WAIT_SECONDS)
+    raise error
+
+
 def main():
+    try:
+        _main()
+    except Exception as error:
+        if len(sys.argv) > 1 and sys.argv[1] in {"plan", "finish"}:
+            try:
+                superseded = queue_group_superseded()
+            except Exception:
+                superseded = False
+            if superseded:
+                cancel_superseded_run(error)
+        raise
+
+
+def _main():
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -823,14 +1111,15 @@ def main():
             value = json.loads(args.receipt.read_text())
             changed = sorted(key for key in value["state"].keys() | state.keys()
                              if value["state"].get(key) != state.get(key))
-            require(same_queue_state(value["state"], state),
+            require(settled_queue_state(value["state"], state),
                     f"Queue inputs changed ({', '.join(changed)}); rebuild the group")
-            require(value["validations"] == validations,
+            require(settled_validations(value["state"], value["validations"], state, validations),
                     "Latest PR validation run or attempt changed; rebuild the group")
             if value["state"]["policy_revision"] != state["policy_revision"]:
                 print(f"Main advanced to {state['policy_revision']}; queue policy inputs are unchanged.")
             if value["reuse"]:
-                require(reusable(state, validations), "Combined-input proof changed")
+                require(value["state"].get("base") == state.get("base") and reusable(state, validations),
+                        "Combined-input proof changed")
             else:
                 require(
                     os.environ.get("COMBINED_RESULT") == "success",

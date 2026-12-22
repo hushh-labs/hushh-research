@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -173,7 +174,7 @@ type Box = { x: number; y: number; width: number; height: number };
 // neither of which a hand-authored footer fixture can detect.
 test.describe("Place-saving flow with persistent app chrome", () => {
   let flowCss: string;
-  let flowScript: string;
+  let flowScript: BrowserFixtureModule;
 
   test.beforeAll(async () => {
     const root = process.cwd();
@@ -214,7 +215,7 @@ test.describe("Place-saving flow with persistent app chrome", () => {
       resolve: { alias: [
         { find: "@/lib/capacitor/platform", replacement: "\0fixture-platform" },
         { find: "@capacitor/google-maps", replacement: "\0fixture-maps" },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: {
         "process.env.NODE_ENV": JSON.stringify("production"),
@@ -231,12 +232,12 @@ test.describe("Place-saving flow with persistent app chrome", () => {
         lib: {
           entry: path.join(root, "e2e/fixtures/save-location-flow.tsx"),
           name: "PlaceFixture",
-          formats: ["iife"],
+          formats: ["es"],
           fileName: () => "fixture.js",
         },
       },
     });
-    flowScript = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+    flowScript = readBrowserFixtureModule(outDir);
     const { compile } = await import("tailwindcss");
     const compiler = await compile(
       fs.readFileSync(path.join(root, "app/globals.css"), "utf8")
@@ -274,7 +275,7 @@ test.describe("Place-saving flow with persistent app chrome", () => {
       await page.setViewportSize(scenario);
       await page.setContent(`<html class="${scenario.name.includes("dark") ? "dark" : ""}"><head><style>${flowCss}</style></head><body><div id="root"></div></body></html>`);
       await page.evaluate((flags) => { window.placeFixture = flags; }, scenario);
-      await page.addScriptTag({ content: flowScript });
+      await mountBrowserFixtureModule(page, flowScript);
       const modal = page.getByTestId("save-location-modal");
       await expect.poll(async () => errors.length ? errors : modal.count()).toBe(1);
       await expect(modal).toBeVisible();

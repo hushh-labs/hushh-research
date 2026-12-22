@@ -2,15 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   isChatStatementImportBusy,
+  markChatStatementSaved,
   readChatStatementImport,
   startChatStatementImport,
   tryStartAttachedPortfolioImport,
-} from "@/lib/kai/import/chat-statement-import";
+} from "@/lib/finance/import/chat-statement-import";
 
 const ports = vi.hoisted(() => ({ extract: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { importPortfolioStream: ports.extract } }));
 vi.mock("@/lib/services/vault-service", () => ({ VaultService: {} }));
-vi.mock("@/lib/kai/import/commit-statement-portfolio", () => ({ commitStatementPortfolio: ports.save }));
+vi.mock("@/lib/finance/import/commit-statement-portfolio", () => ({ commitStatementPortfolio: ports.save }));
 
 const request = () => ({
   userId: "owner", vaultKey: "test-key", vaultOwnerToken: "test-token", offerId: "offer",
@@ -35,16 +36,13 @@ afterEach(() => {
 });
 
 describe("chat statement import", () => {
-  it("reports saved only once the encrypted write succeeds", async () => {
+  it("pauses in review for user verification before marking saved", async () => {
     ports.extract.mockResolvedValue(completion("pass"));
-    let finish!: () => void;
-    ports.save.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
-    const task = startChatStatementImport(request());
-    await vi.waitFor(() => expect(ports.save).toHaveBeenCalledOnce());
+    await startChatStatementImport(request());
     expect(ports.extract.mock.calls[0]?.[0].formData.get("file").name).toBe("Statement.csv");
-    expect(readChatStatementImport()?.phase).toBe("processing");
-    finish();
-    await task;
+    expect(ports.save).not.toHaveBeenCalled();
+    expect(readChatStatementImport()?.phase).toBe("review");
+    markChatStatementSaved("owner", "offer", 1);
     expect(readChatStatementImport()).toEqual({ userId: "owner", offerId: "offer", phase: "saved" });
   });
 

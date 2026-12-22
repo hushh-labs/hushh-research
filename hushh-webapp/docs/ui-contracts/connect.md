@@ -111,8 +111,9 @@ are not invented as additional Connect pages.
 | Shared circle invitation | `/circle/join?code=<code>` | Guest or authenticated preview, then protected Connect handoff. |
 | Old Connect settings link | `/one/connect/settings` | Redirects to canonical Gemini preferences in Profile. |
 
-My connections is the first local tab and Find people is the second. Find people
-remains the default selected view. The accepted count uses a vertically centered, compact rounded badge: neutral grey when inactive and an accent tint when active. The local tab row has no grey baseline and keeps its blue active indicator. Each keeps
+My connections is the first local tab and Find people is the second. My connections
+is the default selected view; `view=discover`, a directory, mutuals or search
+parameter opens Find people. The accepted count uses a vertically centered, compact rounded badge: neutral grey when inactive and an accent tint when active. The local tab row has no grey baseline and keeps its blue active indicator. Each keeps
 its own search. Accepted-roster search uses the existing paged service, with the existing People/all or verified-RIA audience, and never overwrites the cached browse page.
 People, RIAs, and Around you are local directory modes inside Find people;
 they are not three additional top-level tabs. Search uses `q` plus the
@@ -134,7 +135,7 @@ The action opens the existing picker; its final confirmation retains its primary
 
 | Control or state | Result and product boundary |
 | --- | --- |
-| **My connections N / Find people** | Tabs appear in that order with discovery selected by default. My connections shows one paged list of accepted relationships in server order with its own search. Selecting RIAs retains the existing verified-adviser scope, My RIAs count and fail-closed empty state. Switching views does not change relationships or write history. |
+| **My connections N / Find people** | Tabs appear in that order with My connections selected by default. My connections shows one paged list of accepted relationships in server order with its own search. Selecting RIAs retains the existing verified-adviser scope, My RIAs count and fail-closed empty state. Switching views does not change relationships or write history. |
 | **Connection source icons** | My connections and My RIAs put **Verified Advisor** and **Via contacts** on the avatar. Hovering either icon explains how the status was earned. Advisor verification describes the person's verified advisor profile. Contacts describes a connection made through a match from the viewer's synced contacts. The Connect icons also show the explanation on focus or tap. A connection can show both. Escape dismisses the tooltip. |
 | **Refresh** in My connections (accessible label Refresh contacts) | Refreshes the accepted-connections list. This is distinct from address-book **Sync contacts**. Busy disables duplicate refresh. |
 | Accepted person's identity row | Opens the shared person profile when a public reference exists. |
@@ -150,10 +151,11 @@ The action opens the existing picker; its final confirmation retains its primary
 | **Cancel** on outgoing request | Withdraws the still-pending request; busy feedback remains in the same action slot. |
 | **Respond** on incoming request | Opens pending Consent Center review; does not accept merely by navigating. |
 | **Connected** | Relationship status, not a second connection mutation. |
-| **Explore your network** | Appears below directory search in **Find people** and opens the **Your network** dialog. Multi-degree network preview and discovery preload run only while **Find people** (discovery) is active, not on **My connections**. Closing the dialog returns focus to the trigger without switching connection views. |
+| **Explore the network** | Appears below directory search in **Find people**, and at the top of **My connections** once the list has at least one connection, and opens the **Your network** dialog. Multi-degree network preview and discovery preload run only while **Find people** (discovery) is active, not on **My connections**. Closing the dialog returns focus to the trigger without switching connection views. |
 | Mutual connections | One mutual opens its public profile directly. More than one opens the paginated shared-connections list through `?mutuals=<public person reference>`, including when the preview is unavailable. Every visible mutual has an independent profile control. Back from that profile restores the same mutual list, loaded pages and scroll; Back again restores Find people with its query, directory filter, loaded rows and scroll. Memory is scoped to the signed-in account and authentication session, expires after 15 minutes, and is never persisted. Refresh rechecks current graph and identity eligibility; a visited list remains a list if relationships change, and failed refreshes retain useful rows with Retry. Graph totals can include identities unavailable to view; the list explains that difference. |
 | **Load more people / Retry loading people** | Automatic scroll loading with manual fallback, 20 per page; preserves rows during retry. |
 | **Invite them to One** | Empty People search only, with a usable invite URL: native/Web Share or clipboard fallback. Cancellation is silent. Not offered in RIAs; an empty search does not prove someone lacks an account. |
+| Empty My connections | Once the first page answers with zero accepted relationships (no search, not RIAs, no error), the list shows **No connections yet** with **Sync contacts** (when contact sync is available) and **Find people**. The count and **Refresh** are hidden until there is something to count or refresh. |
 | Loading, empty and unavailable directory | Finding people, no people/RIAs yet, or no query matches. A genuine unavailable state offers **Try again**; rate-limit copy explains the delay without a retry button. |
 
 The visible list and exact-person review are different entry paths. An
@@ -793,7 +795,7 @@ not a live measurement of that account.
 | Global overlays | Sheet scrim711/content712; Dialog800/801; menu10100 | Replace-code explicit nested scrim713/content714. Local header/close layers sit within own stacking context, not arbitrary global3D coordinates. |
 
 Source dimensions come from the linked components, [workspace](../../app/connect/page-client.tsx),
-[task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css) and their adjacent
+[task CSS](../../packages/morphy/src/ui/task-surfaces.module.css) and their adjacent
 modules. UIKit/provider dialogs retain native measurements; browser CSS does
 not establish those frames.
 
@@ -894,8 +896,9 @@ Source: [Messages](../../components/direct-messages/direct-messages-page.tsx),
 
 ## Network discovery and profile journeys
 
-In Find people, **Explore your network** is a separate text action below the
-directory search. It opens a shared list with **All**, **My connections**,
+In Find people, **Explore the network** is a separate text action below the
+directory search. My connections offers the same action once the list has a
+connection, so discovery does not require switching views. It opens a shared list with **All**, **My connections**,
 **Through connections**, and **Extended network** filters and paginated name
 search. Rows and person profile summaries omit ordinal degree tags (`1st`,
 `2nd`, `3rd`) and degree-jargon subtitles. Mutuals always mean active direct

@@ -6,9 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
-import { runCompositorTransformSpring } from "@/lib/motion/closed-form-spring";
+import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 const mountCounts = vi.hoisted(() => ({
@@ -313,5 +315,168 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       mountCounts.throwFeed = false;
       errorSpy.mockRestore();
     }
+  });
+
+  it("resumes background tab prewarming once an in-flight navigation settles", async () => {
+    vi.useFakeTimers();
+    let activeIntentId: string | null = null;
+    try {
+      appInteractionCoordinator.requestNavigation({
+        target: "/one/connect",
+        source: "tap",
+        transitionMode: "contextual",
+        start: (intent) => {
+          activeIntentId = intent.id;
+          appInteractionCoordinator.markNavigationCommitting(intent.id);
+          return () => undefined;
+        },
+      });
+
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Initial quiet delay fires while navigation is in flight: prewarm defers.
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+
+      // Settling the navigation resumes prewarming automatically.
+      act(() => {
+        if (activeIntentId) {
+          appInteractionCoordinator.settleNavigation(activeIntentId, "test_settled");
+          activeIntentId = null;
+        }
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      if (activeIntentId) {
+        appInteractionCoordinator.cancelNavigation(activeIntentId, "test_cleanup");
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies subtle directional peer-tab glide on retained tab swaps and disables it under prefers-reduced-motion", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let reduced = false;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reduced : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Forward swap: chat (0) -> connect (2)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="connect"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const connectContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="connect"] [data-app-shell-content="true"]',
+      );
+      expect(connectContent?.dataset.retainedTabGlide).toBe("forward");
+
+      // Backward swap: connect (2) -> dashboard (1)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="dashboard"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const dashboardContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="dashboard"] [data-app-shell-content="true"]',
+      );
+      expect(dashboardContent?.dataset.retainedTabGlide).toBe("back");
+
+      // Reduced motion: instant 0ms swap with zero glide attribute.
+      reduced = true;
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="feed"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const feedContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="feed"] [data-app-shell-content="true"]',
+      );
+      expect(feedContent?.dataset.retainedTabGlide).toBeUndefined();
+
+      view.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+});
+
+describe("retained deck admission across a session recheck", () => {
+  const settled = {
+    featureEnabled: true,
+    nativePresentation: false,
+    isVaultUnlocked: true,
+    userId: "owner-a",
+    isAuthenticated: true,
+    authLoading: false,
+    sessionVerificationRequired: false,
+    admittedOwner: null,
+  };
+
+  it("admits a settled, unlocked owner", () => {
+    expect(resolveRetainedDeckAdmission(settled)).toEqual({ enabled: true, admittedOwner: "owner-a" });
+  });
+
+  it("keeps the deck mounted while the same owner's session is rechecked", () => {
+    const admitted = resolveRetainedDeckAdmission(settled).admittedOwner;
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true, admittedOwner: admitted }).enabled).toBe(true);
+    expect(
+      resolveRetainedDeckAdmission({ ...settled, sessionVerificationRequired: true, admittedOwner: admitted }).enabled,
+    ).toBe(true);
+  });
+
+  it("never admits during a recheck that no settled session preceded", () => {
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true })).toEqual({ enabled: false, admittedOwner: null });
+  });
+
+  it("tears down on vault lock, sign-out, another owner, or native presentation", () => {
+    const base = { ...settled, admittedOwner: "owner-a" };
+    expect(resolveRetainedDeckAdmission({ ...base, isVaultUnlocked: false, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, isAuthenticated: false }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: "owner-b", authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: null, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, nativePresentation: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, featureEnabled: false }).enabled).toBe(false);
   });
 });

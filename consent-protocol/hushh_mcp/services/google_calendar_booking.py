@@ -37,8 +37,45 @@ if TYPE_CHECKING:
     from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 
 
+# A board review reads every connected calendar. Confirming within this window of that read does not repeat it:
+# the write is still bound to the account binding and to Google's event etag (`If-Match`), and an older review
+# is read again in full. Older reviews, and plans without a stamp, always re-verify.
+BOARD_REVIEW_FRESH_SECONDS = 45.0
+
+
+def board_review_is_fresh(plan: dict[str, Any], *, now: float | None = None) -> bool:
+    stamp = plan.get("board_checked_at")
+    if isinstance(stamp, bool) or not isinstance(stamp, int | float):
+        return False
+    age = (time.time() if now is None else now) - float(stamp)
+    return 0 <= age <= BOARD_REVIEW_FRESH_SECONDS
+
+
 def _account_status_error(message: str) -> GoogleConnectionError:
     return GoogleConnectionError(message, status_code=409, reason_code="calendar_accounts_changed")
+
+
+async def checked_accounts(calendar: GoogleCalendarService, user_id: str) -> list[str]:
+    """Read the authoritative account selection for a reviewed Calendar change."""
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    result = await owner.calendar_accounts_status(user_id=user_id, include_pictures=False)
+    return [item["account_id"] for item in result["accounts"]]
+
+
+async def board_alternatives(
+    calendar: GoogleCalendarService, user_id: str, plan: dict[str, Any]
+) -> list[dict[str, str]]:
+    from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    focus = {"start": {"dateTime": plan["start_at"]}, "end": {"dateTime": plan["end_at"]}}
+    try:
+        async with asyncio.timeout(5):
+            return await CalendarAccountBoardService(owner).shared_openings(
+                user_id=user_id, focus=focus, time_zone=plan["time_zone"], prefer_buffer=True
+            )
+    except (TimeoutError, GoogleConnectionError):
+        return []
 
 
 async def board_booking_state(
@@ -144,13 +181,59 @@ async def _account_snapshot(
         await schedule.calendar.connections.access_token(
             user_id=user_id, service="calendar", access_level="manage"
         )
-    busy = await schedule._busy_intervals(
-        user_id=user_id,
-        start=start,
-        end=end,
-        calendar_ids=calendar_ids,
-        binding=binding,
+    target = plan.get("calendar_id")
+    source = (
+        next(
+            (
+                item["id"]
+                for item in inventory
+                if item["id"] == target or target == "primary" and item.get("primary")
+            ),
+            None,
+        )
+        if account_id == plan["account_id"] and plan.get("event_id")
+        else None
     )
+    exact_source = []
+    if source:
+        exact_source = await schedule.calendar._find_conflicts(
+            user_id=user_id,
+            start_at=calendar._utc_iso(start),
+            end_at=calendar._utc_iso(end),
+            calendar_id=source,
+            exclude_event_id=plan["event_id"],
+            expected_binding=binding,
+            access="read",
+        )
+    other_ids = [item for item in calendar_ids if item != source]
+    busy = (
+        await schedule._busy_intervals(
+            user_id=user_id,
+            start=start,
+            end=end,
+            calendar_ids=other_ids,
+            binding=binding,
+        )
+        if other_ids
+        else []
+    )
+    names: list[dict[str, Any]] = []
+    if busy and plan.get("named_conflicts"):
+        reads = await asyncio.gather(
+            *(
+                schedule.calendar._find_conflicts(
+                    user_id=user_id,
+                    start_at=calendar._utc_iso(start),
+                    end_at=calendar._utc_iso(end),
+                    calendar_id=calendar_id,
+                    expected_binding=binding,
+                    access="read",
+                )
+                for calendar_id in other_ids
+            ),
+            return_exceptions=True,
+        )
+        names = [event for result in reads if isinstance(result, list) for event in result]
     await schedule.calendar._check_read_binding(user_id, binding)
     snapshot = {
         "account_id": account_id,
@@ -167,6 +250,34 @@ async def _account_snapshot(
         }
         for left, right in busy
     ]
+    from hushh_mcp.services.calendar_invitations import event_bounds
+
+    for event in [*names, *exact_source]:
+        if any(
+            person.get("self") and person.get("response_status") == "declined"
+            for person in event.get("attendees") or []
+        ):
+            continue
+        try:
+            left, right = event_bounds(event, plan["time_zone"])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            if event in exact_source:
+                raise GoogleConnectionError(
+                    "Calendar overlap could not be checked", status_code=502
+                ) from None
+            continue
+        if left >= end or right <= start:
+            continue
+        conflicts.insert(
+            0,
+            {
+                "account_id": account_id,
+                "account_email": account["google_email"],
+                "start_at": calendar._utc_iso(left),
+                "end_at": calendar._utc_iso(right),
+                "title": str(event.get("title") or "Busy")[:200],
+            },
+        )
     return snapshot, conflicts
 
 
@@ -189,8 +300,11 @@ async def _verify_board_snapshot(
         (item.get("account_id"), item.get("google_email"), item.get("status")) for item in accounts
     ]:
         raise _account_status_error("Calendar accounts changed. Review the time again.")
-    for item in snapshots:
-        current = await account_schedule(item["account_id"], owner)._read_binding(user_id)
+    # Every account's binding is read at once; the first mismatch still refuses the booking.
+    bindings = await asyncio.gather(
+        *(account_schedule(item["account_id"], owner)._read_binding(user_id) for item in snapshots)
+    )
+    for item, current in zip(snapshots, bindings, strict=True):
         if tuple(item["binding"]) != current:
             raise _account_status_error("Calendar account changed. Review the time again.")
     if reviewed is not None and snapshots != reviewed:
@@ -304,9 +418,18 @@ def validate_plan(
     if action in {"reschedule", "cancel"} and not event_id:
         raise GoogleConnectionError("Calendar event id is required", status_code=422)
     if action == "cancel":
+        reason = payload.get("cancel_reason")
+        if reason is not None and (
+            not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 240
+            or reason.splitlines() != [reason]
+        ):
+            raise options.invalid("Enter a one-line cancellation reason (up to 240 characters).")
         return {
             **target,
             "event_id": event_id,
+            **({"cancel_reason": reason.strip()} if reason is not None else {}),
             "send_updates": bool(payload.get("send_updates", True)),
         }
     if (action == "create" and not title) or len(title) > 512:
@@ -415,10 +538,29 @@ def validate_plan(
         raise options.invalid(
             "Weekly recurrence is available for a new series; select one occurrence to edit."
         )
+    if booking_source == "board":
+        plan.update(
+            {
+                "booking_source": "board",
+                "checked_account_ids": payload["checked_account_ids"],
+                "selected_date": str(payload["selected_date"]),
+                "named_conflicts": bool(payload.get("named_conflicts")),
+            }
+        )
     if action == "create":
         meeting_type = str(payload.get("meeting_type") or "google_meet")
         meeting_link = str(payload.get("meeting_link") or "").strip()
-        if booking_source == "board" or payload.get("meeting_type") or meeting_link:
+        focus_block = payload.get("focus_block") is True
+        if focus_block:
+            if (
+                booking_source != "board"
+                or attendees
+                or meeting_type != "in_person"
+                or meeting_link
+            ):
+                raise options.invalid("A focus block must be a private booking without guests.")
+            plan["focus_block"] = True
+        elif booking_source == "board" or payload.get("meeting_type") or meeting_link:
             validate_meeting_place(meeting_type, meeting_link, location)
         plan.update(
             {
@@ -486,18 +628,27 @@ def validate_board_request(
     end: str,
     board_zone: str,
 ) -> None:
-    if action != "create":
-        raise GoogleConnectionError("Board booking must create one event", status_code=422)
+    if action not in {"create", "reschedule"}:
+        raise GoogleConnectionError("Choose a Calendar booking or move", status_code=422)
     start_at = datetime.fromisoformat(start.replace("Z", "+00:00"))
     end_at = datetime.fromisoformat(end.replace("Z", "+00:00"))
     if start_at <= datetime.now(UTC):
         raise GoogleConnectionError("Choose a future time before reviewing", status_code=422)
-    if end_at - start_at not in {
-        timedelta(minutes=15),
-        timedelta(minutes=30),
-        timedelta(minutes=60),
-    }:
-        raise GoogleConnectionError("Choose a 15, 30 or 60 minute meeting", status_code=422)
+    if payload.get("focus_block") is True:
+        if action != "create" or end_at - start_at != timedelta(hours=2):
+            raise GoogleConnectionError("Choose an exact two-hour focus block", status_code=422)
+    elif (
+        action == "create"
+        and not payload.get("named_conflicts")
+        and end_at - start_at
+        not in {
+            timedelta(minutes=15),
+            timedelta(minutes=30),
+            timedelta(minutes=45),
+            timedelta(minutes=60),
+        }
+    ):
+        raise GoogleConnectionError("Choose a 15, 30, 45 or 60 minute meeting", status_code=422)
     try:
         zone = ZoneInfo(board_zone)
         selected_date = date.fromisoformat(str(payload.get("selected_date") or ""))
@@ -517,7 +668,7 @@ def validate_board_request(
 def validate_meeting_place(meeting_type: str, meeting_link: str, location: str) -> None:
     from hushh_mcp.services.google_calendar_service import _meeting_link
 
-    if meeting_type not in {"google_meet", "external_link", "in_person"}:
+    if meeting_type not in {"google_meet", "external_link", "in_person", "phone"}:
         raise GoogleConnectionError("Choose a meeting place", status_code=422)
     if meeting_type == "external_link" and not _meeting_link(meeting_link):
         raise GoogleConnectionError("Choose a valid existing meeting link", status_code=422)
@@ -553,6 +704,7 @@ async def prepare_proposal_account(
     plan["connection_binding"] = list(binding)
     if plan.get("booking_source") == "board":
         plan["board_conflicts"] = await calendar._board_booking_state(user_id=user_id, plan=plan)
+        plan["board_checked_at"] = time.time()
 
 
 async def prepare_included_conflicts(
@@ -585,10 +737,50 @@ async def verify_board_execution(
         )
     if not plan.get("board_accounts"):
         raise GoogleConnectionError("Calendar account review is incomplete", status_code=409)
+    # Only a review that came back clear is trusted; one that listed any overlap is read again in full.
+    if board_review_is_fresh(plan) and not plan.get("board_conflicts"):
+        await _verify_reviewed_accounts(calendar, user_id=user_id, plan=plan)
+        return
     calendar._reject_board_conflicts(
         planned=plan.get("board_conflicts"),
         current=await calendar._board_booking_state(user_id=user_id, plan=plan),
     )
+
+
+async def _verify_reviewed_accounts(
+    calendar: GoogleCalendarService, *, user_id: str, plan: dict[str, Any]
+) -> None:
+    """The local half of the board re-check: the same connected accounts on the same grants.
+
+    No Google read happens here. It runs when the review's calendar read is still fresh, and refuses
+    when an account was added, removed, disconnected or re-authorized since the review.
+    """
+    from hushh_mcp.services.calendar_account_board_service import account_schedule
+
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    status_reader = getattr(owner, "calendar_accounts_status", None)
+    if not callable(status_reader):
+        raise GoogleConnectionError("Calendar account review is unavailable", status_code=503)
+    reviewed = plan["board_accounts"]
+    latest, bindings = await asyncio.gather(
+        status_reader(user_id=user_id, include_pictures=False),
+        asyncio.gather(
+            *(
+                account_schedule(item["account_id"], owner)._read_binding(user_id)
+                for item in reviewed
+            )
+        ),
+    )
+    current = latest.get("accounts") if isinstance(latest, dict) else None
+    if not isinstance(current, list) or sorted(
+        (item.get("account_id"), item.get("google_email"))
+        for item in current
+        if isinstance(item, dict) and item.get("connected")
+    ) != sorted((item["account_id"], item["account_email"]) for item in reviewed):
+        raise _account_status_error("Calendar accounts changed. Review the time again.")
+    for item, binding in zip(reviewed, bindings, strict=True):
+        if tuple(item["binding"]) != binding:
+            raise _account_status_error("Calendar account changed. Review the time again.")
 
 
 def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
@@ -610,6 +802,7 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
             str(plan.get("title") or "").strip(),
             sorted(str(email).casefold() for email in plan.get("attendees") or []),
             plan.get("meeting_type", "google_meet"),
+            *(["focus"] if plan.get("focus_block") else []),
         ]
     )
     digest = hashlib.sha256(intent.encode()).digest()[:20]
@@ -675,8 +868,10 @@ async def execute_create(
     before_write: Callable[[], Awaitable[None]] | None = None,
     link_booking_id: str | None = None,
 ) -> dict[str, Any]:
+    if not binding or plan.get("calendar_id", "primary") != "primary":
+        raise GoogleConnectionError("Missing primary calendar authority", status_code=403)
     if link_booking_id is not None and (
-        not before_write or not binding or plan.get("booking_source") != "booking_link"
+        not before_write or plan.get("booking_source") != "booking_link"
     ):
         raise GoogleConnectionError("Missing booking authority", status_code=403)
     if not str(plan.get("conference_request_id") or "").strip():
@@ -730,20 +925,38 @@ async def execute_create(
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
 
+    def unconfirmed() -> GoogleConnectionError:
+        return GoogleConnectionError(
+            "Calendar did not confirm the event. Check Google Calendar before booking again.",
+            status_code=502,
+            reason_code="calendar_mutation_unconfirmed",
+        )
+
     try:
-        return await insert({**payload, "id": event_id})
+        inserted = await insert({**payload, "id": event_id})
     except GoogleConnectionError as exc:
         if exc.reason_code not in {"calendar_event_exists", "calendar_timeout"}:
             raise
-    # The same intent already exists: a retry after an uncertain answer, or a double
-    # click. Reconcile against Google instead of creating a second meeting.
-    existing = await calendar._request(
-        user_id=user_id,
-        method="GET",
-        path=f"/calendars/primary/events/{quote(event_id, safe='')}",
-        access="manage",
-        expected_binding=binding,
-    )
+    else:
+        if inserted.get("id") != event_id:
+            raise unconfirmed()
+        if link_booking_id is not None and _same_booking(inserted, plan):
+            # Google echoes the stored event from the same call. When it carries the reviewed id and
+            # exactly the reviewed fields, a second read of it adds a round trip and no new proof.
+            return inserted
+
+    # Even a successful insert only acknowledges dispatch. Read the reviewed
+    # target under the same grant, never a provider-supplied alternative.
+    try:
+        existing = await calendar._request(
+            user_id=user_id,
+            method="GET",
+            path=f"/calendars/primary/events/{quote(event_id, safe='')}",
+            access="manage",
+            expected_binding=binding,
+        )
+    except GoogleConnectionError as exc:
+        raise unconfirmed() from exc
     if existing.get("id") == event_id and _same_booking(existing, plan):
         return existing
     cancelled = existing.get("status") == "cancelled"
@@ -776,6 +989,14 @@ def event_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "end": {"dateTime": plan["end_at"], "timeZone": plan["time_zone"]},
         "attendees": [{"email": email} for email in plan["attendees"]],
     }
+    if plan.get("focus_block"):
+        from hushh_mcp.services.calendar_insights_memory import FOCUS_PROPERTY
+
+        body.update(
+            visibility="private",
+            transparency="opaque",
+            extendedProperties={"private": {FOCUS_PROPERTY: "1"}},
+        )
     if plan.get("all_day"):
         body["start"] = {"date": plan["start_date"]}
         body["end"] = {"date": plan["end_date"]}

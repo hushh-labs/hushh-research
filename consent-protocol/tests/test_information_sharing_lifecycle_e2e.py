@@ -18,7 +18,10 @@ test reads is the trail the routes wrote.
 The cryptography is real too: the owner side encrypts under a fresh export key
 wrapped to the requester's connector key (``tests.helpers.consent_export_crypto``),
 and the requester side decrypts with the private key that never left the test.
-Offline by construction: no database, no network, no clock control.
+This world contains only free information requests. Drive and answer read ports
+return explicit empty contributions. Paid admission uses its real offline SQLite
+adapter; known-paid metadata still fails closed. PostgreSQL commerce tests cover
+real prices, coin holds and concurrency. No network or clock control is used here.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -42,9 +46,11 @@ from httpx import ASGITransport
 from api.middleware import require_firebase_auth, require_vault_owner_token
 from api.routes import consent
 from api.routes.one import information_requests
+from db.offline_db import _OfflineConnectionPool
+from hushh_mcp.consent import paid_admission, paid_requests
 from hushh_mcp.consent.export_envelope import ConsentExportAadV2, connector_key_fingerprint
 from hushh_mcp.consent.export_projection import decrypt_scoped_export_package
-from hushh_mcp.services import consent_center_service
+from hushh_mcp.services import consent_center_service, pkm_answer_center_contributor
 from hushh_mcp.services.consent_lifecycle_service import ConsentLifecycleService
 from hushh_mcp.services.information_request_service import (
     InformationRequestError,
@@ -406,7 +412,7 @@ async def _owned_identifiers(user_id: str) -> list[str]:
 
 
 @pytest.fixture
-def world(monkeypatch: pytest.MonkeyPatch) -> _World:
+def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _World:
     ledger = _Ledger()
     connector_private, connector_public_b64 = generate_connector_key()
     built = _World(
@@ -425,8 +431,57 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
     monkeypatch.setattr(consent_center_service, "RIAIAMService", _NoOpRIAIAMService)
     monkeypatch.setattr(consent_center_service, "ConnectionsService", _Connections)
 
+    # This fixture has no commercial ledger. Exercise the supported offline
+    # authority instead of reaching a developer's live database or allowing
+    # known-paid grants through a blanket admission stub.
+    monkeypatch.setenv("OFFLINE_DB_PATH", str(tmp_path / "free-information.sqlite"))
+    admission_pool = _OfflineConnectionPool()
+
+    async def _admission_pool():
+        return admission_pool
+
+    monkeypatch.setattr(paid_admission, "get_pool", _admission_pool)
+
+    class _EmptySharingContributor:
+        """No Drive or answer records exist in this information-only world."""
+
+        async def counts(self, user_id):
+            return {
+                **dict.fromkeys(consent_center_service.DRIVE_BUCKETS, 0),
+                "schema_available": True,
+            }
+
+        async def preview(self, user_id):
+            return {
+                "buckets": {key: [] for key in consent_center_service.DRIVE_BUCKETS},
+                "counts": dict.fromkeys(consent_center_service.DRIVE_BUCKETS, 0),
+                "schema_available": True,
+            }
+
+        async def page(self, user_id, *, bucket, query, offset, limit):
+            return {"items": [], "total": 0, "schema_available": True}
+
+        async def collect(self, user_id):
+            return {key: [] for key in pkm_answer_center_contributor.BUCKETS}
+
+    monkeypatch.setattr(
+        consent_center_service, "DriveSharingCenterContributor", _EmptySharingContributor
+    )
+    monkeypatch.setattr(
+        pkm_answer_center_contributor, "PkmAnswerCenterContributor", _EmptySharingContributor
+    )
+
     class _OwnerBundleDb:
         def execute_raw(self, sql: str, params: dict[str, Any]):
+            if "FROM actor_profiles" in sql and "public_profile_status = 'active'" in sql:
+                identities = {REQUESTER_PERSON_REF: REQUESTER, OWNER_PERSON_REF: OWNER}
+                return SimpleNamespace(
+                    data=[
+                        {"public_person_ref": ref, "user_id": identities[ref]}
+                        for ref in params["person_refs"]
+                        if ref in identities
+                    ]
+                )
             assert "bundle.subject_user_id = :owner" in sql
             bundle_ids = set(json.loads(params["bundle_ids"]))
             rows = [
@@ -448,6 +503,18 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
     monkeypatch.setenv("MARKETPLACE_CONSENT_CENTER_ENABLED", "0")
     monkeypatch.setattr(information_requests, "_service", lambda: _RequestService(built))
     return built
+
+
+@pytest.mark.asyncio
+async def test_free_world_does_not_admit_known_paid_requests(world):
+    with pytest.raises(ValueError, match="offline_paid_authority_unavailable"):
+        await paid_requests.maybe_approve_paid_request(
+            owner_user_id=OWNER,
+            request_id="paid-negative-control",
+            machine_scope="attr.profile.full_name",
+            metadata={"commercial_required": True},
+            duration_seconds=3600,
+        )
 
 
 @pytest_asyncio.fixture

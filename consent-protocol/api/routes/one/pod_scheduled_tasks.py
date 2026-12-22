@@ -168,9 +168,7 @@ async def list_tasks(
             stage = "goal_schedules"
             if any(value is not None for value in (occurrences_for, result_for, occurrence_id)):
                 raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
-            authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
-            if authority.environment != "dev":
-                raise HTTPException(404, detail={"code": "SCHEDULE_GOAL_LINK_UNAVAILABLE"})
+            verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             tasks = await runtime.list(goal_id=goal_for)
             await caller_check()
             verified_session(authorization, role=ROLE_APP, scope="pkm.read")
@@ -225,11 +223,9 @@ async def list_tasks(
         return {
             "available": code is None,
             "code": code,
-            **(
-                {"goal_links_available": True}
-                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-                else {}
-            ),
+            "goal_links_available": code is None
+            and "agent_one.execute_task.v1" in runtime.capabilities
+            and "pkm.read" in claims.get("scopes", ()),
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,

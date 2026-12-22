@@ -1,4 +1,4 @@
-.item { min-width: 0; margin-top: 16px; }
+.item { min-width: 0; margin-top: 16px; contain: layout style; }
 .grouped { margin-top: 6px; }
 .row { --chat-action-space: 132px; display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
 .own { --chat-action-space: 92px; justify-content: flex-end; }
@@ -7,7 +7,7 @@
 .stack { display: flex; flex-direction: column; align-items: flex-start; max-width: min(76%, calc(100% - var(--chat-action-space)), 36rem); min-width: 0; }
 .own .stack { align-items: flex-end; }
 .bubbleWrap { position: relative; max-width: 100%; }
-.bubble { max-width: 100%; min-width: 0; border-radius: 18px; padding: 9px 13px 7px; font-size: 15px; line-height: 1.48; overflow-wrap: anywhere; }
+.bubble { max-width: 100%; min-width: 0; border-radius: 18px; padding: 9px 13px 7px; font-size: 14px; line-height: 1.48; overflow-wrap: anywhere; }
 .bubble:focus-visible { outline: 2px solid var(--chat-accent, var(--app-accent)); outline-offset: 2px; }
 :global([data-circle-chat-lane]) .bubble {
   min-height: var(--messages-control-size);
@@ -32,8 +32,8 @@
 :global([data-circle-chat-lane]) .sender5 { color: var(--chat-sender-6, var(--app-indigo)); }
 .text { display: inline; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .caption::before { display: block; height: 8px; content: ""; }
-.failed { margin: 0; font-size: 13px; }
-.meta { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 3px; font-size: 10px; line-height: 12px; color: var(--chat-muted, var(--muted-foreground)); }
+.failed { margin: 0; font-size: 12px; }
+.meta { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 3px; font-size: 12px; line-height: 16px; color: var(--chat-muted, var(--muted-foreground)); }
 .bubble:has(> .text) > .meta { display: inline-flex; margin-inline-start: 12px; white-space: nowrap; vertical-align: baseline; }
 .outgoing .meta { color: var(--muted-foreground); }
 :global([data-circle-chat-lane]) .outgoing .meta { color: var(--chat-outgoing-meta, rgba(255,255,255,.75)); }
@@ -76,7 +76,7 @@
 :global([data-circle-chat-lane]) .own .messageOptions { left: auto; right: calc(100% + var(--messages-action-size) + var(--messages-action-gap)); }
 :global([data-circle-chat-lane]) .messageOptions button { width: var(--messages-action-size); height: var(--messages-action-size); padding: 0; border: 0; background: radial-gradient(circle, var(--chat-surface) 12px, transparent 12.5px); box-shadow: none; }
 .pill:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; border-radius: 999px; }
-.reactionError { margin-top: 3px; font-size: 11px; color: var(--destructive); }
+.reactionError { margin-top: 3px; font-size: 12px; color: var(--destructive); }
 @media (max-width: 767px), (hover: none) {
   .row { --chat-action-space: 0px; }
   .row .stack { max-width: min(84%, 36rem); }

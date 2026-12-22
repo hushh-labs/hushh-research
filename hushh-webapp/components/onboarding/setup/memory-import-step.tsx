@@ -5,7 +5,7 @@ import Image from "next/image";
 import { Check, Copy } from "@/components/icons";
 import { toast } from "sonner";
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useLocalOnboardingActionHandler, type LocalOnboardingActionResult } from "@/lib/agent/local-onboarding-actions";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import styles from "./memory-import-step.module.css";

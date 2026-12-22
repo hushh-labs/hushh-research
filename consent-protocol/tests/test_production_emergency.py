@@ -235,6 +235,16 @@ def test_incident_admission_precedes_runtime_mutation_and_keeps_main_qualificati
         if name in {"validate-dispatch", "verify-current-production"}:
             assert "uses" not in job
             continue
+        if name == "release-control-center":
+            # Read-only Control Center refresh: describes Cloud Run, writes only the issue.
+            assert job["uses"] == "./.github/workflows/release-control-center-sync.yml"
+            assert job["permissions"] == {
+                "contents": "read",
+                "id-token": "write",
+                "issues": "write",
+            }
+            assert "secrets" not in job and "with" not in job
+            continue
         boundary = next(step for step in job["steps"] if step.get("id") == "dispatch-authority")
         assert "production_emergency.py dispatch" in boundary["run"]
 
@@ -469,9 +479,14 @@ def test_auth_domain_workflow_keeps_normal_security_and_rollback(monkeypatch, tm
         if step.get("name") == "Recheck manual incident source and serving baseline before mutation"
     )
     assert setup < proxy < recheck
+    held = next(i for i, step in enumerate(steps) if step.get("id") == "held-dark")
+    early = steps[held - 1]
+    assert setup < held - 1 < held < proxy
+    assert early["run"] == steps[proxy]["run"]
+    assert early["if"] == steps[held]["if"] and "stage_dark" in early["if"]
     assert (
         steps[proxy]["if"]
-        == "steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true'"
+        == "steps.held-dark.outputs.reviewed != 'true' && (steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true')"
     )
     # Execute the actual gate with command-only stand-ins: scope refusal must
     # precede invocation, and ordinary/cold operations retain their reservations.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -186,10 +187,141 @@ def test_sdk_failure_keeps_provider_status_but_never_its_message() -> None:
 
     assert SensitiveLogFilter().filter(record)
 
-    assert record.getMessage() == (
-        "SDK failure type=ClientError status_code=400 status=INVALID_ARGUMENT"
+    message = record.getMessage()
+    assert message.startswith(
+        "SDK failure type=ClientError status_code=400 status=INVALID_ARGUMENT at="
     )
+    assert "PRIVATE_PROMPT" not in message
     assert record.exc_info is None
+
+
+@pytest.mark.parametrize(
+    ("provider_message", "reason"),
+    [
+        (
+            "CachedContent can not be used with GenerateContent request setting "
+            "system_instruction, tools or tool_config. PRIVATE_PROMPT",
+            "cached_content",
+        ),
+        (
+            "Function calling with a response mime type: 'application/json' is unsupported",
+            "json_with_tools",
+        ),
+        (
+            "The input token count (PRIVATE_PROMPT) exceeds the maximum number of tokens allowed",
+            "too_many_tokens",
+        ),
+        ("Thinking level is not supported for this model. PRIVATE_PROMPT", "thinking_config"),
+        ("Request contains an invalid argument. PRIVATE_PROMPT", "unclassified"),
+    ],
+)
+def test_a_refused_request_names_its_reason_but_never_the_providers_words(
+    provider_message: str, reason: str
+) -> None:
+    """UAT, 2026-12-20: 165 refusals in 7 days with no way to tell why."""
+    import sys
+
+    from google.genai.errors import ClientError
+
+    error = ClientError(
+        400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": provider_message}}
+    )
+    try:
+        raise error
+    except ClientError:
+        exc_info = sys.exc_info()
+    record = logging.LogRecord(
+        name="google_adk.google.adk.runners",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="failed: %s",
+        args=(str(error),),
+        exc_info=exc_info,
+    )
+
+    assert SensitiveLogFilter().filter(record)
+
+    message = record.getMessage()
+    assert message.endswith(f" reason={reason}")
+    assert "PRIVATE_PROMPT" not in message
+    assert provider_message not in message
+
+
+def test_only_a_refused_request_gets_a_reason() -> None:
+    import sys
+
+    from google.genai.errors import ClientError
+
+    error = ClientError(
+        429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "thinking"}}
+    )
+    try:
+        raise error
+    except ClientError:
+        exc_info = sys.exc_info()
+    record = logging.LogRecord(
+        name="google_adk.google.adk.runners",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="failed",
+        args=(),
+        exc_info=exc_info,
+    )
+    assert SensitiveLogFilter().filter(record)
+    assert "reason=" not in record.getMessage()
+
+
+def test_sdk_failure_names_where_it_was_raised_but_never_its_message() -> None:
+    """65 UAT chat turns ended as a bare ``ValueError`` that no log could place."""
+    import sys
+
+    from hushh_mcp.one_adk.plaid_connector_tools import validate_plaid_tool_request
+
+    def failure(call) -> str:
+        try:
+            call()
+        except Exception:
+            record = logging.LogRecord(
+                name="google_adk.google.adk.workflow._node_runner",
+                level=logging.ERROR,
+                pathname=__file__,
+                lineno=1,
+                msg="Node execution failed with exception",
+                args=(),
+                exc_info=sys.exc_info(),
+            )
+        assert SensitiveLogFilter().filter(record)
+        return record.getMessage()
+
+    ours = failure(lambda: validate_plaid_tool_request("PRIVATE_TOOL_NAME", {}))
+    assert re.fullmatch(r"SDK failure type=ValueError at=plaid\.connector\.tools:\d+", ours), ours
+
+    # Raised inside a library: name that line and the last line of ours before it.
+    library = failure(lambda: redact_log_value_through_json("PRIVATE_BODY"))
+    assert re.fullmatch(
+        r"SDK failure type=JSONDecodeError at=decoder:\d+ via=test\.mcp\.log\.redaction:\d+",
+        library,
+    ), library
+
+
+def redact_log_value_through_json(body: str) -> object:
+    return json.loads(body)
+
+
+def test_sdk_failure_without_a_traceback_still_logs_its_type() -> None:
+    record = logging.LogRecord(
+        name="google_adk.google.adk.runners",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="failed",
+        args=(),
+        exc_info=(ValueError, ValueError("PRIVATE"), None),
+    )
+    assert SensitiveLogFilter().filter(record)
+    assert record.getMessage() == "SDK failure type=ValueError"
 
 
 def test_sensitive_log_record_factory_redacts_third_party_logs() -> None:

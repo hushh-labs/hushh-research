@@ -56,7 +56,8 @@ describe("Profile, Location People, and Location Links consistency contract", ()
     expect(hubSource).toMatch(
       /<SectionLabel\s+as="h2"\s+compact\s+id="one-location-people-heading"/,
     );
-    expect(hubSource).toContain('title="Temporary link"');
+    expect(hubSource).toContain('title={hasLiveLink ? "Public location link" : undefined}');
+    expect(hubSource).toContain('title: "Public location link"');
     expect(hubSource).not.toContain('<SectionTitle as="h2">Temporary link');
   });
 
@@ -68,9 +69,11 @@ describe("Profile, Location People, and Location Links consistency contract", ()
 
     expect(source).toContain('label.replace(/^Stops in\\b/i, "Expires in")');
     expect(source).toContain(
-      "Anyone with the link can view.",
+      "Anyone with the link can see your live location until the link ends.",
     );
-    expect(source).toContain("Anyone with this link can see your location.");
+    expect(source).toContain(
+      "Anyone with this link can see your live location until it ends.",
+    );
     expect(cardSource).toContain("Revoke link");
     expect(source).not.toContain("Live location link");
     expect(source).not.toContain("Stops in 1h");

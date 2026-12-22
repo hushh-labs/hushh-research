@@ -135,6 +135,20 @@ def test_parked_files_are_not_resolvable_from_the_release_migrations_dir() -> No
         assert not (MIGRATIONS_DIR / filename).exists()
 
 
+@pytest.mark.asyncio
+async def test_parked_observation_reads_without_preparing_the_ledger(monkeypatch):
+    pool = MagicMock()
+    conn = pool.acquire.return_value.__aenter__.return_value
+    conn.execute = AsyncMock(side_effect=AssertionError("observation attempted a write"))
+    read = AsyncMock(return_value={})
+    monkeypatch.setattr(migrate, "observe_ledger_rows", read)
+    assert await migrate.run_dev_extra_migration(pool, mode=migrate.MigrationMode.OBSERVE) == ()
+    read.assert_awaited_once_with(conn)
+    read.side_effect = PermissionError("ledger access denied")
+    with pytest.raises(PermissionError):
+        await migrate.run_dev_extra_migration(pool, mode=migrate.MigrationMode.OBSERVE)
+
+
 def test_ledger_schema_path_exists() -> None:
     assert migrate.LEDGER_SCHEMA_PATH.is_file()
     assert "schema_migrations" in migrate.LEDGER_SCHEMA_PATH.read_text(encoding="utf-8")

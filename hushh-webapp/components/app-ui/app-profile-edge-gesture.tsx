@@ -3,19 +3,21 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { useEffect } from "react";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
-import { ChevronLeft } from "@/components/icons";
 import { usePathname } from "next/navigation";
 
+import { createPointerVelocityTracker } from "@hushh/morphy/physics/closed-form-spring";
+import { createFrameWriter } from "@hushh/morphy/physics/gesture-frame";
 import { previewProfilePane, requestProfilePaneOpen } from "@/lib/navigation/profile-pane";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 
 const BACK_GESTURE_RESERVED_WIDTH_PX = 28;
-const AXIS_LOCK_PX = 8;
-const DIRECTION_RATIO = 1.12;
+const AXIS_LOCK_PX = 18;
+const VERTICAL_ABORT_PX = 7;
+const DIRECTION_RATIO = 2.2;
 const COMMIT_DISTANCE_PX = 72;
-const COMMIT_VELOCITY_PX_PER_MS = 0.48;
-const INDICATOR_REVEAL_DISTANCE_PX = 44;
-const INDICATOR_MAX_OFFSET_PX = 34;
+const MIN_VELOCITY_COMMIT_PX = 40;
+const COMMIT_VELOCITY_PX_PER_MS = 0.52;
+const SCROLL_MOMENTUM_LOCKOUT_MS = 180;
 
 type GestureInput = "pointer" | "touch";
 type GestureAxis = "undecided" | "horizontal" | "vertical";
@@ -28,6 +30,8 @@ type ProfileBodyGesture = {
   startedAt: number;
   axis: GestureAxis;
   link: HTMLAnchorElement | null;
+  /** Finger travel spent recognising the pull; the pane tracks from there, without a jump. */
+  slop: number | null;
 };
 
 function isOneSurfaceRoute(pathname: string): boolean {
@@ -79,20 +83,11 @@ function hasBlockingOverlay(): boolean {
   );
 }
 
-function setIndicator(
-  root: HTMLElement,
-  params: { active: boolean; offset?: number; y?: number },
-) {
-  root.dataset.appProfileEdgeActive = params.active ? "true" : "false";
-  root.style.setProperty(
-    "--app-profile-edge-offset",
-    `${Math.max(0, params.offset ?? 0)}px`,
-  );
-  root.style.setProperty("--app-profile-edge-y", `${params.y ?? -64}px`);
-  root.style.setProperty(
-    "--app-profile-edge-opacity",
-    params.active ? "1" : "0",
-  );
+/** Gesture-boundary marker only. Never write per frame on <html>: each write
+ * invalidates style for the whole document (render-performance charter). */
+function setIndicator(root: HTMLElement, active: boolean) {
+  const value = active ? "true" : "false";
+  if (root.dataset.appProfileEdgeActive !== value) root.dataset.appProfileEdgeActive = value;
 }
 
 function consume(event: Event) {
@@ -121,40 +116,57 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     const root = document.documentElement;
     let gesture: ProfileBodyGesture | null = null;
     let suppressedClick: { link: HTMLAnchorElement; expires: number } | null = null;
+    let lastScrollAt = -Infinity;
+    const onScroll = () => {
+      lastScrollAt = performance.now();
+    };
 
     let previewing = false;
+    const velocityTracker = createPointerVelocityTracker();
+    // One preview write per animation frame, with the latest finger position.
+    const writer = createFrameWriter((distance) => previewProfilePane({ phase: "drag", distance }));
     const reset = () => {
       if (!gesture) return;
       gesture = null;
-      setIndicator(root, { active: false });
+      writer.cancel();
+      setIndicator(root, false);
       if (previewing) previewProfilePane({ phase: "cancel", distance: 0 });
       previewing = false;
     };
 
-    const begin = (params: Omit<ProfileBodyGesture, "axis">) => {
+    const begin = (params: Omit<ProfileBodyGesture, "axis" | "slop">) => {
+      if (performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) return;
       reset();
       suppressedClick = null;
-      gesture = { ...params, axis: "undecided" };
-      setIndicator(root, {
-        active: true,
-        y: Math.max(16, Math.min(window.innerHeight - 64, params.startY - 24)),
-      });
+      velocityTracker.reset(params.startX, params.startedAt);
+      gesture = { ...params, axis: "undecided", slop: null };
     };
 
     const move = (x: number, y: number, event: Event) => {
       if (!gesture) return;
-      if (hasBlockingOverlay() || document.visibilityState === "hidden") { reset(); return; }
+      // No document query per move: overlays are checked at start, lock and release.
+      if (document.visibilityState === "hidden") { reset(); return; }
       const deltaX = x - gesture.startX;
       const deltaY = y - gesture.startY;
       const horizontal = Math.abs(deltaX);
       const vertical = Math.abs(deltaY);
 
-      if (
-        gesture.axis === "undecided" &&
-        (horizontal >= AXIS_LOCK_PX || vertical >= AXIS_LOCK_PX)
-      ) {
-        gesture.axis =
-          horizontal > vertical * DIRECTION_RATIO ? "horizontal" : "vertical";
+      if (gesture.axis === "undecided") {
+        if (performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) {
+          reset();
+          return;
+        }
+        if (vertical >= VERTICAL_ABORT_PX && horizontal < AXIS_LOCK_PX) {
+          gesture.axis = "vertical";
+          reset();
+          return;
+        }
+        if (horizontal >= AXIS_LOCK_PX || vertical >= AXIS_LOCK_PX) {
+          gesture.axis =
+            deltaX < 0 && horizontal >= vertical * DIRECTION_RATIO && !hasBlockingOverlay()
+              ? "horizontal"
+              : "vertical";
+        }
       }
       if (gesture.axis === "vertical" || deltaX >= 0) {
         reset();
@@ -163,21 +175,17 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       if (gesture.axis !== "horizontal" || (gesture.link && horizontal < COMMIT_DISTANCE_PX)) return;
 
       consume(event);
+      velocityTracker.push(x, event.timeStamp || performance.now());
+      if (gesture.slop === null) {
+        // Track from the recognised point: the threshold is not replayed as a jump.
+        gesture.slop = gesture.link ? COMMIT_DISTANCE_PX : AXIS_LOCK_PX;
+        setIndicator(root, true);
+      }
       previewing = true;
-      previewProfilePane({ phase: "drag", distance: Math.abs(deltaX) });
       // No preventDefault: the window listeners are passive so scrolling
-      // never waits on this handler (see app-edge-back-gesture.tsx for the
-      // WebKit reasoning). `touch-pan-y` on the scroll root already refuses
-      // the horizontal pan this gesture owns.
-      const progress = Math.min(
-        1,
-        Math.abs(deltaX) / INDICATOR_REVEAL_DISTANCE_PX,
-      );
-      setIndicator(root, {
-        active: true,
-        offset: progress * INDICATOR_MAX_OFFSET_PX,
-        y: Math.max(16, Math.min(window.innerHeight - 64, y - 24)),
-      });
+      // never waits on this handler. `touch-pan-y` on the scroll root already
+      // refuses the horizontal pan this gesture owns.
+      writer.schedule(Math.max(0, horizontal - gesture.slop));
     };
 
     const finish = (x: number, y: number, timestamp: number, event: Event) => {
@@ -189,18 +197,30 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       const vertical = Math.abs(deltaY);
       const elapsed = Math.max(1, timestamp - current.startedAt);
       const velocity = horizontal / elapsed;
+      velocityTracker.push(x, timestamp);
+      const releaseVelocity = velocityTracker.velocityPxPerSec(timestamp);
       const shouldOpen =
         !hasBlockingOverlay() && document.visibilityState !== "hidden" &&
         current.axis === "horizontal" &&
         deltaX < 0 &&
-        horizontal > vertical * DIRECTION_RATIO &&
+        horizontal >= vertical * DIRECTION_RATIO &&
         (horizontal >= COMMIT_DISTANCE_PX ||
-          (!current.link && velocity >= COMMIT_VELOCITY_PX_PER_MS));
+          (!current.link &&
+            horizontal >= MIN_VELOCITY_COMMIT_PX &&
+            velocity >= COMMIT_VELOCITY_PX_PER_MS));
 
       if (current.axis === "horizontal" && (!current.link || shouldOpen)) consume(event);
+      // The release starts from the drawn position at the finger.
+      if (previewing) writer.flush(); else writer.cancel();
       gesture = null;
-      setIndicator(root, { active: false });
-      if (previewing) previewProfilePane({ phase: shouldOpen ? "commit" : "cancel", distance: horizontal });
+      setIndicator(root, false);
+      if (previewing) {
+        previewProfilePane({
+          phase: shouldOpen ? "commit" : "cancel",
+          distance: Math.max(0, horizontal - (current.slop ?? 0)),
+          velocity: releaseVelocity,
+        });
+      }
       previewing = false;
       if (shouldOpen) {
         if (current.link) suppressedClick = { link: current.link, expires: performance.now() + 800 };
@@ -308,6 +328,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       );
     };
 
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("click", suppressCommittedLinkClick, true);
     window.addEventListener("blur", reset);
     window.addEventListener("resize", reset);
@@ -341,6 +362,8 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
 
     return () => {
       reset();
+      writer.cancel();
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", reset);
       window.removeEventListener("resize", reset);
       document.removeEventListener("visibilitychange", reset);
@@ -360,18 +383,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     };
   }, [enabled, pathname, interfaceRevision]);
 
-  return (
-    <div
-      aria-hidden
-      data-testid="app-profile-edge-indicator"
-      className="pointer-events-none fixed right-0 top-0 z-[130] flex h-12 w-12 items-center justify-center rounded-l-2xl border border-border/60 bg-background/86 text-foreground shadow-lg backdrop-blur-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"
-      style={{
-        opacity: "var(--app-profile-edge-opacity, 0)",
-        transform:
-          "translate3d(calc(3rem - var(--app-profile-edge-offset, 0px)), var(--app-profile-edge-y, -64px), 0)",
-      }}
-    >
-      <ChevronLeft className="h-5 w-5" />
-    </div>
-  );
+  // Real 1:1 Profile drawer + scrim translation owns visual feedback; no
+  // floating edge chevron pill is rendered.
+  return null;
 }

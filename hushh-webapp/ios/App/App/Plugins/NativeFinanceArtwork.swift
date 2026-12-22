@@ -12,6 +12,9 @@ struct NativeFinanceArtworkSource: Codable, Equatable {
               let result = value.url else { return nil }
         if host == "financialmodelingprep.com" {
             guard value.query == nil, result.path.range(of: #"^/image-stock/[^/\\\p{Cc}]{1,64}\.png$"#, options: .regularExpression) != nil else { return nil }
+        } else if ["api.hussh.si", "api.uat.hussh.si", "api.dev.hussh.si", "stage.api.hussh.ai", "one.hussh.si", "uat.hussh.si", "dev.hussh.si"].contains(host) ||
+                  host.range(of: #"^consent-protocol-[a-z0-9-]+\.a\.run\.app$"#, options: .regularExpression) != nil {
+            guard value.query == nil, result.path.range(of: #"^/api/market/logo/[^/\\\p{Cc}]{1,64}\.png$"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
         } else {
             guard ["static.seekingalpha.com", "s.yimg.com", "media.zenfs.com"].contains(host), !result.path.isEmpty else { return nil }
         }

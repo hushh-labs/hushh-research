@@ -37,13 +37,17 @@ def test_preference_routes_bind_to_the_authenticated_account_user():
         get_response = client.get("/api/one/email/information-requests/preference?user_id=owner")
         patch_response = client.patch(
             "/api/one/email/information-requests/preference",
-            json={"user_id": "owner", "enabled": True},
+            json={"user_id": "owner", "enabled": True, "mailbox_grant_revision": "test-grant"},
         )
 
     assert get_response.status_code == 200
     assert patch_response.status_code == 200
     assert service.get_preference.await_args.kwargs == {"user_id": "owner"}
-    assert service.set_preference.await_args.kwargs == {"user_id": "owner", "enabled": True}
+    assert service.set_preference.await_args.kwargs == {
+        "user_id": "owner",
+        "enabled": True,
+        "mailbox_grant_revision": "test-grant",
+    }
 
 
 def test_queue_and_scan_require_matching_firebase_and_vault_owner():

@@ -47,9 +47,9 @@ import {
   preloadTickerUniverse,
   searchTickerUniverseRemote,
   type TickerUniverseRow,
-} from "@/lib/kai/ticker-universe-cache";
+} from "@/lib/finance/ticker-universe-cache";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { RIA_COPY } from "@/lib/ria/ria-screen-copy";
@@ -65,7 +65,7 @@ import {
   type RiaScreeningSection,
 } from "@/lib/services/ria-service";
 import { cn } from "@/lib/utils";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type PicksSource = "kai" | "my";
 type PicksCategory = "top-picks" | "avoid" | "screening";
@@ -489,7 +489,7 @@ function EmptyMyListState() {
   return (
     <SurfaceCard data-testid="ria-picks-active">
       <SurfaceCardContent className="p-6">
-        <h3 className="text-base font-semibold tracking-tight text-foreground">
+        <h3 data-one-type-role="heading" className="text-one-heading font-semibold tracking-tight text-foreground">
           {RIA_COPY.picks.emptyMyList.title}
         </h3>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
@@ -545,7 +545,7 @@ function AvoidMobileCard({ row }: { row: RiaAvoidRow }) {
                 {row.sector || "—"}
               </p>
             </div>
-            <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-one-action font-medium text-muted-foreground">
               {row.category || "Avoid"}
             </span>
           </div>
@@ -745,7 +745,7 @@ function TickerLookupField({
               <span className="font-semibold tracking-tight text-foreground">
                 {option.label}
               </span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded-full bg-muted px-2 py-0.5 text-one-caption text-muted-foreground">
                 {option.supportingLabel || "Unclassified"}
               </span>
             </div>
@@ -771,7 +771,7 @@ function MobileEditorField({
 }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+      <p className="text-one-action font-semibold uppercase tracking-[0.18em] text-muted-foreground">
         {label}
       </p>
       {children}
@@ -1024,22 +1024,22 @@ function TopPicksEditor({
           <Table className="min-w-[880px]">
             <TableHeader className="sticky top-0 z-10 bg-[color:var(--app-card-surface-default-solid)] backdrop-blur">
               <TableRow className="border-border/50">
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Ticker
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Company
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Sector
                 </TableHead>
-                <TableHead className="w-[120px] px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="w-[120px] px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Tier
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Investment thesis
                 </TableHead>
-                <TableHead className="w-[72px] px-3 py-2 text-right text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="w-[72px] px-3 py-2 text-right text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Row
                 </TableHead>
               </TableRow>
@@ -1333,25 +1333,25 @@ function AvoidEditor({
           <Table className="min-w-[920px]">
             <TableHeader className="sticky top-0 z-10 bg-[color:var(--app-card-surface-default-solid)] backdrop-blur">
               <TableRow className="border-border/50">
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Ticker
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Company
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Sector
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Category
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Reason
                 </TableHead>
-                <TableHead className="px-3 py-2 text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="px-3 py-2 text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Note
                 </TableHead>
-                <TableHead className="w-[72px] px-3 py-2 text-right text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
+                <TableHead className="w-[72px] px-3 py-2 text-right text-one-caption uppercase tracking-[0.16em] text-muted-foreground">
                   Row
                 </TableHead>
               </TableRow>
@@ -2838,7 +2838,7 @@ export default function RiaPicksPage() {
                         Investor debate context
                       </h2>
                       <p className="text-sm leading-6 text-muted-foreground">
-                        Shared only via active Picks permission — Kai cites it
+                        Shared only via active Picks permission - Finance cites it
                         as advisor context when an investor debates this list.
                       </p>
                     </div>

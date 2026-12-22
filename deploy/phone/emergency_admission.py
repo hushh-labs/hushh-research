@@ -140,6 +140,42 @@ def published_emergency_branch_shas(root: Path) -> frozenset[str]:
     return frozenset(found)
 
 
+def is_published_production_or_emergency_source(root: Path, sha: str) -> bool:
+    """Return True when sha matches a published production tag, emergency tip,
+    or is an ancestor of a published refs/remotes/origin/{hotfix,fix}/* tip.
+    """
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        return False
+    if sha in published_production_tag_shas(root):
+        return True
+    tips = published_emergency_branch_shas(root)
+    if sha in tips:
+        return True
+    if not tips:
+        return False
+    probe = subprocess.run(  # noqa: S603
+        [
+            "git",
+            "for-each-ref",
+            "--contains",
+            sha,
+            "--format=%(objectname)",
+            "refs/remotes/origin/hotfix/",
+            "refs/remotes/origin/fix/",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return False
+    return any(
+        line.strip() in tips for line in probe.stdout.splitlines() if line.strip()
+    )
+
+
 def validate_emergency_receipt(receipt_path: Path | None, *, root: Path) -> str | None:
     """Validate an immutable manual-emergency receipt and return its application SHA."""
     if receipt_path is None:

@@ -292,7 +292,7 @@ export function AgentMemorySaveCard({
             </p>
           ) : null}
           {onConfirmNeedsOwner && pendingCards.length > 0 ? (
-            <Button size="standard" onClick={() => void confirm()} isLoading={confirming} disabled={confirming || !canConfirmNeedsOwner || !reviewComplete}>
+            <Button size="standard" className="!min-h-11" onClick={() => void confirm()} isLoading={confirming} disabled={confirming || !canConfirmNeedsOwner || !reviewComplete}>
               {`Save ${receipt.needsOwner === 1 ? "it" : `these ${receipt.needsOwner}`} too`}
             </Button>
           ) : null}
@@ -308,7 +308,7 @@ export function AgentMemorySaveCard({
             </p>
           ) : null}
           {onRetry ? (
-            <Button size="standard" variant="secondary" onClick={() => void retry()} isLoading={retrying} disabled={retrying}>
+            <Button size="standard" className="!min-h-11" variant="secondary" onClick={() => void retry()} isLoading={retrying} disabled={retrying}>
               {`Retry ${plural(coverage.notYetSavedLines, "line", "lines")}`}
             </Button>
           ) : null}

@@ -31,7 +31,7 @@ const {
   routerPushMock: vi.fn(),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { error: toastErrorMock, success: toastSuccessMock },
 }));
 
@@ -148,9 +148,10 @@ describe("GeminiRuntimeSettingsCard setup choice", () => {
     expect(screen.getByRole("heading", { name: "Coming soon" })).toBeTruthy();
     expect(runtimeChoice("profile-byok-runtime")).toBeDisabled();
     expect(runtimeChoice("profile-openai-key-row")).toBeDisabled();
+    expect(runtimeChoice("profile-anthropic-key-row")).toBeDisabled();
     expect(screen.queryByTestId("profile-coming-soon-openai")).toBeNull();
+    expect(screen.queryByTestId("profile-coming-soon-anthropic")).toBeNull();
     for (const provider of [
-      ["anthropic", "Claude"],
       ["grok", "Grok"],
       ["meta_muse_spark", "Meta Muse Spark"],
     ] as const) {

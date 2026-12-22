@@ -16,7 +16,7 @@
   <a href="LICENSE">Apache-2.0</a>
 </p>
 
-Most AI tools ask you to hand over your emails, calendar, finances, and documents to servers you do not control. **`hussh`** flips that model: your information stays encrypted with keys only you hold, and **One** is your private [Personal Information Agent](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) across Web, iOS, and Android that works strictly for you.
+Most AI tools ask you to hand over your emails, calendar, finances, and documents to servers you do not control. **`hussh`** flips that model: your personal vault is encrypted with a key only you hold, you choose where your agent runs, and **One** is your private [Personal Information Agent](docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) across Web, iOS, and Android that works strictly for you.
 
 ## What One puts in your hands
 
@@ -37,8 +37,8 @@ Most AI tools ask you to hand over your emails, calendar, finances, and document
 
 Every person starts with the same private app on Web, iOS, or Android and chooses where **One** executes:
 
-1. **`hussh` Confidential Sandbox (Managed, `$0` idle):** Ready in seconds on isolated single-use Google Cloud containers (`2 vCPU / 4 GiB`). Your sandbox wakes on demand, wipes local scratch when done, and retires after 10 minutes of inactivity.
-2. **Bring Your Own Cloud (BYOC):** Deploy **One** inside your own Google Cloud project or Microsoft Azure subscription using your own encryption keys and cloud storage bucket.
+1. **`hussh` Private Sandbox (Managed, `$0` idle):** Ready in seconds on isolated single-use Google Cloud containers (`2 vCPU / 4 GiB`), encrypted at rest, with access controlled and audited. Your sandbox wakes on demand, wipes local scratch when done, and retires after 10 minutes of inactivity. `hussh` operates this environment and can technically reach the agent's data there; your vault stays sealed with your own key.
+2. **Bring Your Own Cloud (BYOC):** Deploy **One** inside your own Google Cloud project or Microsoft Azure subscription, with data and keys stored in your account. On Google Cloud, `hussh` keeps setup and update access so it can run your agent, and you can revoke it any time. On Azure, changes need your sign-in.
 3. **Your Own Computer (`Puppy`):** Connect **One** to a local AI model running right on your laptop or desktop so prompts stay on your personal hardware with zero silent cloud fallback.
 
 ## Visual Map
@@ -72,14 +72,14 @@ flowchart TB
   sentinel --> services
 ```
 
-Explore [System Architecture](docs/architecture/system.md), [Hosting and Confidential Sandbox](docs/architecture/modules/hosting.md), and the [12-module architecture atlas](docs/architecture/README.md#modules).
+Explore [System Architecture](docs/architecture/system.md), [Hosting and Private Sandbox](docs/architecture/modules/hosting.md), and the [12-module architecture atlas](docs/architecture/README.md#modules).
 
 ## Start here by persona
 
 | Who you are | Best starting path |
 | --- | --- |
 | **New to `hussh`** | [Product overview](docs/product/README.md) · [Personal Information Agent principles](docs/product/principles/agent-ontology.md) |
-| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Confidential Sandbox](docs/architecture/modules/hosting.md) · [MicroVM & Google ACE architecture](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md) |
+| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Private Sandbox](docs/architecture/modules/hosting.md) · [Agent sandbox plan](docs/roadmap/personal-agent/agent-sandbox-plan.md) |
 | **App & protocol builders** | [Getting started](docs/development/guides/getting-started.md) · [Repository map](docs/development/repository-map.md) · [Contributor guide](contributing.md) |
 | **Operators & self-hosters** | [Operations runbooks](docs/operations/README.md) · [Environments](docs/operations/environments.md) · [Portable Kubernetes manifests](deploy/agent-sandbox/README.md) |
 | **Coding agents** | [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt) · [`.agents` framework](.agents/README.md) |

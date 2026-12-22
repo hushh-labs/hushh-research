@@ -19,8 +19,8 @@ import {
 } from "@/components/connect/nearby-directory-ui";
 import { OfficeDetailSurface } from "@/components/connect/office-detail-surface";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import {
   ADVISOR_PAGE_SIZE,
@@ -223,6 +223,7 @@ export function AdvisorsNearby({
           <span data-connect-role="description" className="text-muted-foreground">Within</span>
           <div className="min-w-0 flex-1 md:w-64">
       <SegmentedTabs
+        variant="compact"
         value={String(radiusMi)}
         onValueChange={(value) => setRadiusMi(Number(value))}
         options={RADIUS_OPTIONS}
@@ -236,14 +237,12 @@ export function AdvisorsNearby({
         <p className="type-footnote text-muted-foreground">{narrowed}</p>
       ) : null}
 
-      {!error && cards.length > 0 ? (
-        <NearbyDirectorySearch
+      <NearbyDirectorySearch
           value={query}
           onChange={setQuery}
           placeholder="Search advisors or firms"
           testId="advisors-search"
         />
-      ) : null}
 
       {error && !blockingLoading ? (
         // A failed search must still offer the ZIP box. "Try again" only

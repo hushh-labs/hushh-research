@@ -66,7 +66,7 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     fireEvent.click(await screen.findByRole("button", { name: "Open video", exact: true }));
     await waitFor(() => expect(mocks.getAttachment).toHaveBeenCalledOnce());
     const input = mocks.getAttachment.mock.calls[0]![0];
-    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: "Circles 0", exact: true }));
+    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: /^Circles/ }));
     else {
       if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("second-token") };
       else mocks.search = "conversation=conversation-2";
@@ -76,6 +76,34 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     await act(async () => finish(new Blob(["retired video"], { type: "video/mp4" })));
     expect(create).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Video: Clip.mp4")).not.toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("retires video and hides attachment actions while a cached thread is reauthorized", async () => {
+    const create = vi.fn().mockReturnValue("blob:private-video"), revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    const history = { conversation: mocks.conversation,
+      items: [{ ...visibleMessage, content: "Cached message", attachment: { kind: "video", name: "Clip.mp4", mimeType: "video/mp4", size: 24 } }],
+      canSend: true, disconnectedNotice: null, nextBefore: null };
+    mocks.getConversationMessages.mockResolvedValue(history);
+    mocks.getAttachment.mockResolvedValue(new Blob(["private video"], { type: "video/mp4" }));
+    const view = renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "Open video", exact: true }));
+    expect(await screen.findByLabelText("Video: Clip.mp4")).toHaveAttribute("src", "blob:private-video");
+    mocks.search = "conversation=another-thread";
+    mocks.getConversationMessages.mockImplementation(() => new Promise(() => {}));
+    view.rerender(connectionThread());
+    expect(revoke).toHaveBeenCalledWith("blob:private-video");
+    mocks.search = "person=person-1";
+    let admit!: (value: unknown) => void;
+    mocks.getConversationWithPerson.mockImplementation(() => new Promise(resolve => { admit = resolve; }));
+    view.rerender(connectionThread());
+    expect(screen.getByText("Cached message")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open video", exact: true })).toBeDisabled();
+    await waitFor(() => expect(admit).toBeTypeOf("function"));
+    mocks.getConversationMessages.mockResolvedValue(history);
+    await act(async () => admit(history));
+    expect(await screen.findByRole("button", { name: "Open video", exact: true })).toBeEnabled();
     view.unmount();
   });
 
@@ -135,6 +163,78 @@ type VoiceCaseContext = {
 };
 
 export function registerDirectMessageVoiceCases({ mocks, validVoiceWav }: VoiceCaseContext) {
+  it.each(["resolve", "reject"])("retires a stalled microphone and ignores its late %s after a retry", async (outcome) => {
+    vi.useFakeTimers();
+    let resolveStart!: () => void;
+    let rejectStart!: (error: Error) => void;
+    mocks.captureStart.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      resolveStart = resolve;
+      rejectStart = reject;
+    }));
+    const onRecorded = vi.fn(), onRecordingChange = vi.fn();
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded, onRecordingChange }));
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+    expect(screen.getByRole("button", { name: "Send voice message" })).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+    expect(screen.getByRole("button", { name: "Record voice message" })).toBeEnabled();
+    expect(onRecordingChange).toHaveBeenLastCalledWith(false);
+    expect(mocks.captureCancel).toHaveBeenCalledOnce();
+    expect(mocks.morphyToast.error).toHaveBeenCalledExactlyOnceWith(
+      "The microphone took too long to start. Check microphone access and try again.",
+    );
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    expect(mocks.captureInstances).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Send voice message" })).toBeEnabled();
+    await act(async () => {
+      if (outcome === "resolve") resolveStart();
+      else rejectStart(new Error("Late microphone failure"));
+    });
+    expect(screen.getByRole("button", { name: "Send voice message" })).toBeEnabled();
+    expect(mocks.captureCancel).toHaveBeenCalledOnce();
+    expect(mocks.morphyToast.error).toHaveBeenCalledOnce();
+    expect(onRecorded).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it.each(["cancel", "disabled", "unmount", "background"])("clears the startup deadline after %s without a delayed error", async (reason) => {
+    vi.useFakeTimers();
+    let resolveStart!: () => void;
+    mocks.captureStart.mockImplementationOnce(() => new Promise<void>(resolve => { resolveStart = resolve; }));
+    const onRecorded = vi.fn(), onRecordingChange = vi.fn();
+    const props = { disabled: false, onRecorded, onRecordingChange };
+    const view = render(createElement(DirectMessageVoiceRecorder, props));
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+    if (reason === "cancel") fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    else if (reason === "disabled") view.rerender(createElement(DirectMessageVoiceRecorder, { ...props, disabled: true }));
+    else if (reason === "unmount") view.unmount();
+    else act(() => appInteractionCoordinator.handleLifecycle("background"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_000);
+      resolveStart();
+    });
+    expect(mocks.captureCancel).toHaveBeenCalled();
+    expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+    expect(onRecorded).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Voice recording" })).not.toBeInTheDocument();
+    if (reason !== "unmount") view.unmount();
+  });
+
+  it("starts the duration clock only after microphone readiness and clears its startup deadline", async () => {
+    vi.useFakeTimers();
+    let resolveStart!: () => void;
+    mocks.captureStart.mockImplementationOnce(() => new Promise<void>(resolve => { resolveStart = resolve; }));
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded: vi.fn(), onRecordingChange: vi.fn() }));
+    fireEvent.click(screen.getByRole("button", { name: "Record voice message" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); resolveStart(); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:00");
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:06");
+    expect(screen.getByRole("button", { name: "Send voice message" })).toBeEnabled();
+    expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it("reuses a permission-granted capture on retry and discards a late finished recording after backgrounding", async () => {
     mocks.captureStart.mockRejectedValueOnce(new Error("Microphone permission updated. Tap Talk to One to record."));
     const onRecorded = vi.fn(), onRecordingChange = vi.fn();

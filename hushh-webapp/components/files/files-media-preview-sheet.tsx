@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { highlightCodeLine } from "@/lib/files/code-syntax-highlight";
+import { formatFileDetails } from "@/lib/files/file-details";
 import {
   parseDocxPreview,
   parsePptxPreview,
@@ -36,8 +37,8 @@ import {
 } from "@/lib/files/ooxml-preview-parser";
 import { openBytesInSystemViewer } from "@/lib/files/open-native-file-viewer";
 import type { FileEntry } from "@/lib/files/service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 export type MediaPreviewKind =
@@ -1082,6 +1083,7 @@ export type FilesMediaPreviewEntry = Pick<FileEntry, "name"> & {
   id?: string;
   mimeType?: string | null;
   size?: number;
+  updatedAt?: number;
 };
 
 export type FilesMediaPreviewTarget<T extends FilesMediaPreviewEntry = FileEntry> = {
@@ -1132,7 +1134,11 @@ export function FilesMediaPreviewSheet<T extends FilesMediaPreviewEntry = FileEn
                   {target.entry.name}
                 </DialogTitle>
                 <DialogDescription className="mt-0.5 text-xs text-muted-foreground">
-                  {kindSubtitleLabel(target.kind)} preview · {formatByteLabel(target.bytes.byteLength)} · decrypted in memory
+                  {formatFileDetails({
+                    type: kindSubtitleLabel(target.kind),
+                    size: target.bytes.byteLength,
+                    updatedAt: target.entry.updatedAt,
+                  })}
                 </DialogDescription>
               </div>
               <div className="flex shrink-0 items-center gap-1">

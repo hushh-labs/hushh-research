@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AppPageShell, AppPageHeaderRegion, AppPageContentRegion } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { HelperText } from "@/components/app-ui/typography";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -43,10 +43,24 @@ export function HostedDocumentsPage() {
       ? `/one/documents/open?exchange=${encodeURIComponent(exchangeId)}`
       : `/one/documents/open?ref=${requestId}${background ? "&delivery=background" : ""}`;
 
-  return <AppPageShell width="reading">
+  return <AppPageShell width="agent" data-one-type-scale="16-14-12">
     <AppPageHeaderRegion><PageHeader title={title} /></AppPageHeaderRegion>
     <AppPageContentRegion>
-      {!valid ? <HelperText>This protected link is unavailable.</HelperText> : validSecret ? (
+      {!valid ? (
+        <div className="space-y-4">
+          <HelperText>
+            This protected link is unavailable or has expired.
+          </HelperText>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link href="/one/files">Open Files</Link>
+            </Button>
+            <Button asChild variant="plain">
+              <Link href="/one">Go home</Link>
+            </Button>
+          </div>
+        </div>
+      ) : validSecret ? (
         <SecretShareOpenPanel shareId={secretShareId} />
       ) : !user ? <>
         <HelperText>Sign in to the One account this item was shared with.</HelperText>

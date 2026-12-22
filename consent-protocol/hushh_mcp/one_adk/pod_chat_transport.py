@@ -6,6 +6,12 @@ and multi-subscriber fan-out, plus lightweight per-owner run-lifecycle events.
 
 No durable token replay across process loss is implied. Stop uses an
 owner-bound producer only during preparation, before the run registry opens.
+
+On server shutdown (SIGTERM: a deploy, scale-down or Spot preemption) the pod
+drains here: new turns get the transport's busy refusal, every open turn ends
+with the transport's retryable restart error, and its producer is cancelled so
+no orphaned run keeps calling the model after its session moved to a new pod.
+The drain is bounded and never blocks shutdown on a producer that will not stop.
 """
 
 from __future__ import annotations
@@ -18,17 +24,19 @@ import time
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from typing import Any
+from typing import Any, Literal
 
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS, current_request_chat_key
 
 _PRODUCERS: set[asyncio.Task[None]] = set()
 _OWNED_PRODUCERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _ACTIVE_HUBS: dict[tuple[str, str], _ActiveTurnHub] = {}
-_OWNED_TERMINAL: set[tuple[str, str]] = set()
-_OWNED_SETTLED_EVENTS: dict[tuple[str, str], asyncio.Event] = {}
 _OWNER_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Queue[bytes]]] = {}
+_DRAIN_TASK: asyncio.Task[int] | None = None
 
+_STOP_HANDOFF_SECONDS = 15.0
+_STOP_SETTLE_TIMEOUT_SECONDS = 2.5
+_TERMINAL_HANDOFF_SECONDS = 2.0
 _MAX_FRAMES = 64
 _MAX_BYTES = 1024 * 1024
 _MAX_REPLAY_FRAMES = 512
@@ -38,6 +46,10 @@ _MAX_OBSERVER_BYTES = 2 * 1024 * 1024
 _MAX_OBSERVERS_PER_TURN = 8
 _MAX_OWNER_EVENT_SUBSCRIBERS = 16
 _OWNER_EVENT_KEEPALIVE_SECONDS = 25.0
+# GKE Spot gives a preempted pod about 25 s and Cloud Run 10 s after SIGTERM;
+# cancelled producers get this long to unwind before shutdown goes on without them.
+DRAIN_SECONDS = 5.0
+_SHUTDOWN_POLL_SECONDS = 0.1
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +69,81 @@ def has_active_chat_turn(owner: str | None = None) -> bool:
     return False
 
 
+def mark_turn_stopping(owner: str, conversation: str) -> None:
+    """Allow one successor to wait for this writer after an acknowledged Stop."""
+    hub = _ACTIVE_HUBS.get((owner, conversation))
+    if hub is not None:
+        hub.begin_handoff(_STOP_HANDOFF_SECONDS)
+
+
 def stop_preparing_turn(owner: str, conversation: str) -> bool:
-    task = _OWNED_PRODUCERS.get((owner, conversation))
-    if task is None or task.done():
+    key = (owner, conversation)
+    task = _OWNED_PRODUCERS.get(key)
+    hub = _ACTIVE_HUBS.get(key)
+    if task is None or task.done() or hub is None:
         return False
-    task.cancel()
+    # A missing inbox can also mean it has already closed. Repeated Stop must
+    # never cancel the final encrypted snapshot or a previous cancellation.
+    if not hub.started and hub.handoff_until is None and not hub.stop_requested:
+        hub.stop_requested = True
+        if not task.cancel():
+            return False
+    hub.begin_handoff(_STOP_HANDOFF_SECONDS)
     return True
+
+
+def conversation_owned_by_other(owner: str, conversation: str) -> bool:
+    """True when another owner has a live producer task on ``conversation``."""
+    return any(
+        turn_owner != owner and conv_id == conversation and not task.done()
+        for (turn_owner, conv_id), task in list(_OWNED_PRODUCERS.items())
+    )
+
+
+async def stop_active_turn(
+    owner: str,
+    conversation: str,
+    *,
+    cancel_active: bool = True,
+    settle_timeout: float | None = None,
+) -> Literal["cancelled", "settling", "idle"]:
+    """Cancel an active or preparing owner turn and wait briefly for it to settle.
+
+    - Active generation or tool execution (``cancel_active=True`` and not yet in
+      final encrypted settlement) and pre-start preparation (``not hub.started``)
+      are cancelled via ``task.cancel()`` so in-flight LLM streaming or
+      cancellable tool awaits unwind immediately and release the lane.
+    - Final encrypted settlement (``hub.settling`` or post-inbox cleanup where
+      ``cancel_active=False``) and repeated Stop calls (``hub.stop_requested``
+      already True) are never cancelled so sealed writes finish intact.
+    - Awaits a bounded settle window so an immediate next turn does not hit
+      ``POD_CHAT_BUSY``.
+    """
+    key = (owner, conversation)
+    task = _OWNED_PRODUCERS.get(key)
+    hub = _ACTIVE_HUBS.get(key)
+    if task is None or task.done() or hub is None:
+        return "idle"
+
+    hub.begin_handoff(_STOP_HANDOFF_SECONDS)
+    should_cancel = (cancel_active and not hub.settling and not hub.stop_requested) or (
+        not hub.started and not hub.stop_requested
+    )
+    if should_cancel:
+        hub.stop_requested = True
+        task.cancel()
+        status: Literal["cancelled", "settling"] = "cancelled"
+    else:
+        status = "settling"
+
+    wait_seconds = _STOP_SETTLE_TIMEOUT_SECONDS if settle_timeout is None else settle_timeout
+    if wait_seconds > 0 and not task.done():
+        await asyncio.wait({task}, timeout=wait_seconds)
+    # Yield once if the task completed so its done callback removes _OWNED_PRODUCERS[key]
+    # before /stop returns and before an immediate successor turn enters.
+    if task.done() and _OWNED_PRODUCERS.get(key) is task:
+        await asyncio.sleep(0)
+    return status
 
 
 def active_owner_conversations(owner: str) -> list[dict[str, Any]]:
@@ -214,10 +295,26 @@ class _SubscriberQueue:
 class _ActiveTurnHub:
     """Single-producer, multi-subscriber live frame hub with bounded replay."""
 
-    def __init__(self, *, owner_id: str, conversation_id: str, transport: str) -> None:
+    def __init__(
+        self,
+        *,
+        owner_id: str,
+        conversation_id: str,
+        transport: str,
+        restart_frame: Callable[[], bytes] | None = None,
+        stop_frame: Callable[[], bytes] | None = None,
+    ) -> None:
         self.owner_id = owner_id
         self.conversation_id = conversation_id
         self.transport = transport
+        self.restart_frame = restart_frame
+        self.stop_frame = stop_frame
+        # Set once a drain or stop ended this turn; nothing may follow its terminal frame.
+        self.terminated = False
+        self.terminal_emitted = False
+        self.stop_requested = False
+        self.settling = False
+        self.task: asyncio.Task[None] | None = None
         self.started_at = time.time()
         self.primary = _SubscriberQueue(
             is_primary=True, max_frames=_MAX_FRAMES, max_bytes=_MAX_BYTES
@@ -227,6 +324,14 @@ class _ActiveTurnHub:
         self.replay_bytes = 0
         self.replay_truncated = False
         self.finished = False
+        self.started = False
+        self.handoff_until: float | None = None
+        self.waiting = False
+
+    def begin_handoff(self, seconds: float) -> None:
+        # Neither a second Stop nor the client's pre-start retries extend this budget.
+        if self.handoff_until is None:
+            self.handoff_until = time.monotonic() + seconds
 
     def _record_replay(self, frame: bytes) -> None:
         if self.replay_truncated:
@@ -240,22 +345,53 @@ class _ActiveTurnHub:
         self.replay.append(frame)
         self.replay_bytes += len(frame)
 
-    async def publish(self, frame: bytes) -> None:
+    async def publish(self, frame: bytes, *, primary_only: bool = False) -> None:
         if len(frame) > _MAX_BYTES:
             raise RuntimeError("Pod chat frame exceeds its transport bound.")
-        self._record_replay(frame)
+        if self.terminated:
+            return
+        if not primary_only:
+            self._record_replay(frame)
         if self.primary.attached:
             await self.primary.publish_primary(frame)
+        if primary_only:
+            return
         for observer in list(self.observers):
             if not observer.push_observer(frame):
                 self.observers.discard(observer)
 
     def fail(self, frame: bytes) -> None:
+        if self.terminated:
+            return
         self._record_replay(frame)
         if self.primary.attached:
             self.primary.fail(frame)
         for observer in list(self.observers):
             observer.fail(frame)
+
+    def terminate_for_restart(self) -> bool:
+        """End the turn for every subscriber with the retryable restart frame, once."""
+        if self.terminated or self.finished or self.restart_frame is None:
+            return False
+        self.fail(self.restart_frame())
+        self.terminated = True
+        self.terminal_emitted = True
+        return True
+
+    def terminate_for_stop(self) -> bool:
+        """End a started turn for every subscriber with a clean terminal frame, once."""
+        if (
+            not self.started
+            or self.terminated
+            or self.terminal_emitted
+            or self.finished
+            or self.stop_frame is None
+        ):
+            return False
+        self.fail(self.stop_frame())
+        self.terminated = True
+        self.terminal_emitted = True
+        return True
 
     def finish(self) -> None:
         self.finished = True
@@ -313,20 +449,49 @@ async def stream_pod_chat_frames[Event](
     busy_frame: Callable[[], bytes],
     error_frame: Callable[[Exception], bytes],
     transport: str = "ag-ui",
+    restart_frame: Callable[[], bytes] | None = None,
+    stop_frame: Callable[[], bytes] | None = None,
+    is_settling: Callable[[Event], bool] | None = None,
+    primary_only: Callable[[], bool] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Keep preparation, timeout, detach, live mirroring, and settlement on one owner lane."""
+    if pod_chat_draining():
+        # Nothing ran: the app's existing busy handling retries or asks to resend.
+        yield busy_frame()
+        return
     key = (owner_id, conversation_id)
     existing = _OWNED_PRODUCERS.get(key)
-    if existing is not None and not existing.done() and key in _OWNED_TERMINAL:
-        settled_event = _OWNED_SETTLED_EVENTS.get(key)
-        if settled_event is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(settled_event.wait(), timeout=2.0)
+    previous = _ACTIVE_HUBS.get(key)
+    if (
+        existing is not None
+        and not existing.done()
+        and previous is not None
+        and previous.handoff_until is not None
+        and not previous.waiting
+    ):
+        # Stop acknowledges intent. Only producer completion releases the encrypted
+        # writer. A timeout or a disconnected successor must never cancel that writer.
+        previous.waiting = True
+        try:
+            remaining = previous.handoff_until - time.monotonic()
+            if remaining > 0:
+                await asyncio.wait({existing}, timeout=remaining)
+        finally:
+            previous.waiting = False
         existing = _OWNED_PRODUCERS.get(key)
     if existing is not None and not existing.done():
         yield busy_frame()
         return
-    hub = _ActiveTurnHub(owner_id=owner_id, conversation_id=conversation_id, transport=transport)
+    if pod_chat_draining():
+        yield busy_frame()
+        return
+    hub = _ActiveTurnHub(
+        owner_id=owner_id,
+        conversation_id=conversation_id,
+        transport=transport,
+        restart_frame=restart_frame,
+        stop_frame=stop_frame,
+    )
     holder = current_request_chat_key()
     # Retain before scheduling; completion releases even a task stopped pre-start.
     retained = holder.retain() if holder is not None else False
@@ -337,12 +502,29 @@ async def stream_pod_chat_frames[Event](
             async with asyncio.timeout(timeout), aclosing(open_source()) as stream:
                 # Exhaust the run: terminal delivery can precede encrypted cleanup.
                 async for event in stream:
-                    if is_terminal(event):
-                        _OWNED_TERMINAL.add(key)
+                    hub.started = True
+                    if is_settling is not None and is_settling(event):
+                        hub.settling = True
+                    terminal = is_terminal(event)
+                    if terminal:
+                        hub.settling = True
+                        hub.terminal_emitted = True
+                        hub.begin_handoff(_TERMINAL_HANDOFF_SECONDS)
                     frame = encode(event)
                     if frame:
-                        await hub.publish(frame)
+                        await hub.publish(
+                            frame,
+                            primary_only=not terminal
+                            and primary_only is not None
+                            and primary_only(),
+                        )
+        except asyncio.CancelledError:
+            if hub.stop_requested:
+                hub.terminate_for_stop()
+                return
+            raise
         except Exception as exc:
+            logger.warning("pod_chat.stream_failed err=%s", type(exc).__name__)
             hub.fail(error_frame(exc))
 
     def settled(task: asyncio.Task[None]) -> None:
@@ -353,10 +535,6 @@ async def stream_pod_chat_frames[Event](
             del _OWNED_PRODUCERS[key]
         if _ACTIVE_HUBS.get(key) is hub:
             del _ACTIVE_HUBS[key]
-        _OWNED_TERMINAL.discard(key)
-        settled_event = _OWNED_SETTLED_EVENTS.pop(key, None)
-        if settled_event is not None:
-            settled_event.set()
         if not task.cancelled() and task.exception() is not None:
             logger.error("pod_chat.producer_failed")
         hub.finish()
@@ -366,10 +544,9 @@ async def stream_pod_chat_frames[Event](
             {"conversationId": conversation_id, "transport": transport},
         )
 
-    _OWNED_TERMINAL.discard(key)
-    _OWNED_SETTLED_EVENTS[key] = asyncio.Event()
     _ACTIVE_HUBS[key] = hub
     producer = asyncio.create_task(produce())
+    hub.task = producer
     _PRODUCERS.add(producer)
     _OWNED_PRODUCERS[key] = producer
     producer.add_done_callback(settled)
@@ -385,3 +562,69 @@ async def stream_pod_chat_frames[Event](
     async with aclosing(hub.primary.read()) as stream:
         async for frame in stream:
             yield frame
+
+
+def _current_drain() -> asyncio.Task[int] | None:
+    """The drain of the serving event loop; one from a finished loop is history."""
+    task = _DRAIN_TASK
+    if task is None:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return task
+    return task if task.get_loop() is loop else None
+
+
+def pod_chat_draining() -> bool:
+    """True once shutdown began; no new turn is admitted after this."""
+    return _current_drain() is not None
+
+
+async def _drain(timeout: float) -> int:
+    hubs = [hub for hub in list(_ACTIVE_HUBS.values()) if not hub.finished]
+    ended = sum(1 for hub in hubs if hub.terminate_for_restart())
+    producers = [task for task in list(_PRODUCERS) if not task.done()]
+    for task in producers:
+        task.cancel()
+    stuck = 0
+    if producers:
+        _done, pending = await asyncio.wait(producers, timeout=timeout)
+        stuck = len(pending)
+    # Fixed counts only: no owner, conversation or content reaches the log.
+    logger.warning(
+        "pod_chat.drained open_turns=%d restart_frames=%d cancelled=%d unfinished=%d",
+        len(hubs),
+        ended,
+        len(producers),
+        stuck,
+    )
+    return len(producers)
+
+
+async def drain_pod_chat_turns(*, timeout: float = DRAIN_SECONDS) -> int:
+    """Stop admitting turns and end every open one as a retryable restart.
+
+    Idempotent: the shutdown watcher and the shutdown hook share one drain.
+    Returns the number of producers that were cancelled.
+    """
+    global _DRAIN_TASK
+    task = _current_drain()
+    if task is None:
+        task = _DRAIN_TASK = asyncio.get_running_loop().create_task(_drain(timeout))
+    return await asyncio.shield(task)
+
+
+def reset_pod_chat_drain() -> None:
+    """A new serving lifetime admits turns again (app startup; tests)."""
+    global _DRAIN_TASK
+    _DRAIN_TASK = None
+
+
+async def drain_pod_chat_on_shutdown(
+    is_shutting_down: Callable[[], bool], *, poll_seconds: float = _SHUTDOWN_POLL_SECONDS
+) -> int:
+    """Wait for the server's exit signal, then drain. Runs for the process lifetime."""
+    while not is_shutting_down():
+        await asyncio.sleep(poll_seconds)
+    return await drain_pod_chat_turns()

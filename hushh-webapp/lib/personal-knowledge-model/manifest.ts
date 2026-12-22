@@ -11,7 +11,7 @@ import {
   currentDomainContractVersion,
 } from "@/lib/personal-knowledge-model/upgrade-contracts";
 import { humanizeMemoryPath } from "@/lib/pkm/humanize-segment";
-import { LINKED_ACCOUNTS_BRANCH, PLAID_VAULT_RECORD_BRANCHES } from "@/lib/kai/plaid-vault/types";
+import { LINKED_ACCOUNTS_BRANCH, PLAID_VAULT_RECORD_BRANCHES } from "@/lib/finance/plaid-vault/types";
 
 export type PathDescriptor = {
   json_path: string;
@@ -269,7 +269,7 @@ const BLOCKED_EXTERNAL_PATH_PARTS = new Set([
 ]);
 
 /**
- * The sealed Plaid tiers (see `lib/kai/plaid-vault/types.ts`). Private to the
+ * The sealed Plaid tiers (see `lib/finance/plaid-vault/types.ts`). Private to the
  * owner, never offered for sharing (the shareable tier is `summary`), so the
  * manifest declares each as one opaque node and does not walk inside it.
  *
@@ -320,6 +320,11 @@ const OPAQUE_ARCHIVE_BRANCH_KEYS: ReadonlySet<string> = new Set([
   "raw_extract_v2",
   "quality_report_v2",
   "analytics_v2",
+  // Internal per-entity bookkeeping maps (`saved_places.source_receipts`,
+  // `visit_notes.source_receipts`) are already non-externalizable and keyed by
+  // unbounded place/record IDs. Keeping them opaque prevents manifest
+  // `json_paths` from growing linearly with user history past the 1000-path cap.
+  "source_receipts",
 ]);
 
 /** Segments the walk invents; they were never keys the owner wrote. */

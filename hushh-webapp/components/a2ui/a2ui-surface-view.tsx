@@ -5,6 +5,7 @@ import {
   type ErrorInfo,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -86,7 +87,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import {
   readA2uiBinding,
   readA2uiString,
@@ -109,7 +110,11 @@ import {
   resolveSurfaceToneClass,
 } from "@/lib/a2ui/theme";
 import { A2uiInstitutionChip, renderA2uiDisplayPrimitive } from "./a2ui-display-primitives";
-import { renderA2uiInputPrimitive, type A2uiInputContext } from "./a2ui-input-primitives";
+import {
+  A2uiFollowUpsRetiredContext,
+  renderA2uiInputPrimitive,
+  type A2uiInputContext,
+} from "./a2ui-input-primitives";
 import {
   isHydratedFinanceSurface,
   useA2uiVaultFinanceHydration,
@@ -152,6 +157,7 @@ import {
   A2uiConnectorSurfaceCard,
   isConnectorStatusSurface,
 } from "@/components/a2ui/a2ui-connector-surface-card";
+import { A2UI_SURFACE_SETTLED_EVENT } from "@/lib/a2ui/intent-registry";
 import { humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
 
 export type A2uiSurfaceActionHandler = (
@@ -216,7 +222,22 @@ function SurfaceNode({
   if (displayRendered !== undefined) return <>{displayRendered}</>;
 
   const inputRendered = renderA2uiInputPrimitive(node, inputCtx);
-  if (inputRendered !== undefined) return <>{inputRendered}</>;
+  if (inputRendered !== undefined) {
+    const isLatestInteractiveActionRow =
+      !inputCtx.followUpsRetired &&
+      (node.component === "ActionRow" || node.component === "ButtonGroupRow") &&
+      node.actions.some((action) => !action.disabled) &&
+      surface.dataModel?.settledStatus !== "confirmed" &&
+      surface.dataModel?.settledStatus !== "dismissed";
+    if (isLatestInteractiveActionRow) {
+      return (
+        <div data-chat-latest-controls="true" data-a2ui-latest-controls="true">
+          {inputRendered}
+        </div>
+      );
+    }
+    return <>{inputRendered}</>;
+  }
 
   switch (node.component) {
     case "SurfaceCard": {
@@ -356,6 +377,7 @@ function SurfaceNode({
           <SegmentedTabs
             value={currentTab?.value ?? ""}
             ariaLabel={node.fieldName ?? "View tabs"}
+            mobileColumns={node.tabs.length >= 4 ? 2 : undefined}
             options={node.tabs.map((tab) => ({ value: tab.value, label: tab.label }))}
             onValueChange={(next) => inputCtx.setFieldValue(stateKey, next)}
           />
@@ -671,6 +693,8 @@ export function A2uiSurfaceView({
     defaultFieldValuesForSurface(surface),
   );
   const [pendingIntent, setPendingIntent] = useState<string | null>(null);
+  const [, setSettleRevision] = useState(0);
+  const followUpsRetired = useContext(A2uiFollowUpsRetiredContext);
   const pendingIntentRef = useRef<string | null>(null);
   const fieldValuesRef = useRef<A2uiSurfaceFieldValues>(fieldValues);
   const mountedRef = useRef(true);
@@ -681,6 +705,20 @@ export function A2uiSurfaceView({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleSettled = (event: Event) => {
+      const detail = (event as CustomEvent<{ surfaceId?: string }>).detail;
+      if (detail?.surfaceId === surfaceId && mountedRef.current) {
+        setSettleRevision((rev) => rev + 1);
+      }
+    };
+    window.addEventListener(A2UI_SURFACE_SETTLED_EVENT, handleSettled);
+    return () => {
+      window.removeEventListener(A2UI_SURFACE_SETTLED_EVENT, handleSettled);
+    };
+  }, [surfaceId]);
 
   // Client-only in-memory secretRef map: never serialized into A2uiSurface.dataModel or snapshot().
   const secretRefsRef = useRef<Map<string, string>>(new Map());
@@ -794,6 +832,7 @@ export function A2uiSurfaceView({
       hasSecretRefValue,
       triggerAction,
       triggerFollowUp: onFollowUpPrompt,
+      followUpsRetired,
     };
     const rootNode = activeSurface.components.get("root");
     if (!rootNode) return null;

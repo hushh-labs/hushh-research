@@ -3,22 +3,35 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
-import { createPointerVelocityTracker } from "@/lib/motion/closed-form-spring";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { acquireNativeNavigationBlock, nativeShellOverlayBlocked } from "@/lib/capacitor/native-navigation";
+import {
+  createPointerVelocityTracker,
+  runCompositorSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "@hushh/morphy/physics/closed-form-spring";
+import { afterNextPaint, createFrameWriter, softCeiling, trackedDistance } from "@hushh/morphy/physics/gesture-frame";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;
-const AXIS_LOCK = 8;
-const DIRECTION_RATIO = 1.12;
+const AXIS_LOCK_OPEN = 16;
+const AXIS_LOCK_CLOSE = 10;
+const VERTICAL_ABORT_OPEN = 7;
+const DIRECTION_RATIO_OPEN = 2.2;
+const DIRECTION_RATIO_CLOSE = 1.5;
 const COMMIT_DISTANCE = 72;
-const COMMIT_VELOCITY = 0.48;
-const SETTLE_MS = 200;
+const MIN_VELOCITY_COMMIT_OPEN = 40;
+const COMMIT_VELOCITY = 0.52;
+const SCROLL_MOMENTUM_LOCKOUT_MS = 180;
+const WHEEL_MIN_OPEN_DELTA_X = 14;
 const TRACKPAD_IDLE_MS = 90;
 type Gesture = {
   identifier: number | null; x: number; y: number; time: number;
   axis: "undecided" | "horizontal";
   initialOpen: boolean; surface: HTMLElement;
+  /** Signed finger travel spent recognising the pull; tracking starts after it, without a jump. */
+  slop: number;
   width: number; distance: number; moved: boolean; panel: HTMLElement; semantic: HTMLElement; scrim: HTMLElement;
 };
 
@@ -43,8 +56,10 @@ function domBlocked() {
 }
 
 /** Presentation-only pull. The drawer owner supplies geometry and its authored
- * open action. No global listener, inferred button or route dispatch. React
- * changes only at gesture boundaries, never for a movement frame. */
+ * open action. No global listener, inferred button or route dispatch. A move
+ * event only records the finger; one animation frame writes one compositor
+ * transform. Release and re-grab run the shared drawer spring seeded with the
+ * finger's velocity. React never commits for a gesture. */
 export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationKey, surfaceRef, drawerRef, motionRef = drawerRef, scrimRef, onOpen, onClose }: {
   enabled: boolean;
   open?: boolean;
@@ -59,10 +74,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
   const interfaceRevision = useInterfaceRevision();
   const action = useRef({ onOpen, onClose });
   useLayoutEffect(() => { action.current = { onOpen, onClose }; }, [onOpen, onClose]);
-  const [dragging, setDragging] = useState(false);
   const reconcile = useRef<((open: boolean) => void) | null>(null);
   const wasOpen = useRef(open);
-  useNativeNavigationBlocked(dragging, "history-drag");
   useLayoutEffect(() => {
     if (wasOpen.current !== open) reconcile.current?.(open);
     wasOpen.current = open;
@@ -77,14 +90,20 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     let gesture: Gesture | null = null;
     let settling: Gesture | null = null;
     let settlingOpen = false;
-    let timer = 0;
     let wheelTimer = 0;
     let wheelTravel = 0;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const velocityTracker = createPointerVelocityTracker();
-    let lastDistance = 0;
     let generation = 0;
     let suppressClickUntil = 0;
+    let lastScrollAt = -Infinity;
+    let spring: SpringDriverHandle | null = null;
+    let drawn: Gesture | null = null;
+    let drawnDistance = 0;
+    let cancelBlockSchedule: (() => void) | null = null;
+    let releaseBlock: (() => void) | null = null;
+    const onSurfaceScroll = () => {
+      lastScrollAt = performance.now();
+    };
     // Read the drawer's authored pixel clearance even if access freshness
     // re-enables this listener while it is open. Measuring an open frame
     // would lose that clearance and leave an inset-wide sliver during close.
@@ -92,6 +111,59 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       getComputedStyle(panel).getPropertyValue("--agent-history-shadow-clearance"),
     ) || 0);
 
+    // Native shell isolation is bookkeeping, not motion: claim it after the
+    // first moved frame is on screen, release it once the spring rests.
+    const isolateNativeShell = () => {
+      if (releaseBlock || cancelBlockSchedule) return;
+      cancelBlockSchedule = afterNextPaint(() => {
+        cancelBlockSchedule = null;
+        releaseBlock = acquireNativeNavigationBlock("history-drag");
+      });
+    };
+    const releaseNativeShell = () => {
+      cancelBlockSchedule?.(); cancelBlockSchedule = null;
+      releaseBlock?.(); releaseBlock = null;
+    };
+    const stopSpring = (): number | null => {
+      const current = spring;
+      spring = null;
+      if (!current?.getState().running) return null;
+      current.cancel();
+      return current.getState().value;
+    };
+    const panelTransform = (current: Gesture, distance: number) =>
+      `translate3d(${softCeiling(distance, current.width) - current.width}px, 0, 0)`;
+    const coverage = (current: Gesture, distance: number) =>
+      String(Math.min(1, Math.max(0, distance / current.width)));
+    // The only per-frame writes: one transform and the scrim (and semantic
+    // frame) opacity derived from the same distance.
+    const draw = (current: Gesture, distance: number) => {
+      drawn = current;
+      drawnDistance = distance;
+      current.panel.style.transform = panelTransform(current, distance);
+      current.scrim.style.opacity = coverage(current, distance);
+      if (current.semantic !== current.panel) current.semantic.style.opacity = coverage(current, distance);
+    };
+    const writer = createFrameWriter((distance) => { if (gesture) draw(gesture, distance); });
+    // Once per gesture: hand the surfaces from CSS state to the finger.
+    const present = (current: Gesture) => {
+      current.panel.dataset.agentHistoryPreview = "true";
+      current.scrim.dataset.agentHistoryPreview = "true";
+      delete current.panel.dataset.agentHistorySettle;
+      delete current.scrim.dataset.agentHistorySettle;
+      current.panel.style.transition = "none";
+      current.scrim.style.transition = "none";
+      current.panel.style.translate = "none";
+      current.panel.style.visibility = "visible";
+      current.scrim.style.visibility = "visible";
+      current.panel.style.willChange = "transform";
+      current.scrim.style.willChange = "opacity";
+      if (current.semantic !== current.panel) {
+        current.semantic.style.transition = "none";
+        current.semantic.style.visibility = "visible";
+      }
+      isolateNativeShell();
+    };
     const clear = (current: Gesture) => {
       delete current.panel.dataset.agentHistoryPreview;
       delete current.panel.dataset.agentHistorySettle;
@@ -102,78 +174,49 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (current.semantic !== current.panel) {
         for (const property of ["transition", "opacity", "visibility"]) current.semantic.style.removeProperty(property);
       }
-    };
-    const place = (
-      current: Gesture,
-      distance: number,
-      phase: "drag" | "open" | "close" = "drag",
-      releaseVelocityPxPerSec = 0,
-    ) => {
-      const clamped = Math.min(current.width, Math.max(0, distance));
-      const delta = Math.abs(clamped - lastDistance);
-      lastDistance = clamped;
-      const offset = clamped - current.width;
-      const reduced = reducedMotion.matches;
-      const durationMs = SETTLE_MS;
-      const normSlope = delta > 2
-        ? Math.min(1.04, Math.max(0.55, 0.18 * ((Math.abs(releaseVelocityPxPerSec) * (durationMs / 1000)) / delta)))
-        : 1;
-      const curve = phase === "open"
-        ? `cubic-bezier(0.18, ${normSlope.toFixed(3)}, 0.3, 1)`
-        : `cubic-bezier(0.22, ${Math.min(1, normSlope).toFixed(3)}, 0.36, 1)`;
-      if (phase === "drag" || reduced) {
-        current.panel.dataset.agentHistoryPreview = "true";
-        current.scrim.dataset.agentHistoryPreview = "true";
-        delete current.panel.dataset.agentHistorySettle;
-        delete current.scrim.dataset.agentHistorySettle;
-        current.panel.style.transition = "none";
-        current.scrim.style.transition = "none";
-      } else {
-        delete current.panel.dataset.agentHistoryPreview;
-        delete current.scrim.dataset.agentHistoryPreview;
-        current.panel.dataset.agentHistorySettle = "true";
-        current.scrim.dataset.agentHistorySettle = "true";
-        current.panel.style.transition = `transform ${durationMs}ms ${curve}`;
-        current.scrim.style.transition = `opacity ${durationMs}ms ${curve}`;
-        current.panel.style.setProperty("transition-duration", `${durationMs}ms`, "important");
-        current.panel.style.setProperty("transition-timing-function", curve, "important");
-        current.scrim.style.setProperty("transition-duration", `${durationMs}ms`, "important");
-        current.scrim.style.setProperty("transition-timing-function", curve, "important");
-      }
-      current.panel.style.translate = "none";
-      current.panel.style.visibility = "visible";
-      current.panel.style.transform = `translate3d(${offset}px, 0, 0)`;
-      current.scrim.style.opacity = String(1 - Math.abs(offset) / current.width);
-      current.scrim.style.visibility = "visible";
-      if (current.semantic !== current.panel) {
-        current.semantic.style.transition = phase === "drag" || reduced ? "none"
-          : `opacity ${durationMs}ms ${curve}`;
-        current.semantic.style.visibility = "visible";
-        current.semantic.style.opacity = String(1 - Math.abs(offset) / current.width);
-      }
+      if (drawn === current) drawn = null;
     };
     const settle = (current: Gesture, open: boolean, notify = false, releaseVelocityPxPerSec = 0) => {
-      window.clearTimeout(timer);
+      writer.flush();
+      const interrupted = stopSpring();
+      const from = interrupted ?? (drawn === current ? drawnDistance : current.distance);
       const currentGeneration = ++generation;
       gesture = null;
       settling = current;
       settlingOpen = open;
-      const targetDistance = open ? current.width : 0;
-      place(current, targetDistance, open ? "open" : "close", releaseVelocityPxPerSec);
+      present(current);
       if (notify && open !== current.initialOpen) {
         appHaptic("selection");
         // Existing state, focus, loading and isolation owner, once per release.
         if (open) action.current.onOpen(); else action.current.onClose();
       }
-      timer = window.setTimeout(() => {
-        if (currentGeneration !== generation) return;
-        clear(current); settling = null; setDragging(false);
-      }, reducedMotion.matches ? 0 : SETTLE_MS + 20);
+      const tracks = [
+        { element: current.panel, property: "transform" as const, format: (value: number) => panelTransform(current, value) },
+        { element: current.scrim, property: "opacity" as const, format: (value: number) => coverage(current, value) },
+        ...(current.semantic !== current.panel
+          ? [{ element: current.semantic, property: "opacity" as const, format: (value: number) => coverage(current, value) }]
+          : []),
+      ];
+      drawn = current;
+      drawnDistance = open ? current.width : 0;
+      // The same spring as a tap: continuous with the finger's velocity,
+      // critically damped, interruptible at any frame.
+      spring = runCompositorSpring({
+        tracks,
+        from,
+        to: open ? current.width : 0,
+        options: { ...SPRING_PRESETS.drawer, initialVelocity: releaseVelocityPxPerSec },
+        onComplete: () => {
+          if (currentGeneration !== generation) return;
+          spring = null;
+          clear(current); settling = null; releaseNativeShell();
+        },
+      });
     };
     const cancel = () => {
       window.clearTimeout(wheelTimer);
       if (gesture?.axis === "horizontal") settle(gesture, wasOpen.current);
-      else gesture = null;
+      else { writer.cancel(); gesture = null; }
     };
     reconcile.current = (nextOpen) => {
       if (settling && settlingOpen !== nextOpen) settle(settling, nextOpen);
@@ -183,25 +226,29 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     const begin = (event: TouchEvent | WheelEvent, identifier: number | null, x: number, y: number) => {
       const initialOpen = wasOpen.current;
       const origin = event.currentTarget as HTMLElement;
+      if (!initialOpen && performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) return;
       if ((initialOpen ? origin === surface : origin !== surface) ||
           semantic.getAttribute("aria-hidden") !== String(!initialOpen) || x <= EDGE_BACK_LANE ||
           (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
       // Include the authored closed shadow clearance, not just panel width.
       const width = initialOpen ? panel.offsetWidth + shadowClearance + panel.offsetLeft : Math.max(panel.offsetWidth, panel.offsetLeft - panel.getBoundingClientRect().left);
       if (width <= 0) return;
-      const offset = renderedDrawerOffset(panel);
+      // A running spring stops where it is drawn and the finger continues it.
+      const caught = stopSpring();
       // A tab/button-driven entry is also re-grabbable. Do not jump to its
       // endpoint just because the active CSS transition was not our own pull.
-      const distance = Math.max(0, Math.min(width, initialOpen || offset < 0 ? width + offset : 0));
-      const interrupted = settling !== null || (initialOpen ? offset < -1 : offset < 0 && offset > -width + 1);
-      window.clearTimeout(timer);
+      const offset = caught === null ? renderedDrawerOffset(panel) : 0;
+      const distance = caught !== null ? Math.max(0, Math.min(width, caught))
+        : Math.max(0, Math.min(width, initialOpen || offset < 0 ? width + offset : 0));
+      const interrupted = caught !== null || settling !== null ||
+        (initialOpen ? offset < -1 : offset < 0 && offset > -width + 1);
       generation += 1;
       settling = null;
-      lastDistance = distance;
+      writer.cancel();
       velocityTracker.reset(x, event.timeStamp);
-      gesture = { identifier, x, y,
+      gesture = { identifier, x, y, slop: 0,
         time: event.timeStamp, axis: interrupted ? "horizontal" : "undecided", initialOpen, surface: origin, width, distance, moved: false, panel, semantic, scrim };
-      if (interrupted) { setDragging(true); place(gesture, distance); }
+      if (interrupted) { present(gesture); draw(gesture, distance); }
     };
     const start = (event: TouchEvent) => {
       // A fresh touch ends the prior drag's synthetic-click sequence even if
@@ -219,8 +266,14 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0 || !event.cancelable ||
           event.defaultPrevented || (gesture && gesture.identifier !== null)) return;
       if (!gesture) {
-        if (Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * DIRECTION_RATIO) ||
-            (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)) return;
+        const ratio = wasOpen.current ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+        if (
+          (!wasOpen.current &&
+            (Math.abs(event.deltaX) < WHEEL_MIN_OPEN_DELTA_X ||
+              performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS)) ||
+          Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * ratio) ||
+          (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)
+        ) return;
         begin(event, null, event.clientX, event.clientY);
         wheelTravel = 0;
       }
@@ -230,9 +283,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       event.preventDefault();
       event.stopPropagation();
       wheelTravel -= event.deltaX;
-      current.axis = "horizontal";
-      setDragging(true);
-      place(current, current.distance + wheelTravel);
+      if (current.axis !== "horizontal") { current.axis = "horizontal"; present(current); }
+      writer.schedule(trackedDistance(current.distance + wheelTravel, current.width));
       window.clearTimeout(wheelTimer);
       wheelTimer = window.setTimeout(() => {
         if (gesture !== current) return;
@@ -245,24 +297,35 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (!gesture) return;
       if (event.touches.length !== 1) { cancel(); return; }
       const touch = Array.from(event.touches).find(point => point.identifier === gesture?.identifier);
-      if (!touch || semantic.getAttribute("aria-hidden") !== String(!gesture.initialOpen) || gesture.surface.closest("[inert], [hidden]") ||
-          domBlocked()) { cancel(); return; }
+      // Cheap ownership checks only: no document query or layout read per move.
+      if (!touch || semantic.getAttribute("aria-hidden") !== String(!gesture.initialOpen) ||
+          gesture.surface.closest("[inert], [hidden]")) { cancel(); return; }
       const dx = touch.clientX - gesture.x;
       const dy = touch.clientY - gesture.y;
-      if (Math.abs(dx) >= AXIS_LOCK) gesture.moved = true;
+      const axisLock = gesture.initialOpen ? AXIS_LOCK_CLOSE : AXIS_LOCK_OPEN;
+      const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+      if (Math.abs(dx) >= axisLock) gesture.moved = true;
       if (gesture.axis === "undecided") {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < AXIS_LOCK) return;
+        if (!gesture.initialOpen && performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) {
+          gesture = null;
+          return;
+        }
+        if (!gesture.initialOpen && Math.abs(dy) >= VERTICAL_ABORT_OPEN && Math.abs(dx) < axisLock) {
+          gesture = null;
+          return;
+        }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < axisLock) return;
         const directed = gesture.initialOpen ? -dx : dx;
-        if (directed <= 0 || Math.abs(dx) <= Math.abs(dy) * DIRECTION_RATIO || (!gesture.initialOpen && nativeShellOverlayBlocked())) { gesture = null; return; }
+        if (directed <= 0 || Math.abs(dx) < Math.abs(dy) * ratio || (!gesture.initialOpen && nativeShellOverlayBlocked()) ||
+            domBlocked()) { gesture = null; return; }
         gesture.axis = "horizontal";
-        panel.style.willChange = "transform";
-        scrim.style.willChange = "opacity";
-        setDragging(true);
+        gesture.slop = Math.sign(dx) * axisLock;
+        present(gesture);
       }
       velocityTracker.push(touch.clientX, event.timeStamp);
       suppressClickUntil = performance.now() + 500;
       event.stopPropagation(); // Keep owned moves local; Profile already yields to the open drawer.
-      place(gesture, gesture.distance + dx);
+      writer.schedule(trackedDistance(gesture.distance + dx - gesture.slop, gesture.width));
     };
     const end = (event: TouchEvent) => {
       if (!gesture) return;
@@ -281,9 +344,11 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const avgVelocity = directed / Math.max(1, event.timeStamp - gesture.time);
       const directedVelocity = Math.max(avgVelocity, directedVx / 1000);
       const projectedTravel = directed + ((Math.max(0, directedVx) / 1000) * 0.992) / (1 - 0.992);
+      const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+      const minVelocityDist = gesture.initialOpen ? AXIS_LOCK_CLOSE * 2 : MIN_VELOCITY_COMMIT_OPEN;
       const committed = !domBlocked() && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
-        directed > Math.abs(dy) * DIRECTION_RATIO &&
-        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= AXIS_LOCK * 2 && directedVelocity >= COMMIT_VELOCITY));
+        directed >= Math.abs(dy) * ratio &&
+        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= minVelocityDist && directedVelocity >= COMMIT_VELOCITY));
       settle(gesture, committed ? !gesture.initialOpen : gesture.initialOpen, true, instantVx);
     };
     const click = (event: MouseEvent) => {
@@ -298,14 +363,16 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (panel.offsetWidth === panelWidth) return;
       panelWidth = panel.offsetWidth;
       // Old horizontal geometry cannot commit a navigation after rotation.
-      window.clearTimeout(timer);
       window.clearTimeout(wheelTimer);
       generation += 1;
+      writer.cancel();
+      stopSpring();
       if (gesture) clear(gesture);
       if (settling) clear(settling);
-      gesture = null; settling = null; setDragging(false);
+      gesture = null; settling = null; releaseNativeShell();
     };
     const options = { passive: true } as const;
+    surface.addEventListener("scroll", onSurfaceScroll, { capture: true, passive: true });
     const surfaces = [surface, semantic, scrim];
     for (const node of surfaces) {
       node.addEventListener("wheel", wheel, { passive: false });
@@ -319,13 +386,15 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     window.addEventListener("resize", resized);
     window.addEventListener("blur", cancel);
     return () => {
-      window.clearTimeout(timer);
       window.clearTimeout(wheelTimer);
       generation += 1;
+      writer.cancel();
+      stopSpring();
       if (gesture) clear(gesture);
       if (settling) clear(settling);
       reconcile.current = null;
-      setDragging(false);
+      releaseNativeShell();
+      surface.removeEventListener("scroll", onSurfaceScroll, true);
       for (const node of surfaces) {
         node.removeEventListener("wheel", wheel);
         node.removeEventListener("touchstart", start);

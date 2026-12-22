@@ -28,11 +28,13 @@ export async function verifyChatHeaderControls(page: Page, theme: "light" | "dar
   await trigger.click();
   await page.getByRole("button", { name: "Open Connectors", exact: true }).click();
   const connectors = page.getByRole("dialog", { name: "Connectors", exact: true });
-  await connectors.getByTestId("profile-connector-row-gmail").getByRole("button").first().click();
+  const gmail = connectors.getByTestId("private-connector-row-gmail").getByRole("button", { name: /^Gmail\b/ });
+  await expect(gmail).toHaveAccessibleName(/^Gmail Connected/);
+  await gmail.click();
   for (const label of ["Back to connectors", "Close connectors"])
     await expectHeaderControl(connectors.getByRole("button", { name: label, exact: true }), connectors.locator("header h2"));
   await connectors.getByRole("button", { name: "Back to connectors" }).click();
-  await expect(connectors.getByTestId("profile-connector-row-gmail").getByRole("button").first()).toBeFocused();
+  await expect(gmail).toBeFocused();
   await connectors.getByRole("button", { name: "Close connectors" }).click();
   await expect(trigger).toBeFocused();
 }

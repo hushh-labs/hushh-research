@@ -44,8 +44,9 @@ describe("Server-backed Feed search", () => {
         expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
         expect(mocks.search).not.toHaveBeenCalled();
         open();
-        expect(screen.getByRole("option", {name:"Cards"})).toBeInTheDocument();
-        fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "wallet" } });
+        fireEvent.click(screen.getByRole("combobox", { name: "Agent scope" }));
+        expect(screen.getByRole("option", { name: "Cards" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("option", { name: "Cards" }));
         await waitFor(() => expect(mocks.search.mock.calls.at(-1)[0].query.scope).toBe("wallet"));
         fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "location" } });
         await waitFor(() => expect(mocks.search).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ scope: "location", query: "", cursor: null }) })));
@@ -144,6 +145,22 @@ describe("Server-backed Feed search", () => {
         act(() => advanceVaultSessionEpoch());
         await waitFor(() => expect(mocks.finance.mock.calls.at(-1)![0].initialRecords).toBeUndefined());
         expect(recallFeedSearch(props.ownerId)?.financeItems).toBeUndefined();
+    });
+    it("meets 44px tap targets, 12px desktop input scale, and content-aware agent popover width", () => {
+        render(<FeedActivitySearch {...props}/>);
+        open();
+        const input = screen.getByRole("textbox", { name: "Search Feed" });
+        expect(input.className).toContain("sm:text-[12px]");
+        expect(input.className).toContain("h-11");
+        expect(screen.getByRole("button", { name: "Close search" }).className).toContain("size-11");
+        expect(screen.getByRole("button", { name: "Dates" }).className).toContain("size-11");
+        const scopeButton = screen.getByRole("combobox", { name: "Agent scope" });
+        expect(scopeButton.className).toContain("h-11");
+        fireEvent.click(scopeButton);
+        expect(screen.getByRole("option", { name: "Connected apps" })).toBeInTheDocument();
+        const popover = document.querySelector('[data-slot="morphy-combobox-content"]');
+        expect(popover?.className).toContain("w-max");
+        expect(popover?.className).toContain("min-w-[max(13.5rem,var(--radix-popover-trigger-width))]");
     });
 
 });

@@ -44,7 +44,9 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
+  type PrimaryRetainedTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
 import { StepProgressBar } from "@/components/app-ui/step-progress-bar";
@@ -100,10 +102,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   beginRouteTransition,
   useRouteTransition,
-} from "@/lib/morphy-ux/hooks/use-route-transition";
+} from "@hushh/morphy/ui/hooks/use-route-transition";
 import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { PostAuthOnboardingSyncBridge } from "@/components/onboarding/PostAuthOnboardingSyncBridge";
-import { FinanceSharePublisher } from "@/components/kai/sharing/finance-share-publisher";
+import { FinanceSharePublisher } from "@/components/finance/sharing/finance-share-publisher";
 import { WalletProfileBootstrap } from "@/components/wallet-card/wallet-profile-bootstrap";
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
@@ -112,14 +114,14 @@ import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
-  resetKaiBottomChromeVisibility,
   useKaiBottomChromeProgressCssVar,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+  useRevealBottomChromeOnNavigation,
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { recordDestinationEntry } from "@/lib/navigation/section-back-origin";
 import { useWebHistoryBack } from "@/lib/navigation/web-history-back";
 import { isFocusedConnectCircleTask } from "@/lib/navigation/connect-routes";
-import { isFocusedLocationBottomTask } from "@/lib/navigation/location-routes";
+import { isFocusedLocationBottomTask, isFocusedLocationMapRoute } from "@/lib/navigation/location-routes";
 import {
   ROUTES,
   isFoundationPublicRoute,
@@ -312,25 +314,92 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     if (!isAuthenticated || authLoading || sessionVerificationRequired || !userId) return;
     touchSubagentFromPathname(pathname, userId);
   }, [authLoading, isAuthenticated, pathname, sessionVerificationRequired, userId]);
+  const retainedDeckAdmittedOwnerRef = useRef<string | null>(null);
+  const retainedDeckAdmission = resolveRetainedDeckAdmission({
+    featureEnabled: enableRetainedPrimaryTabs,
+    nativePresentation: customNativePresentationEnabled(),
+    isVaultUnlocked,
+    userId: userId ?? null,
+    isAuthenticated,
+    authLoading,
+    sessionVerificationRequired,
+    admittedOwner: retainedDeckAdmittedOwnerRef.current,
+  });
+  retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
+  const retainedDeckEnabled = retainedDeckAdmission.enabled;
+
+  // Frame-0 optimistic slot for peer switches inside the retained primary tab
+  // deck so the active <Activity> pane and bottom bar update immediately before
+  // Next.js processes the deferred History pushState/replaceState write.
+  const [optimisticRetainedTab, setOptimisticRetainedTab] = useState<{
+    slot: PrimaryRetainedTabSlot;
+    pathname: string;
+  } | null>(null);
+  const deferredHistoryFrameRef = useRef<number | null>(null);
+  const cancelDeferredRetainedHistory = useCallback(() => {
+    if (
+      deferredHistoryFrameRef.current !== null &&
+      typeof window !== "undefined"
+    ) {
+      window.cancelAnimationFrame(deferredHistoryFrameRef.current);
+      deferredHistoryFrameRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!retainedDeckEnabled) {
+      cancelDeferredRetainedHistory();
+      setOptimisticRetainedTab(null);
+    }
+  }, [cancelDeferredRetainedHistory, retainedDeckEnabled]);
+
+  useEffect(() => {
+    if (!optimisticRetainedTab) return;
+    if (
+      normalizeStaticExportPathname(pathname || "/") ===
+      optimisticRetainedTab.pathname
+    ) {
+      setOptimisticRetainedTab(null);
+    }
+  }, [optimisticRetainedTab, pathname]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      cancelDeferredRetainedHistory();
+      setOptimisticRetainedTab(null);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      cancelDeferredRetainedHistory();
+    };
+  }, [cancelDeferredRetainedHistory]);
+
   const isPublicKnowledgeWorkspace =
     pathname === ROUTES.WELCOME &&
     ["research", "blog", "developers"].includes(searchParams?.get("tab") ?? "");
+  const effectiveRoutePathname =
+    retainedDeckEnabled && optimisticRetainedTab !== null
+      ? optimisticRetainedTab.pathname
+      : pathname;
   const shellPathname = useMemo(
     () =>
-      pathname === ROUTES.HOME &&
+      effectiveRoutePathname === ROUTES.HOME &&
       !isPublicKnowledgeWorkspace &&
       (authLoading || !isAuthenticated)
         ? ROUTES.LOGIN
-        : pathname,
-    [authLoading, isAuthenticated, isPublicKnowledgeWorkspace, pathname],
+        : effectiveRoutePathname,
+    [authLoading, effectiveRoutePathname, isAuthenticated, isPublicKnowledgeWorkspace],
   );
   const chromeState = useMemo(
     () => getKaiChromeState(shellPathname),
     [shellPathname],
   );
+  const shellPlatform = Capacitor.isNativePlatform() ? "native" : "web";
   const routeLayout = useMemo(
-    () => resolveAppRouteLayout(shellPathname),
-    [shellPathname],
+    () => resolveAppRouteLayout(shellPathname, shellPlatform),
+    [shellPathname, shellPlatform],
   );
   const routeLayoutMode = routeLayout.mode;
   // Chrome visibility is primarily route-owned. A small set of focused
@@ -374,6 +443,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const bottomChromeHidden =
     productionVoiceRouteHidden ||
     hidesPersistentChrome ||
+    routeLayout.persistentChrome === "top-only" ||
     routeLayout.route === ROUTES.ONE_SETUP ||
     routeLayout.route === ROUTES.ONE_SETUP_CONNECTIONS ||
     focusedLocationBottomTask ||
@@ -386,8 +456,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const topShellRouteProfile = useMemo(() => {
     return resolveTopShellRouteProfile(
       overlayFreeSearch ? `${shellPathname}?${overlayFreeSearch}` : shellPathname,
+      shellPlatform,
     );
-  }, [overlayFreeSearch, shellPathname]);
+  }, [overlayFreeSearch, shellPathname, shellPlatform]);
   const topShellModel = topShellRouteProfile.model;
   const routeSwipeTabSet = useMemo(() => {
     if (
@@ -479,13 +550,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     rootInviteMarkers.length === 1 &&
     rootInviteMarkers[0] === "one" &&
     !rootRedirectTarget;
-  const retainedDeckEnabled =
-    enableRetainedPrimaryTabs &&
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    isVaultUnlocked &&
-    !customNativePresentationEnabled();
   const activeRetainedSlot = resolveRetainedPrimaryTabSlot(
     normalizedShellPathname,
     {
@@ -511,20 +575,19 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
-  const isImmersiveMapRoute =
-    normalizedShellPathname === ROUTES.ONE_LOCATION_MAP ||
-    normalizedShellPathname.startsWith(`${ROUTES.ONE_LOCATION_MAP}/`);
+  const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
-    (!shouldLockFullscreenRoot || isCanonicalChatRoute) &&
+    !isCanonicalChatRoute &&
+    !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
-    (!isPublicRoute(normalizedShellPathname) || isCanonicalChatRoute) &&
+    !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
-    !isImmersiveMapRoute &&
+    !focusedLocationMap &&
     !focusedLocationChromeFlow &&
     !focusedConnectCircleChromeFlow &&
     !profilePaneOpen;
@@ -541,7 +604,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
-    !isImmersiveMapRoute &&
+    !focusedLocationMap &&
     !focusedLocationChromeFlow &&
     !focusedConnectCircleChromeFlow &&
     !profilePaneOpen;
@@ -703,14 +766,18 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add a root platform class for native-iOS specific CSS hooks.
+  // Add root platform classes for native iOS and Android CSS hooks.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
-    const isNativeIOS =
-      Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-    root.classList.toggle("native-ios", isNativeIOS);
-    return () => root.classList.remove("native-ios");
+    const isNative = Capacitor.isNativePlatform();
+    const platform = isNative ? Capacitor.getPlatform() : "web";
+    root.classList.toggle("native-ios", isNative && platform === "ios");
+    root.classList.toggle("native-android", isNative && platform === "android");
+    return () => {
+      root.classList.remove("native-ios");
+      root.classList.remove("native-android");
+    };
   }, []);
 
   // The shared route envelope is the only page-transition owner. In
@@ -726,9 +793,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     behavior: "auto",
   });
 
-  useEffect(() => {
-    resetKaiBottomChromeVisibility();
-  }, [topShellScrollResetKey]);
+  // A tab change, and Profile closing back onto a tab, show the tab bar in
+  // the first painted frame (layout effect), never a frame late.
+  useRevealBottomChromeOnNavigation(topShellScrollResetKey, profilePaneOpen);
 
   useEffect(() => {
     setProfilePaneResume((current) => {
@@ -954,10 +1021,32 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 },
               );
               if (targetSlot !== null) {
-                if (replace) {
-                  window.history.replaceState(null, "", href);
-                } else {
-                  window.history.pushState(null, "", href);
+                cancelDeferredRetainedHistory();
+                setOptimisticRetainedTab({
+                  slot: targetSlot,
+                  pathname: normalizedTargetPath,
+                });
+                const alreadyAtTarget =
+                  normalizeStaticExportPathname(window.location.pathname || "/") ===
+                    normalizedTargetPath &&
+                  window.location.search === targetUrl.search;
+                if (!alreadyAtTarget) {
+                  const commitHistory = () => {
+                    deferredHistoryFrameRef.current = null;
+                    startTransition(() => {
+                      if (replace) {
+                        window.history.replaceState(null, "", href);
+                      } else {
+                        window.history.pushState(null, "", href);
+                      }
+                    });
+                  };
+                  if (typeof window.requestAnimationFrame === "function") {
+                    deferredHistoryFrameRef.current =
+                      window.requestAnimationFrame(commitHistory);
+                  } else {
+                    commitHistory();
+                  }
                 }
                 return;
               }
@@ -965,6 +1054,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               // Fall back to router navigation on malformed URL.
             }
           }
+          cancelDeferredRetainedHistory();
+          setOptimisticRetainedTab(null);
           if (replace) {
             router.replace(href, { scroll });
             return;
@@ -996,7 +1087,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         handleInternalNavigation,
       );
     };
-  }, [router]);
+  }, [cancelDeferredRetainedHistory, router]);
 
   // Shell geometry mirrored onto <html>: changed values only, restored on
   // unmount (lib/navigation/root-shell-mirror.ts explains why). While moving
@@ -1081,6 +1172,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
+            data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}
           >
             {interfaceRevision < 0 && (
@@ -1283,10 +1376,10 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
 }
 
 /**
- * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
- * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
+ * Every notice drops in at the top centre of the screen, over the header, on a phone and on a
+ * desktop alike. Only the device safe area sits above it.
  */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)";
+const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + 12px)";
 
 function ResponsiveToaster() {
   return (

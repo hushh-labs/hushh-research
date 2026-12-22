@@ -192,6 +192,38 @@ def test_library_keeps_recording_notes_both_and_neither(monkeypatch):
     assert result["complete"] is True
 
 
+def test_attendee_without_meet_link_checks_shared_files_on_the_selected_civil_day(monkeypatch):
+    insights, _, _ = setup("second")
+    monkeypatch.setattr(
+        artifacts_module,
+        "inspect_token",
+        AsyncMock(
+            return_value=artifacts_module.MEET_SCOPES
+            | {artifacts_module.CALENDAR_MEET_DRIVE_READ_SCOPE}
+        ),
+    )
+    event = {
+        **GoogleCalendarService._event_summary(EVENT),
+        "conference_id": None,
+        "artifact_refs": [],
+        "attendees": [{"email": "selected@example.test", "self": True}],
+    }
+    insights.calendar.list_events.return_value = {"events": [event], "next_page_token": None}
+    detail = AsyncMock(
+        return_value={
+            "complete": True,
+            "discovery": "checked",
+            "artifacts": [{"kind": "recording", "state": "available"}],
+        }
+    )
+    monkeypatch.setattr(artifacts_module.CalendarMeetingArtifacts, "detail", detail)
+    result = run(insights.library(user_id="owner", date="2026-10-14", time_zone="Asia/Kolkata"))
+    assert result["meetings"][0]["artifact_kinds"] == ["recording"]
+    assert detail.await_args.kwargs["date"] == "2026-10-14"
+    assert detail.await_args.kwargs["time_zone"] == "Asia/Kolkata"
+    assert detail.await_args.kwargs["content"] is False
+
+
 def test_five_meetings_keep_two_available_and_three_unavailable(monkeypatch):
     insights, _, _ = setup()
     monkeypatch.setattr(
@@ -464,3 +496,81 @@ def test_row_state_keeps_provider_conditions_distinct(availability, expected):
 
     kinds = [kind for kind, state in availability.items() if state == "available"]
     assert _row_file_state({"artifact_kinds": kinds, "availability": availability}) == expected
+
+
+def _calendars(*roles):
+    return [{"id": f"cal-{i}", "access_role": role} for i, role in enumerate(roles)]
+
+
+def test_every_calendar_is_read_together_rather_than_one_after_another():
+    from datetime import UTC, datetime
+
+    entered, both_started = [], asyncio.Event()
+
+    async def list_events(**kwargs):
+        entered.append(kwargs["calendar_id"])
+        if len(entered) == 2:
+            both_started.set()
+        # Read one after another, the second calendar would never start and this would time out.
+        await asyncio.wait_for(both_started.wait(), 1)
+        return {"events": [], "next_page_token": None}
+
+    calendar = SimpleNamespace(list_events=list_events, _check_read_binding=AsyncMock())
+    schedule = SimpleNamespace(
+        calendar=calendar,
+        _read_binding=AsyncMock(return_value=BINDING),
+        _included_calendars=AsyncMock(return_value=_calendars("owner", "reader")),
+    )
+    now = datetime(2026, 10, 14, tzinfo=UTC)
+    events, complete = run(
+        CalendarInsightsService(schedule).events(user_id="owner", start=now, end=now)
+    )
+    assert (events, complete) == ([], True)
+    assert sorted(entered) == ["cal-0", "cal-1"]
+
+
+def _history(roles, *, pending_receipts=None, order=None):
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+    async def list_events(**kwargs):
+        if order is not None:
+            order.append("pages")
+        return {"events": [], "next_page_token": None}
+
+    schedule = SimpleNamespace(
+        calendar=SimpleNamespace(list_events=list_events),
+        _included_calendars=AsyncMock(return_value=_calendars(*roles)),
+    )
+    return run(
+        calendar_history(
+            schedule,
+            owner="owner",
+            binding=BINDING,
+            day="2026-10-14",
+            zone="UTC",
+            query="",
+            offset=0,
+            receipts=[],
+            present=lambda event: event,
+            pending_receipts=pending_receipts,
+        )
+    )
+
+
+def test_a_calendar_that_only_shares_free_busy_does_not_make_history_look_partial():
+    assert _history(["owner", "freeBusyReader"])["complete"] is True
+    # Negative control: a calendar that is readable in principle but absent from this answer still counts.
+    assert _history(["owner", "none"])["complete"] is False
+
+
+def test_cancellation_receipts_load_while_the_calendar_pages_are_read():
+    order = []
+
+    async def receipts():
+        order.append("receipts")
+        return [], False
+
+    result = _history(["owner"], pending_receipts=receipts(), order=order)
+    # Receipts ran, and a receipt store that could not answer still marks the history as partial.
+    assert sorted(order) == ["pages", "receipts"]
+    assert result["complete"] is False

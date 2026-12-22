@@ -1065,7 +1065,7 @@
     },
     {
       "circle_args": [],
-      "description": "Create an expiring public location link anyone can open, for at most two hours. Returns the URL and a client_step to open the share sheet.",
+      "description": "Create an expiring public location link anyone can open, for at most three hours. Returns the URL and a client_step to open the share sheet.",
       "firebase_plane": false,
       "gateway_action_id": "location.create_public_link",
       "name": "create_public_link",
@@ -1074,9 +1074,9 @@
         "properties": {
           "duration_hours": {
             "default": 1,
-            "description": "How long the link stays live, in hours: 0.25, 1, or 2 (at most two hours). Default 1.",
+            "description": "How long the link stays live, in hours: 0.25, 1, 2, or 3 (at most three hours). Default 1.",
             "exclusiveMinimum": 0,
-            "maximum": 2,
+            "maximum": 3,
             "title": "Duration Hours",
             "type": "number"
           }
@@ -2263,6 +2263,7 @@
               "ask_extension",
               "approve",
               "decline",
+              "withdraw_request",
               "setup_location",
               "enable_location",
               "enable_device_location",
@@ -2283,6 +2284,7 @@
               "manage_links",
               "check_in",
               "nearby_check_in",
+              "checkout_nearby",
               "view_self",
               "sharing_history",
               "forget_location_history",
@@ -2290,7 +2292,8 @@
               "manage_geofences",
               "block_location_peer",
               "refer_location_share",
-              "stop_viewing"
+              "stop_viewing",
+              "invite_to_one"
             ],
             "title": "Action",
             "type": "string"
@@ -2340,7 +2343,8 @@
                   "add",
                   "remove",
                   "create",
-                  "rename"
+                  "rename",
+                  "delete"
                 ],
                 "type": "string"
               },
@@ -2506,6 +2510,19 @@
             "default": null,
             "title": "Includeeta"
           },
+          "intendedAudience": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Intendedaudience"
+          },
           "neverShareHistory": {
             "anyOf": [
               {
@@ -2540,6 +2557,64 @@
             "title": "People",
             "type": "array"
           },
+          "placeLabel": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placelabel"
+          },
+          "placeLatitude": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": -90.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placelatitude"
+          },
+          "placeLongitude": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placelongitude"
+          },
+          "placeOp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "review",
+                  "save",
+                  "delete"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placeop"
+          },
           "precision": {
             "anyOf": [
               {
@@ -2573,6 +2648,36 @@
             ],
             "default": null,
             "title": "Sharemode"
+          },
+          "sharingState": {
+            "anyOf": [
+              {
+                "const": "off",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sharingstate"
+          },
+          "smsContactOp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "add",
+                  "remove",
+                  "priority"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Smscontactop"
           },
           "sourceOwner": {
             "anyOf": [

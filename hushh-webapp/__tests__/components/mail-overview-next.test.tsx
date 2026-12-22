@@ -1,6 +1,6 @@
 /**
  * The Overview's new surfaces: the "…" menu on each card, the Reminders timeline, the signal lines
- * and the one-time "How far back should One look?" choice. Each action only calls what the screen's
+ * and a just-connected mailbox that goes straight to the board. Each action only calls what the screen's
  * owner hands in; nothing here sends, completes or changes an email.
  */
 
@@ -92,7 +92,6 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
     <MailBriefSections
       brief={part(brief)}
       receiptUpdates={[]}
-      ownerInitial="N"
       draftBusy={null}
       draftFailure={null}
       onWhy={vi.fn()}
@@ -113,12 +112,12 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
 }
 
 describe("the order of the Overview", () => {
-  it("is Needs your attention, then Reminders, then Recent updates", () => {
+  it("opens with the verified input count before attention, reminders and recent updates", () => {
     mount({}, briefOf({ reminders: [suggestion("rem_a", "2026-12-20")] }));
     const headings = within(screen.getByTestId("mail-brief"))
       .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(["Needs your attention", "Reminders", "Recent updates"]);
+    expect(headings).toEqual(["1 email needs your input", "Needs your attention", "Reminders", "Recent updates"]);
   });
 
   it("has no Reminders section where the screen offers none, and no menu on the cards", () => {
@@ -128,8 +127,13 @@ describe("the order of the Overview", () => {
   });
 });
 
+function openDetail(card = screen.getByTestId("attention-card")) {
+  fireEvent.click(within(card).getByTestId("attention-open"));
+  return within(screen.getByTestId("attention-detail"));
+}
+
 describe("the cards", () => {
-  it("shows a two-column grid of at most four, with the true count behind Show all", () => {
+  it("shows up to four cards, with the true count behind Show all", () => {
     const items = ["a", "b", "c", "d", "e", "f", "g"].map((name) => card(name));
     mount({ attention: items.slice(0, 6) }, briefOf({ attention: items }));
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
@@ -140,12 +144,13 @@ describe("the cards", () => {
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
   });
 
-  it("keeps Draft reply, Why this? and the menu on the card", () => {
+  it("shows Draft reply and Why this? on the face, and moves the menu into the detail", () => {
     mount();
     const one = screen.getByTestId("attention-card");
     expect(within(one).getByRole("button", { name: "Draft reply" })).toBeVisible();
     expect(within(one).getByTestId("why-this")).toBeVisible();
-    expect(within(one).getByTestId("attention-more")).toBeVisible();
+    expect(within(one).queryByTestId("attention-more")).toBeNull();
+    expect(openDetail(one).getByTestId("attention-more")).toBeVisible();
   });
 
   it("says a star, an important mark or a reaction only as one quiet badge", () => {
@@ -155,13 +160,17 @@ describe("the cards", () => {
       card("react", { signals: { reaction: { emoji: "👍", by: "Maya Rao" } } }),
     ];
     mount({ attention: items }, briefOf({ attention: items }));
-    const lines = screen.getAllByTestId("attention-badge").map((line) => line.textContent);
+    const lines = screen.getAllByTestId("attention-card").map((card) => {
+      const badge = openDetail(card).getByTestId("attention-badge").textContent;
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
+      return badge;
+    });
     expect(lines).toEqual(["Starred", "Marked important", "Maya reacted 👍"]);
   });
 
   it("snoozes from the menu with a ready time, or one the owner picks", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     expect(await screen.findByText("Later today")).toBeVisible();
     expect(screen.getByText("Tomorrow")).toBeVisible();
@@ -173,7 +182,7 @@ describe("the cards", () => {
 
   it("snoozes to a chosen date and time, and refuses a time that has passed", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     fireEvent.click(await screen.findByTestId("when-custom"));
     const field = await screen.findByLabelText("Date and time");
@@ -187,7 +196,7 @@ describe("the cards", () => {
 
   it("dismisses without marking anything done, and says so", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     const dismiss = await screen.findByTestId("card-dismiss");
     expect(dismiss).toHaveTextContent("This does not mark it done.");
     fireEvent.click(dismiss);
@@ -198,7 +207,7 @@ describe("the cards", () => {
   it("offers a reminder for the due date only while the date is ahead, never later than it", async () => {
     const due = card("due", { due: { date: "2026-12-06", role: "due", label: "Due 6 December" } });
     const { spies } = mount({ attention: [due] }, briefOf({ attention: [due] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-remind"));
     // The morning before has gone, so the morning of the due date, then ready times not after it.
     expect(await screen.findByText("Suggested")).toBeVisible();
@@ -212,14 +221,14 @@ describe("the cards", () => {
   it("offers no due-date reminder for a card with none, or one already past", async () => {
     const past = card("past", { due: { date: "2026-12-01", role: "due", label: "Due 1 December" } });
     mount({ attention: [past] }, briefOf({ attention: [past] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     await screen.findByTestId("card-snooze");
     expect(screen.queryByTestId("card-remind")).toBeNull();
   });
 
   it("opens the email from the menu", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-open-email"));
     expect(spies.card.openEmail).toHaveBeenCalledWith(expect.objectContaining({ id: "att_a" }));
   });
@@ -227,7 +236,7 @@ describe("the cards", () => {
   it("does not save while the vault is locked, and says how to carry on", async () => {
     const onUnlock = vi.fn();
     const { spies } = mount({ onUnlock, reminders: { rows: [], actions: actions().reminder, canWrite: false } });
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Unlock your vault to save this.");
     expect(spies.card.dismiss).not.toHaveBeenCalled();
@@ -238,7 +247,7 @@ describe("the cards", () => {
   it("shows a save that fails, and leaves the card where it is", async () => {
     const { spies } = mount();
     spies.card.dismiss.mockRejectedValueOnce(new Error("That did not save. Try again."));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
     expect(await screen.findByRole("alert")).toHaveTextContent("That did not save. Try again.");
     expect(screen.getByTestId("attention-card")).toBeVisible();
@@ -418,54 +427,13 @@ describe("Recent updates", () => {
   });
 });
 
-describe("How far back should One look?", () => {
-  const needing = briefOf({ attention: [], window: { days: null, needed: true } });
-
-  it("is asked once, with 7 days chosen and no label on it, and nothing else on the screen", () => {
-    const onChoose = vi.fn();
-    mount({ scanWindow: { onChoose, updating: false } }, needing);
-    expect(screen.getByText("How far back should One look?", { selector: "legend" })).toBeVisible();
-    const radios = screen.getAllByRole("radio");
-    expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual(["1", "7", "30", "90"]);
-    expect(radios.map((radio) => (radio as HTMLInputElement).checked)).toEqual([false, true, false, false]);
-    expect(screen.queryByText("Recommended")).toBeNull();
-    expect(screen.getByLabelText("Last 24 hours")).toBeVisible();
-    expect(screen.queryByTestId("reminders-section")).toBeNull();
-    expect(screen.queryByText("Needs your attention")).toBeNull();
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(7);
-  });
-
-  it("takes the length the owner picks, and waits while it is being applied", () => {
-    const onChoose = vi.fn();
-    const { rerender } = mount({ scanWindow: { onChoose, updating: false } }, needing);
-    fireEvent.click(screen.getByLabelText("Last 30 days"));
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(30);
-    rerender(
-      <MailBriefSections
-        brief={part(needing)}
-        receiptUpdates={[]}
-        ownerInitial="N"
-        draftBusy={null}
-        draftFailure={null}
-        onWhy={vi.fn()}
-        onDraft={vi.fn()}
-        onOpenReceipt={vi.fn()}
-        onOpenFollowups={vi.fn()}
-        onRetry={vi.fn()}
-        onReconnect={vi.fn()}
-        onUnlock={vi.fn()}
-        scanWindow={{ onChoose, updating: true }}
-      />,
-    );
-    expect(screen.getByTestId("scan-window-continue")).toBeDisabled();
-    expect(onChoose).toHaveBeenCalledTimes(1);
-  });
-
-  it("is never asked of a mailbox that already has a window", () => {
-    mount({ scanWindow: { onChoose: vi.fn(), updating: false } }, briefOf({ window: { days: 21, needed: false } }));
+describe("a mailbox that was just connected", () => {
+  it("shows the board at once, with no question about how far back to look", () => {
+    mount({}, briefOf({ attention: [], scanInProgress: true }));
+    expect(screen.queryByText("How far back should One look?")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("scan-window")).toBeNull();
     expect(screen.getByText("Needs your attention")).toBeVisible();
+    expect(screen.getAllByText("Checking…").length).toBeGreaterThan(0);
   });
 });

@@ -5,12 +5,20 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  useCallback,
   useEffect,
   useContext,
   useId,
+  useRef,
   useState,
 } from "react";
-import type { MouseEvent, ReactElement, ReactNode } from "react";
+import type {
+  FocusEvent,
+  MouseEvent,
+  PointerEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
 import {
   CaretRightIcon as ChevronRight,
   XIcon as X,
@@ -46,9 +54,9 @@ import {
   TrailingValue,
 } from "@/components/app-ui/typography";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { Icon, SegmentedTabs } from "@/lib/morphy-ux/ui";
-import { TaskSheetContent, TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { Icon, SegmentedTabs } from "@hushh/morphy/ui";
+import { TaskSheetContent, TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { cn } from "@/lib/utils";
 
 const INTERACTIVE_HTML_TAGS = new Set([
@@ -455,6 +463,120 @@ export function SettingsGroup({
   );
 }
 
+const SETTINGS_ICON_PLAYING_ATTR = "data-settings-icon-playing";
+const SHORTCUT_ICON_PLAYING_ATTR = "data-shortcut-icon-playing";
+const SETTINGS_ICON_CYCLE_CLEAR_MS = 760;
+
+const activeSettingsIconFinishes = new Set<() => void>();
+let settingsIconGlobalGuardsInstalled = false;
+
+function ensureSettingsIconGlobalGuards() {
+  if (settingsIconGlobalGuardsInstalled || typeof window === "undefined") return;
+  settingsIconGlobalGuardsInstalled = true;
+  const drainAll = () => {
+    for (const stop of [...activeSettingsIconFinishes]) stop();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) drainAll();
+  });
+  if (typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    mq?.addEventListener?.("change", () => {
+      if (mq.matches) drainAll();
+    });
+  }
+}
+
+function isReducedMotionActive(): boolean {
+  return Boolean(
+    typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)")?.matches,
+  );
+}
+
+/**
+ * Zero-rerender, O(1)-listener single-cycle hover/focus/tap-start latch for SettingsRow glyphs.
+ * Mutates only data attributes on the row shell via event.currentTarget so zero refs are read
+ * during render and neither row copy nor trailing controls rerender.
+ */
+export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>(
+  enabled: boolean,
+) {
+  const rowRef = useRef<T | null>(null);
+  const timerRef = useRef<number>(0);
+  const playingRef = useRef(false);
+  const ownsShortcutAttrRef = useRef(false);
+  const finishRef = useRef<() => void>(() => {});
+
+  const finish = useCallback(() => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = 0;
+    }
+    playingRef.current = false;
+    activeSettingsIconFinishes.delete(finishRef.current);
+    const row = rowRef.current;
+    if (!row) return;
+    row.removeAttribute(SETTINGS_ICON_PLAYING_ATTR);
+    if (ownsShortcutAttrRef.current) {
+      ownsShortcutAttrRef.current = false;
+      row.removeAttribute(SHORTCUT_ICON_PLAYING_ATTR);
+    }
+  }, []);
+
+  useEffect(() => {
+    finishRef.current = finish;
+    return () => finish();
+  }, [finish]);
+
+  const start = useCallback(
+    (row: T | null) => {
+      if (!enabled || playingRef.current || !row) return;
+      if (typeof document === "undefined" || document.hidden || isReducedMotionActive()) {
+        return;
+      }
+      rowRef.current = row;
+      ensureSettingsIconGlobalGuards();
+      playingRef.current = true;
+      finishRef.current = finish;
+      activeSettingsIconFinishes.add(finishRef.current);
+      row.setAttribute(SETTINGS_ICON_PLAYING_ATTR, "true");
+      if (!row.querySelector("[data-weave-loop]")) {
+        ownsShortcutAttrRef.current = true;
+        row.setAttribute(SHORTCUT_ICON_PLAYING_ATTR, "true");
+      }
+      timerRef.current = window.setTimeout(finish, SETTINGS_ICON_CYCLE_CLEAR_MS);
+    },
+    [enabled, finish],
+  );
+
+  return enabled
+    ? {
+        onPointerEnter: (event: PointerEvent<T>) => {
+          if (event.pointerType !== "touch") start(event.currentTarget);
+        },
+        onPointerDownCapture: (event: PointerEvent<T>) => {
+          start(event.currentTarget);
+        },
+        onTouchStartCapture: (event: React.TouchEvent<T>) => {
+          start(event.currentTarget);
+        },
+        onFocusCapture: (event: FocusEvent<T>) => {
+          if (
+            event.target instanceof Element &&
+            event.target.matches(":focus-visible")
+          ) {
+            start(event.currentTarget);
+          }
+        },
+        onClickCapture: (event: MouseEvent<T>) => {
+          start(event.currentTarget);
+        },
+      }
+    : {};
+}
+
 export function SettingsRow({
   asChild = false,
   children,
@@ -540,6 +662,8 @@ export function SettingsRow({
   const resolvedAsChild = asChild && isValidElement(children);
   const isInteractive =
     !disabled && (typeof onClick === "function" || resolvedAsChild);
+  const rowMotionProps =
+    useSettingsRowIconMotion(!disabled && Boolean(icon || leading));
   const shouldStackTrailing = stackTrailingOnMobile && Boolean(trailing);
   const hasInteractiveTrailing =
     trailingInteractive || containsInteractiveNode(trailing);
@@ -838,6 +962,7 @@ export function SettingsRow({
       <div
         className={rowShellClassName}
         {...rowDataProps}
+        {...rowMotionProps}
         data-row-surface="overlay"
         onClick={handleRowClick}
       >
@@ -889,7 +1014,11 @@ export function SettingsRow({
 
   if (resolvedAsChild) {
     return (
-      <div className={rowShellClassName} {...rowDataProps}>
+      <div
+        className={rowShellClassName}
+        {...rowDataProps}
+        {...rowMotionProps}
+      >
         <Comp
           {...(!resolvedAsChild
             ? { "aria-disabled": (disabled && !leadingInteractive) || undefined }
@@ -904,7 +1033,11 @@ export function SettingsRow({
   }
 
   return (
-    <div className={rowShellClassName} {...rowDataProps}>
+    <div
+      className={rowShellClassName}
+      {...rowDataProps}
+      {...rowMotionProps}
+    >
       {isInteractive ? (
         <span
           aria-hidden
@@ -971,6 +1104,7 @@ export type AdaptiveDetailSurfaceProps = {
   showMobileCloseButton?: boolean;
   desktopMaxWidthClassName?: string;
   desktopMaxWidth?: string;
+  taskSize?: "form" | "detail";
   /** Keep record identities complete when the caller cannot safely abbreviate them. */
   headerTextOverflow?: "truncate" | "wrap";
 };
@@ -995,6 +1129,7 @@ export function AdaptiveDetailSurface({
   showMobileCloseButton = showCloseButton,
   desktopMaxWidthClassName,
   desktopMaxWidth,
+  taskSize,
   headerTextOverflow = "truncate",
 }: AdaptiveDetailSurfaceProps) {
   const isMobileViewport = useIsMobile();
@@ -1056,7 +1191,7 @@ export function AdaptiveDetailSurface({
     if (mobilePresentation === "sheet" || presentation === "sheet") {
       return (
         <Sheet open={open} onOpenChange={onOpenChange} modal>
-          <TaskSheetContent
+          <TaskSheetContent size={taskSize}
             side="bottom"
             contentDragDismiss={false}
             onCloseAutoFocus={onCloseAutoFocus}
@@ -1174,14 +1309,14 @@ export function AdaptiveDetailSurface({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} modal>
-      <TaskDialogContent size="lg"
+      <TaskDialogContent size={taskSize ?? "lg"}
         data-settings-detail-panel="true"
         onCloseAutoFocus={onCloseAutoFocus}
         showCloseButton={false}
         style={desktopMaxWidth ? { maxWidth: desktopMaxWidth } : undefined}
         className={cn(
           "w-[calc(100%-1.5rem)] overflow-hidden p-0",
-          desktopMaxWidthClassName || "sm:!max-w-[720px]",
+          desktopMaxWidthClassName || (!taskSize && "sm:!max-w-[720px]"),
           surfaceClassName,
           contentClassName,
         )}

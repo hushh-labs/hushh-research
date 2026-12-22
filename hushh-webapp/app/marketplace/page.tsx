@@ -37,7 +37,8 @@ import { RiaSurface } from "@/components/ria/ria-page-shell";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { resolveAppEnvironment } from "@/lib/app-env";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import {
   isMarketplaceInvestorConnectable,
   isMarketplaceInvestorShortlistable,
@@ -138,7 +139,7 @@ function ProfileAvatar({
   return (
     <div
       className={cn(
-        "flex h-14 w-14 items-center justify-center rounded-[20px] border shadow-[0_20px_50px_-34px_rgba(15,23,42,0.28)]",
+        "flex size-11 items-center justify-center rounded-[10px] border shadow-[0_20px_50px_-34px_rgba(15,23,42,0.28)]",
         riaSurface
           ? "border-[color:var(--foundation-accent-border)] bg-[radial-gradient(circle_at_top,rgba(201,139,46,0.16),transparent_58%),linear-gradient(180deg,rgba(255,253,249,0.98),rgba(248,241,229,0.88))]"
           : kind === "ria"
@@ -347,7 +348,7 @@ export default function MarketplacePage() {
       headline: investor.headline || "Open to advisor connections",
       summary:
         investor.strategy_summary ||
-        "Preloaded PKM-aligned explorer example for advisor-side Kai and data-view validation.",
+        "Preloaded PKM-aligned explorer example for advisor-side Finance and data-view validation.",
       metaLine: investor.location_hint || "Public discovery profile",
       canConnect: true,
       isTestProfile: true,
@@ -1160,7 +1161,7 @@ export default function MarketplacePage() {
   return (
     <AppPageShell
       as="main"
-      width="standard"
+      width="agent"
       className="pb-8"
       nativeTest={{
         routeId: "/marketplace",
@@ -1629,7 +1630,7 @@ export default function MarketplacePage() {
                     />
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words text-[15.5px] font-medium leading-[1.24] tracking-normal text-foreground sm:text-[16px]">
+                        <h3 className="break-words text-sm font-semibold leading-[1.24] tracking-normal text-foreground">
                           {item.title}
                         </h3>
                         {item.isTestProfile ? (
@@ -1674,10 +1675,9 @@ export default function MarketplacePage() {
                     data-testid="marketplace-client-card-actions"
                     className="mt-auto grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2"
                   >
-                    <Button
-                      variant="blue-gradient"
-                      effect="fill"
-                      size="sm"
+                    <ActionButton
+                      variant={activeCards.length > 1 ? "secondary" : "default"}
+                      size="action"
                       className="min-w-0 justify-center"
                       onClick={() => performPrimaryCardAction(item)}
                       disabled={
@@ -1698,7 +1698,7 @@ export default function MarketplacePage() {
                             shortlistedInvestorIds.includes(item.id),
                         })}
                       </span>
-                    </Button>
+                    </ActionButton>
                     <Button
                       variant="none"
                       effect="fade"
@@ -1727,6 +1727,7 @@ export default function MarketplacePage() {
       ) : null}
 
       <SettingsDetailPanel
+        taskSize="detail"
         open={Boolean(selectedProfile)}
         onOpenChange={(open) => {
           if (!open) setSelectedProfile(null);
@@ -1788,10 +1789,8 @@ export default function MarketplacePage() {
 
               <div className="flex flex-wrap gap-2">
                 {currentPersona === "investor" ? (
-                  <Button
-                    variant="blue-gradient"
-                    effect="fill"
-                    size="sm"
+                  <ActionButton
+                    size="flow"
                     onClick={() => void createConnectionToAdvisor(selectedAdvisor)}
                     disabled={actionLoadingUserId === selectedAdvisor.user_id || Boolean(selectedInjectedRia)}
                   >
@@ -1800,7 +1799,7 @@ export default function MarketplacePage() {
                       : actionLoadingUserId === selectedAdvisor.user_id
                         ? "Connecting..."
                         : "Request advisory"}
-                  </Button>
+                  </ActionButton>
                 ) : null}
                 {selectedAdvisor.disclosures_url ? (
                   <Button asChild variant="none" effect="fade" size="sm">

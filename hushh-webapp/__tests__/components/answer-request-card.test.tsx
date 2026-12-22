@@ -8,6 +8,192 @@ import {
 import { expect, it, vi } from "vitest";
 import { m, REQUEST, OTHER_REQUEST, FULL_COVERAGE, PARTIAL_COVERAGE, deferred } from "./fixtures/answer-request-card";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import { DirectMessageSharedLedgerProvider } from "@/components/direct-messages/direct-message-shared-ledger-context";
+
+it.each(["owner", "request"] as const)(
+  "restores cached search text before revalidation and excludes a different %s",
+  async (boundary) => {
+    const report = vi.fn();
+    const state = {
+      role: "owner",
+      requestStatus: "answered",
+      question: "A cached question",
+    };
+    m.state.mockResolvedValue(state);
+
+    function Frame({
+      show = true,
+      requestId = REQUEST,
+    }: {
+      show?: boolean;
+      requestId?: string;
+    }) {
+      return (
+        <DirectMessageSharedLedgerProvider>
+          {show ? (
+            <AnswerRequestCard
+              requestId={requestId}
+              messagesLane
+              onSearchTextChange={report}
+            />
+          ) : null}
+        </DirectMessageSharedLedgerProvider>
+      );
+    }
+
+    const view = render(<Frame />);
+    await screen.findByText(state.question);
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(state.question));
+
+    view.rerender(<Frame show={false} />);
+    expect(report).toHaveBeenLastCalledWith(null);
+
+    const held = deferred<typeof state>();
+    m.state.mockReturnValue(held.promise);
+    report.mockClear();
+
+    view.rerender(<Frame />);
+    expect(screen.getByText(state.question)).toBeVisible();
+    expect(report).toHaveBeenLastCalledWith(state.question);
+
+    view.rerender(<Frame show={false} />);
+    expect(report).toHaveBeenLastCalledWith(null);
+    report.mockClear();
+    if (boundary === "owner") {
+      m.uid = "owner-b";
+      m.epoch++;
+      m.authGeneration++;
+    }
+    view.rerender(
+      <Frame requestId={boundary === "request" ? OTHER_REQUEST : REQUEST} />,
+    );
+    expect(screen.queryByText(state.question)).not.toBeInTheDocument();
+    expect(report).not.toHaveBeenCalledWith(state.question);
+
+    view.unmount();
+    await act(async () => held.resolve(state));
+  },
+);
+
+it.each(["owner", "requester"])("shows pending and unchanged Messages refresh feedback for the %s", async role => {
+  const state = { role, requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  const before = m.state.mock.calls.length;
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+  fireEvent.click(button);
+  await waitFor(() => expect(m.state.mock.calls.length).toBe(before + 1));
+  expect(screen.getByText("Fixture question")).toBeVisible();
+  await act(async () => read.resolve(state));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  expect(m.checkout).not.toHaveBeenCalled();
+  expect(m.sweep).not.toHaveBeenCalled();
+});
+
+it("shows changed and failed Messages refresh results without discarding the readable card", async () => {
+  const state = { role: "requester", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh question" }));
+  await screen.findByText("Up to date.");
+  m.state.mockResolvedValue({ ...state, requestStatus: "revoked" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Question updated.")).toBeVisible();
+  m.state.mockRejectedValueOnce(new Error("Network unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Couldn’t refresh. Try again.")).toBeVisible();
+  expect(screen.getByText("Fixture question")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+});
+
+it.each(["owner", "request", "vault", "auth episode"])("retires Messages refresh feedback on a %s change", async boundary => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  if (boundary === "owner") { m.uid = "owner-b"; m.epoch++; }
+  if (boundary === "vault") { m.vaultToken = "changed-token"; m.epoch++; }
+  if (boundary === "auth episode") m.authGeneration++;
+  view.rerender(<AnswerRequestCard requestId={boundary === "request" ? OTHER_REQUEST : REQUEST} messagesLane />);
+  await act(async () => read.resolve({ ...state, requestStatus: "revoked" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Refreshing…" })).not.toBeInTheDocument());
+  expect(screen.queryByText("Question updated.")).not.toBeInTheDocument();
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+});
+
+it("keeps legacy refresh behavior when the Messages option is omitted", async () => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh question" }));
+  await waitFor(() => expect(m.state).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+});
+
+it("offers a primary refresh and a dismiss action for a closed Consent request", async () => {
+  const onClose = vi.fn();
+  m.state.mockResolvedValue({ role: "owner", requestStatus: "revoked", question: "Fixture question" });
+  render(<AnswerRequestCard requestId={REQUEST} onClose={onClose} />);
+
+  const refresh = await screen.findByRole("button", { name: "Refresh question" });
+  expect(refresh).toHaveAttribute("data-ui-primary");
+  expect(refresh).toHaveAttribute("data-ui-action-size", "flow");
+  const close = screen.getByRole("button", { name: "Close", exact: true });
+  expect(close).toHaveAttribute("data-ui-action-size", "action");
+  expect(close).not.toHaveAttribute("data-ui-primary");
+  fireEvent.click(close);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(m.state).toHaveBeenCalledOnce();
+});
+
+it.each(["auth", "vault"])("retires a held Messages refresh on %s events without a parent render", async boundary => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  act(() => {
+    if (boundary === "auth") { m.authGeneration++; for (const listener of m.authListeners) listener(); }
+    else { m.epoch++; for (const listener of m.vaultListeners) listener(); }
+  });
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  await act(async () => read.resolve({ ...state, requestStatus: "revoked" }));
+  expect(screen.queryByText("Question updated.")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+  view.unmount();
+  expect(m.authListeners.size).toBe(0);
+  expect(m.vaultListeners.size).toBe(0);
+});
+
+it("does not call an owner inbox failure a successful Messages refresh", async () => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  m.inbox.mockRejectedValueOnce(new Error("Inbox unavailable"));
+  fireEvent.click(button);
+  expect(await screen.findByText("Couldn’t refresh. Try again.")).toBeVisible();
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+  expect(screen.getByText("Fixture question")).toBeVisible();
+});
 it("explains that preparation is waiting on the requester rather than retrying owner memory", async () => {
   m.state.mockResolvedValue({ role: "owner", requestStatus: "approved", question: "Fixture question", requesterKeyReady: false, deliveryRecipientKeyId: null });
   render(<AnswerRequestCard requestId={REQUEST} />);
@@ -463,4 +649,108 @@ it("offers Retry preparation only after automatic attempts are exhausted", async
   expect(m.sweep).toHaveBeenCalledTimes(3);
   expect(screen.getByRole("button", { name: "Retry preparation" })).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("Preparation could not finish");
+});
+
+
+it.each(["cancelled", "declined", "expired", "revoked", "not_found", "answered", "approved", "answering"])(
+  "keeps canonical owner %s state when an outdated inbox still offers review", async requestStatus => {
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request" });
+    m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Outdated request" }]);
+    render(<AnswerRequestCard requestId={REQUEST} />);
+    expect(await screen.findByText("Current request")).toBeVisible();
+    expect(screen.queryByText("Owner review")).not.toBeInTheDocument();
+    expect(m.checkout).not.toHaveBeenCalled();
+    expect(m.sweep).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["pending_resolution", "awaiting_owner", "awaiting_owner_engagement"])(
+  "retains owner review for canonical %s requests", async requestStatus => {
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request", requesterDisplayName: "Audit requester", createdAt: "2026-12-20T12:00:00Z", expiresAt: "2026-12-24T12:00:00Z" });
+    m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Current request" }]);
+    render(<AnswerRequestCard requestId={REQUEST} />);
+    expect(await screen.findByText("Owner review")).toBeVisible();
+    expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+    expect(screen.getByText(/From Audit requester/)).toHaveTextContent(/Sent.+Expires/);
+  },
+);
+
+it("never offers owner review to a requester with an outdated inbox entry", async () => {
+  m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Outdated request" }]);
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  expect(await screen.findByRole("button", { name: "Open answer" })).toBeVisible();
+  expect(screen.queryByText("Owner review")).not.toBeInTheDocument();
+});
+
+
+it("clears stale owner review when a failed inbox refresh finds a cancelled request", async () => {
+  m.state.mockResolvedValue({ role: "owner", requestStatus: "awaiting_owner", question: "Current request" });
+  m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Current request" }]);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  expect(await screen.findByText("Owner review")).toBeVisible();
+  m.state.mockResolvedValue({ role: "owner", requestStatus: "cancelled", question: "Current request" });
+  m.inbox.mockRejectedValueOnce(new Error("Inbox unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  await waitFor(() => expect(screen.queryByText("Owner review")).not.toBeInTheDocument());
+  expect(m.checkout).not.toHaveBeenCalled();
+  expect(m.sweep).not.toHaveBeenCalled();
+});
+
+
+it("keeps effective expired status and actions when the payment row awaits the expiry sweep", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Expired question", expiresAt: "2026-12-12T00:00:00Z" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Expired question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Expired");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Pay|Unlock answer/ })).not.toBeInTheDocument();
+  expect(m.checkout).not.toHaveBeenCalled();
+});
+
+it("preserves a newer terminal payment status instead of replacing it with expiry", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Closed question" });
+  m.payment.mockResolvedValue({ requestStatus: "revoked", orderStatus: "refunded", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Closed question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Revoked");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
+});
+
+it("shows Cancelled before token lookup and acknowledgement, then rolls back a rejected cancellation", async () => {
+  const state = { role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" };
+  const payment = { requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 };
+  m.state.mockResolvedValue(state); m.payment.mockResolvedValue(payment);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  const token = deferred<string>(); m.token.mockReturnValueOnce(token.promise);
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  fireEvent.click(button);
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  expect(m.cancel).not.toHaveBeenCalled();
+  await act(async () => token.resolve("fixture-id-token"));
+  expect(m.cancel).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  await act(async () => reject(new Error("Cancellation unavailable")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+  expect(screen.getByRole("alert")).toHaveTextContent("Cancellation unavailable");
+  expect(screen.getByRole("button", { name: "Cancel request" })).toBeEnabled();
+});
+
+it("does not roll a failed old cancellation into a different request", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  await act(async () => fireEvent.click(button));
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "answered", question: "Different request" });
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  view.rerender(<AnswerRequestCard requestId={OTHER_REQUEST} messagesLane />);
+  await screen.findByText("Different request");
+  await act(async () => reject(new Error("Old cancellation failed")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Answered");
+  expect(screen.queryByText("Old cancellation failed")).not.toBeInTheDocument();
 });

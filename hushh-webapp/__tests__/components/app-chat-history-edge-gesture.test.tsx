@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppChatHistoryEdgeGesture } from "@/components/app-ui/app-chat-history-edge-gesture";
+import { SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
+import { installDrawerMotionKit } from "./drawer-motion-test-kit";
 
 const native = vi.hoisted(() => ({ blocked: false, dragging: false, coherent: false }));
 vi.mock("@/lib/capacitor/native-presentation-policy", () => ({
@@ -10,8 +12,18 @@ vi.mock("@/lib/capacitor/native-presentation-policy", () => ({
 }));
 vi.mock("@/lib/capacitor/native-navigation", () => ({
   nativeShellOverlayBlocked: () => native.blocked,
-  useNativeNavigationBlocked: (dragging: boolean) => { native.dragging = dragging; },
+  acquireNativeNavigationBlock: () => {
+    native.dragging = true;
+    return () => { native.dragging = false; };
+  },
 }));
+
+let kit: ReturnType<typeof installDrawerMotionKit>;
+// Timers are fake (not frames): native isolation runs one macrotask after a paint.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  kit = installDrawerMotionKit();
+});
 
 // A finger moves through time: every event lands 120 ms after the previous
 // one, so a short pull is slow (no velocity commit) and a long one commits
@@ -25,6 +37,9 @@ function touch(type: string, x: number, y: number, target: EventTarget = documen
   Object.defineProperty(event, "changedTouches", { value: [point] });
   Object.defineProperty(event, "timeStamp", { value: clock });
   act(() => { target.dispatchEvent(event); });
+  // Each event lands in its own display frame, then the post-paint task runs.
+  kit.paintFrame();
+  act(() => { vi.advanceTimersByTime(0); });
 }
 
 function mountChat() {
@@ -60,6 +75,7 @@ function mountGesture(open = false) {
 describe("chat history body gesture", () => {
   afterEach(() => {
     cleanup();
+    kit.restore();
     native.blocked = false;
     native.coherent = false;
     document.documentElement.classList.remove("kb-open");
@@ -105,12 +121,12 @@ describe("chat history body gesture", () => {
   });
 
   it.each([false, true])("tracks a horizontal trackpad swipe from open=%s without stealing vertical scroll or zoom", (open) => {
-    vi.useFakeTimers();
     const { transcript, drawer, onOpen, onClose } = mountGesture(open);
     const origin = open ? drawer : transcript;
     function wheel(dx: number, dy: number, ctrlKey = false) {
       const event = new WheelEvent("wheel", { deltaX: dx, deltaY: dy, clientX: 150, ctrlKey, bubbles: true, cancelable: true });
       act(() => { origin.dispatchEvent(event); });
+      kit.paintFrame();
       return event.defaultPrevented;
     }
     const delta = open ? 48 : -48;
@@ -122,7 +138,7 @@ describe("chat history body gesture", () => {
     expect(wheel(delta, 1)).toBe(true);
     act(() => vi.advanceTimersByTime(155));
     expect(open ? onClose : onOpen).toHaveBeenCalledTimes(1);
-    act(() => vi.advanceTimersByTime(300));
+    kit.finishAnimations();
     expect(drawer.style.transform).toBe("");
   });
 
@@ -131,11 +147,12 @@ describe("chat history body gesture", () => {
 
     touch("touchstart", 80, 300, transcript);
     touch("touchmove", 140, 302, transcript);
-    expect(drawer.style.transform).toBe("translate3d(-260px, 0, 0)");
+    // 60 px of travel minus the 16 px it took to recognise the pull: no jump.
+    expect(drawer.style.transform).toBe("translate3d(-276px, 0, 0)");
     expect(drawer.style.transition).toBe("none");
     expect(drawer.style.visibility).toBe("visible");
     expect(drawer.getAttribute("aria-hidden")).toBe("true");
-    expect(Number(overlay.style.opacity)).toBeCloseTo(60 / 320, 3);
+    expect(Number(overlay.style.opacity)).toBeCloseTo(44 / 320, 3);
     expect(overlay.style.visibility).toBe("visible");
     expect(native.dragging).toBe(true);
     expect(transcript.style.transform).toBe("");
@@ -216,7 +233,6 @@ describe("chat history body gesture", () => {
     expect(drawer.style.willChange).toBe("");
   });
   it("reconciles an immediate owner close instead of pinning the opening presentation", () => {
-    vi.useFakeTimers();
     const nodes = mountChat();
     const refs = { surfaceRef: { current: nodes.transcript }, drawerRef: { current: nodes.drawer }, scrimRef: { current: nodes.overlay } };
     const onOpen = vi.fn();
@@ -229,12 +245,11 @@ describe("chat history body gesture", () => {
     view.rerender(<AppChatHistoryEdgeGesture enabled open onOpen={onOpen} onClose={onClose} {...refs} />);
     view.rerender(<AppChatHistoryEdgeGesture enabled open={false} onOpen={onOpen} onClose={onClose} {...refs} />);
     expect(nodes.drawer.style.transform).toBe("translate3d(-320px, 0, 0)");
-    act(() => { vi.runAllTimers(); });
+    kit.finishAnimations();
     expect(nodes.drawer.style.transform).toBe("");
     expect(nodes.overlay.style.visibility).toBe("");
     expect(native.dragging).toBe(false);
     view.unmount();
-    vi.useRealTimers();
   });
 
   it("tracks closing from a chat row without selecting it or moving the page, and commits once", () => {
@@ -246,9 +261,9 @@ describe("chat history body gesture", () => {
     row.addEventListener("click", select);
     touch("touchstart", 250, 300, row);
     touch("touchmove", 190, 302, row);
-    expect(drawer.style.transform).toBe("translate3d(-60px, 0, 0)");
+    expect(drawer.style.transform).toBe("translate3d(-50px, 0, 0)");
     expect(drawer.style.transition).toBe("none");
-    expect(Number(overlay.style.opacity)).toBeCloseTo(260 / 320, 3);
+    expect(Number(overlay.style.opacity)).toBeCloseTo(270 / 320, 3);
     expect(transcript.style.transform).toBe("");
     expect(document.body.style.transform).toBe("");
     expect(onClose).not.toHaveBeenCalled();
@@ -262,7 +277,6 @@ describe("chat history body gesture", () => {
   });
 
   it("restores an incomplete close; retains vertical scrolling, taps and nested-overlay ownership", () => {
-    vi.useFakeTimers();
     const { drawer, overlay, onClose } = mountGesture(true);
     const backdropClick = vi.fn();
     overlay.addEventListener("click", backdropClick);
@@ -279,7 +293,7 @@ describe("chat history body gesture", () => {
     touch("touchend", 350, 300, overlay);
     overlay.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     expect(backdropClick).toHaveBeenCalledOnce();
-    act(() => { vi.runAllTimers(); });
+    kit.finishAnimations();
     expect(drawer.style.transform).toBe("");
     expect(native.dragging).toBe(false);
     touch("touchstart", 250, 300, drawer);
@@ -310,5 +324,64 @@ describe("chat history body gesture", () => {
     touch("touchend", 100, 300, drawer);
     expect(drawer.style.transform).toBe("translate3d(0px, 0, 0)");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("coalesces many moves into one transform per frame and keeps isolation off the first moved frame", () => {
+    const { drawer, transcript } = mountGesture();
+    touch("touchstart", 80, 300, transcript);
+    const raw = (x: number) => {
+      clock += 4;
+      const point = { identifier: 1, clientX: x, clientY: 300, target: transcript } as unknown as Touch;
+      const event = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(event, "touches", { value: [point] });
+      Object.defineProperty(event, "changedTouches", { value: [point] });
+      Object.defineProperty(event, "timeStamp", { value: clock });
+      act(() => { transcript.dispatchEvent(event); });
+    };
+    for (const x of [100, 110, 120, 130, 140]) raw(x);
+    // Moves only record the finger: nothing is written until the frame.
+    expect(drawer.style.transform).toBe("");
+    kit.paintFrame();
+    expect(drawer.style.transform).toBe("translate3d(-276px, 0, 0)");
+    // Shell isolation is claimed after that frame is presented, never inside it.
+    expect(native.dragging).toBe(false);
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(native.dragging).toBe(true);
+  });
+
+  it("releases into the drawer spring from the drawn position with the finger's velocity, and a re-grab continues from the drawn frame", () => {
+    const { drawer, overlay, transcript } = mountChat();
+    const onOpen = vi.fn();
+    const onClose = vi.fn();
+    const refs = { surfaceRef: { current: transcript }, drawerRef: { current: drawer }, scrimRef: { current: overlay } };
+    const view = render(<AppChatHistoryEdgeGesture enabled open={false} onOpen={onOpen} onClose={onClose} {...refs} />);
+    touch("touchstart", 80, 300, transcript);
+    touch("touchmove", 180, 302, transcript);
+    expect(drawer.style.transform).toBe("translate3d(-236px, 0, 0)");
+    touch("touchend", 200, 303, transcript);
+    expect(onOpen).toHaveBeenCalledOnce();
+    const [panelSpring, scrimSpring] = kit.animations.slice(-2);
+    expect(panelSpring!.element).toBe(drawer);
+    expect(scrimSpring!.element).toBe(overlay);
+    // Shared timeline, continuous with the finger, ending at rest.
+    expect(scrimSpring!.duration).toBe(panelSpring!.duration);
+    expect(panelSpring!.keyframes[0]!.transform).toBe("translate3d(-236px, 0, 0)");
+    expect(panelSpring!.keyframes.at(-1)!.transform).toBe("translate3d(0px, 0, 0)");
+    expect(drawer.style.transform).toBe("translate3d(0px, 0, 0)"); // No flash of the start value at finish.
+    // Critically damped: never visibly past the open edge.
+    const offsets = panelSpring!.keyframes.map((frame) => Number(/\((-?[\d.]+)px/.exec(String(frame.transform))![1]));
+    expect(Math.max(...offsets)).toBeLessThanOrEqual(24);
+    expect(panelSpring!.duration).toBeGreaterThan(SPRING_PRESETS.drawer.visualDuration * 1000);
+    // The owner commits open; grab it mid-flight: the drawer stops where it is drawn.
+    drawer.setAttribute("aria-hidden", "false");
+    view.rerender(<AppChatHistoryEdgeGesture enabled open onOpen={onOpen} onClose={onClose} {...refs} />);
+    panelSpring!.currentTime = 80;
+    touch("touchstart", 200, 300, drawer);
+    expect(panelSpring!.cancelled).toBe(true);
+    const caught = Number(/\((-?[\d.]+)px/.exec(drawer.style.transform)![1]);
+    expect(caught).toBeLessThan(0);
+    expect(caught).toBeGreaterThan(-236);
+    touch("touchmove", 190, 300, drawer);
+    expect(Number(/\((-?[\d.]+)px/.exec(drawer.style.transform)![1])).toBeCloseTo(caught - 10, 5);
   });
 });

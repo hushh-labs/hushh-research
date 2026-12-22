@@ -73,6 +73,22 @@ const goalDomain = (items: Goal[] = [goal], tasks: TodoItem[] = [task]) => ({
 describe("Goals sharing the encrypted task domain", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
+  it("refuses a stale rename or delayed commit after its owner review is no longer current", async () => {
+    let current = true;
+    await TodoListPkmService.update({ ...persistence, taskId: task.id, update: { title: "Reviewed name" },
+      expectedRevision: 0, isCurrent: () => current });
+    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.lastCall![0];
+    const saved = await write.build({ ...coordinatorContext, currentDomainData: goalDomain() });
+    expect(readTodoListState(saved.domainData).tasks[0].title).toBe("Reviewed name");
+    for (const tasks of [[], [{ ...task, revision: 1 }], [{ ...task, status: "deleted" as const }]]) {
+      expect(() => write.build({ ...coordinatorContext, currentDomainData: goalDomain([goal], tasks) })).toThrow("This task changed");
+    }
+    expect(write.beforeEffect).toBeTypeOf("function");
+    current = false;
+    await expect(write.beforeEffect!()).rejects.toThrow("Session changed");
+    expect(write.mayPublish!()).toBe(false);
+  });
+
   it("fences reviewed task completion on each merge attempt", async () => {
     const automatic = { ...task, type: "automatic" as const };
     await TodoListPkmService.setStatus({ ...persistence, task: automatic, status: "done", expectedRevision: 0 });
@@ -149,6 +165,51 @@ describe("Goals sharing the encrypted task domain", () => {
       .resolves.toMatchObject({ result: { success: false }, rejection: "task_unavailable" });
   });
 
+  it("verifies a lost goal acknowledgement and only undoes untouched steps", async () => {
+    const params = { ...goalPersistence, draftId: "12345678-1234-5123-8123-123456789abc", isCurrent: () => true };
+    const plan = { title: "Prepare", outcome: "Ready", steps: ["Review"], taskIds: [] };
+    let domain = goalDomain();
+    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain);
+    const snapshot = vi.mocked(PersonalKnowledgeModelService.loadDomainSnapshot);
+    const commit: Parameters<typeof write.mockImplementation>[0] = async ({ build }) => {
+      const next = await build({ ...coordinatorContext, currentDomainData: domain });
+      domain = next.domainData as typeof domain;
+      return { success: true, saveState: "saved", fullBlob: {} };
+    };
+    const read = async () => ({ snapshot: null, data: domain });
+    write.mockImplementationOnce(async input => { await commit(input); throw new Error("lost response"); });
+    snapshot.mockImplementationOnce(read);
+    const saved = await GoalsPkmService.saveChatGoal(plan, params);
+    expect(saved.id).toBe("goal_" + params.draftId);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
+    const first = domain;
+    write.mockImplementationOnce(commit);
+    snapshot.mockImplementationOnce(read);
+    await expect(GoalsPkmService.saveChatGoal(plan, params)).resolves.toEqual(saved);
+    expect(domain).toEqual(first);
+    const step = domain._private.tasks[0]!;
+    step.revision = 2;
+    write.mockImplementationOnce(commit);
+    await expect(GoalsPkmService.undoChatGoal(params)).rejects.toThrow("goal_conflict");
+    step.revision = 1;
+    write.mockImplementationOnce(commit);
+    snapshot.mockImplementationOnce(read);
+    await GoalsPkmService.undoChatGoal(params);
+    expect(domain._private.goals.items).toEqual([goal, expect.objectContaining({ status: "deleted" })]);
+    expect(domain._private.tasks).toEqual([expect.objectContaining({ status: "deleted" }), task]);
+  });
+
+  it("never confirms a missing goal or writes after an owner switch", async () => {
+    const params = { ...goalPersistence, draftId: "12345678-1234-5123-8123-123456789abc", isCurrent: () => false };
+    const plan = { title: "Prepare", outcome: "Ready", steps: [], taskIds: [] };
+    await expect(GoalsPkmService.saveChatGoal(plan, params)).rejects.toThrow();
+    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
+    mockSuccessfulWrite();
+    vi.mocked(PersonalKnowledgeModelService.loadDomainSnapshot).mockResolvedValueOnce({ snapshot: null, data: goalDomain() });
+    await expect(GoalsPkmService.saveChatGoal(plan, { ...params, isCurrent: () => true })).rejects.toThrow("goal_conflict");
+  });
+
   it("creates one unscheduled goal identity across retries without overwriting other goals", async () => {
     const save = mockSuccessfulWrite();
     const { goalId } = await GoalsPkmService.create({ title: "New outcome", outcome: "Reviewed criteria" }, goalPersistence);
@@ -193,10 +254,18 @@ describe("Goals sharing the encrypted task domain", () => {
   it("checks new plan links on the same revision as the rest of the edit", async () => {
     const save = mockSuccessfulWrite();
     const plan = { title: "Updated outcome", outcome: goal.outcome, taskIds: [task.id] };
-    await GoalsPkmService.savePlan({ ...goalEdit, plan });
+    const steps = ["Collect", "Submit", "Verify"];
+    await GoalsPkmService.savePlan({ ...goalEdit, plan: { ...plan, steps } });
     const build = save.mock.calls[0]![0].build;
     const updated = await build({ ...coordinatorContext, currentDomainData: goalDomain() });
-    expect(readGoals(updated.domainData)[0]).toMatchObject({ ...plan, revision: 2 });
+    const rows = readTodoListState(updated.domainData).tasks.slice(0, 3);
+    expect(rows.map(row => row.title)).toEqual(steps);
+    const expected = { ...plan, revision: 2, taskIds: [task.id, ...rows.map(row => row.id)] };
+    expect(readGoals(updated.domainData)[0]).toMatchObject(expected);
+    const retry = await build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain() });
+    expect(readGoals(retry.domainData)[0]).toMatchObject(expected);
+    expect(() => build({ ...coordinatorContext, attempt: 2, currentDomainData: updated.domainData }))
+      .toThrow("goal_conflict");
     expect(() => build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain([goal], []) }))
       .toThrow("task_unavailable");
   });
@@ -938,4 +1007,68 @@ describe("the owner's decisions about Mail Overview items", () => {
     expect(other).toBeDefined();
     expect(other?.mailReminder).toBeUndefined();
   });
+});
+
+it("persists Mail promotion, handoffs, snooze, moves, splits and dismissals through encrypted task snapshots", async () => {
+  const { mailboxTasks } = await import("@/lib/mail/mail-followup-model");
+  const save = mockSuccessfulWrite();
+  const box = { account: "mail-x", connection: "slot-x", address: "owner@example.test" };
+  const source = (id: string) => "ms1." + id.repeat(32);
+  const first = {
+    key: "a".repeat(64), source_kind: "mail_thread" as const, account: box.account,
+    connection: box.connection, thread: source("t"), source: source("x"),
+    title: "Get the reference", participant: "Vendor", debtor: "vendor@example.test",
+    waiting_on: "participant" as const, fulfilment: "Reference", quote: "I'll send the reference.",
+    document: null, promised_wording: null,
+  };
+  let domain: Record<string, unknown> = {};
+  async function reload(write: Promise<unknown>) {
+    await write;
+    const plan = await save.mock.calls.at(-1)![0].build({ ...coordinatorContext, currentDomainData: domain });
+    domain = JSON.parse(JSON.stringify(plan.domainData));
+    return readTodoListState(domain).tasks;
+  }
+  const guards = [() => true, async () => {}] as const;
+  const promote = () => reload(TodoListPkmService.promoteMail(persistence, box, [first, first], ...guards));
+  // A decision made while the pod was reopening the exact source wins at merge time.
+  domain = { _private: { tasks: [{ ...task, sourceAgent: "gmail", status: "deleted", mailReminder: {
+    account: box.account, connection: box.connection, subject: "attention", item: "first",
+    state: "dismissed", source: first.source, stamp: first.source,
+  } }] } };
+  const origin = new Map([[first.key, { id: "first", stamp: first.source }]]);
+  const held = await reload(TodoListPkmService.promoteMail(persistence, box, [first], ...guards, origin));
+  expect(held).toHaveLength(1);
+  expect(held[0].mailFollowup).toBeUndefined();
+  domain = {};
+  const [initial] = await promote();
+  expect(initial.mailFollowup).toMatchObject({ automatic: true, watching: true });
+  expect(await promote()).toEqual([initial]);
+  const next = { waiting_on: "owner" as const, title: "Provide PO", quote: "Please send your PO first.", source: source("y") };
+  const [needed] = await reload(TodoListPkmService.applyMailReply(persistence, initial, { next, asks: [] }, ...guards));
+  expect(mailboxTasks([needed], [box])[0]).toMatchObject({ column: "To Do", item: { source: next.source } });
+  await expect(reload(TodoListPkmService.moveMail(persistence, initial, "In Progress", guards[0]))).rejects.toThrow("changed");
+  const [moved] = await reload(TodoListPkmService.moveMail(persistence, needed, "In Progress", guards[0]));
+  expect(mailboxTasks([moved], [box])[0].column).toBe("In Progress");
+  const due = new Date(Date.now() + 3600000).toISOString();
+  const [snoozed] = await reload(TodoListPkmService.setPersonalReminder(persistence, moved, due, guards[0], true));
+  expect(mailboxTasks([snoozed], [box])).toEqual([]);
+  const renewed = { waiting_on: "participant" as const, source: source("z"), title: "Get reference", quote: "I will send it on Friday." };
+  const [waiting] = await reload(TodoListPkmService.applyMailReply(persistence, snoozed, { next: renewed, asks: [] }, ...guards));
+  expect(mailboxTasks([waiting], [box])[0]).toMatchObject({ column: "In Progress", item: { quote: renewed.quote } });
+  const received = { source: source("r"), filename: null };
+  const ask = { ...first, source: received.source, key: "b".repeat(64), waiting_on: "owner" as const,
+    title: "Confirm the address", quote: "Can you confirm the address?" };
+  await expect(reload(TodoListPkmService.applyMailReply(persistence, waiting,
+    { received, asks: [{ ...ask, connection: "wrong" }] }, ...guards))).rejects.toThrow("not current");
+  const split = await reload(TodoListPkmService.applyMailReply(persistence, waiting, { received, asks: [ask, ask] }, ...guards));
+  expect(split).toHaveLength(2);
+  const closed = split.find(row => row.id === initial.id)!;
+  expect(closed).toMatchObject({ status: "done", mailFollowup: { received }, personalReminder: { state: "cancelled" } });
+  const open = split.find(row => row.id !== initial.id)!;
+  expect(mailboxTasks([open], [box])[0]).toMatchObject({ column: "To Do", item: { source: received.source } });
+  await reload(TodoListPkmService.remove({ ...persistence, task: open }));
+  const again = await reload(TodoListPkmService.promoteMail(persistence, box, [first, ask], ...guards));
+  expect(mailboxTasks(again, [box])).toMatchObject([{ column: "Done" }]);
+  const reopened = await reload(TodoListPkmService.moveMail(persistence, closed, "To Do", guards[0]));
+  expect(mailboxTasks(reopened, [box])).toMatchObject([{ column: "To Do" }]);
 });

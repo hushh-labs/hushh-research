@@ -22,8 +22,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { buildRiaConsentManagerHref } from "@/lib/consent/consent-sheet-route";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { Button } from "@/lib/morphy-ux/button";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   buildRiaClientAccountRoute,
   buildRiaClientWorkspaceRoute,
@@ -39,7 +39,7 @@ import {
   type RiaRequestScopeTemplate,
 } from "@/lib/services/ria-service";
 import { useRiaClientWorkspaceState } from "@/components/ria/use-ria-client-workspace-state";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type WorkspaceTab = "overview" | "access" | "kai" | "explorer";
 
@@ -734,14 +734,15 @@ export function RiaClientWorkspace({
 
                     {availableScopeOptions.length > 0 ? (
                       <div className="space-y-2.5">
-                        {availableScopeOptions.map((scope) => {
+                        {availableScopeOptions.map((scope, index) => {
                           const checked = selectedScopes.includes(scope.scope);
+                          const scopeInputId = `ria-client-scope-${index}`;
                           return (
-                            <label htmlFor="ria-client-input-1"
+                            <label htmlFor={scopeInputId}
                               key={scope.scope}
-                              className="flex items-start gap-3 rounded-[20px] border border-border/60 bg-background/70 px-4 py-3"
+                              className="flex cursor-pointer items-start gap-3 rounded-[16px] border border-border/60 bg-background/70 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
                             >
-                              <Checkbox id="ria-client-input-1"
+                              <Checkbox id={scopeInputId}
                                 checked={checked}
                                 onCheckedChange={(next) => {
                                   const shouldCheck = Boolean(next);
@@ -770,14 +771,15 @@ export function RiaClientWorkspace({
                             No linked accounts are available for account-level approval yet.
                           </div>
                         ) : (
-                          activeAccountBranches.map((branch) => {
+                          activeAccountBranches.map((branch, index) => {
                             const checked = selectedAccountIds.includes(branch.branch_id);
+                            const accountInputId = `ria-client-account-${index}`;
                             return (
-                              <label htmlFor="ria-client-input-2"
+                              <label htmlFor={accountInputId}
                                 key={branch.branch_id}
-                                className="flex items-start gap-3 px-4 py-3"
+                                className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
                               >
-                                <Checkbox id="ria-client-input-2"
+                                <Checkbox id={accountInputId}
                                   checked={checked}
                                   onCheckedChange={(next) => {
                                     const shouldCheck = Boolean(next);
@@ -878,7 +880,7 @@ export function RiaClientWorkspace({
                           className="rounded-[var(--radius-md)] bg-[color:var(--app-card-surface-compact)] p-4 shadow-[var(--app-card-shadow-standard)]"
                         >
                           <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-                          <p className="mt-2 text-lg font-semibold text-foreground">{String(value)}</p>
+                          <p className="mt-2 text-one-title font-semibold text-foreground">{String(value)}</p>
                         </div>
                       ))}
                     </div>

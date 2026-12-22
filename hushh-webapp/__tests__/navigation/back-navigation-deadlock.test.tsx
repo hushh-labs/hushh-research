@@ -43,7 +43,7 @@ vi.mock("next/navigation", () => ({
 import {
   beginRouteTransition,
   useRouteTransition,
-} from "@/lib/morphy-ux/hooks/use-route-transition";
+} from "@hushh/morphy/ui/hooks/use-route-transition";
 
 function Harness() {
   useRouteTransition();

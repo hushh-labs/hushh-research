@@ -1,0 +1,93 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiService } from "@/lib/services/api-service";
+import {
+  PrivateMailCustodyUpgradeRequiredError,
+  confirmPrivateGoogleAction, disconnectPrivateGoogleAccount, privateGoogleAccounts, privateMailAccounts,
+} from "@/lib/services/private-google-connections";
+
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn() } }));
+
+const local = {
+  accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+  provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+  capabilities: { read: true, manage: true },
+};
+const hub = { ...local, custody: "hub", credentialId: null };
+const legacy = "hub-calendar:default:0123456789abcdef";
+const serve = (...accounts: unknown[]) => vi.mocked(ApiService.ownerPodRequest)
+  .mockResolvedValueOnce(Response.json({ accounts }));
+
+describe("owner Google account inventory", () => {
+  it("reads both hosted Calendar generations without accepting a broker reference for deletion", async () => {
+    serve({ ...local, credentialId: legacy });
+    serve(hub);
+    const first = await privateGoogleAccounts("calendar");
+    expect(first).toMatchObject([hub]);
+    expect(await privateGoogleAccounts("calendar")).toEqual(first);
+    await expect(disconnectPrivateGoogleAccount("calendar", local.accountId, legacy)).rejects.toThrow("Unsupported");
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ ...hub, credentialId: local.credentialId }], [{ ...hub, isDefault: false }],
+    [{ ...local, credentialId: null }], [{ ...local, credentialId: "hub-drive:1" }],
+    [{ ...local, credentialId: "hub-calendar:default:reauth" }],
+    [{ ...local, credentialId: legacy + ":extra" }],
+    [hub, { ...local, accountId: "b".repeat(32), isDefault: false }],
+  ])("rejects malformed or ambiguous inventory %#", async (...rows) => {
+    serve(...rows);
+    await expect(privateGoogleAccounts("calendar")).rejects.toThrow("Unsupported");
+  });
+
+  it("drops stale capabilities on reauth and never supplies hosted grants to local mailbox operations", async () => {
+    serve({ ...local, credentialId: "hub-calendar:default:reauth", status: "needs_reauth" });
+    expect(await privateGoogleAccounts("calendar")).toMatchObject([{
+      custody: "hub", credentialId: null, capabilities: { read: false, manage: false },
+    }]);
+    serve(hub);
+    const upgradeError = await privateMailAccounts().catch((err: unknown) => err);
+    expect(upgradeError).toBeInstanceOf(PrivateMailCustodyUpgradeRequiredError);
+    expect(upgradeError).toMatchObject({
+      code: "MAIL_PRIVATE_CUSTODY_REQUIRED",
+      email: "primary@example.test",
+      message: "Reconnect Gmail to move your mailbox onto your private agent.",
+    });
+    expect((upgradeError as PrivateMailCustodyUpgradeRequiredError).accounts).toMatchObject([hub]);
+    serve(local);
+    expect(await privateMailAccounts()).toMatchObject([local]);
+  });
+
+  it("uses plain human-readable error copy without internal jargon when Calendar confirm fails", async () => {
+    const proposalId = "gcal_ValidProposalId12345678";
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "CALENDAR_ACTION_REFUSED" } }), { status: 502 }),
+    );
+    await expect(confirmPrivateGoogleAction(proposalId, "calendar", 1)).rejects.toThrow(
+      "Could not save this Google Calendar change right now. Check Google Calendar before trying again.",
+    );
+
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      Response.json({ proposalId, kind: "calendar", result: null }),
+    );
+    const outcomeErr = await confirmPrivateGoogleAction(proposalId, "calendar", 1).catch((e) => e as Error);
+    expect(outcomeErr.message).not.toMatch(/private agent|Check the provider/i);
+    expect(outcomeErr.message).toContain("Google Calendar");
+
+    await expect(confirmPrivateGoogleAction("bad_id", "calendar", 1)).rejects.toThrow(
+      "This confirmation is no longer valid. Ask One to prepare it again.",
+    );
+
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      Response.json({
+        proposalId,
+        kind: "calendar",
+        result: { status: "confirmed", alreadyConfirmed: true, event: { id: "evt_1" } },
+      }),
+    );
+    await expect(confirmPrivateGoogleAction(proposalId, "calendar", 1)).resolves.toMatchObject({
+      status: "confirmed",
+      alreadyConfirmed: true,
+      event: { id: "evt_1" },
+    });
+  });
+});

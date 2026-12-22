@@ -10,7 +10,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _STREAMING_SPEC = importlib.util.spec_from_file_location(
     "kai_streaming_progress_realism_module",
-    _ROOT / "api/routes/kai/_streaming.py",
+    _ROOT / "api/routes/finance/_streaming.py",
 )
 if _STREAMING_SPEC is None or _STREAMING_SPEC.loader is None:
     raise RuntimeError("Unable to load _streaming module for realism tests")
@@ -60,7 +60,7 @@ def test_progress_stays_zero_until_measurable_signal_is_provided():
 
 
 def test_portfolio_route_has_no_hardcoded_pre_measure_percentages():
-    source = (_ROOT / "api/routes/kai/portfolio.py").read_text(encoding="utf-8")
+    source = (_ROOT / "api/routes/finance/portfolio.py").read_text(encoding="utf-8")
 
     for disallowed in (
         '"progress_pct": 5',
@@ -71,5 +71,6 @@ def test_portfolio_route_has_no_hardcoded_pre_measure_percentages():
     ):
         assert disallowed not in source
 
-    assert 'f"Confirmed {idx + 1} of {parsed_total} holdings"' in source
+    # 982bb04bd1 reworded the measured progress copy; it still reports real counts.
+    assert 'f"{idx + 1} of {parsed_total} holdings read"' in source
     assert "holdings_extracted" in source

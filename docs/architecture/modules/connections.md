@@ -42,6 +42,12 @@ flowchart TB
 3. **Review every outbound action:** Even during automated background preparation, untrusted content from Mail, Calendar, Drive, Contacts, External MCPs, or Browser cannot trigger sends, deletes, or shares; drafts wait cleanly for your tap.
 4. **Repair or disconnect:** Expired grants or revoked credentials fail visibly with a clear reconnect path rather than silent stale answers.
 
+### Calendar verification
+
+Opening Calendar from Chat or Settings checks the current owner’s accounts. A failed check leaves access unknown. Refresh before reconnecting. A readable account can still need permission to make changes. The Calendar permission rows require both a current connector status and a verified primary account. An account check cannot confirm that an earlier scheduling attempt succeeded.
+
+For a link that expires after one booking, review **Single use** before confirming. A successful account check alone never publishes a link.
+
 ## Trust boundary and limits
 
 > [!CAUTION]
@@ -59,6 +65,7 @@ flowchart TB
 <details>
 <summary><strong>For coding agents: connector security invariants</strong></summary>
 
+- The owner session reads Google account inventory with `pod.status`. A hosted grant has `custody: "hub"` and no local credential ID. Use it to display account permissions only. A per-account disconnect requires a local UUID and `pod.config`. Never send a broker reference to a local credential operation.
 - **Contacts law:** Never reference `people.googleapis.com` in any Hussh-operated server module (`test_contacts_never_reach_the_server.py` fails CI immediately).
 - **Quarantine & config:** Background prep reads `PodConfig` (`session_only_lockdown`, `background_prep_<connector>`, `background_daily_wake_cap`) and enforces `hushh_mcp/operons/background_quarantine.py`.
 - **Verification:** Run `test_contacts_never_reach_the_server.py`, `test_stage2a_autonomous_wake_and_quarantine.py`, and `connectors-panel.test.tsx`.

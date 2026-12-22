@@ -16,6 +16,61 @@ def _client():
     return TestClient(app)
 
 
+def test_preferences_api_uses_verified_owner_and_never_reports_storage_failure_as_defaults():
+    from api.routes.one import message_preferences as preferences
+
+    app = FastAPI()
+    app.include_router(preferences.router)
+    app.dependency_overrides[require_firebase_auth] = lambda: "viewer-user"
+    client = TestClient(app)
+    conversation = "11111111-1111-4111-8111-111111111111"
+    path = f"/api/one/messages/conversations/{conversation}/preferences"
+    service = MagicMock()
+    service.get.return_value = {"muted": False, "favorite": False}
+    service.update.return_value = {"muted": True, "favorite": False}
+    with patch.object(preferences, "_service", return_value=service):
+        response = client.get(path + "?userId=forged")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        service.get.assert_called_once_with("viewer-user", conversation)
+        changed = client.patch(path, json={"muted": True})
+        assert changed.status_code == 200 and changed.json()["muted"]
+        service.update.assert_called_once_with("viewer-user", conversation, {"muted": True})
+        service.get.side_effect = RuntimeError("sensitive SQL details")
+        failed = client.get(path)
+        assert failed.status_code == 503
+        assert "muted" not in failed.json() and "sensitive" not in failed.text
+    app.dependency_overrides.clear()
+    assert client.get(path).status_code == 401
+    assert client.patch(path, json={"muted": True}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"muted": None},
+        {"muted": "true"},
+        {"muted": 1},
+        {"muted": True, "userId": "forged"},
+        {"pin": True},
+    ],
+)
+def test_preferences_reject_ambiguous_or_forged_changes_before_storage(payload):
+    from api.routes.one import message_preferences as preferences
+
+    app = FastAPI()
+    app.include_router(preferences.router)
+    app.dependency_overrides[require_firebase_auth] = lambda: "viewer-user"
+    with patch.object(preferences, "_service") as factory:
+        response = TestClient(app).patch(
+            "/api/one/messages/conversations/11111111-1111-4111-8111-111111111111/preferences",
+            json=payload,
+        )
+    assert response.status_code == 422
+    factory.assert_not_called()
+
+
 def test_inbox_continuation_is_private_bounded_and_owner_scoped():
     service = MagicMock()
     service.list_conversations.return_value = {"items": [], "unreadCount": 1, "nextCursor": "next"}
@@ -33,6 +88,21 @@ def test_inbox_continuation_is_private_bounded_and_owner_scoped():
             invalid = _client().get("/api/one/messages/conversations?" + query)
             assert invalid.status_code == 422
             assert invalid.headers["cache-control"] == "private, no-store"
+
+
+@pytest.mark.parametrize("selected", ["unread", "favorites"])
+def test_inbox_filters_are_typed_and_forwarded_to_the_authenticated_collection(selected):
+    service = MagicMock()
+    service.list_conversations.return_value = {"items": [], "unreadCount": 0, "nextCursor": None}
+    with patch("api.routes.one.messages._service", return_value=service):
+        response = _client().get(f"/api/one/messages/conversations?filter={selected}&userId=forged")
+        assert response.status_code == 200
+        service.list_conversations.assert_called_once_with(
+            "viewer-user", limit=100, cursor=None, inbox_filter=selected
+        )
+        service.reset_mock()
+        assert _client().get("/api/one/messages/conversations?filter=forged").status_code == 422
+        service.list_conversations.assert_not_called()
 
 
 @pytest.mark.parametrize("budget,cost", [("30/minute", 30), ("1000/day", 1000)])

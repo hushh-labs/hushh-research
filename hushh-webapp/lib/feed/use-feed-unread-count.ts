@@ -105,7 +105,12 @@ export function useFeedUnreadCount(options?: { enabled?: boolean }): number | nu
     inFlightRef.current = null;
     refreshPendingRef.current = false;
     feedEpochRef.current = currentFeedInvalidationEpoch(session.userId ?? "");
-    setCountState({ session, count: null });
+    // Keep the last resolved badge count intact across same-session pauses
+    // (e.g. foreground chat turns) so the unread dot never flickers or jumps,
+    // while strictly resetting to null whenever the signed-in session changes.
+    setCountState((current) =>
+      current.session === session ? current : { session, count: null },
+    );
     // Hidden chrome and foreground chat leave bandwidth for the active task.
     if (!userId || !enabled || !rootChatReady || foregroundChatActive) return;
     void load();
@@ -113,12 +118,14 @@ export function useFeedUnreadCount(options?: { enabled?: boolean }): number | nu
 
   // Shares the Feed's live signal rather than keeping a private timer, so the
   // badge and the Feed list re-check on the same tick and cannot drift into
-  // saying different things about the same unread rows.
+  // saying different things about the same unread rows. Skip the duplicate
+  // mount force-refresh because the effect above already executes a cached load.
   useFeedLiveRefresh(
     useCallback((scope?: FeedRefreshScope) => {
       if (scope !== "connections") void load(true);
     }, [load]),
     Boolean(userId) && enabled && rootChatReady && !foregroundChatActive,
+    { skipInitialMountRefresh: true },
   );
 
   // The badge additionally recounts on a read-only change — that shared signal

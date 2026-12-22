@@ -58,6 +58,32 @@ const REGISTERED_CONTRACT_INPUTS = new Set([
   "lib/navigation/app-route-layout.contract.json",
 ]);
 
+// Pull requests into dev select exact import closures. Merge groups and pull
+// requests into uat or main keep the wider selection above, so a narrow dev
+// selection never removes coverage from the combined candidate.
+const DEV_PULL_REQUEST_SELECTION = "dev-pull-request";
+// One runner finishes about this many affected files in the time a second
+// runner needs for checkout and install.
+const DEV_PULL_REQUEST_SHARD_THRESHOLD = 90;
+// Tests that walk the source tree read files no import graph can see. Any unit
+// test that lists a directory is found automatically; these cover many files
+// through a fixed list, a manifest or a child process instead.
+const REPO_WIDE_SCANNERS = [
+  "__tests__/components/ambient-chrome-tabs.contract.test.ts",
+  "__tests__/components/press-ripple.contract.test.tsx",
+  "__tests__/components/shared-sheet-consumers.contract.test.tsx",
+  "__tests__/components/iconography-motion.contract.test.ts",
+  "__tests__/devex-config.test.ts",
+  "__tests__/navigation/fullscreen-flow-top-clearance.contract.test.ts",
+  "__tests__/services/cache-hit-rate-contract.test.ts",
+];
+const DIRECTORY_LISTING = /\breaddir(?:Sync)?\b|\bglobSync\b|\bls-files\b|\bimport\.meta\.glob\b/;
+// Slow, and the Web Unit verifiers already run the same check on the real tree.
+const VERIFIER_OWNED_SCANNERS = new Set([
+  "__tests__/scripts/native-plugin-contracts.test.ts",
+]);
+const DISK_READER = /["'](?:node:)?(?:fs|fs\/promises|child_process)["']/;
+
 function relativeWebPath(repoPath) {
   if (!repoPath.startsWith("hushh-webapp/")) return null;
   return repoPath.slice("hushh-webapp/".length);
@@ -83,6 +109,18 @@ function isSharedDependency(file) {
     file === "app/providers.tsx" ||
     /^(?:components\/(?:app-ui|ui)|lib\/capacitor)\//.test(file) ||
     /^lib\/services\/(?:api-service|auth-service|account-service)\.ts$/.test(file);
+}
+
+function isGlobalTestInput(file) {
+  return /^(?:package(?:-lock)?\.json|vitest\.config\.[jt]s|vite\.config\.[jt]s|tsconfig[^/]*\.json)$/.test(file) ||
+    file === "__tests__/setup.ts" || file.startsWith("__tests__/mocks/");
+}
+
+function isUnloadableByVitest(file) {
+  // A unit test can reach these only by importing or naming them, and both are
+  // checked first. Their build, lint and native owners run in other lanes.
+  return /^(?:android|ios|public|scripts)\//.test(file) ||
+    /^(?:eslint\.config\.mjs|next\.config(?:\.[a-z]+)?\.ts|playwright\.config\.ts|Dockerfile)$/.test(file);
 }
 
 function isRegisteredContractInput(file) {
@@ -459,6 +497,9 @@ function sourceImportGraphNode(repoPath, scan, ts) {
   const bindings = constantStringBindings(sourceFile, ts);
   const requireBindings = createRequireBindings(sourceFile, bindings, ts);
   const edges = [];
+  const mocked = [];
+  const actual = [];
+  let mocksAreExact = true;
   let unresolvedComputed = requireBindings.unprovedAlias;
   let error = null;
   const addSpecifier = (specifier, dynamic) => {
@@ -486,8 +527,28 @@ function sourceImportGraphNode(repoPath, scan, ts) {
     const literal = stringLiteralValue(argument, ts);
     return literal ?? (ts.isIdentifier(argument) ? bindings.resolve(argument.text) : null);
   };
+  const visitMockCall = (node) => {
+    const method = node.expression.name.text;
+    const specifier = stringLiteralValue(node.arguments[0], ts);
+    if (/unmock/i.test(method)) mocksAreExact = false;
+    if (method !== "mock" && method !== "importActual") return;
+    const target = specifier === null ? null : resolveImportTarget(specifier, fullPath, scan, ts);
+    if (method === "importActual") {
+      if (specifier === null) mocksAreExact = false;
+      else if (target.repoPath) actual.push(target.repoPath);
+      return;
+    }
+    // A factory without parameters cannot ask Vitest for the original module,
+    // so nothing behind that import runs in this test.
+    const factory = node.arguments[1];
+    if (target?.repoPath && factory && factory.parameters?.length === 0 &&
+        (ts.isArrowFunction(factory) || ts.isFunctionExpression(factory))) mocked.push(target.repoPath);
+  };
   const visit = (node) => {
     if (error) return;
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        ["vi", "vitest"].includes(node.expression.expression.text)) visitMockCall(node);
     if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteralLike(node.moduleSpecifier)) {
       addSpecifier(node.moduleSpecifier.text, false);
     } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
@@ -532,12 +593,80 @@ function sourceImportGraphNode(repoPath, scan, ts) {
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  const node = error ? { error } : { edges, unresolvedComputed };
+  const node = error ? { error } : {
+    edges,
+    unresolvedComputed,
+    mocked: mocksAreExact ? mocked : [],
+    actual,
+    // Only tests, their helpers and scripts can hold source-reading contracts.
+    text: isRuntimeModule(relativeWebPath(repoPath) ?? "") ? null : source,
+  };
   scan.nodes.set(repoPath, node);
   return node;
 }
 
-function dynamicImportRisk(repoRoot, changedFiles) {
+function testNamesFile(text, file) {
+  if (text.includes(file)) return true;
+  const parts = file.split("/");
+  const directory = parts.slice(0, -1).join("/");
+  if (parts.length > 2 && text.includes(directory)) return true;
+  return text.includes(parts.at(-1)) && (parts.length < 2 || text.includes(parts.at(-2)));
+}
+
+// The tests whose executed modules include a changed file, or whose source (or
+// a helper they load) names that file and reads from disk. Modules a test replaces with a
+// complete factory, and everything only reachable through them, do not run.
+function unitTestsReaching(scan, unitRoots, changedFiles) {
+  const changed = new Set(changedFiles.map((file) => `hushh-webapp/${file}`));
+  const owned = new Set();
+  const tests = new Set();
+  for (const root of unitRoots) {
+    const { mocked } = scan.nodes.get(root);
+    const replaced = new Set(mocked);
+    const visited = new Set();
+    const pending = [root];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (visited.has(current)) continue;
+      visited.add(current);
+      const node = scan.nodes.get(current);
+      if (!node) continue;
+      for (const edge of node.edges) if (!replaced.has(edge.repoPath)) pending.push(edge.repoPath);
+      pending.push(...node.actual);
+    }
+    const test = relativeWebPath(root);
+    // A computed import could load anything, so its whole test always runs.
+    if ([...visited].some((file) => scan.nodes.get(file)?.unresolvedComputed)) tests.add(test);
+    const readers = [...visited].map((file) => scan.nodes.get(file)?.text)
+      .filter((text) => text && DISK_READER.test(text));
+    for (const file of changed) {
+      const webFile = relativeWebPath(file);
+      const name = webFile.replace(/\.[jt]sx?$/, "");
+      if (visited.has(file) || readers.some((text) => testNamesFile(text, webFile)) ||
+          (!scan.tracked.has(file) && scan.nodes.get(root).text.includes(name))) {
+        owned.add(webFile);
+        tests.add(test);
+      }
+    }
+  }
+  return { tests, owned };
+}
+
+function repoWideScanners(repoRoot, { tracked = listTrackedFiles(repoRoot) } = {}) {
+  const units = new Set((tracked ?? []).map(relativeWebPath).filter((file) => file && isVitestFile(file)));
+  const scanners = REPO_WIDE_SCANNERS.filter((file) => units.has(file));
+  for (const file of units) {
+    if (VERIFIER_OWNED_SCANNERS.has(file)) continue;
+    try {
+      if (DIRECTORY_LISTING.test(readFileSync(path.join(repoRoot, "hushh-webapp", file), "utf8"))) scanners.push(file);
+    } catch {
+      // A missing checkout file is reported by the selection that names it.
+    }
+  }
+  return [...new Set(scanners)].sort();
+}
+
+function dynamicImportRisk(repoRoot, changedFiles, { exactUnits = false } = {}) {
   const tracked = listTrackedFiles(repoRoot);
   if (!tracked) return { reason: "unable_to_inspect_import_graph", directTests: [] };
   const ts = loadTypeScriptParser();
@@ -606,8 +735,12 @@ function dynamicImportRisk(repoRoot, changedFiles) {
   }
 
   const reverseEdges = new Map();
+  const allReverseEdges = new Map();
   for (const [repoPath, node] of scan.nodes) {
     for (const edge of node.edges) {
+      const allParents = allReverseEdges.get(edge.repoPath) ?? [];
+      allParents.push(repoPath);
+      allReverseEdges.set(edge.repoPath, allParents);
       if (!edge.source) continue;
       const parents = reverseEdges.get(edge.repoPath) ?? [];
       parents.push(repoPath);
@@ -636,6 +769,8 @@ function dynamicImportRisk(repoRoot, changedFiles) {
       if (edge.source) runtimeQueue.push(edge.repoPath);
     }
   }
+
+  if (exactUnits) return { reason: null, ...unitTestsReaching(scan, unitRoots, changedFiles) };
 
   const unitRootSet = new Set(unitRoots);
   const triggers = new Set(dynamicTriggers);
@@ -669,7 +804,21 @@ function dynamicImportRisk(repoRoot, changedFiles) {
     }
     if (!owned) return { reason: "dynamic_import_dependency", directTests: [] };
   }
-  return { reason: null, directTests: [...directTests].sort() };
+  const reverseQueue = changedFiles.map((file) => `hushh-webapp/${file.split(path.sep).join("/")}`);
+  const reverseVisited = new Set();
+  const reverseUnitTests = new Set();
+  while (reverseQueue.length > 0) {
+    const current = reverseQueue.pop();
+    if (reverseVisited.has(current)) continue;
+    reverseVisited.add(current);
+    if (unitRootSet.has(current)) reverseUnitTests.add(relativeWebPath(current));
+    for (const parent of allReverseEdges.get(current) ?? []) reverseQueue.push(parent);
+  }
+  return {
+    reason: null,
+    directTests: [...directTests].sort(),
+    estimatedRelatedTests: reverseUnitTests.size,
+  };
 }
 
 function sourceRisk(repoRoot, files, level) {
@@ -697,11 +846,11 @@ function sourceRisk(repoRoot, files, level) {
   }
   const sourceFiles = files.filter((file) =>
     isRuntimeModule(file) || isRegisteredContractInput(file) || isTestFixtureInput(file));
-  if (sourceFiles.length === 0) return { reason: null, directTests: [] };
+  if (sourceFiles.length === 0) return { reason: null, directTests: [], estimatedRelatedTests: 0 };
   if (level === "focused" || level === "release") {
     return dynamicImportRisk(repoRoot, sourceFiles);
   }
-  return { reason: null, directTests: [] };
+  return { reason: null, directTests: [], estimatedRelatedTests: 0 };
 }
 
 function committedTestDeletion(repoRoot, file, base) {
@@ -718,9 +867,43 @@ function committedTestDeletion(repoRoot, file, base) {
   }
 }
 
+function committedDeletions(repoRoot, base) {
+  if (!/^[0-9a-f]{40}$/.test(base || "")) return new Set();
+  try {
+    return new Set(execFileSync("git", ["diff", "--name-only", "--diff-filter=D", "--no-renames", base, "HEAD", "--", "hushh-webapp"],
+      { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n").filter(Boolean).map(relativeWebPath));
+  } catch {
+    return new Set();
+  }
+}
+
+function devPullRequestUnits(repoRoot, files, base) {
+  if (files.some(isGlobalTestInput)) return { reason: "global_test_input" };
+  const deleted = committedDeletions(repoRoot, base);
+  for (const file of files) {
+    const fullPath = path.join(repoRoot, "hushh-webapp", file);
+    if (!deleted.has(file) && (!existsSync(fullPath) || !statSync(fullPath).isFile())) {
+      return { reason: isVitestFile(file) ? "missing_changed_test" : "missing_changed_source" };
+    }
+  }
+  const risk = dynamicImportRisk(repoRoot, files, { exactUnits: true });
+  if (risk.reason) return risk;
+  const unowned = files.find((file) => !risk.owned.has(file) && !isVitestFile(file) &&
+    !isRuntimeModule(file) && !isTestFixtureInput(file) && !isUnloadableByVitest(file) &&
+    // Styles never selected unit tests; UI Contracts compiles these contracts.
+    !file.endsWith(".css") && !isRegisteredContractInput(file));
+  if (unowned) return { reason: "unowned_changed_file", unowned };
+  return {
+    reason: null,
+    tests: [...new Set([...risk.tests,
+      ...files.filter((file) => isVitestFile(file) && !deleted.has(file))])].sort(),
+  };
+}
+
 function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
   const rawLevel = env.CI_VALIDATION_LEVEL;
   const requestedLevel = rawLevel || "diagnostic";
+  const devPullRequest = requestedLevel === "focused" && env.CI_UNIT_SELECTION === DEV_PULL_REQUEST_SELECTION;
   const base = {
     requestedLevel,
     effectiveLevel: "diagnostic",
@@ -751,14 +934,42 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     !file.endsWith(".md") && !file.endsWith(".css") &&
     !committedTestDeletion(repoRoot, file, env.CI_IMPACT_BASE_SHA) &&
     !documentationHeaderOnly(repoRoot, file, env.CI_IMPACT_BASE_SHA));
-  if (requestedLevel === "focused" && unitFiles.length === 0) {
-    return { ...base, effectiveLevel: "focused", changedFiles: changed.files, noUnitImpact: true };
+  const styles = changed.files.filter((file) => file.endsWith(".css"));
+  const removedTests = changed.files.filter((file) => committedTestDeletion(repoRoot, file, env.CI_IMPACT_BASE_SHA));
+  const scanners = unitFiles.length + styles.length + removedTests.length > 0 ? repoWideScanners(repoRoot) : [];
+  if (requestedLevel === "focused" && unitFiles.length === 0 && !(devPullRequest && styles.length > 0)) {
+    return { ...base, effectiveLevel: "focused", changedFiles: changed.files, directFiles: scanners,
+      noUnitImpact: scanners.length === 0 };
+  }
+  if (devPullRequest) {
+    const selection = devPullRequestUnits(repoRoot, [...unitFiles, ...styles], env.CI_IMPACT_BASE_SHA);
+    if (selection.reason) {
+      return { ...base, changedFiles: changed.files, fallbackReason: selection.reason, fallbackFile: selection.unowned };
+    }
+    const deletion = accountDeletionClientFiles(repoRoot);
+    if (!deletion.ok) return { ...base, changedFiles: changed.files, fallbackReason: deletion.reason };
+    const accountOwner = env.CI === "true" && env.CI_ACCOUNT_DELETION_CLIENT_OWNED === "1";
+    const directFiles = [...new Set([...selection.tests, ...scanners])]
+      .filter((file) => !accountOwner || !deletion.files.includes(file)).sort();
+    return {
+      ...base,
+      effectiveLevel: "focused",
+      changedFiles: changed.files,
+      directFiles,
+      excludeFiles: accountOwner ? [...deletion.files].sort() : [],
+      accountDeletionClientOwner: accountOwner,
+      noUnitImpact: directFiles.length === 0,
+      sharded: directFiles.length >= DEV_PULL_REQUEST_SHARD_THRESHOLD,
+    };
   }
   const risk = sourceRisk(repoRoot, unitFiles, requestedLevel);
   if (risk.reason) return { ...base, changedFiles: changed.files, fallbackReason: risk.reason };
 
   const directTests = [...new Set([
     ...unitFiles.filter(isVitestFile),
+    // This contract reads and transpiles the workspace via fs, outside Vitest's import graph.
+    ...(unitFiles.includes("components/agent/agent-chat-workspace.tsx")
+      ? ["components/agent/__tests__/agent-chat-email-draft-layout.contract.test.ts"] : []),
     ...risk.directTests,
   ])].sort();
   const relatedFiles = unitFiles.filter(
@@ -773,6 +984,7 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
   if (!deletion.ok) return { ...base, changedFiles: changed.files, fallbackReason: deletion.reason };
   const deletionSet = new Set(deletion.files);
   const changedTests = directTests.filter((file) => !accountOwner || !deletionSet.has(file));
+  const alwaysRun = scanners.filter((file) => !accountOwner || !deletionSet.has(file));
   const excluded = accountOwner ? deletion.files : [];
   let coreFiles = [];
 
@@ -788,16 +1000,25 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     }
   }
 
+  const estimatedRelatedTests = risk.estimatedRelatedTests ?? 0;
+  const estimatedTotalTests = estimatedRelatedTests + changedTests.length + coreFiles.length;
+  const sharded = estimatedTotalTests >= 24;
+
   return {
     ...base,
     effectiveLevel: requestedLevel,
     changedFiles: changed.files,
     relatedFiles,
-    directFiles: changedTests,
+    directFiles: [...new Set([...changedTests, ...alwaysRun])].sort(),
     coreFiles,
-    excludeFiles: [...new Set([...excluded, ...changedTests])].sort(),
+    // Direct owners can be the only related tests. Let discovery see them,
+    // then subtract the files Vitest actually ran in executePlan.
+    excludeFiles: [...new Set(excluded)].sort(),
     accountDeletionClientOwner: accountOwner,
-    noUnitImpact: requestedLevel === "focused" && relatedFiles.length === 0 && changedTests.length === 0 && accountOwner,
+    noUnitImpact: requestedLevel === "focused" && relatedFiles.length === 0 && changedTests.length === 0 &&
+      alwaysRun.length === 0 && accountOwner,
+    estimatedRelatedTests,
+    sharded,
   };
 }
 
@@ -849,7 +1070,7 @@ function executePlan(plan, {
   }
   if (plan.effectiveLevel === "diagnostic") {
     if (plan.fallbackReason) {
-      console.log(`Affected Vitest selection unavailable (${plan.fallbackReason}); running the full diagnostic suite.`);
+      console.log(`Affected Vitest selection unavailable (${plan.fallbackReason}${plan.fallbackFile ? `: ${plan.fallbackFile}` : ""}); running the full diagnostic suite.`);
     } else {
       console.log("CI_VALIDATION_LEVEL=diagnostic; running the historical full Vitest suite.");
     }
@@ -863,17 +1084,24 @@ function executePlan(plan, {
     return 0;
   }
 
+  const shardMatch = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(shard || "");
+  const shardIndex = shardMatch ? Number(shardMatch[1]) : 1;
+  const shardCount = shardMatch ? Number(shardMatch[2]) : 1;
+  const shardedPlan = plan.sharded === true && shardCount > 1 && shardIndex <= shardCount;
+  const shardRelated = shardedPlan && (plan.estimatedRelatedTests ?? 0) >= shardCount;
+
   const excludes = plan.excludeFiles.flatMap((file) => ["--exclude", `**/${file}`]);
   let relatedTestsRan = false;
   let relatedTestFiles = [];
   let failureStatus = 0;
-  if (plan.relatedFiles.length > 0) {
+  if (plan.relatedFiles.length > 0 && (!shardedPlan || shardRelated || shardIndex === 1)) {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "hushh-vitest-related-"));
     const reportPath = path.join(tempDir, "related.json");
     try {
-      console.log(`Running ${plan.effectiveLevel} Vitest selection for ${plan.relatedFiles.length} changed file(s).`);
+      console.log(`Running ${plan.effectiveLevel} Vitest selection for ${plan.relatedFiles.length} changed file(s)${shardRelated ? ` [shard ${shard}]` : ""}.`);
       const result = runVitestCommand([
         "exec", "--", "vitest", "related", "--run", "--passWithNoTests",
+        ...(shardRelated ? [`--shard=${shard}`] : []),
         `--maxWorkers=${maxWorkers}`, "--reporter=default", "--reporter=json",
         `--outputFile.json=${reportPath}`,
         ...excludes,
@@ -887,7 +1115,7 @@ function executePlan(plan, {
       if (!report?.hasTests) {
         if (failureStatus) return failureStatus;
         console.log("Vitest related selected no test files; running the full diagnostic suite.");
-        const full = runFullSuite({ maxWorkers, shard: "" });
+        const full = runFullSuite({ maxWorkers, shard: shardRelated ? shard : "" });
         return full.status ?? 1;
       }
 
@@ -896,33 +1124,41 @@ function executePlan(plan, {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  } else if (shardedPlan && plan.relatedFiles.length > 0) {
+    relatedTestsRan = true;
   }
 
-  const selectedFiles = [...new Set([
+  const allExplicitFiles = [...new Set([
     ...(plan.effectiveLevel === "release" ? plan.coreFiles : []),
     ...plan.directFiles,
-  ])].filter((file) => !relatedTestFiles.includes(file)).sort();
+  ])].sort();
+  const explicitForShard = shardedPlan
+    ? allExplicitFiles.filter((_, index) => (index % shardCount) + 1 === shardIndex)
+    : allExplicitFiles;
+  const selectedFiles = explicitForShard.filter((file) => !relatedTestFiles.includes(file));
   if (selectedFiles.length > 0) {
     if (plan.effectiveLevel === "release" && plan.coreFiles.length === 0) {
       console.log("Release core selection was empty; running the full diagnostic suite.");
-      const full = runFullSuite({ maxWorkers, shard: "" });
+      const full = runFullSuite({ maxWorkers, shard: shardedPlan ? shard : "" });
       return full.status ?? 1;
     }
-    console.log(`Running ${selectedFiles.length} selected core or directly changed Vitest file(s).`);
+    console.log(`Running ${selectedFiles.length} selected core or directly changed Vitest file(s)${shardedPlan ? ` [shard ${shard}]` : ""}.`);
     const result = runVitestCommand([
       "run", "test:ci", "--", `--maxWorkers=${maxWorkers}`, ...selectedFiles,
     ], { cwd: WEB_ROOT });
     return failureStatus || (result.status ?? 1);
   }
-  if (relatedTestsRan) return failureStatus;
+  if (relatedTestsRan || (shardedPlan && allExplicitFiles.length > 0)) return failureStatus;
   console.log("Affected Vitest selection was empty; running the full diagnostic suite.");
   const full = runFullSuite({ maxWorkers, shard: "" });
   return full.status ?? 1;
 }
 
 function unitShardMatrix(plan) {
-  return { shard: ["focused", "release"].includes(plan?.effectiveLevel)
-    ? ["1/1"] : ["1/3", "2/3", "3/3"] };
+  if (["focused", "release"].includes(plan?.effectiveLevel)) {
+    return { shard: plan?.sharded === true ? ["1/3", "2/3", "3/3"] : ["1/1"] };
+  }
+  return { shard: ["1/3", "2/3", "3/3"] };
 }
 
 function main(argv) {
@@ -973,6 +1209,7 @@ export {
   isSharedDependency,
   readRelatedReport,
   readChangedFiles,
+  repoWideScanners,
   scriptTestFiles,
   unitShardMatrix,
 };

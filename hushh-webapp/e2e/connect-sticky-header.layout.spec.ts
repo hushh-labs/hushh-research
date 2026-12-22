@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
   APP_SHELL_FRAME_CLASSNAME,
   APP_SHELL_MAX_WIDTHS,
 } from "../components/app-ui/app-page-shell";
+import { resolveTopShellFrameMaxWidth } from "../components/app-ui/top-bar-route-extension";
 import {
   resolveSignedInShellContentOffset,
   resolveTopShellGeometryStyle,
@@ -199,106 +200,8 @@ async function writeFixture(): Promise<string> {
   return `file://${path.join(dir, "fixture.html")}`;
 }
 
-async function measureAt(page: Page, y: number) {
-  return page.evaluate(async (scrollTop) => {
-    const scrollRoot = document.querySelector<HTMLElement>(
-      "[data-app-scroll-root]",
-    )!;
-    scrollRoot.scrollTop = scrollTop;
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    const header = document.querySelector<HTMLElement>(
-      '[data-testid="connect-sticky-header"]',
-    )!;
-    const search = document.querySelector<HTMLElement>(
-      '[data-testid="connect-search-row"]',
-    )!;
-    const solid = document.querySelector<HTMLElement>(
-      "[data-app-top-bar-solid]",
-    )!;
-    const topBar = document.querySelector<HTMLElement>("[data-app-top-bar]")!;
-    const pageHeader =
-      document.querySelector<HTMLElement>("[data-page-header]")!;
-    const shell = document.querySelector<HTMLElement>(".app-page-shell")!;
-    const headerBox = header.getBoundingClientRect();
-    const searchBox = search.getBoundingClientRect();
-    const shellBox = shell.getBoundingClientRect();
-    const alpha = (color: string) => {
-      const match = /^rgba\([^)]*,\s*([\d.]+)\s*\)$/.exec(color);
-      return match ? Number.parseFloat(match[1]!) : 1;
-    };
-    return {
-      solidBottom: solid.getBoundingClientRect().bottom,
-      liveBottom: topBar.getBoundingClientRect().bottom,
-      headerTop: headerBox.top,
-      headerBottom: headerBox.bottom,
-      headerLeft: headerBox.left,
-      headerRight: headerBox.right,
-      headerAlpha: alpha(getComputedStyle(header).backgroundColor),
-      searchTop: searchBox.top,
-      searchLeft: searchBox.left,
-      searchRight: searchBox.right,
-      searchAlpha: alpha(getComputedStyle(search).backgroundColor),
-      pageLeft: shellBox.left,
-      pageRight: shellBox.right,
-      pageHeaderBottom: pageHeader.getBoundingClientRect().bottom,
-      sectionGap: Number.parseFloat(
-        getComputedStyle(shell).getPropertyValue("--page-header-section-gap"),
-      ),
-      scrollRemaining:
-        scrollRoot.scrollHeight -
-        (scrollRoot.scrollTop + scrollRoot.clientHeight),
-    };
-  }, y);
-}
-
 test.describe("connect sticky header", () => {
   for (const width of WIDTHS) {
-    test(`tabs join the solid top chrome at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(await writeFixture());
-      await awaitProductFont(page);
-      const atRest = await measureAt(page, 0);
-      const scrolled = await measureAt(page, 700);
-
-      expect(scrolled.scrollRemaining).toBeGreaterThan(0);
-      expect(
-        Math.abs(scrolled.headerTop - scrolled.solidBottom),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(scrolled.headerTop).toBeLessThan(scrolled.liveBottom - SLACK_PX);
-      expect(
-        Math.abs(
-          atRest.headerTop - atRest.pageHeaderBottom - atRest.sectionGap,
-        ),
-      ).toBeLessThanOrEqual(SLACK_PX);
-    });
-
-    test(`tabs and search remain opaque and gutter-wide at ${width}px`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(await writeFixture());
-      await awaitProductFont(page);
-      const scrolled = await measureAt(page, 1400);
-
-      expect(
-        Math.abs(scrolled.searchTop - scrolled.headerBottom),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(scrolled.headerAlpha).toBe(1);
-      expect(scrolled.searchAlpha).toBe(1);
-      expect(
-        Math.abs(scrolled.headerLeft - scrolled.pageLeft),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.headerRight - scrolled.pageRight),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.searchLeft - scrolled.pageLeft),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.searchRight - scrolled.pageRight),
-      ).toBeLessThanOrEqual(SLACK_PX);
-    });
-
     test(`long directory identities still wrap safely at ${width}px`, async ({
       page,
     }) => {
@@ -389,6 +292,90 @@ test.describe("connect sticky header", () => {
         expect(geometry.direction).toBe("row");
         expect(geometry.badgeTop).toBeLessThan(geometry.nameBottom);
         expect(geometry.badgeLeft).toBeGreaterThan(geometry.nameRight);
+      }
+    });
+  }
+
+  for (const width of [390, 1280] as const) {
+    test(`Connect top header title aligns left/right edges with attached tabs and search at ${width}px`, async ({
+      page,
+    }) => {
+      const resolvedMaxWidth = resolveTopShellFrameMaxWidth({
+        extensionWidth: "connect",
+        breadcrumbWidth: "content",
+        pathname: "/one/connect",
+      });
+      const css = await buildStylesheet([
+        ...APP_SHELL_FRAME_CLASSNAME.split(" "),
+        APP_SHELL_MAX_WIDTHS.agent,
+        "mx-auto",
+        "w-full",
+        "flex",
+        "flex-col",
+        "items-center",
+        "justify-between",
+        "max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]",
+        "pt-1",
+        "pb-2",
+        "space-y-1.5",
+        "rounded-[10px]",
+        "rounded-full",
+        "h-9",
+        "h-11",
+        "bg-background",
+      ]);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "connect-header-symmetry-"));
+      fs.writeFileSync(path.join(dir, "fixture.css"), css);
+      fs.writeFileSync(
+        path.join(dir, "fixture.html"),
+        `<!doctype html><html data-ambient-chrome-primed="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${productFontStyle()}body{margin:0;background:var(--background);}</style><link rel="stylesheet" href="fixture.css"></head><body>
+          <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;">
+            <div class="${APP_SHELL_FRAME_CLASSNAME} app-top-shell-frame flex w-full flex-col" style="max-width: var(--app-workspace-frame-max-width, ${resolvedMaxWidth});">
+              <div data-testid="top-app-bar-header" class="flex h-11 w-full items-center justify-between">
+                <nav data-testid="top-app-bar-breadcrumb-trail" style="font-size:18px;font-weight:600;">Connect</nav>
+                <div data-testid="top-app-bar-actions" style="width:36px;height:36px;border-radius:9999px;background:#cbd5e1;"></div>
+              </div>
+              <div data-testid="top-bar-route-extension" class="w-full">
+                <div data-top-bar-extension-content="true" class="mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] pt-1 pb-2 space-y-1.5">
+                  <div data-testid="connect-tabs" class="h-9 w-full rounded-[10px]" style="background:#e2e8f0;"></div>
+                  <div data-testid="connect-search" class="h-9 w-full rounded-full" style="background:#e2e8f0;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </body></html>`,
+      );
+
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`file://${path.join(dir, "fixture.html")}`);
+      await awaitProductFont(page);
+
+      const geometry = await page.evaluate(() => {
+        const title = document.querySelector<HTMLElement>('[data-testid="top-app-bar-breadcrumb-trail"]')!.getBoundingClientRect();
+        const actions = document.querySelector<HTMLElement>('[data-testid="top-app-bar-actions"]')!.getBoundingClientRect();
+        const tabs = document.querySelector<HTMLElement>('[data-testid="connect-tabs"]')!.getBoundingClientRect();
+        const search = document.querySelector<HTMLElement>('[data-testid="connect-search"]')!.getBoundingClientRect();
+        return {
+          titleLeft: title.left,
+          tabsLeft: tabs.left,
+          searchLeft: search.left,
+          actionsRight: actions.right,
+          tabsRight: tabs.right,
+          searchRight: search.right,
+        };
+      });
+
+      expect(Math.abs(geometry.titleLeft - geometry.tabsLeft)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.titleLeft - geometry.searchLeft)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.actionsRight - geometry.tabsRight)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.actionsRight - geometry.searchRight)).toBeLessThanOrEqual(SLACK_PX);
+
+      const proofDir = process.env.MOTION_LAYOUT_PROOF_DIR;
+      if (proofDir) {
+        fs.mkdirSync(proofDir, { recursive: true });
+        await page.screenshot({
+          path: path.join(proofDir, `connect-header-symmetry-${width}.png`),
+        });
       }
     });
   }

@@ -22,7 +22,8 @@
     "docs/product/principles/README.md",
     "docs/roadmap/README.md",
     "docs/development/documentation.md",
-    "consent-protocol/docs/reference/personal-knowledge-model.md"
+    "consent-protocol/docs/reference/personal-knowledge-model.md",
+    ".agents/skills/future-planner/references/product-first-discovery.md"
   ],
   "required_commands": [
     "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",

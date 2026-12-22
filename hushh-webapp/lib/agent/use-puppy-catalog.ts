@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { puppyCatalogMessage, puppyCatalogProblem } from "@/lib/agent/puppy-turn-copy";
@@ -81,6 +81,7 @@ export function usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine = 
   const [catalogKey, setCatalogKey] = useState(key);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [noLocalModel, setNoLocalModel] = useState(false);
   const [pending, setPending] = useState(false);
   const [waitingFor, setWaitingFor] = useState<"agent" | "machine" | null>(null);
   const generation = useRef(0);
@@ -101,6 +102,7 @@ export function usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine = 
     // A read for the previous owner can no longer clear its own spinner.
     setLoading(false);
     setError("");
+    setNoLocalModel(false);
     setWaitingFor(null);
     return () => { generation.current += 1; cancelRead.current?.(); };
   }, [key, owner.vaultOwnerToken, enabled]);
@@ -170,9 +172,18 @@ export function usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine = 
         deadline.signal,
       );
       if (!latest()) return;
+      // A received but empty list is the machine's own word that no local model
+      // is ready. Before it reports at all, receivedAt is null.
+      const empty = next.status === "unavailable" && typeof next.receivedAt === "number";
+      setNoLocalModel(empty);
       if (next.status === "available") {
         lastKnown.set(keyOf(owner), next);
         setCatalog(next);
+      } else if (empty) {
+        // The remembered models would all be refused, so stop offering them.
+        lastKnown.delete(keyOf(owner));
+        setCatalog(null);
+        setError(puppyCatalogMessage("no-model", machine, false));
       } else {
         setError(puppyCatalogMessage("not-shared", machine, lastKnown.has(keyOf(owner))));
       }
@@ -236,5 +247,5 @@ export function usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine = 
   const connectionMessage = waitingFor === "agent"
     ? "Waking Agent One. The model list will update here."
     : waitingFor === "machine" ? `Connecting to ${machine}. The model list will update here.` : "";
-  return { catalog: catalogKey === key ? catalog : null, loading, error, connectionMessage, pending, load, applyGlobal };
+  return { catalog: catalogKey === key ? catalog : null, loading, error, noLocalModel, connectionMessage, pending, load, applyGlobal };
 }

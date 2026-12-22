@@ -84,4 +84,56 @@ describe("local Puppy stream lifetime", () => {
     expect(fetcher).toHaveBeenCalledOnce();
     expect(String(fetcher.mock.calls[0][0]).endsWith("/synthetic-session/chat/stream")).toBe(true);
   });
+
+  it("fails closed with zero external cloud calls on 503 and recovers cleanly once local runtime answers", async () => {
+    const observedUrls: string[] = [];
+    const fetcher = vi.fn(async (url: string, _init: RequestInit) => {
+      observedUrls.push(String(url));
+      if (observedUrls.length === 1) {
+        return new Response("upstream unavailable", { status: 503 });
+      }
+      return new Response(
+        'event: assistant.delta\ndata: {"delta":"Recovered local answer"}\n\nevent: done\ndata: {}\n\n',
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const failedResponse = await POST(
+      new NextRequest("http://localhost/api/hermes/chat/stream", {
+        method: "POST",
+        body: JSON.stringify({
+          sessionId: "synthetic-session",
+          message: "Keep this local",
+          onDevice: true,
+        }),
+      }),
+    );
+
+    const failedTurn = await readNativeAdkTurn(failedResponse, () => undefined);
+    expect(failedTurn).toMatchObject({ status: "error", errorCode: "PUPPY_UNAVAILABLE" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(observedUrls).toEqual(["http://127.0.0.1:8642/api/sessions/synthetic-session/chat/stream"]);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({
+      message: "Keep this local",
+      provider: "lmstudio",
+    });
+
+    const recoveredResponse = await POST(
+      new NextRequest("http://localhost/api/hermes/chat/stream", {
+        method: "POST",
+        body: JSON.stringify({
+          sessionId: "synthetic-session",
+          message: "Retry local",
+          onDevice: true,
+        }),
+      }),
+    );
+    const recoveredTurn = await readNativeAdkTurn(recoveredResponse, () => undefined);
+    expect(recoveredTurn).toMatchObject({
+      status: "complete",
+      settledText: "Recovered local answer",
+    });
+    expect(observedUrls.every((url) => url.startsWith("http://127.0.0.1:8642/"))).toBe(true);
+  });
 });

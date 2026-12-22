@@ -11,6 +11,7 @@ import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
 import {
+  BrowserTaskReceipt,
   BrowserTasksFallbackSlot,
   BrowserTasksMessageSlot,
   BrowserTasksTimelineProvider,
@@ -25,14 +26,14 @@ import type { NativeSessionPrivacyState } from "@/lib/capacitor/session-privacy"
 import { snapshotValidatedAuthSessionOwner, publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { areScheduledTasksAvailable, PodScheduledTasksClient } from "@/lib/services/pod-scheduled-tasks";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 const api = vi.hoisted(() => ({ getComputerUseAdmission: vi.fn(), ownerCredentialSealContext: vi.fn(), ownerPodRequest: vi.fn(), apiFetch: vi.fn(), owner: "owner" }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: api }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: api.owner }) } }));
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: (promise: Promise<unknown>) => promise, error: vi.fn(), info: vi.fn() },
 }));
 
@@ -295,6 +296,17 @@ describe("private browser control", () => {
     await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it("shows an unreadable task list on first visit instead of an empty one", async () => {
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockRejectedValueOnce(new Error("BROWSER_TASK_DISCOVERY_UNAVAILABLE"))
+      .mockResolvedValueOnce([]);
+    render(<ComputerUseActiveTasks ownerId="owner" refreshKey={0} route="/one" />);
+    expect(await screen.findByRole("status")).toHaveTextContent("Couldn’t load your browser tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
   it("does not show unusable Browser controls on an ordinary Shared chat visit", async () => {
@@ -1058,7 +1070,7 @@ it("keeps protected-entry status live while stopping all preview frames", async 
   const wire = transport();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ credentialEntryActive: true, inputPending: true }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
-  await screen.findByText("Signing in privately. AI screen viewing is paused.");
+  await screen.findByText("Signing in. One pauses while you sign in.");
   expect(wire.watchFrames).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
@@ -1172,6 +1184,47 @@ it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Al
   await act(async () => finishSeal({ envelope: { aad: { operationId: loginSelection.operationId, controlEpoch: 1 } } }));
   expect(wire.useTransientCredential).not.toHaveBeenCalled(); await expect(beforeEffect()).rejects.toThrow();
   expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
+});
+
+it("waits for the first browser status on return and offers retry only after an actual failure", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const api = transport();
+  vi.mocked(api.read)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(snapshot({ phase: "completed", summary: "Read the example page." }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(api.read).not.toHaveBeenCalled();
+    expect(screen.getByText("Checking browser availability…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/Couldn’t reach the browser/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Read the example page.")).toBeVisible();
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  } finally {
+    view.unmount();
+    hidden.mockRestore();
+  }
+});
+
+it("recovers from a rejected first event using the bound task, without accepting a late event", async () => {
+  const api = transport();
+  api.watchEvents = vi.fn(async (_binding, _signal, receive) => {
+    receive(snapshot({ controlEpoch: 0 }));
+    receive(snapshot({ revision: 5, phase: "completed", summary: "Late event" }));
+  });
+  vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "completed", summary: "Verified result" }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(await screen.findByText("Verified result")).toBeVisible();
+    expect(screen.queryByText("Late event")).toBeNull();
+    expect(api.read).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+  }
 });
 
 it("refreshes and reconnects watchEvents SSE when an active stream closes before terminal completion", async () => {
@@ -1376,6 +1429,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
       >
         <div data-testid="row-turn-1">
           <p>Turn 1: Open google.com</p>
+          <BrowserTaskReceipt taskId={googleBinding.taskId} phase="running" />
+          <BrowserTaskReceipt taskId={herokuBinding.taskId} phase="completed" />
           <BrowserTasksMessageSlot messageId="msg-turn-1" />
         </div>
         <div data-testid="row-turn-2">
@@ -1393,6 +1448,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
     const fallback = screen.getByTestId("row-fallback");
 
     expect(await within(row1).findByText("www.google.com")).toBeVisible();
+    expect(within(row1).queryByText(/Last update · Running/)).toBeNull();
+    expect(within(row1).getByText(/Last update · Completed/)).toBeVisible();
     // Newer Turn 2 and post-transcript fallback stay clean; completed Heroku task from earlier chat is absent.
     expect(within(row2).queryByLabelText("Browser tasks")).toBeNull();
     expect(within(fallback).queryByLabelText("Browser tasks")).toBeNull();
@@ -1821,4 +1878,105 @@ it("keeps browser status chip title on a single line and auto-reconnects transie
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("uses plain human sign-in copy without internal security machinery wording", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      controlOwner: "agent",
+      approvedOrigins: [],
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const entryCard = await screen.findByTestId("browser-protected-entry-card");
+  expect(entryCard).toHaveTextContent("Sign in to continue");
+  expect(entryCard).toHaveTextContent("One pauses while you sign in.");
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  expect(view.container.textContent).not.toMatch(
+    /Protected sign-in|Model screen viewing|Sign in privately/i,
+  );
+  view.unmount();
+});
+
+it("shows clean idle timeout recovery copy and an actionable Continue session button", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "unavailable",
+      capability: "ready",
+      controlOwner: "stopped",
+      code: "BROWSER_IDLE_CLOSED",
+      summary: "The browser was idle for too long and closed.",
+    }),
+  );
+  const onLaunchBrowser = vi.fn();
+  const view = render(
+    <ComputerUseTaskCard
+      binding={binding}
+      transport={wire}
+      onLaunchBrowser={onLaunchBrowser}
+    />,
+  );
+  expect(await screen.findByText("Browser · Timed out")).toBeVisible();
+  expect(screen.getByText("This session timed out. Continue where you left off.")).toBeVisible();
+  expect(screen.queryByText(/idle for too long/i)).toBeNull();
+
+  const continueBtn = screen.getByRole("button", { name: "Continue session" });
+  expect(continueBtn).toBeEnabled();
+  fireEvent.click(continueBtn);
+  expect(onLaunchBrowser).toHaveBeenCalledOnce();
+  view.unmount();
+
+  // Standalone timed-out card without onLaunchBrowser still exposes an actionable Continue session button.
+  const standaloneView = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const standaloneContinue = await screen.findByTestId("browser-continue-session");
+  expect(standaloneContinue).toBeEnabled();
+  expect(standaloneContinue).toHaveTextContent("Continue session");
+  standaloneView.unmount();
+});
+
+it("renders Browser task summary markdown cleanly and supports BROWSER_AGENT_STANDBY handback", async () => {
+  const wire = transport();
+  const releaseControl = vi.fn().mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "agent",
+      controlEpoch: 3,
+      goalCompleted: true,
+      code: "BROWSER_AGENT_STANDBY",
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  wire.releaseControl = releaseControl;
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "owner",
+      controlEpoch: 2,
+      goalCompleted: true,
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const summaryEl = await screen.findByTestId("browser-task-summary");
+  // Raw markdown syntax must be rendered, never printed as literal asterisks/backticks.
+  expect(summaryEl.textContent).not.toContain("**Download");
+  expect(summaryEl.querySelector("strong")?.textContent).toContain("Download & Platform Sections:");
+  expect(summaryEl.querySelector("code")?.textContent).toBe("macOS");
+
+  // Owner in control on a finished browser still gets an enabled Give control to One button.
+  const giveBack = screen.getByRole("button", { name: "Give control to One" });
+  expect(giveBack).toBeEnabled();
+  fireEvent.click(giveBack);
+  await waitFor(() => expect(releaseControl).toHaveBeenCalledOnce());
+
+  // Standby keeps live preview wording calm without showing a protected sign-in prompt.
+  expect(await screen.findByText("Browser · Ready for One")).toBeVisible();
+  expect(screen.queryByTestId("browser-protected-entry-card")).toBeNull();
+  expect(screen.getByRole("button", { name: "Take control" })).toBeVisible();
+  view.unmount();
 });

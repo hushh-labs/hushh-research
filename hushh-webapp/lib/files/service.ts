@@ -32,7 +32,20 @@ export type FileEntry = {
   receivedHash: string;
   state: "uploading" | "ready" | "trashed";
   revision: number;
+  /** Milliseconds; present on the owner's own agent. */
+  updatedAt?: number;
   organization?: { state: string; code?: string };
+};
+export type FilesSearchHit = FileEntry & {
+  match: "name" | "content";
+  matchedLine?: string;
+  path?: string;
+};
+export type FilesPurgeReceipt = {
+  operation: "purge";
+  files: number;
+  folders: number;
+  alreadyComplete?: boolean;
 };
 export type FilesPage = {
   entries: FileEntry[];
@@ -249,32 +262,6 @@ function notifyPodFilesUpdated(operation: string): void {
   }
 }
 
-function wikiAutoSaveExplicitOptOutKey(owner: string | null): string | null {
-  return owner ? `hussh:wiki-autosave-explicit:${owner}` : null;
-}
-
-export function isWikiAutoSaveExplicitlyOptedOut(owner: string | null): boolean {
-  if (typeof window === "undefined") return false;
-  const key = wikiAutoSaveExplicitOptOutKey(owner);
-  if (!key) return false;
-  try {
-    return window.localStorage.getItem(key) === "0";
-  } catch {
-    return false;
-  }
-}
-
-export function recordWikiAutoSaveExplicitChoice(owner: string | null, enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  const key = wikiAutoSaveExplicitOptOutKey(owner);
-  if (!key) return;
-  try {
-    window.localStorage.setItem(key, enabled ? "1" : "0");
-  } catch {
-    // Ignore storage quota / private browsing errors
-  }
-}
-
 export const FilesService = {
   entry: (fileId: string, signal?: AbortSignal) =>
     json<FileEntry>(
@@ -356,6 +343,43 @@ export const FilesService = {
     );
     invalidateFilesMutationCache(filesCacheOwner());
     notifyPodFilesUpdated(operation);
+    return res;
+  },
+  /** Recently changed files across folders (own agent). */
+  recent: async (signal?: AbortSignal) =>
+    (await json<{ entries: FileEntry[] }>("recent", undefined, "GET", signal)).entries,
+  /** Owner search over names and words inside small text files (own agent). */
+  search: async (query: string, signal?: AbortSignal) => {
+    const res = await json<{ entries: FilesSearchHit[] }>(
+      `search?${new URLSearchParams({ q: query.slice(0, 200) })}`,
+      undefined,
+      "GET",
+      signal,
+    );
+    return res.entries;
+  },
+  /** Save edited text over a .txt or .md file; a stale revision is refused. */
+  replaceText: async (entry: FileEntry, text: string, signal?: AbortSignal) => {
+    const res = await json<FileEntry>(
+      "replace",
+      { file_id: entry.id, revision: entry.revision, text },
+      "POST",
+      signal,
+    );
+    invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("replace");
+    return res;
+  },
+  /** Delete a trashed entry for good. Callers ask the owner first. */
+  purge: async (entry: FileEntry, signal?: AbortSignal) => {
+    const res = await json<FilesPurgeReceipt>(
+      "purge",
+      { file_id: entry.id, revision: entry.revision, confirmed: true },
+      "POST",
+      signal,
+    );
+    invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("purge");
     return res;
   },
   async upload(
@@ -641,29 +665,13 @@ export const FilesService = {
   },
   sharedWiki: () => sharedWikiLibrary(),
   wikiOverview: async (signal?: AbortSignal): Promise<WikiOverview> => {
-    let raw = await json<WikiOverview>(
+    // The capture checkpoint applies the default. A read must preserve another device's choice.
+    const raw = await json<WikiOverview>(
       "wiki/overview",
       undefined,
       "GET",
       signal,
     );
-    const owner = filesCacheOwner();
-    // Auto-save is enabled by default for every owner who has not explicitly turned it off.
-    if (!raw.captureOptIn && !isWikiAutoSaveExplicitlyOptedOut(owner)) {
-      try {
-        const opted = await json<{ captureOptIn: boolean }>(
-          "wiki/opt-in",
-          { enabled: true },
-          "POST",
-          signal,
-        );
-        if (opted.captureOptIn) {
-          raw = { ...raw, captureOptIn: true };
-        }
-      } catch {
-        // Non-fatal if pod is read-only or waking
-      }
-    }
     const access = activeFilesAccess();
     for (const c of raw.candidateReceipts) {
       latestCandidateHints.set(c.receiptId, c);
@@ -730,7 +738,6 @@ export const FilesService = {
   },
   wikiSetOptIn: async (enabled: boolean, signal?: AbortSignal) => {
     const owner = filesCacheOwner();
-    recordWikiAutoSaveExplicitChoice(owner, enabled);
     const res = await json<{ captureOptIn: boolean }>(
       "wiki/opt-in",
       { enabled },

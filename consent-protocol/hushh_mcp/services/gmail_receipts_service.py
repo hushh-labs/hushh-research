@@ -355,6 +355,19 @@ def _currency_from_symbol(raw: str) -> str:
     return "USD"
 
 
+# The disconnect rotates the primary generation before cleanup. Preserve only
+# monitors backed by their own additional-account Mail grant, including when
+# recovering a disconnect that already removed the primary row.
+_CLEAR_PRIMARY_FOLLOWUPS = """DELETE FROM calendar_email_followup_monitors m
+    WHERE m.user_id = :user_id AND m.enabled=TRUE AND (
+      m.account_id = 'default' OR NOT EXISTS (
+        SELECT 1 FROM google_calendar_additional_accounts a
+        WHERE a.user_id=m.user_id AND a.account_id=m.account_id
+          AND a.gmail_read_generation=m.mail_generation
+      )
+    )"""
+
+
 class GmailReceiptsService:
     def __init__(self) -> None:
         self._db = None
@@ -1878,6 +1891,11 @@ class GmailReceiptsService:
             "status": status_text,
             "google_email": (_clean_text(row.get("google_email")) or None) if row else None,
             "google_sub": (_clean_text(row.get("google_sub")) or None) if row else None,
+            "mailbox_grant_revision": (
+                str(row["followup_read_generation"])
+                if connected and row and row.get("followup_read_generation")
+                else None
+            ),
             "scope_csv": _clean_text(row.get("scope_csv")) if row else "",
             "compose_permission_granted": connected
             and _GMAIL_COMPOSE_SCOPE in self._granted_scopes(row),
@@ -2493,8 +2511,7 @@ class GmailReceiptsService:
                 """,
                 {"user_id": user_id, "watch_enabled": self._watch_enabled()},
                 row,
-                cleanup_sql="""DELETE FROM calendar_email_followup_monitors
-                WHERE user_id = :user_id AND account_id = 'default' AND enabled=TRUE""",
+                cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
             )
 
             active_runs = await self._execute_raw_async(
@@ -2566,8 +2583,7 @@ class GmailReceiptsService:
             # A prior partial disconnect or deleted connector row may leave
             # orphaned operational state. The grant is already absent here.
             await self._execute_raw_async(
-                """DELETE FROM calendar_email_followup_monitors
-                WHERE user_id = :user_id AND account_id = 'default' AND enabled=TRUE""",
+                _CLEAR_PRIMARY_FOLLOWUPS,
                 {"user_id": user_id},
             )
         confirmed = False
@@ -3064,7 +3080,7 @@ class GmailReceiptsService:
         )
 
     async def list_personal_inbox_messages_for_monitoring(
-        self, *, user_id: str, limit: int = 30
+        self, *, user_id: str, mailbox_grant_revision: str, limit: int = 30
     ) -> list[dict[str, Any]]:
         """Return full messages only to an explicitly opted-in in-process monitor.
 
@@ -3077,12 +3093,18 @@ class GmailReceiptsService:
 
         messages, _next_page_token = await self.list_personal_inbox_monitor_page(
             user_id=user_id,
+            mailbox_grant_revision=mailbox_grant_revision,
             limit=limit,
         )
         return messages
 
     async def list_personal_inbox_monitor_page(
-        self, *, user_id: str, page_token: str | None = None, limit: int = 30
+        self,
+        *,
+        user_id: str,
+        mailbox_grant_revision: str,
+        page_token: str | None = None,
+        limit: int = 30,
     ) -> tuple[list[dict[str, Any]], str | None]:
         """Return one bounded inbox page for the opt-in monitor only.
 
@@ -3091,7 +3113,9 @@ class GmailReceiptsService:
         """
 
         bounded_limit = max(1, min(int(limit or 30), 30))
-        access_token, _row = await self._ensure_access_token(user_id=user_id)
+        access_token, _subject = await self._personal_monitor_grant(
+            user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+        )
         listing = await self._list_messages(
             access_token=access_token,
             query_text="in:inbox",
@@ -3198,10 +3222,48 @@ class GmailReceiptsService:
         )
         return messages, next_page_token
 
-    async def capture_personal_inbox_monitor_history_id(self, *, user_id: str) -> str:
+    async def _personal_monitor_grant(
+        self, *, user_id: str, mailbox_grant_revision: str
+    ) -> tuple[str, str]:
+        """Fence the credential actually used, including after refresh."""
+        token, row = await self._ensure_access_token(user_id=user_id)
+        subject = _clean_text(row.get("google_sub"))
+        if (
+            not subject
+            or str(row.get("followup_read_generation")) != mailbox_grant_revision
+            or _GMAIL_READONLY_SCOPE not in self._granted_scopes(row)
+        ):
+            raise GmailApiError(
+                "The Mail account changed. Review the connection again.",
+                status_code=409,
+                code="GMAIL_MONITOR_GRANT_CHANGED",
+            )
+        return token, subject
+
+    async def verify_personal_monitor_subject(
+        self, *, user_id: str, mailbox_grant_revision: str
+    ) -> str:
+        """Verify the selected read grant with Google before recording consent."""
+        token, subject = await self._personal_monitor_grant(
+            user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+        )
+        profile = await self._http_get_json(_GOOGLE_USERINFO_URL, token=token)
+        if profile.get("sub") != subject or profile.get("email_verified") is not True:
+            raise GmailApiError(
+                "The Mail account could not be verified. Reconnect Gmail.",
+                status_code=409,
+                code="GMAIL_MONITOR_SUBJECT_UNVERIFIED",
+            )
+        return subject
+
+    async def capture_personal_inbox_monitor_history_id(
+        self, *, user_id: str, mailbox_grant_revision: str
+    ) -> str:
         """Capture a forward-only Gmail History checkpoint for a new opt-in."""
 
-        access_token, _row = await self._ensure_access_token(user_id=user_id)
+        access_token, _subject = await self._personal_monitor_grant(
+            user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+        )
         profile = await self._http_get_json(_GMAIL_PROFILE_URL, token=access_token)
         history_id = _history_id_text(profile.get("historyId"))
         if not history_id:
@@ -3216,6 +3278,7 @@ class GmailReceiptsService:
         self,
         *,
         user_id: str,
+        mailbox_grant_revision: str,
         start_history_id: str,
         page_token: str | None = None,
         message_offset: int = 0,
@@ -3237,7 +3300,9 @@ class GmailReceiptsService:
             )
         bounded_limit = max(1, min(int(limit or 30), 30))
         bounded_offset = max(0, int(message_offset or 0))
-        access_token, _row = await self._ensure_access_token(user_id=user_id)
+        access_token, _subject = await self._personal_monitor_grant(
+            user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+        )
         history = await self._list_history(
             access_token=access_token,
             start_history_id=checkpoint,
@@ -3369,7 +3434,7 @@ class GmailReceiptsService:
         return (error.provider_status_code or error.status_code) in {429, 500, 502, 503, 504}
 
     async def get_personal_inbox_message_for_monitoring(
-        self, *, user_id: str, gmail_message_id: str
+        self, *, user_id: str, mailbox_grant_revision: str, gmail_message_id: str
     ) -> dict[str, Any]:
         """Fetch one original message for a source-bound personal-email action.
 
@@ -3381,7 +3446,9 @@ class GmailReceiptsService:
         message_id = _clean_text(gmail_message_id)
         if not message_id:
             raise GmailApiError("Gmail message is unavailable", status_code=404)
-        access_token, _row = await self._ensure_access_token(user_id=user_id)
+        access_token, _subject = await self._personal_monitor_grant(
+            user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+        )
         return await self._get_message_full(
             access_token=access_token,
             gmail_message_id=message_id,
@@ -3818,6 +3885,7 @@ class GmailReceiptsService:
                             connection.revoked,
                             connection.google_email,
                             connection.google_sub,
+                            connection.followup_read_generation,
                             connection.scope_csv,
                             connection.send_enabled,
                             connection.last_sync_at,
@@ -3889,6 +3957,7 @@ class GmailReceiptsService:
             "revoked",
             "google_email",
             "google_sub",
+            "followup_read_generation",
             "scope_csv",
             "send_enabled",
             "last_sync_at",

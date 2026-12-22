@@ -19,6 +19,10 @@ const mock = vi.hoisted(() => ({
   updateNamedCircle: vi.fn(),
   getState: vi.fn(),
   getMapPreferences: vi.fn(),
+  getPermissionState: vi.fn(),
+  captureCurrentPosition: vi.fn(),
+  nearbyPlaces: vi.fn(),
+  checkInNearby: vi.fn(),
   checkoutNearby: vi.fn(),
   updateAutoApprovePreference: vi.fn(),
   getLocationAccountSettings: vi.fn(),
@@ -228,6 +232,63 @@ describe("inline Location workspace", () => {
     expect(capture).not.toHaveBeenCalled();
   });
 
+  it("submits inline chat nearby check-in without an invalid UUID commandOperationId and lets the user end it", async () => {
+    const point = { latitude: 25.1825, longitude: 75.8648, accuracy: 12, capturedAt: "2026-12-17T22:00:00.000Z" };
+    mock.getPermissionState.mockResolvedValue("granted");
+    mock.captureCurrentPosition.mockResolvedValueOnce(point);
+    mock.nearbyPlaces.mockResolvedValueOnce([
+      { placeId: "place-b21", name: "B-21, Sukhdham Enclave", text: "B-21, Sukhdham Enclave", address: "Kota, Rajasthan", distanceMeters: 20 },
+    ]);
+    mock.checkInNearby.mockResolvedValueOnce({ active: true });
+    mock.checkoutNearby.mockResolvedValueOnce({ active: false });
+    const onChanged = vi.fn();
+    const onConversationText = vi.fn();
+
+    render(
+      <LocationChatCheckIn
+        proposal={{ id: "proposal-nearby", action: "nearby_check_in" }}
+        token="owner-token"
+        ownerId="owner"
+        capturePoint={vi.fn()}
+        renderPoint={() => null}
+        onBack={vi.fn()}
+        onChanged={onChanged}
+        onConversationText={onConversationText}
+      />,
+    );
+
+    const triggerTrustedClick = async (button: HTMLElement) => {
+      const reactPropsKey = Object.keys(button).find((key) => key.startsWith("__reactProps"));
+      const props = reactPropsKey ? (button as unknown as Record<string, { onClick?: (e: unknown) => void }>)[reactPropsKey] : undefined;
+      await act(async () => {
+        props?.onClick?.({ currentTarget: button, nativeEvent: { isTrusted: true } });
+      });
+    };
+
+    const radio = await screen.findByRole("radio", { name: /B-21, Sukhdham Enclave/ });
+    fireEvent.click(radio);
+    const submit = await screen.findByRole("button", { name: "Check in here" });
+    await triggerTrustedClick(submit);
+
+    expect(await screen.findByText(/Checked in at B-21, Sukhdham Enclave\./)).toBeInTheDocument();
+    expect(mock.checkInNearby).toHaveBeenCalledTimes(1);
+    const callArg = mock.checkInNearby.mock.calls[0]?.[0];
+    expect(callArg).toMatchObject({
+      vaultOwnerToken: "owner-token",
+      placeId: "place-b21",
+      durationMinutes: 60,
+      consentAccepted: true,
+      allowConnectionRequests: false,
+    });
+    expect(callArg.commandOperationId).toBeUndefined();
+
+    const endBtn = screen.getByRole("button", { name: "End check-in" });
+    await triggerTrustedClick(endBtn);
+
+    expect(await screen.findByText("Check-in ended. Nobody can see it now.")).toBeInTheDocument();
+    expect(mock.checkoutNearby).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "owner-token" });
+  });
+
   it("requires separate acknowledgement before switching off an active emergency share", async () => {
     const account = { user_id: "owner", sharingState: "on", sharingConsentAcceptedAt: "2026-11-01T00:00:00Z", precision: "precise" };
     const saved = { ...account, sharingState: "off" };
@@ -242,7 +303,7 @@ describe("inline Location workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Turn off sharing" }));
     expect(mock.updateLocationAccountSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Turn off", exact: true }));
-    const includeSos = await screen.findByRole("button", { name: "Turn off including Save My Soul" });
+    const includeSos = await screen.findByRole("button", { name: "Turn off including SMS alert" });
     expect(mock.updateLocationAccountSettings).toHaveBeenCalledExactlyOnceWith("owner-token", { sharingState: "off", includeSos: false });
     expect(mock.writeAccountSettings).not.toHaveBeenCalled();
 

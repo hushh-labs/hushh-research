@@ -10,7 +10,7 @@ import type { VoicePhase } from "@/lib/one-voice/session-types";
 
 const media = vi.hoisted(() => ({ reducedMotion: false }));
 
-vi.mock("@/lib/morphy-ux/use-media-query", () => ({
+vi.mock("@hushh/morphy/ui/use-media-query", () => ({
   useMediaQuery: () => media.reducedMotion,
 }));
 

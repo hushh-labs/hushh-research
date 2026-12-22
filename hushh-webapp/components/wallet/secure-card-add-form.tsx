@@ -318,7 +318,7 @@ export function SecureCardAddFormView({ owner, onCancel, backRoute, compact, sho
         className={cn(styles.actions, inSheet && styles.sheetActions)}
         separateSecondary={false}
         primary={<Button type="submit" form={`${id}-form`} size="prominent" disabled={submitting || scanning || networkLoading || !draftVisible} data-testid="secure-card-save">{submitting ? "Saving…" : inSheet ? "Save card" : "Add to Wallet"}</Button>}
-        secondary={onCancel ? <Button type="button" variant="ghost" size="prominent" className="bg-transparent hover:bg-transparent" onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
+        secondary={onCancel ? <Button type="button" variant={inSheet ? "ghost" : "secondary"} size={inSheet ? "prominent" : "action"} onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
       />
   );
 
@@ -401,7 +401,7 @@ export function SecureCardAddFormView({ owner, onCancel, backRoute, compact, sho
               <SelectTrigger id={`${id}-network`} aria-required="true" className={styles.selectTrigger} data-testid="secure-card-network-select" {...fieldErrors("brand_invalid", "brand_required")}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={cn(styles.selectMenu, presentationStyles.walletPortal)}>
+              <SelectContent data-one-type-scale="16-14-12" className={cn(styles.selectMenu, presentationStyles.walletPortal)}>
                 <SelectItem value="auto">{brand !== "other" ? `Auto-detect · ${cardNetworkLabel(brand)}` : "Auto-detect"}</SelectItem>
                 {(supportedNetworks.length ? supportedNetworks : ["other"]).map((value) => <SelectItem key={value} value={value}>{value === "other" ? "Other" : cardNetworkLabel(value)}</SelectItem>)}
               </SelectContent>
@@ -419,7 +419,7 @@ export function SecureCardAddFormView({ owner, onCancel, backRoute, compact, sho
               <SelectTrigger id={`${id}-region`} className={styles.selectTrigger} data-testid="secure-card-region-select" {...fieldErrors("issuing_region_invalid", "brand_region_mismatch")}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={cn(styles.selectMenu, presentationStyles.walletPortal)}>
+              <SelectContent data-one-type-scale="16-14-12" className={cn(styles.selectMenu, presentationStyles.walletPortal)}>
                 <SelectItem value="none">Select region…</SelectItem>
                 {COUNTRY_PHONE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
               </SelectContent>

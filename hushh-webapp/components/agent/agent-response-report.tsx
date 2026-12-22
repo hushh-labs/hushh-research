@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 
 import { Flag } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import {
   Dialog,
   DialogContent,

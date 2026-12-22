@@ -9,7 +9,7 @@ import { DriveGroupService, type DriveGroupOverview, type DriveGroupPage, type D
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 type Value = { overview: DriveGroupOverview | null; selected: DriveShelf | null; page: DriveGroupPage | null;
   loading: boolean; saving: boolean; failed: "overview" | "files" | "processing" | null };

@@ -15,6 +15,7 @@ import {
   loginRouteWithoutAuthSessionNotice,
   readAuthSessionLandingNotice,
 } from "@/lib/auth/session-invalidation";
+import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
 
 function useSafeAuth() {
   try {
@@ -24,6 +25,13 @@ function useSafeAuth() {
   }
 }
 
+/** Deletion outcomes render as one in-flow banner above sign-in, never also as a floating toast. */
+const INLINE_DELETION_NOTICE_CODES: ReadonlySet<string> = new Set([
+  "account_deleted_cloud_pending", "account_deleted", "account_deleted_ready_to_start_fresh",
+  "account_deletion_finishing", "account_deletion_requested", "account_deletion_identity_retained",
+  "account_deletion_uncertain",
+]);
+
 function LoginContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -31,11 +39,7 @@ function LoginContent() {
   const [freshSelected, setFreshSelected] = useState(false);
   const [deletionNotice] = useState(() => {
     const notice = readAuthSessionLandingNotice(searchParams);
-    return notice?.code === "account_deleted_cloud_pending" || notice?.code === "account_deleted" || notice?.code === "account_deleted_ready_to_start_fresh" ||
-      notice?.code === "account_deletion_finishing" || notice?.code === "account_deletion_requested" || notice?.code === "account_deletion_identity_retained" ||
-      notice?.code === "account_deletion_uncertain"
-      ? notice
-      : null;
+    return notice && INLINE_DELETION_NOTICE_CODES.has(notice.code) ? notice : null;
   });
   const showDeletionNotice = Boolean(deletionNotice && !auth?.user && !auth?.accountRegistration);
   const canChooseFresh = showDeletionNotice && deletionNotice?.code === "account_deleted_cloud_pending" && !freshSelected;
@@ -53,8 +57,9 @@ function LoginContent() {
   const searchParamsString = searchParams.toString();
   // Empty means an organic sign-in. Do not manufacture `/` as a redirect:
   // it is the public welcome route and must never participate in private
-  // capability/persona routing after authentication.
-  const redirectPath = searchParams.get("redirect") || "";
+  // capability/persona routing after authentication. Reject external URLs
+  // at the login entry boundary (CASA AL2 5.1.2).
+  const redirectPath = normalizeInternalRouteHref(searchParams.get("redirect")) ?? "";
 
   useEffect(() => {
     const rawNotice = searchParams.get(AUTH_SESSION_NOTICE_QUERY_PARAM);
@@ -70,15 +75,8 @@ function LoginContent() {
     consumedNoticeRef.current = searchParamsString;
 
     const notice = readAuthSessionLandingNotice(searchParams);
-    if (notice) {
-      const showNotice =
-        notice.code === "account_deleted_cloud_pending" || notice.code === "account_deleted" ||
-        notice.code === "account_deleted_ready_to_start_fresh"
-          ? toast.success
-          : notice.code === "account_deletion_requested"
-            ? toast.info
-          : toast.error;
-      showNotice(notice.message, { id: notice.toastId });
+    if (notice && !INLINE_DELETION_NOTICE_CODES.has(notice.code)) {
+      toast.error(notice.message, { id: notice.toastId });
     }
 
     // Scrub valid and invalid values alike. This prevents refresh/back from

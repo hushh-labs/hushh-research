@@ -3,9 +3,12 @@
 """Telemetry must not change delivery, retry safety, or expose request content."""
 
 import asyncio
+import base64
+import json
 import logging
 import re
 import secrets
+import time
 from unittest.mock import AsyncMock
 
 import httpx
@@ -21,6 +24,30 @@ from mcp_modules.log_redaction import SensitiveLogFilter
 
 _MARKER = "private-marker-do-not-log"
 _PATH = f"/u/{_MARKER}/api/one/pod/agent-chat"
+
+
+def _auth_header(owner: str = _MARKER) -> dict[str, str]:
+    claims = {
+        "sid": "pss_timing",
+        "hushh_id": owner,
+        "user_id": "uid_timing",
+        "subject_id": "tdv_1",
+        "role": "app",
+        "scopes": ["pkm.read"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return {"Authorization": f"Bearer pst1.{body}.{mac}"}
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +74,29 @@ def _events(caplog):
     return events
 
 
+@pytest.fixture
+def timing_events(monkeypatch):
+    # The process-wide privacy filter can mask even gateway-issued IDs before
+    # caplog sees them. Check correlation at the emitter and privacy at both
+    # boundaries without bypassing or modifying the production filter.
+    events = []
+    original = sandbox_timing.logger.log
+
+    def capture(level, message, *args, **kwargs):
+        events.append(message % args)
+        original(level, message, *args, **kwargs)
+
+    for name in ("info", "warning"):
+        level = getattr(logging, name.upper())
+        monkeypatch.setattr(
+            sandbox_timing.logger,
+            name,
+            lambda message, *args, _level=level, **kw: capture(_level, message, *args, **kw),
+        )
+    yield events
+    assert not any(_MARKER in msg for msg in events)
+
+
 @pytest.mark.parametrize(
     ("phase", "outcome"),
     [
@@ -57,7 +107,9 @@ def _events(caplog):
         ("stream", "read_timeout"),
     ],
 )
-async def test_wake_and_midstream_failures_are_distinguishable(caplog, monkeypatch, phase, outcome):
+async def test_wake_and_midstream_failures_are_distinguishable(
+    caplog, monkeypatch, phase, outcome, timing_events
+):
     caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
     manager, app = _gateway()
     lease = manager._leases[_MARKER]
@@ -90,10 +142,10 @@ async def test_wake_and_midstream_failures_are_distinguishable(caplog, monkeypat
         ) as client:
             if phase in {"body", "stream"}:
                 with pytest.raises(httpx.ReadTimeout):
-                    await client.post(_PATH, content=_MARKER)
+                    await client.post(_PATH, headers=_auth_header(), content=_MARKER)
             else:
                 response = await client.post(
-                    _PATH, content=_MARKER, headers={"X-Request-Id": _MARKER}
+                    _PATH, content=_MARKER, headers={**_auth_header(), "X-Request-Id": _MARKER}
                 )
                 assert response.status_code == 503
                 assert response.json()["code"] == "SANDBOX_WAKING"
@@ -103,13 +155,13 @@ async def test_wake_and_midstream_failures_are_distinguishable(caplog, monkeypat
         (event,) = _events(caplog)
         assert f"phase={phase} outcome={outcome}" in event
         if requests:
-            assert requests[0] in event
+            assert requests[0] in timing_events[0]
     finally:
         await manager.aclose()
 
 
 async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
-    caplog, tmp_path, monkeypatch
+    caplog, tmp_path, monkeypatch, timing_events
 ):
     caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
     manager, app = _gateway()
@@ -134,7 +186,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
                 *(
                     client.post(
                         _PATH + "?secret=" + _MARKER,
-                        headers={"x-request-id": _MARKER},
+                        headers={**_auth_header(), "x-request-id": _MARKER},
                         content=_MARKER,
                     )
                     for _ in range(3)
@@ -147,7 +199,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
         assert re.fullmatch("edge_[0-9a-f]{32}", rid)
         assert response.json()["observed"] == rid
         ids.add(rid)
-        items = [msg for msg in _events(caplog) if rid in msg]
+        items = [msg for msg in timing_events if rid in msg]
         assert sum("sandbox_edge.request" in msg for msg in items) == 1
         assert any("first_byte" in msg and "outcome=ok" in msg for msg in items)
         assert sum("phase=received " in msg for msg in items) == 1
@@ -156,6 +208,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
         assert any("replay_verified" in msg and "records=1" in msg for msg in items)
         assert any("replay_since_verified" in msg and "records=1" in msg for msg in items)
     assert len(ids) == 3
+    assert len(_events(caplog)) == len(timing_events)
     start = len(_events(caplog))
     sandbox_timing.pod_phase("outside_request", 0)
     assert len(_events(caplog)) == start
@@ -239,9 +292,56 @@ async def test_cancelled_gateway_request_is_not_reported_complete(caplog, monkey
             transport=httpx.ASGITransport(app=app), base_url="http://local"
         ) as client:
             with pytest.raises(asyncio.CancelledError):
-                await client.post(_PATH)
+                await client.post(_PATH, headers=_auth_header())
         (event,) = _events(caplog)
         assert "outcome=cancelled" in event
         assert not lease.active_http_count
+    finally:
+        await manager.aclose()
+
+
+_STARTED = b'event: start\ndata: {"sessionId":"s"}\n\n'
+_RESTARTING = b'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n'
+
+
+@pytest.mark.parametrize(
+    ("chunks", "outcome"),
+    [
+        # 2026-12-18 UAT: a preempted pod closed the turn's stream cleanly with no
+        # terminal event and the edge summarised it as outcome=ok status=200.
+        ((_STARTED, b'event: message\ndata: {"t":1}\n\n'), "unterminated"),
+        ((_STARTED, b"event: done\ndata: {}\n\n"), "ok"),
+        ((_STARTED + b"event: do", b"ne\ndata: {}\n\n"), "ok"),  # Marker split by the relay.
+        ((b'data: {"type":"RUN_STARTED"}\n\n', b'data: {"type":"RUN_FINISHED"}\n\n'), "ok"),
+        ((b'data: {"type":"RUN_STARTED"}\n\n',), "unterminated"),
+        ((_STARTED, _RESTARTING), "server_restarting"),
+    ],
+)
+async def test_chat_stream_without_terminal_event_is_not_reported_ok(
+    caplog, monkeypatch, chunks, outcome, timing_events
+):
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    manager, app = _gateway()
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in chunks:
+                yield chunk
+
+    async def send(request, **kwargs):
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Body(), request=request
+        )
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as client:
+            response = await client.post(_PATH, headers=_auth_header(), content=_MARKER)
+        assert response.status_code == 200
+        assert response.content == b"".join(chunks)  # The relay itself is unchanged.
+        (event,) = _events(caplog)
+        assert f"route=chat phase=stream outcome={outcome} status=200" in event
     finally:
         await manager.aclose()

@@ -24,7 +24,7 @@ import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 
 import { SectionLabel as AppSectionLabel } from "@/components/app-ui/typography";
 import { Button as StockButton } from "@/components/ui/button";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import {
   GmailAgentIcon,
@@ -44,7 +44,7 @@ import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { FeedActivityDetail } from "@/components/feed/feed-activity-detail";
 import { isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
 import { FeedRow } from "@/components/feed/feed-row";
@@ -79,8 +79,8 @@ import { selectKycRequestFromFeed } from "@/lib/feed/kyc-selection";
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot } from "@/lib/navigation/use-scroll-reset";
-import { listKaiActionsForSurface } from "@/lib/kai/actions/kai-action-gateway";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { listKaiActionsForSurface } from "@/lib/finance/actions/finance-action-gateway";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { isFeedItemHidden } from "@/lib/feed/feed-visibility";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import {
@@ -1059,7 +1059,7 @@ function FeedPageSession({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       data-profile-type-scale="page"
       data-feed-page=""
       className="pb-[calc(var(--app-screen-footer-pad)+16px)]"
@@ -1103,9 +1103,9 @@ function FeedPageSession({
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />
             </> : null}
-            {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+            {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
               <span>Some activity could not load. Other updates are still loading.</span>
-              <Button type="button" variant="none" size="compact" onClick={() => void retryFeed()}>Retry</Button>
+              <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
             </div> : null}
 
             {contentLoading && !hasHistory && !hasActionables ? (
@@ -1125,7 +1125,7 @@ function FeedPageSession({
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void retryFeed()}
                 >
                   Retry
@@ -1146,7 +1146,7 @@ function FeedPageSession({
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void retryFeed()}
                 >
                   Retry
@@ -1191,19 +1191,25 @@ function FeedPageSession({
               : null}
 
             {pagination.nextCursor ? (
-              <div ref={loadMoreSentinelRef} className="flex min-h-11 flex-col items-center justify-center gap-1 pt-2">
+              <div
+                ref={loadMoreSentinelRef}
+                className={
+                  !automaticPaginationAvailable || loadMoreError
+                    ? "flex flex-col items-center justify-center gap-1 pt-2"
+                    : "h-2 w-full"
+                }
+              >
                 {loadMoreError ? (
                   <p data-profile-role="description" role="alert" className="text-muted-foreground">
                     {loadMoreError} Try again.
                   </p>
                 ) : null}
-                {loadingMore ? <p role="status" className="text-sm text-muted-foreground">Loading older activity…</p> : null}
                 {!automaticPaginationAvailable || loadMoreError ? <Button
                   data-profile-role="action"
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void loadMore()}
                   disabled={loadingMore}
                 >
@@ -1226,7 +1232,6 @@ function FeedPageSession({
                   data-profile-role="action"
                   type="button"
                   variant="secondary"
-                  size="compact"
                   onClick={() => {
                     if (!clearArmed) {
                       setClearArmed(true);
@@ -1243,8 +1248,8 @@ function FeedPageSession({
                   data-testid="feed-clear"
                   className={
                     clearArmed
-                      ? "w-auto max-w-full whitespace-nowrap bg-destructive/10 px-4 text-destructive hover:bg-destructive/15"
-                      : "w-auto max-w-full whitespace-nowrap bg-transparent px-4 text-[color:var(--app-secondary-label)] hover:bg-foreground/[0.04]"
+                      ? "h-11 min-h-11 w-auto max-w-full whitespace-nowrap bg-destructive/10 px-4 text-destructive hover:bg-destructive/15"
+                      : "h-11 min-h-11 w-auto max-w-full whitespace-nowrap bg-transparent px-4 text-[color:var(--app-secondary-label)] hover:bg-foreground/[0.04]"
                   }
                 >
                   {clearing
@@ -1302,15 +1307,10 @@ function FeedLaneStatus({ label, loading, error, retry }: { label: string; loadi
   if (!loading && !error) return null;
   return <section aria-label={`${label} status`} aria-busy={loading} className="space-y-1.5">
     <SectionLabel>{label}</SectionLabel>
-    {loading ? (
-      <div className="flex h-12 w-full items-center gap-3 rounded-2xl bg-foreground/[0.03] px-4">
-        <span className="size-6 shrink-0 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-        <span className="h-3 w-44 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-      </div>
-    ) : null}
-    {error ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+    {loading ? <FeedSkeletonGroup rows={2} /> : null}
+    {error ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
       <span>{label} could not refresh.</span>
-      <Button type="button" variant="none" size="compact" onClick={() => void retry()}>Retry</Button>
+      <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retry()}>Retry</Button>
     </div> : null}
   </section>;
 }
@@ -1329,26 +1329,44 @@ function SectionLabel({ children }: { children: ReactNode }) {
   );
 }
 
-function FeedRowsSkeleton() {
+/**
+ * A FeedRow in waiting: the same 64px row, 30px icon well with a 26px circle,
+ * text column, time and 14px chevron well, in the same inset group. The rows
+ * that arrive take its place without moving anything around them.
+ */
+function FeedSkeletonGroup({ rows }: { rows: number }) {
   return (
-    <div
-      role="status"
-      aria-label="Loading feed"
-      className="overflow-hidden rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-none"
-    >
-      {Array.from({ length: 4 }).map((_, index) => (
+    <SettingsGroup separatorInset>
+      {Array.from({ length: rows }).map((_, index) => (
         <div
           key={index}
-          className="grid min-h-[60px] grid-cols-[36px_minmax(0,1fr)_48px] items-center gap-x-3 border-b border-[color:var(--app-separator)] px-4 py-2.5 last:border-b-0"
+          data-feed-row-skeleton=""
+          aria-hidden="true"
+          className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 px-3 py-2.5 max-[360px]:gap-x-[7px] max-[360px]:px-[9px]"
         >
-          <span className="h-9 w-9 rounded-full bg-foreground/[0.07]" />
-          <span className="space-y-2">
-            <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07]" />
-            <span className="block h-3 w-5/6 rounded-full bg-foreground/[0.055]" />
+          <span className="grid w-[30px] place-items-center">
+            <span className="size-[26px] rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
           </span>
-          <span className="h-3 w-12 rounded-full bg-foreground/[0.055]" />
+          <span className="min-w-0 space-y-1.5">
+            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
+            <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+          </span>
+          <span className="h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
+          <span className="size-[14px]" />
         </div>
       ))}
+    </SettingsGroup>
+  );
+}
+
+function FeedRowsSkeleton() {
+  // The settled list opens with a day label over its group; the placeholder holds the same label height.
+  return (
+    <div role="status" aria-label="Loading feed">
+      <div aria-hidden="true">
+        <SectionLabel><span className="rounded-full bg-foreground/[0.055] text-transparent">Today</span></SectionLabel>
+      </div>
+      <FeedSkeletonGroup rows={4} />
     </div>
   );
 }

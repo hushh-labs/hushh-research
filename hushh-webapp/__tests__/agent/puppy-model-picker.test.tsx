@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -87,7 +88,10 @@ function options(overrides: Partial<PuppyModelOptions> = {}): PuppyModelOptions 
   };
 }
 
-afterEach(() => {
+afterEach(async () => {
+  cleanup();
+  // Radix dispatches its deferred focus-return event in the unmounting window.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   vi.clearAllMocks();
 });
 

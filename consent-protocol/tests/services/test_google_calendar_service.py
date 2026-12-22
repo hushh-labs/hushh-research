@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from hushh_mcp.services.calendar_read_runtime import read_cache_scope, read_flights
 from hushh_mcp.services.google_calendar_booking import booking_event_id
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
@@ -21,6 +22,15 @@ from hushh_mcp.services.google_connection_service import (
 )
 from hushh_mcp.services.google_oauth_attempt import connection_generation
 from tests.google_oauth_test_support import TransactionEngine
+
+
+@pytest.fixture(autouse=True)
+def _openings_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These cases use fixed 2026 dates, so hold the openings clock before them."""
+    monkeypatch.setattr(
+        "hushh_mcp.services.calendar_opening_selection.next_minute",
+        lambda: datetime(2026, 1, 1, tzinfo=UTC),
+    )
 
 
 class _Db:
@@ -283,6 +293,36 @@ def test_google_oauth_token_envelope_binds_aad(monkeypatch: pytest.MonkeyPatch) 
     assert service._decrypt(envelope, aad="google-connection:user-a") == "refresh-token"
     with pytest.raises(GoogleConnectionError):
         service._decrypt(envelope, aad="google-connection:user-b")
+
+
+@pytest.mark.parametrize(
+    "grant_type,error,status_code",
+    [
+        ("refresh_token", "invalid_grant", 401),
+        # A refresh token minted for another OAuth client (UAT-16): only a reconnect fixes it.
+        ("refresh_token", "unauthorized_client", 401),
+        # The same error while exchanging a code is our client configuration, not the login.
+        ("authorization_code", "unauthorized_client", 502),
+        ("refresh_token", "server_error", 502),
+    ],
+)
+def test_token_refresh_refusal_is_a_reconnect_not_an_outage(
+    monkeypatch: pytest.MonkeyPatch, grant_type: str, error: str, status_code: int
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": error})
+
+    transport = httpx.MockTransport(respond)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: real_client(transport=transport, **kwargs)
+    )
+    service = GoogleConnectionService(db=_Db())
+
+    with pytest.raises(GoogleConnectionError) as raised:
+        asyncio.run(service._post_form("https://oauth2.example/token", {"grant_type": grant_type}))
+
+    assert raised.value.status_code == status_code
 
 
 def test_calendar_manage_scope_keeps_availability_permission() -> None:
@@ -853,9 +893,10 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
     async def created(**kwargs: object) -> dict[str, object]:
         requests.append(kwargs)
         return {
-            "id": "google-event-id",
-            "summary": "Client call",
+            **requests[0]["payload"],
+            "status": "confirmed",
             "conferenceData": {
+                "conferenceSolution": {"key": {"type": "hangoutsMeet"}},
                 "entryPoints": [
                     {
                         "entryPointType": "video",
@@ -893,7 +934,14 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
                     }
                 },
             },
-        }
+        },
+        {
+            "user_id": "user-1",
+            "method": "GET",
+            "path": f"/calendars/primary/events/{booking_event_id('user-1', plan)}",
+            "access": "manage",
+            "expected_binding": _Connections().binding,
+        },
     ]
     assert result["event"]["conference_url"] == "https://meet.google.com/abc-defg-hij"
     assert result["event"]["conference_status"] == "success"
@@ -931,7 +979,7 @@ def test_calendar_create_legacy_proposal_generates_a_meet_request_id(
 
     async def created(**kwargs: object) -> dict[str, object]:
         requests.append(kwargs)
-        return {"id": "google-event-id", "summary": "Client call"}
+        return {**requests[0]["payload"], "status": "confirmed"}
 
     monkeypatch.setattr(service, "_find_conflicts", _no_conflicts)
     monkeypatch.setattr(service, "_request", created)
@@ -984,8 +1032,12 @@ def test_calendar_execute_records_confirmed_outcome_for_feed(
     db = _ClaimDb()
     service = GoogleCalendarService(db=db, connections=_Connections())
 
-    async def created(**_: object) -> dict[str, object]:
-        return {"id": "google-event-id", "summary": "Private event title"}
+    event = {}
+
+    async def created(**kwargs: object) -> dict[str, object]:
+        if kwargs["method"] == "POST":
+            event.update(kwargs["payload"])
+        return {**event, "status": "confirmed"}
 
     monkeypatch.setattr(service, "_find_conflicts", _no_conflicts)
     monkeypatch.setattr(service, "_request", created)
@@ -1072,7 +1124,11 @@ def _reschedule_harness(event: dict[str, object]):
                 "timeZone": "America/Los_Angeles",
                 "defaultReminders": [{"method": "email", "minutes": 60}],
             }
-        return copy.deepcopy(event) if kwargs["method"] in {"GET", "PATCH", "POST"} else {}
+        if kwargs["method"] == "POST":
+            return {"id": kwargs["payload"]["id"]}
+        if kwargs["method"] == "GET" and len(requests) > 1 and requests[-2]["method"] == "POST":
+            return {**requests[-2]["payload"], "status": "confirmed"}
+        return copy.deepcopy(event) if kwargs["method"] in {"GET", "PATCH"} else {}
 
     service._request = request  # type: ignore[method-assign]
     service._find_conflicts = _no_conflicts  # type: ignore[method-assign]
@@ -2355,13 +2411,13 @@ def test_booking_seals_exact_account_and_primary_calendar(account_id, action):
         service.execute(user_id="user-1", proposal_id=result["proposal_id"], account_id=account_id)
     )
     assert outcome["account_id"] == account_id and outcome["calendar_id"] == "primary"
-    assert all(
-        call["path"]
-        == (
-            "/calendars/primary/events" if action == "create" else "/calendars/primary/events/evt-1"
-        )
-        for call in requests
-    )
+    if action == "create":
+        assert [call["path"] for call in requests] == [
+            "/calendars/primary/events",
+            f"/calendars/primary/events/{requests[0]['payload']['id']}",
+        ]
+    else:
+        assert all(call["path"] == "/calendars/primary/events/evt-1" for call in requests)
 
 
 def test_secondary_calendar_booking_never_substitutes_primary():
@@ -2712,3 +2768,436 @@ def test_reschedule_add_meet_link_adds_conference_data_and_version_param():
     )
     assert patch_existing == {"location": "Room B"}
     assert "conferenceData" not in patch_existing
+
+
+async def test_cancellation_receipt_is_sealed_in_the_calendar_review_store(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from hushh_mcp.services import calendar_schedule_service
+    from hushh_mcp.services.calendar_booking_store import Records
+    from hushh_mcp.services.calendar_cancellation_receipts import CancellationReceipts
+
+    monkeypatch.setattr(
+        calendar_schedule_service,
+        "get_core_security_settings",
+        lambda: SimpleNamespace(app_signing_key="calendar-receipt-test-fixture"),
+    )
+    rows = {}
+
+    class Connection:
+        async def execute(self, sql, *args):
+            owner, kind, identifier, *values = args
+            if sql.lstrip().startswith("INSERT"):
+                rows[(owner, kind, identifier)] = values[0]
+            else:
+                rows.pop((owner, kind, identifier), None)
+
+        async def fetch(self, sql, owner, *args):
+            return [
+                {"record_id": identifier, "sealed": sealed}
+                for (custody, kind, identifier), sealed in rows.items()
+                if owner == custody
+                and kind == "review"
+                and (
+                    identifier.startswith(args[0])
+                    if "starts_with" in sql
+                    else identifier == args[1]
+                )
+            ]
+
+    class Store:
+        @asynccontextmanager
+        async def session(self, owner, *, write=False):
+            yield Records(Connection(), owner)
+
+    receipts = CancellationReceipts(Store())
+    reason = "Customer moved the meeting"
+    key = await receipts.prepare(
+        owner="owner",
+        account_id="default",
+        proposal_id="p1",
+        receipt={
+            "id": "provider-event",
+            "provider_subject": "google-a",
+            "cancel_reason": reason,
+        },
+    )
+    assert all(reason not in value for value in rows.values())
+    assert not (await receipts.list(owner="owner", account_id="default", subject="google-a"))[0][
+        "executed"
+    ]
+    await receipts.settle(owner="owner", receipt_id=key, executed=True)
+    assert await receipts.list(owner="owner", account_id="default", subject="google-a") == [
+        {"id": "provider-event", "cancel_reason": reason, "executed": True}
+    ]
+    assert await receipts.list(owner="owner", account_id="default", subject="google-b") == []
+    assert await receipts.list(owner="other", account_id="default", subject="google-a") == []
+
+
+def test_insights_agenda_requires_versioned_review_and_patches_only_description():
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    service, requests, _ = _reschedule_harness(_event(description=None, organizer={"self": True}))
+    proposal = asyncio.run(
+        service.propose(
+            user_id="user-1",
+            action="reschedule",
+            payload={
+                "event_id": "evt-1",
+                "insights_action": "agenda",
+                "insights_revision": event_revision('"etag-1"'),
+                "description": "Discuss next steps",
+            },
+        )
+    )
+    assert proposal["plan"]["review_contract"] == 1
+    asyncio.run(
+        service.execute(
+            user_id="user-1", proposal_id=proposal["proposal_id"], client_review_contract=1
+        )
+    )
+    patches = [request for request in requests if request["method"] == "PATCH"]
+    assert [item["payload"] for item in patches] == [{"description": "Discuss next steps"}]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"title": "Changed title"}, {"attendees": []}, {"insights_revision": "b" * 64}],
+)
+def test_insights_agenda_rejects_extra_fields_or_stale_revision(extra):
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    service, requests, stored = _reschedule_harness(
+        _event(description=None, organizer={"self": True})
+    )
+    with pytest.raises(GoogleConnectionError, match="Refresh Insights"):
+        asyncio.run(
+            service.propose(
+                user_id="user-1",
+                action="reschedule",
+                payload={
+                    "event_id": "evt-1",
+                    "insights_action": "agenda",
+                    "insights_revision": event_revision('"etag-1"'),
+                    "description": "Discuss next steps",
+                    **extra,
+                },
+            )
+        )
+    assert not stored
+    assert all(item["method"] == "GET" for item in requests)
+
+
+@pytest.mark.parametrize("occupied_at_confirmation", [False, True])
+def test_insights_focus_uses_two_hour_board_review_and_private_busy_event(
+    monkeypatch, occupied_at_confirmation
+):
+    service, requests, _ = _reschedule_harness(_event())
+    checks = []
+
+    async def board_state(*, user_id, plan):
+        checks.append((user_id, plan["checked_account_ids"]))
+        plan["board_accounts"] = [{"account_id": "default"}, {"account_id": "second"}]
+        return [{"account_id": "second"}] if occupied_at_confirmation and len(checks) == 2 else []
+
+    monkeypatch.setattr(service, "_board_booking_state", board_state)
+    # This test is about the full confirmation re-read an older review gets; a fresh one is covered in
+    # test_calendar_board_booking.py.
+    monkeypatch.setattr("hushh_mcp.services.google_calendar_booking.BOARD_REVIEW_FRESH_SECONDS", -1)
+    proposal = asyncio.run(
+        service.propose(
+            user_id="user-1",
+            action="create",
+            payload={
+                "title": "Focus time",
+                "booking_source": "board",
+                "focus_block": True,
+                "meeting_type": "in_person",
+                "checked_account_ids": ["default", "second"],
+                "selected_date": "2099-12-16",
+                "start_at": "2099-12-16T18:00:00Z",
+                "end_at": "2099-12-16T20:00:00Z",
+                "time_zone": "America/Los_Angeles",
+                "send_updates": False,
+            },
+        )
+    )
+    assert not requests
+    if occupied_at_confirmation:
+        with pytest.raises(GoogleConnectionError, match="no longer free"):
+            asyncio.run(service.execute(user_id="user-1", proposal_id=proposal["proposal_id"]))
+        assert not requests
+        return
+    asyncio.run(service.execute(user_id="user-1", proposal_id=proposal["proposal_id"]))
+    assert checks == [("user-1", ["default", "second"])] * 2
+    create = next(item for item in requests if item["method"] == "POST")["payload"]
+    assert create["visibility"] == "private"
+    assert create["transparency"] == "opaque"
+    assert create["attendees"] == []
+    assert create["extendedProperties"]["private"]["husshFocusBlock"] == "1"
+
+
+def test_insights_shortens_with_a_durable_prechange_snapshot_and_undo(monkeypatch):
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    event = _event(
+        organizer={"self": True},
+        start={"dateTime": "2099-12-16T18:00:00Z", "timeZone": "UTC"},
+        end={"dateTime": "2099-12-16T18:30:00Z", "timeZone": "UTC"},
+    )
+    service, _, _ = _reschedule_harness(event)
+    calls = []
+    saved = {}
+
+    class Memory:
+        async def put(self, kind, **record):
+            calls.append(("store", record["fields"]["pending"]))
+            saved[record["operation_id"]] = {"kind": kind, **record, **record["fields"]}
+
+        async def read(self):
+            return list(saved.values())
+
+    async def memory(*_):
+        return Memory()
+
+    async def provider(**request):
+        if request["method"] == "PATCH":
+            calls.append(("provider", request["headers"]["If-Match"]))
+            event.update(request["payload"])
+            event["etag"] = f'"etag-{len(calls)}"'
+        return copy.deepcopy(event)
+
+    monkeypatch.setattr("hushh_mcp.services.calendar_insights_memory.insights_memory", memory)
+    monkeypatch.setattr(service, "_request", provider)
+
+    async def apply(kind, end_at):
+        review = await service.propose(
+            user_id="user-1",
+            action="reschedule",
+            payload={
+                "event_id": "evt-1",
+                "insights_action": kind,
+                "insights_revision": event_revision(event["etag"]),
+                "start_at": "2099-12-16T18:00:00Z",
+                "end_at": end_at,
+                "time_zone": "UTC",
+            },
+        )
+        await service.execute(user_id="user-1", proposal_id=review["proposal_id"])
+
+    asyncio.run(apply("shorten", "2099-12-16T18:25:00Z"))
+    assert calls[:3] == [("store", True), ("provider", '"etag-1"'), ("store", False)]
+    assert event["end"]["dateTime"] == "2099-12-16T18:25:00Z"
+    with pytest.raises(GoogleConnectionError, match="Refresh Insights"):
+        asyncio.run(apply("undo", "2099-12-16T19:00:00Z"))
+    asyncio.run(apply("undo", "2099-12-16T18:30:00Z"))
+    assert event["end"]["dateTime"] == "2099-12-16T18:30:00Z"
+
+
+class _OwnerConnections(_Connections):
+    """One grant per owner, as in production: the binding carries the owner."""
+
+    async def read_grant_binding(self, *, user_id: str, **_: object) -> tuple[str, ...]:
+        return (user_id, "calendar", "google-sub", "connected-at", "connection-rev", "grant-rev")
+
+
+def _slow_calendar_provider(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A provider that yields to the loop, so concurrent reads really overlap."""
+    calls: list[str] = []
+
+    class _Client:
+        @asynccontextmanager
+        async def stream(self, method: str, url: str, **kwargs: object):
+            yield await self.request(method, url, **kwargs)
+
+        async def request(self, method: str, url: str, **_: object) -> httpx.Response:
+            calls.append(f"{method} {url}")
+            await asyncio.sleep(0.01)
+            return _provider_response(200, {"items": [{"id": f"event-{len(calls)}"}]})
+
+        async def __aenter__(self):  # noqa: ANN204
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient", lambda **_: _Client()
+    )
+    return calls
+
+
+def _read(service: GoogleCalendarService, user_id: str):  # noqa: ANN202
+    return service._request(
+        user_id=user_id, method="GET", path="/calendars/primary/events", access="read"
+    )
+
+
+def test_calendar_display_reads_share_one_google_call_per_owner_and_never_cross_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _slow_calendar_provider(monkeypatch)
+    service = GoogleCalendarService(db=_Db(), connections=_OwnerConnections())
+    read_flights().clear()
+
+    async def scenario() -> None:
+        with read_cache_scope():
+            first = await asyncio.gather(*[_read(service, "user-1") for _ in range(3)])
+            assert len(calls) == 1 and first[0] == first[1] == first[2]
+            first[0]["items"].clear()  # a caller mutating its copy never changes what others get
+            assert (await _read(service, "user-1"))["items"]
+            assert len(calls) == 1
+            # Negative control: another owner never receives user-1's copy.
+            await _read(service, "user-2")
+            assert len(calls) == 2
+        with read_cache_scope(refresh=True):
+            await _read(service, "user-1")
+            assert len(calls) == 3
+        # A read outside a display route is never shared or remembered.
+        await _read(service, "user-1")
+        await _read(service, "user-1")
+        assert len(calls) == 5
+
+    asyncio.run(scenario())
+
+
+def test_calendar_write_drops_remembered_reads_and_unfit_in_flight_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _slow_calendar_provider(monkeypatch)
+    service = GoogleCalendarService(db=_Db(), connections=_OwnerConnections())
+    read_flights().clear()
+
+    async def write() -> None:
+        await service._request(
+            user_id="user-1", method="PATCH", path="/calendars/primary/events/e", access="manage"
+        )
+
+    async def scenario() -> None:
+        with read_cache_scope():
+            await _read(service, "user-1")
+            await _read(service, "user-1")
+            assert len(calls) == 1
+            await write()
+            assert len(calls) == 2
+            await _read(service, "user-1")
+            assert len(calls) == 3, "a read after a write must reach Google, not the old copy"
+            # A read already in flight when the write lands is not kept, and a read after the
+            # write does not join it.
+            slow = asyncio.ensure_future(_read(service, "user-2"))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            await service._request(
+                user_id="user-2",
+                method="PATCH",
+                path="/calendars/primary/events/e",
+                access="manage",
+            )
+            await slow
+            before = len(calls)
+            await _read(service, "user-2")
+            assert len(calls) == before + 1
+
+    asyncio.run(scenario())
+
+
+def test_calendar_execute_replays_confirmed_receipt_idempotently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duplicate confirm on an already-executed proposal returns HTTP 200 receipt, never 409."""
+    plan = {
+        "account_id": "default",
+        "calendar_id": "primary",
+        "connection_binding": list(_Connections().binding),
+        "title": "Design Review",
+        "start_at": "2026-08-11T04:30:00Z",
+        "end_at": "2026-08-11T05:00:00Z",
+        "time_zone": "Asia/Kolkata",
+        "attendees": [],
+        "description": "",
+        "location": "",
+        "send_updates": True,
+        "conflicts": [],
+    }
+
+    class _IdempotentStore:
+        def __init__(self) -> None:
+            self.claimed = False
+            self.receipts: dict[tuple[str, str], dict] = {}
+
+        async def purge(self, **_: object) -> None:
+            return None
+
+        async def issue(self, **_: object) -> tuple[str, datetime]:
+            return "gcal_idempotent_12345678", datetime(2030, 1, 1, tzinfo=UTC)
+
+        async def claim(self, *, user_id: str, proposal_id: str) -> dict | None:
+            if self.claimed or user_id != "user-1" or proposal_id != "gcal_idempotent_12345678":
+                return None
+            self.claimed = True
+            return {"action": "create", "plan": copy.deepcopy(plan), "expected_event_etag": None}
+
+        async def finish(self, **_: object) -> None:
+            return None
+
+        async def finish_with_receipt(
+            self,
+            *,
+            user_id: str,
+            proposal_id: str,
+            receipt: dict,
+            calendar_event_id: str | None = None,
+        ) -> None:
+            self.receipts[(user_id, proposal_id)] = copy.deepcopy(receipt)
+
+        async def executed_receipt(self, *, user_id: str, proposal_id: str) -> dict | None:
+            stored = self.receipts.get((user_id, proposal_id))
+            return copy.deepcopy(stored) if stored else None
+
+        async def forget_executed(self, **_: object) -> None:
+            return None
+
+    store = _IdempotentStore()
+    service = GoogleCalendarService(connections=_Connections(), proposals=store)
+    provider_calls: list[dict] = []
+
+    expected_event_id = booking_event_id("user-1", plan)
+    created_payload: dict[str, object] = {}
+
+    async def fake_request(**kwargs: object) -> dict:
+        provider_calls.append(dict(kwargs))
+        if kwargs["method"] == "GET" and kwargs["path"] == "/calendars/primary/events":
+            return {"items": []}
+        if kwargs["method"] == "POST":
+            created_payload.update(dict(kwargs["payload"]))  # type: ignore[arg-type]
+            return {"id": expected_event_id}
+        return {
+            **created_payload,
+            "id": expected_event_id,
+            "status": "confirmed",
+        }
+
+    monkeypatch.setattr(service, "_request", fake_request)
+    first = asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_idempotent_12345678"))
+    assert first["status"] == "confirmed"
+    assert first["event"]["id"] == expected_event_id
+    write_calls = [c for c in provider_calls if c["method"] == "POST"]
+    assert len(write_calls) == 1
+    calls_after_first = len(provider_calls)
+
+    second = asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_idempotent_12345678"))
+    assert second["status"] == "confirmed"
+    assert second["alreadyConfirmed"] is True
+    assert second["event"]["id"] == expected_event_id
+    assert len(provider_calls) == calls_after_first, (
+        "duplicate confirm must never trigger a second Google write"
+    )
+
+    # Wrong user or unknown proposal still fails closed with 409.
+    with pytest.raises(GoogleConnectionError) as wrong_user:
+        asyncio.run(service.execute(user_id="other-user", proposal_id="gcal_idempotent_12345678"))
+    assert wrong_user.value.status_code == 409
+
+    with pytest.raises(GoogleConnectionError) as unknown:
+        asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_missing_proposal"))
+    assert unknown.value.status_code == 409

@@ -1,8 +1,7 @@
 """Which connector tools One gets inside the owner's own agent, and who may call them.
 
-The hub's Workspace tools refuse inside any pod: their owner check reads hub state
-(``validate_first_party_owner_token``) and their credentials are hub rows. An agent in
-the owner's own cloud holds its own Google logins instead, so here:
+The shared Workspace discovery entry uses only Pod Drive authority here.
+Hub owner validation and credential lookups stay outside this roster:
 
 * :func:`pod_tool_owner` is the in-agent owner check every connector tool shares. The
   turn state is built by the agent's own chat route from a verified app session
@@ -36,7 +35,7 @@ _PROVIDERS = frozenset({"drive", "gmail", "contacts", "calendar"})
 def workspace_unavailable_message(connector: str) -> str:
     return (
         f"I can’t check {connector} in this session. "
-        "Open One in Confidential Sandbox or your own cloud to check access."
+        "Open One in your Private Sandbox or your own cloud to check access."
     )
 
 
@@ -107,21 +106,52 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
     return None
 
 
-async def calendar_booking_request(owner, query):
+async def _has_private_booking_grant(owner: str) -> bool | None:
+    """Read current private grant evidence for guidance. This does not authorize public links."""
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    if not owner or owner != pod_owner_user_id():
+        return None
+    try:
+        if not await credentials.ensure_loaded():
+            return None
+        accounts = credentials.connector_account_credentials("calendar", include_hub_bridge=False)
+    except credentials.ConnectorCredentialsUnavailable:
+        return None
+    return any(
+        credentials.connector_permissions(item)["capabilities"]["manage"] for item in accounts
+    )
+
+
+async def calendar_booking_request(owner, query, *, require_private=False):
     """The signed serving pod may inspect or stage. Firebase owns confirmation."""
     import asyncio
 
     from hushh_mcp.services.calendar_booking_links import BookingLinks
     from hushh_mcp.services.calendar_booking_store import refusal
+    from hushh_mcp.services.calendar_link_provider import (
+        no_eligible_account,
+        scheduling_permission_required,
+    )
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
     if not private_pod_runtime() and not _workspace_connector_pod_runtime():
         return await BookingLinks().owner(owner, query)
-    message = "Booking links require hosted access to Google Calendar."
+
+    unavailable = refusal(
+        "calendar_booking_unavailable",
+        "One couldn’t verify Calendar access for booking links. Try again later.",
+        503,
+    )
     if not PodGoogleConnections._hosted_ace_brokered():
-        raise refusal(message=message)
-    try:
+        raise refusal(
+            "calendar_booking_unavailable",
+            "Booking links are unavailable in this Calendar setup.",
+            503,
+        )
+
+    async def relay(inventory=None):
         response = await asyncio.to_thread(
             PodHubClient().post,
             "/api/one/google/pod-access-token",
@@ -129,15 +159,56 @@ async def calendar_booking_request(owner, query):
                 "action": "calendar_review",
                 "service": "calendar",
                 "calendar_review": query.model_dump(mode="json", exclude_unset=True),
+                **({"private_inventory": inventory} if inventory is not None else {}),
             },
         )
-        if response.status_code == 200:
-            return response.json()["data"]
-        if response.json().get("detail", {}).get("code") == "calendar_permission_required":
-            message = "Connect a writable Google Calendar account."
+        return response, response.json()
+
+    async def private_inventory():
+        from hushh_mcp.services.calendar_pod_booking import PrivateCalendarProvider
+
+        return await PrivateCalendarProvider(owner).inventory(owner)
+
+    try:
+        response, body = await relay(await private_inventory() if require_private else None)
+        if response.status_code == 200 and isinstance(body.get("data"), dict):
+            if "private_review_required" not in body["data"]:
+                return body["data"]
+            if require_private or query.action not in {"workspace", "review"} or query.schedule:
+                raise unavailable
+            # The Hub's discovery response has not staged or published a link.
+            # Only the already-admitted owner Chat turn can supply local inventory.
+            response, body = await relay(await private_inventory())
+            if response.status_code == 200 and isinstance(body.get("data"), dict):
+                if "private_review_required" in body["data"]:
+                    raise unavailable
+                return body["data"]
+        detail = body.get("detail")
+        code = detail.get("code") if isinstance(detail, dict) else None
     except Exception:
-        raise refusal(message=message) from None
-    raise refusal(message=message)
+        raise unavailable from None
+    if (response.status_code, code) in {
+        (403, "calendar_permission_required"),
+        (409, "calendar_no_eligible_account"),
+    }:
+        private_grant = await _has_private_booking_grant(owner)
+        if private_grant:
+            raise refusal(
+                "calendar_booking_custody_unavailable",
+                "A writable Google Calendar is connected to your private agent. Its connection "
+                "is unavailable to the public booking service.",
+                409,
+            )
+        if private_grant is False:
+            if code == "calendar_permission_required":
+                raise scheduling_permission_required()
+            raise no_eligible_account()
+    if response.status_code == 403 and code == "calendar_booking_coverage_required":
+        raise refusal(
+            code, "Booking links need availability access to every selected conflict calendar.", 403
+        )
+
+    raise unavailable
 
 
 def pod_connector_roster() -> list[Any]:
@@ -150,7 +221,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_todo,
     )
     from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
-    from hushh_mcp.one_adk.drive_tools import discover_google_drive_tools, read_google_drive
+    from hushh_mcp.one_adk.drive_tools import read_google_drive
     from hushh_mcp.one_adk.drive_write_tools import (
         comment_on_drive_file,
         copy_drive_file,
@@ -159,9 +230,10 @@ def pod_connector_roster() -> list[Any]:
         propose_drive_file_share,
         propose_drive_file_trash,
     )
+    from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
 
     tools: list[Any] = [
-        discover_google_drive_tools,
+        discover_workspace_tools,
         read_google_drive,
         create_drive_file,
         copy_drive_file,
@@ -175,7 +247,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_todo,
     ]
     if owner_cloud_agent():
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         tools.append(search_my_contacts)
     return tools

@@ -2,7 +2,7 @@
 
 The production-safe default remains ``replay`` until an environment has been
 reconciled and explicitly baselined. UAT can first use ``observe`` to inspect
-the ledger and immutable checksums without executing migration bodies, then
+the ledger and immutable checksums without creating or altering it, then
 move to ``ledger`` only after preservation evidence has been accepted.
 
 This module never reads application rows and never logs SQL or credentials.
@@ -248,6 +248,32 @@ async def _ledger_rows(conn: Any) -> dict[str, dict[str, Any]]:
         """
     )
     return {str(row["migration_id"]): dict(row) for row in rows}
+
+
+async def observe_ledger_rows(conn: Any) -> dict[str, dict[str, Any]]:
+    """Read the existing ledger. A fresh database has no recorded checksums."""
+    async with conn.transaction(readonly=True, isolation="repeatable_read"):
+        state = await conn.fetchval(
+            """
+            SELECT CASE
+                WHEN has_schema_privilege('public', 'USAGE') IS NOT TRUE THEN 'inaccessible'
+                WHEN to_regclass('schema_migrations') IS DISTINCT FROM
+                     to_regclass('public.schema_migrations') THEN 'ambiguous'
+                WHEN to_regclass('public.schema_migrations') IS NULL THEN 'absent'
+                WHEN EXISTS (
+                    SELECT FROM pg_catalog.pg_class
+                    WHERE oid = to_regclass('public.schema_migrations')
+                      AND relkind = 'r' AND NOT relrowsecurity
+                ) THEN 'present'
+            END
+            """
+        )
+        if state == "absent":
+            print("Migration ledger absent. No recorded checksums to verify.")
+            return {}
+        if state != "present":
+            raise MigrationAuthorityError("Cannot verify migration ledger identity or visibility")
+        return await _ledger_rows(conn)
 
 
 def _baseline_through(rows: dict[str, dict[str, Any]]) -> int | None:
@@ -647,6 +673,100 @@ def _replay_drive_cent_prices_sql(entry: MigrationManifestEntryV2) -> str:
         raise MigrationAuthorityError(str(exc)) from None
 
 
+def _replay_location_duration_sql(entry: MigrationManifestEntryV2) -> str:
+    """Replay 150 without narrowing an already validated Circle trip constraint."""
+    checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
+    if (
+        checksum != "333d6908a1b2acee3ad0cb6fc937f5a3a27e23ce01de28720b9261aa70072d5a"
+        or entry.checksum_sha256 != checksum
+    ):
+        raise MigrationAuthorityError("Location grant duration replay source checksum changed")
+    # 150 already holds the table lock. Only the exact validated 489 predicate
+    # may survive. Fresh and unrelated schemas still install the 24-hour bound.
+    successor = (
+        "CHECK ((((duration_mode = 'timed'::text) AND (duration_hours IS NOT NULL) AND "
+        "(duration_hours > (0)::numeric) AND ((duration_hours <= (24)::numeric) OR "
+        "((source_circle_id IS NOT NULL) AND (duration_hours <= (720)::numeric))) AND "
+        "(expires_at IS NOT NULL)) OR ((duration_mode = 'until_stopped'::text) AND "
+        "(duration_hours IS NULL) AND (expires_at IS NULL))))"
+    ).replace("'", "''")
+    drop = entry.sql.index(
+        "ALTER TABLE one_location_share_grants\n  DROP CONSTRAINT IF EXISTS one_location_share_grants_duration_contract;"
+    )
+    mode = entry.sql.index("ALTER TABLE", drop + 1)
+    add = entry.sql.index("ALTER TABLE", mode + 1)
+    end = entry.sql.index("CREATE INDEX", add)
+    guard = f"""DO $duration$
+BEGIN
+ IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'one_location_share_grants'::regclass
+       AND c.conname = 'one_location_share_grants_duration_contract'
+       AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
+       AND pg_get_constraintdef(c.oid) = '{successor}'
+ ) THEN
+{entry.sql[drop:mode]}{entry.sql[add:end]}
+ END IF;
+END $duration$;
+"""
+    return entry.sql[:drop] + entry.sql[mode:add] + guard + entry.sql[end:]
+
+
+def _replay_location_auto_approve_scope_sql(entry: MigrationManifestEntryV2) -> str:
+    """Replay 199 without narrowing an already validated timed auto-approve constraint."""
+    checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
+    if (
+        checksum != "6d5da780a31d2d5a2239cdb40e5dd81b472c6743551e821a18f0d790ff99ebb1"
+        or entry.checksum_sha256 != checksum
+    ):
+        raise MigrationAuthorityError("Location auto-approve scope replay source checksum changed")
+    # 199 already acquires the table lock via ADD COLUMN IF NOT EXISTS circle_ids.
+    # Only the exact validated 466 predicate (with expires_at TIMESTAMPTZ installed)
+    # may survive. Fresh and unrelated schemas still install 199's multi-circle check.
+    successor = (
+        "CHECK((((NOTenabled)AND(scope_kindISNULL)AND(circle_idISNULL)"
+        "AND(circle_idsISNULL)AND(enabled_atISNULL))"
+        "OR(enabledAND(enabled_atISNOTNULL)AND("
+        "((scope_kind='all_contacts'::text)AND(circle_idISNULL)AND(circle_idsISNULL))"
+        "OR((scope_kind='circle'::text)AND(circle_idISNOTNULL)AND(circle_idsISNULL))"
+        "OR((scope_kind='circles'::text)AND(circle_idISNULL)AND(circle_idsISNOTNULL)"
+        "AND(cardinality(circle_ids)>0))"
+        "OR((scope_kind='timed'::text)AND(expires_atISNOTNULL)"
+        "AND(expires_at>enabled_at)AND((circle_idsISNULL)"
+        "OR((circle_idISNULL)AND(cardinality(circle_ids)>0))))))))"
+    ).replace("'", "''")
+    drop = entry.sql.index(
+        "ALTER TABLE one_location_auto_approve_preferences\n"
+        "  DROP CONSTRAINT IF EXISTS one_location_auto_approve_scope_check;"
+    )
+    comment = entry.sql.index(
+        "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids IS", drop
+    )
+    guard = f"""DO $auto_approve_scope$
+BEGIN
+ IF NOT (
+    EXISTS (
+      SELECT 1 FROM pg_attribute
+       WHERE attrelid = 'one_location_auto_approve_preferences'::regclass
+         AND attname = 'expires_at'
+         AND NOT attisdropped
+         AND atttypid = 'timestamptz'::regtype
+    )
+    AND EXISTS (
+      SELECT 1 FROM pg_constraint c
+       WHERE c.conrelid = 'one_location_auto_approve_preferences'::regclass
+         AND c.conname = 'one_location_auto_approve_scope_check'
+         AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
+         AND regexp_replace(pg_get_constraintdef(c.oid), '[[:space:]]', '', 'g') = '{successor}'
+    )
+ ) THEN
+{entry.sql[drop:comment]} END IF;
+END $auto_approve_scope$;
+
+"""
+    return entry.sql[:drop] + guard + entry.sql[comment:]
+
+
 def _replay_pwm_lifecycle_sql(entry: MigrationManifestEntryV2) -> str:
     """Keep the exact validated Calendar Feed successor during historical replay."""
     checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
@@ -699,6 +819,18 @@ def _replay_sql(entry: MigrationManifestEntryV2) -> str:
     from db.firebase_mutation_replay import SOURCE as PHONE_MUTATION_SOURCE
     from db.firebase_mutation_replay import phone_mutation_replay_sql
     from db.private_action_replay import SOURCES, private_action_replay_sql
+
+    if (
+        entry.migration_id == "150"
+        and entry.filename == "150_one_location_until_stopped_grants.sql"
+    ):
+        return _replay_location_duration_sql(entry)
+
+    if (
+        entry.migration_id == "199"
+        and entry.filename == "199_one_location_auto_approve_multi_circle_scope.sql"
+    ):
+        return _replay_location_auto_approve_scope_sql(entry)
 
     if entry.migration_id in {"418", "419", "437"}:
         from db.firebase_erasure_adoption import replay_sql
@@ -949,8 +1081,11 @@ async def apply_manifest_entries(
         rows: dict[str, dict[str, Any]] = {}
         baseline_through: int | None = None
         if mode is not MigrationMode.REPLAY:
-            await conn.execute(_ledger_ddl())
-            rows = await _ledger_rows(conn)
+            if mode is MigrationMode.OBSERVE:
+                rows = await observe_ledger_rows(conn)
+            else:
+                await conn.execute(_ledger_ddl())
+                rows = await _ledger_rows(conn)
             baseline_through = _baseline_through(rows)
             if mode is MigrationMode.LEDGER:
                 if baseline_through is None:

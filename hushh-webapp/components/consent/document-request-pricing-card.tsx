@@ -8,7 +8,7 @@ import { ProfileAccountPriceIcon, ProfileAccountWalletIcon } from "@/components/
 import { FormLabel, HelperText } from "@/components/app-ui/typography";
 import { Input } from "@/components/ui/input";
 import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /** Future-request default; an existing quote keeps its agreed price. */
 export function DocumentRequestPricingCard({ onSaved, model }: {
@@ -52,7 +52,7 @@ function RequestPricingForm({ model }: { model: ReturnType<typeof useDocumentReq
               <HelperText id={`${priceId}-help`}>$0.50–$500, including cents.</HelperText>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button data-consent-role="compact-action" type="submit" size="sm" effect="fade" disabled={!dirty || amountCents === null || saving}>
+              <Button data-consent-role="primary-action" type="submit" size="prominent" variant="blue" effect="fill" className="min-h-[50px]" disabled={!dirty || amountCents === null || saving}>
                 {saving ? "Saving…" : "Save"}
               </Button>
               {saved.enabled ? (

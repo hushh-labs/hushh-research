@@ -2,7 +2,7 @@
 
 import { FeedPaymentResult } from "./feed-payment-result";
 import { feedPaymentSelection, isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { feedResultHref } from "@/lib/feed/result-navigation";
 import { armFeedSearchReturn } from "@/lib/feed/feed-search-memory";
@@ -11,6 +11,18 @@ import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { presentFeedItem, presentFeedMilestone } from "@/lib/feed/feed-item-renderers";
 import { FeedService, type FeedActivityDetail, type FeedItem } from "@/lib/services/feed-service";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
+
+const ACTIVITY_READ_DEADLINE_MS = 15_000;
+
+async function readActivity(getToken: () => Promise<string>, itemId: string, current: () => boolean, signal: AbortSignal, beforeId?: string) {
+  return withAbortDeadline(async (readSignal) => {
+    const idToken = await getToken();
+    readSignal.throwIfAborted();
+    if (!current()) return undefined;
+    return FeedService.activityDetail({ idToken, itemId, beforeId, isEffectCurrent: current, signal: readSignal });
+  }, ACTIVITY_READ_DEADLINE_MS, () => undefined, signal);
+}
 
 /** A generic workspace is not an exact result. Keep its dated receipt readable. */
 function resultDestination(item: FeedItem): { href: string; label: string } | null {
@@ -19,7 +31,8 @@ function resultDestination(item: FeedItem): { href: string; label: string } | nu
   if (!view.href) return null;
   if (!view.exactDestination) return null;
   return { href: view.href, label: view.exactDestination === "request" ? "View request"
-    : view.exactDestination === "report" ? "View report" : "View result" };
+    : view.exactDestination === "report" ? "View report"
+    : view.exactDestination === "share" ? "View sharing" : "View result" };
 }
 
 export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePath = "/one/feed" }: {
@@ -34,33 +47,37 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierFailed, setEarlierFailed] = useState(false);
   const episode = useRef(0);
-  const invalidateEpisode = useCallback(() => { episode.current++; }, []);
+  const lifetime = useRef<AbortController | null>(null);
   useBackLayer(routePath, 2, () => { onClose(); return true; });
   useEffect(() => {
     const request = ++episode.current;
-    const current = () => request === episode.current && isCurrent();
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const current = () => !controller.signal.aborted && request === episode.current && isCurrent();
     setState({});
+    setLoadingEarlier(false);
+    setEarlierFailed(false);
     void (async () => {
       try {
-        const idToken = await getToken();
-        const value = await FeedService.activityDetail({ idToken, itemId: item.id, isEffectCurrent: current });
-        if (current()) setState({ value });
+        const value = await readActivity(getToken, item.id, current, controller.signal);
+        if (current()) setState(value ? { value } : { failed: true });
       } catch {
         if (current()) setState({ failed: true });
       }
     })();
-    return invalidateEpisode;
-  }, [item.id, getToken, isCurrent, retry, invalidateEpisode]);
+    return () => controller.abort();
+  }, [item.id, getToken, isCurrent, retry]);
   async function loadEarlier() {
-    if (!state.value?.next_cursor || loadingEarlier || !isCurrent()) return;
+    const controller = lifetime.current;
+    if (!controller || !state.value?.next_cursor || loadingEarlier || !isCurrent()) return;
     const beforeId = state.value.next_cursor;
     const request = episode.current;
-    const current = () => request === episode.current && isCurrent();
+    const current = () => !controller.signal.aborted && request === episode.current && isCurrent();
     setLoadingEarlier(true); setEarlierFailed(false);
     try {
-      const idToken = await getToken();
-      const result = await FeedService.activityDetail({ idToken, itemId: item.id, beforeId, isEffectCurrent: current });
+      const result = await readActivity(getToken, item.id, current, controller.signal, beforeId);
       if (!current()) return;
+      if (!result) { setEarlierFailed(true); return; }
       setState(previous => previous.value ? { value: { ...result, milestones: [
         ...new Map([...previous.value.milestones, ...result.milestones].map(step => [step.id, step])).values(),
       ] } } : previous);
@@ -74,23 +91,23 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
   const paymentSelection = state.value ? feedPaymentSelection(item, selected) : null;
   const earlier = state.value?.milestones.filter(step => step.id !== selected.id) || [];
   return <SettingsDetailPanel open onOpenChange={open => { if (!open) onClose(); }}
-    mobilePresentation="sheet" title={paymentMatch ? "Receipt" : view?.label || "Activity"} description={paymentMatch ? undefined : view?.description || undefined} headerTextOverflow="wrap">
-    <div className="space-y-4 px-4 pb-5" data-testid="feed-activity-detail">
-      {!state.value && !state.failed ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : null}
-      {state.failed ? <div className="flex items-center justify-between gap-3"><p role="status" className="text-sm text-muted-foreground">Activity unavailable</p><Button variant="ghost" onClick={() => setRetry(value => value + 1)}>Try again</Button></div> : null}
+    mobilePresentation="sheet" surfaceClassName="feed-surface-sheet" title={paymentMatch ? "Receipt" : view?.label || "Activity"} description={paymentMatch ? undefined : view?.description || undefined} headerTextOverflow="wrap">
+    <div className="space-y-4 px-4 pb-5" data-testid="feed-activity-detail" data-feed-surface="true">
+      {!state.value && !state.failed ? <p role="status" className="text-xs text-muted-foreground">Loading…</p> : null}
+      {state.failed ? <div className="flex items-center justify-between gap-3"><p role="status" className="text-xs text-muted-foreground">Activity unavailable</p><Button variant="ghost" className="min-h-11 px-3" onClick={() => setRetry(value => value + 1)}>Try again</Button></div> : null}
       {state.value ? <>
-        {paymentSelection ? <FeedPaymentResult selection={paymentSelection} isCurrent={isCurrent} /> : paymentMatch ? <p role="status" className="text-sm text-muted-foreground">Receipt unavailable</p> : null}
+        {paymentSelection ? <FeedPaymentResult selection={paymentSelection} isCurrent={isCurrent} /> : paymentMatch ? <p role="status" className="text-xs text-muted-foreground">Receipt unavailable</p> : null}
         {!paymentMatch ? <time className="block text-xs text-muted-foreground" dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString()}</time> : null}
-        {target && !paymentMatch ? <Button asChild><Link onClick={()=>armFeedSearchReturn(feedResultHref(target.href))} href={feedResultHref(target.href)} prefetch={false}>{target.label}</Link></Button> : null}
-        {earlier.length ? <section aria-label="Earlier steps"><h3 className="text-xs text-muted-foreground">Earlier steps</h3>
+        {target && !paymentMatch ? <Button asChild className="min-h-11"><Link onClick={()=>armFeedSearchReturn(feedResultHref(target.href))} href={feedResultHref(target.href)} prefetch={false}>{target.label}</Link></Button> : null}
+        {earlier.length ? <section aria-label="Earlier steps"><h3 className="text-sm font-semibold text-muted-foreground">Earlier steps</h3>
           <ol className="divide-y">{earlier.map(step => {
             const copy = presentFeedMilestone(step);
-            return <li key={step.id} className="flex items-start justify-between gap-4 py-3 text-sm">
+            return <li key={step.id} className="flex items-start justify-between gap-4 py-3 text-xs">
               <span className="min-w-0 break-words">{copy.person && copy.description ? copy.description : copy.label}</span>
               <time className="shrink-0 text-xs text-muted-foreground" dateTime={step.created_at}>{new Date(step.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
             </li>;
           })}</ol>
-          {state.value.next_cursor ? <Button variant="ghost" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading…" : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
+          {state.value.next_cursor ? <Button variant="ghost" className="min-h-11 px-3" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading…" : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
         </section> : null}
       </> : null}
     </div>

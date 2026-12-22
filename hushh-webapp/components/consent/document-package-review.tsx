@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { BodyText, HelperText, MediumRowLabel } from "@/components/app-ui/typography";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price";
 import type { AgentDocumentPackage, SharingReview } from "@/lib/services/drive-sharing-service";
 import type { ArmedAction } from "@/lib/ui/use-armed-action";
@@ -83,8 +83,8 @@ export function DocumentPackageActions({ review, agentPackage, undecided, locked
 }) {
   return <>
         {undecided && agentPackage.status !== "allowed" ? <FlowActionGroup
-          primary={<Button data-consent-role="primary-action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked || !ownerDecision} onClick={() => onAllow(review.paymentRequired ? agentPackage.suggestedPriceCents ?? review.priceCents ?? null : null)}>Allow</Button>}
-          secondary={<Button data-consent-role="primary-action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
+          primary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked || !ownerDecision} onClick={() => onAllow(review.paymentRequired ? agentPackage.suggestedPriceCents ?? review.priceCents ?? null : null)}>Allow</Button>}
+          secondary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
             className={denyConfirm.armed ? undefined : "text-destructive hover:text-destructive"}
             disabled={locked} aria-label={denyConfirm.ariaLabel("Deny")}
             onClick={() => denyConfirm.activate(onDecline)}>{denyConfirm.label("Deny")}</Button>}

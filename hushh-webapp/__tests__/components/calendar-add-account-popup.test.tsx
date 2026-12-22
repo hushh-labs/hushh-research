@@ -66,6 +66,7 @@ vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn(), promise: vi.fn() },
 }));
 
+import { calendarAccountHash } from "@/lib/google/google-oauth-popup";
 import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
@@ -99,6 +100,7 @@ describe("Calendar Add account popup", () => {
   });
   afterEach(() => {
     cleanup();
+    window.localStorage.removeItem("one_google_oauth_popup_ack_v1");
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -110,6 +112,9 @@ describe("Calendar Add account popup", () => {
     await waitFor(() => expect((mocks.popup as unknown as {
       location: { replace: ReturnType<typeof vi.fn> };
     }).location.replace).toHaveBeenCalled());
+    const [request] = mocks.startConnect.mock.calls[0];
+    expect(request).not.toHaveProperty("includeMailAccess");
+    expect(request).not.toHaveProperty("includeMeetingFiles");
     expect(JSON.parse(mocks.popupAttempt)).toMatchObject({ calendarAdditional: true });
   }
 
@@ -143,25 +148,29 @@ describe("Calendar Add account popup", () => {
     expect(screen.queryByTestId("calendar-add-account-permissions")).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue to Google" })).toBeNull();
     expect(mocks.startConnect).toHaveBeenCalledWith(expect.objectContaining({
-      additional: true, accessLevel: "manage", includeMeetingFiles: true, includeMailAccess: true,
+      additional: true, accessLevel: "manage",
     }));
   });
 
   it("returns to the Board with the new account and no second Mail screen", async () => {
+    vi.spyOn(window, "focus").mockImplementation(() => undefined);
     await beginAddAccount();
     mocks.status.mockResolvedValue({
       configured: true, connected: true, status: "connected", access_level: "manage", scope_csv: "",
       accounts: [
         { account_id: "default", connected: true, status: "connected", access_level: "manage" },
-        { account_id: "extra", google_email: "extra@example.com", connected: true, status: "connected", access_level: "manage" },
+        { account_id: "extra", google_email: "extra@example.com", calendar_list_access: true, connected: true, status: "connected", access_level: "manage" },
       ],
     });
     const attempt = JSON.parse(mocks.popupAttempt);
+    const fingerprint = await calendarAccountHash(attempt, "extra");
     await act(async () => window.dispatchEvent(new MessageEvent("message", {
       origin: window.location.origin, source: mocks.popup,
-      data: { schemaVersion: 1, type: "google_oauth_settlement", attemptId: attempt.attemptId, service: "calendar", outcome: "succeeded" },
+      data: { schemaVersion: 1, type: "google_oauth_settlement", attemptId: attempt.attemptId, service: "calendar", outcome: "succeeded", calendarAccountHash: fingerprint },
     })));
-    await waitFor(() => expect(mocks.status.mock.calls.length).toBeGreaterThan(1), { timeout: 5000 });
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem("one_google_oauth_popup_ack_v1") || "null")?.attemptId)
+      .toBe(attempt.attemptId));
+    expect(mocks.status.mock.calls.length).toBeGreaterThan(1);
     expect(screen.queryByTestId("calendar-added-account-mail")).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow Mail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add Calendar account" })).toBeEnabled();

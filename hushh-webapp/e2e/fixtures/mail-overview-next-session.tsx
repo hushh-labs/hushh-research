@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 
-import type { AttentionItem, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefEvidence, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
 import { localDay } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
@@ -33,7 +33,7 @@ function card(name: string, over: Partial<AttentionItem>): AttentionItem {
     due: null,
     term: null,
     action: { kind: "draft_reply", sourceId: id(name), draft: null },
-    evidence: [evidence(name, "Maya Rao", "Could you confirm this by Friday?")],
+    evidence: [evidence(name, over.person ?? "Maya Rao", "Could you confirm this by Friday?")],
     obligations: [],
     ...over,
   };
@@ -53,9 +53,24 @@ function cards(): AttentionItem[] {
   return [
     card("sen", { kind: "follow_up", title: "Get the signed document", context: "IIT KGP", person: "Prof. Sen", due: due(-1, "promised"), signals: { starred: true },
       priority: { level: "important", why: "A signed document is overdue." },
+      evidence: [
+        { ...evidence("other", "Earlier sender", "I can help with the document."), senderAddress: "other@example.test" },
+        { ...evidence("sen", "Prof. Sen", "I will send you the signed document."), senderAddress: "prof.sen@example.test" },
+      ],
       action: { kind: "draft_followup", sourceId: id("sen"), draft: null } }),
     // The order the product sends them: what is due soonest first, then what has no date.
-    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
+    card("sam", {
+      title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday",
+      person: "Sam Iyer, International Events and Conference Operations Team <events-coordination@example.com>",
+      due: due(-1, "needed_by"),
+      summary: "Sam asked you to confirm the booking and send the revised floor plan. The venue deposit was INR 7,500.",
+      priority: { level: "important", why: "The venue is awaiting confirmation." },
+      obligations: [
+        { id: "obl_venue", kind: "reply", title: "Confirm the venue booking", reason: "The venue is awaiting confirmation.", due: due(-1, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue booking")], resolution: null },
+        { id: "obl_plan", kind: "reply", title: "Send the revised floor plan", reason: "The events team needs the revised plan.", due: due(2, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please send the revised floor plan")], resolution: null },
+        { id: "obl_deposit", kind: "reply", title: "Confirm the venue deposit", reason: "Sam confirmed receipt of the deposit.", due: null, term: "within sixty business days after the signed contract arrives", status: "resolved", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue deposit")], resolution: evidence("deposit", "Sam Iyer", "The deposit is confirmed") },
+      ],
+    }),
     card("offer", { title: "Reply to the offer letter", person: "People Operations", due: due(4, "due"), signals: { important: true } }),
     card("morgan", { title: "Choose the payment term", person: "Morgan Lee", term: "30 to 45 days", signals: { reaction: { emoji: "👍", by: "Sam Iyer" } } }),
     card("e5", { title: "Reply to request 5", person: "Asha Nair" }),
@@ -85,7 +100,7 @@ function reminders(): BriefReminder[] {
   ];
 }
 
-function briefFor(name: string, windowDays: number | null): MailBrief {
+function briefFor(name: string): MailBrief {
   const empty = name === "empty";
   const few = name === "few";
   const dense = name === "dense";
@@ -93,7 +108,8 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
   return {
     account: "synthetic-account",
     generatedAt: new Date().toISOString(),
-    coverage: { messages: 18, windowDays: windowDays ?? 7, mayBePartial: false },
+    lastSyncedAt: Math.floor(Date.now() / 1000),
+    coverage: { messages: 18, windowDays: 7, mayBePartial: false, syncComplete: true },
     attention: empty ? [] : few ? all.slice(0, 1) : dense ? [...all, ...all.slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} again` }))] : all,
     updates: empty ? [] : [
       { id: "upd_priya", kind: "approval", title: "Proposal approved", line: "Scope and the budget are confirmed.", person: "Priya Nair", on: day(-1),
@@ -103,7 +119,6 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
         action: { kind: "none", sourceId: null, draft: null }, evidence: [evidence("rent", "Maple Homes", "The due date is now the 3rd.")] },
     ],
     reminders: empty || few ? [] : dense ? [...reminders(), ...reminders().slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} (second)` }))] : reminders(),
-    window: { days: windowDays, needed: windowDays === null },
   };
 }
 
@@ -113,13 +128,26 @@ const MAILBOXES = [
   { accountId: "personal-account", credentialId: "personal-grant", email: "neha.personal@example.com" },
   { accountId: "old-account", credentialId: "old-grant", email: "neha@old-company.example" },
 ];
-const prefixed = (brief: MailBrief, prefix: string): MailBrief => ({
-  ...brief,
-  account: prefix,
-  attention: brief.attention.map((item) => ({ ...item, id: `${prefix}_${item.id}`, action: { ...item.action, sourceId: item.action.sourceId ? `${item.action.sourceId.slice(0, 9)}${prefix.slice(0, 3)}${item.action.sourceId.slice(12)}` : item.action.sourceId } as AttentionItem["action"] })),
-  updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
-  reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
-});
+function prefixed(brief: MailBrief, prefix: string): MailBrief {
+  const source = (value: string) => `ms1.${prefix}_${value.slice(4)}`;
+  const proof = (row: BriefEvidence) => ({ ...row, sourceId: source(row.sourceId) });
+  return {
+    ...brief,
+    account: prefix,
+    attention: brief.attention.map(item => ({
+      ...item, id: `${prefix}_${item.id}`,
+      action: { ...item.action, sourceId: source(item.action.sourceId) },
+      evidence: item.evidence.map(proof),
+      obligations: item.obligations.map(obligation => ({
+        ...obligation,
+        evidence: obligation.evidence.map(proof),
+        resolution: obligation.resolution && proof(obligation.resolution),
+      })),
+    })),
+    updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+    reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+  };
+}
 
 export type FixtureLane = { mailbox: (typeof MAILBOXES)[number]; brief?: MailBrief; updating: boolean; error: boolean };
 export type FixtureSession = {
@@ -130,10 +158,8 @@ export type FixtureSession = {
   briefUpdating: boolean;
   briefError: boolean;
   retryBrief: () => void;
+  extendHistory: (choice: { days: number } | { since: number }) => void;
   mailItems: TodoItem[];
-  chooseScanWindow: (days: number) => void;
-  /** Set by the spec: the last window the owner chose. */
-  chosen: number | null;
   /** Set by the spec: the mailbox the owner opened alone from the status row. */
   chosenMailbox: string | null;
 };
@@ -145,12 +171,21 @@ const emit = () => listeners.forEach((listener) => listener());
 function create(): FixtureSession {
   const name = scenario();
   const everyMailbox = name === "allmail";
+  // A mailbox that was just connected: the board is there at once, the first read is under way, and
+  // what it finds arrives on the same board a moment later.
+  const firstScan = name === "firstscan";
+  if (firstScan) {
+    window.setTimeout(() => {
+      state = { ...state!, briefUpdating: false, brief: briefFor("full") };
+      emit();
+    }, 600);
+  }
   return {
     viewAll: everyMailbox,
     lanes: everyMailbox
       ? [
-          { mailbox: MAILBOXES[0]!, brief: briefFor("full", 7), updating: false, error: false },
-          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few", 7), "personal"), updating: false, error: false },
+          { mailbox: MAILBOXES[0]!, brief: briefFor("full"), updating: false, error: false },
+          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few"), "personal"), updating: false, error: false },
           { mailbox: MAILBOXES[2]!, brief: undefined, updating: false, error: true },
         ]
       : [],
@@ -159,21 +194,21 @@ function create(): FixtureSession {
       emit();
     },
     chosenMailbox: null,
-    brief: briefFor(name === "window" ? "full" : name, name === "window" ? null : 7),
-    briefUpdating: false,
+    brief: firstScan
+      ? { ...briefFor("empty"), scanInProgress: true, scanProgress: { checked: 0, total: null } }
+      : briefFor(name),
+    briefUpdating: firstScan,
     briefError: false,
     retryBrief: () => undefined,
-    mailItems: [],
-    chosen: null,
-    chooseScanWindow(days) {
-      const current = state!;
-      state = { ...current, chosen: days, briefUpdating: true };
-      emit();
-      window.setTimeout(() => {
-        state = { ...state!, briefUpdating: false, brief: briefFor("full", days) };
+    extendHistory: choice => {
+      if ("days" in choice && state) {
+        state = { ...state, brief: {
+          ...state.brief, coverage: { ...state.brief.coverage, windowDays: choice.days },
+        } };
         emit();
-      }, 250);
+      }
     },
+    mailItems: [],
   };
 }
 

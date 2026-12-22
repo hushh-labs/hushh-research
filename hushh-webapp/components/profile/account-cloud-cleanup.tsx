@@ -8,7 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { resolveDeleteAccountAuth } from "@/lib/flows/delete-account";
 import {
   isAzureSignInAvailable,
@@ -222,7 +222,7 @@ export function AccountCloudCleanup(props: Props) {
       </Button>
     </div> : null}
     <AlertDialogFooter className="flex-wrap gap-2">
-      {props.onLeave ? <Button className="min-h-11" variant="outline" onClick={() => void props.onLeave?.()}>Sign out</Button> : null}
+      {props.onLeave ? <Button variant="danger" size="action" onClick={() => void props.onLeave?.()}>Sign out</Button> : null}
       {keepAccount && view?.canCancel && props.onCancel ? <Button className="min-h-11" variant="outline" disabled={busy || finishing} onClick={() => void run("cancel")}>Cancel removal and resume agent</Button> : null}
       <Button className="min-h-11" variant="outline" disabled={busy || finishing} onClick={() => void run("refresh")} data-testid="cloud-cleanup-refresh">Refresh status</Button>
       {!waitingForRetention && (!view?.planDigest || !view.approvalRequired || view.canFinalize) && (!view?.legacyRecovery || view.canFinalize) ? <AlertDialogAction className="min-h-11" variant={view?.planDigest ? "destructive" : "default"}

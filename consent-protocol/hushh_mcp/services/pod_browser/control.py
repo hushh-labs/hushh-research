@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from typing import Literal
@@ -25,6 +26,19 @@ from .downloads import BrowserDownloads
 from .geometry import require_frame_geometry, viewport_for_action
 from .network import public_origin
 from .session_state import RememberedState
+from .source_links import source_link
+
+# Automatic continuation: each segment is 60 agent actions. While a segment
+# makes progress (new screens or pages) the next one starts without the owner,
+# up to AUTO_ACTION_CAP. Owner handback can still extend to OWNER_ACTION_CAP.
+SEGMENT_ACTIONS = 60
+AUTO_ACTION_CAP = 180
+OWNER_ACTION_CAP = 240
+ACTIVE_SECONDS_CAP = 900
+# A loop: this many agent actions in a row without an unseen screen or page.
+NO_PROGRESS_ACTIONS = 20
+_SEGMENT_PROGRESS_MIN = 3
+_MAX_SEEN_FRAMES = 512
 
 
 class BrowserControl:
@@ -51,14 +65,22 @@ class BrowserControl:
         self._epoch = 1
         self._sequence = 0
         self._actions = 0
-        self._max_actions = 60
+        self._max_actions = SEGMENT_ACTIONS
+        self._seen_frames: set[bytes] = set()
+        self._stale_actions = 0
+        self._segment_progress = 0
         self._native_calls: set[str] = set()
         self._active_seconds = 0.0
         self._agent_started = clock()
         self._last_activity = clock()
+        # One holds a finished browser: no model runs, no working time is spent,
+        # and owner input stays refused until the owner takes over.
+        self._standby = False
+        self._held_by_agent = False
         self._initialized = False
         self._frame: BrowserFrame | None = None
         self._visited_origins: list[str] = []
+        self._visited_pages: list[str] = []
         self._revision = 1
         self._outcome_uncertain = False
         self._viewport = BrowserViewport()
@@ -104,16 +126,47 @@ class BrowserControl:
             raise BrowserRefused("BROWSER_CONTROL_CHANGED")
 
     def require_action_budget(self, actor: str) -> None:
-        active_seconds = self._active_seconds + (
-            max(0.0, self._clock() - self._agent_started) if actor == "agent" else 0
-        )
-        if actor == "agent" and (self._actions >= self._max_actions or active_seconds >= 900):
+        if actor != "agent":
+            return
+        if self._stale_actions >= NO_PROGRESS_ACTIONS:
+            raise BrowserRefused("BROWSER_NO_PROGRESS")
+        active_seconds = self._active_seconds + max(0.0, self._clock() - self._agent_started)
+        if active_seconds >= ACTIVE_SECONDS_CAP:
             raise BrowserRefused("BROWSER_CONTINUATION_REQUIRED")
+        if self._actions < self._max_actions:
+            return
+        if self._max_actions < AUTO_ACTION_CAP and self._segment_progress >= _SEGMENT_PROGRESS_MIN:
+            # Progress was made: continue automatically, never past the cap.
+            self._max_actions = min(AUTO_ACTION_CAP, self._max_actions + SEGMENT_ACTIONS)
+            self._segment_progress = 0
+            return
+        raise BrowserRefused("BROWSER_CONTINUATION_REQUIRED")
+
+    def remaining_seconds(self) -> float:
+        """Wall-clock time left on this task's binding."""
+        return float(self.binding.expires_at) - self._wall_clock()
+
+    @property
+    def action_ceiling(self) -> int:
+        """Most agent actions this task can reach without another owner handback."""
+        return max(self._max_actions, AUTO_ACTION_CAP)
+
+    def _record_progress(self, frame: BrowserFrame, *, new_page: bool) -> None:
+        digest = hashlib.sha256(frame.png).digest()
+        novel = new_page or digest not in self._seen_frames
+        if digest not in self._seen_frames and len(self._seen_frames) < _MAX_SEEN_FRAMES:
+            self._seen_frames.add(digest)
+        if novel:
+            self._stale_actions = 0
+            self._segment_progress += 1
+        else:
+            self._stale_actions += 1
 
     def extend_action_budget(self, bonus: int = 60) -> int:
         """Grant +60 continuation steps on explicit owner handback (capped at 240 total)."""
-        step = max(0, min(int(bonus), 60))
-        self._max_actions = min(240, max(self._max_actions, self._actions + step))
+        step = max(0, min(int(bonus), SEGMENT_ACTIONS))
+        self._max_actions = min(OWNER_ACTION_CAP, max(self._max_actions, self._actions + step))
+        self._stale_actions = 0
         return self._max_actions
 
     async def refresh_tabs(self):
@@ -160,6 +213,16 @@ class BrowserControl:
         return self._mode
 
     @property
+    def standby(self) -> bool:
+        """One holds an open browser with nothing to do until the next command."""
+        return self._standby and self._mode == "agent"
+
+    @property
+    def held_by_agent(self) -> bool:
+        """The owner handed a finished browser back; it returns to standby after each goal."""
+        return self._held_by_agent and self._mode == "agent"
+
+    @property
     def latest_frame(self) -> BrowserFrame | None:
         """Memory-only owner preview; never a model observation grant."""
         return None if self._secret_entry else self._frame
@@ -186,19 +249,32 @@ class BrowserControl:
     def visited_origins(self) -> tuple[str, ...]:
         return tuple(self._visited_origins)
 
-    def _record_frame_origin(self, frame: BrowserFrame) -> None:
+    @property
+    def visited_pages(self) -> tuple[str, ...]:
+        """Sanitized page links in first-seen order, bounded; rendered frames only."""
+        return tuple(self._visited_pages)
+
+    def _record_frame_origin(self, frame: BrowserFrame) -> bool:
+        """Record the frame's origin and page link; True when the page is new."""
         if frame.url == "about:blank":
-            return
+            return False
+        link = source_link(frame.url)
+        new_page = link is not None and link not in self._visited_pages
+        if link is not None and new_page:
+            self._visited_pages.append(link)
+            if len(self._visited_pages) > 12:
+                del self._visited_pages[0]
         try:
             parsed = urlsplit(frame.url)
             origin = public_origin(f"{parsed.scheme}://{parsed.netloc}")
         except Exception:
-            return
+            return new_page
         if origin in self._visited_origins:
             self._visited_origins.remove(origin)
         self._visited_origins.insert(0, origin)
         if len(self._visited_origins) > 20:
             del self._visited_origins[20:]
+        return new_page
 
     def _notify(self) -> None:
         if self._on_change is not None:
@@ -240,7 +316,7 @@ class BrowserControl:
             await self._check()
             if self._secret_entry:
                 raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
-            if actor != self._mode or action.control_epoch != self._epoch:
+            if actor != self._mode or action.control_epoch != self._epoch or self.standby:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
             qualified_native_focus = native_focus and (
                 (
@@ -321,7 +397,9 @@ class BrowserControl:
                 self.require_execution_scope(scope)
                 self._viewport = expected
                 self._frame = frame
-                self._record_frame_origin(frame)
+                new_page = self._record_frame_origin(frame)
+                if actor == "agent":
+                    self._record_progress(frame, new_page=new_page)
                 self._revision += 1
                 self._notify()
                 return frame
@@ -351,8 +429,9 @@ class BrowserControl:
         await self._check()
         if self._secret_entry:
             raise BrowserRefused("BROWSER_CREDENTIAL_ENTRY_ACTIVE")
-        if self._mode == "agent":
+        if self._mode == "agent" and not self._standby:
             self._active_seconds += max(0.0, self._clock() - self._agent_started)
+        self._standby = self._held_by_agent = False
         # Publish the observation/input fence before joining an active action.
         self._mode = "owner"
         self._epoch += 1
@@ -378,6 +457,7 @@ class BrowserControl:
             self._secret_entry
             or (self.credentials is not None and self.credentials.owner_pending)
             or self._mode != "agent"
+            or self._standby
             or (expected_epoch is not None and self._epoch != expected_epoch)
         ):
             raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
@@ -470,7 +550,32 @@ class BrowserControl:
                 await install(state.for_origins(approved_origins), approved_origins)
             await self._check()
 
-    async def resume_agent(self) -> BrowserFrame:
+    async def enter_standby(self) -> None:
+        """A goal finished while One holds the browser: keep it open, spend nothing."""
+        async with self._lock:
+            await self._check()
+            if not self.held_by_agent or self._standby:
+                raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            self._active_seconds += max(0.0, self._clock() - self._agent_started)
+            self._standby = True
+            self._revision += 1
+            self._last_activity = self._clock()
+            self._notify()
+
+    async def leave_standby(self) -> None:
+        """A new owner command starts work in the browser One already holds."""
+        async with self._lock:
+            await self._check()
+            if not self.standby:
+                raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            self._standby = False
+            self._agent_started = self._last_activity = self._clock()
+            self._stale_actions = 0
+            self._revision += 1
+            self._notify()
+
+    async def resume_agent(self, *, standby: bool = False) -> BrowserFrame:
+        """Hand the browser back to One, working or (``standby``) waiting for a command."""
         async with self._lock:
             await self._check()
             if self._mode != "owner":
@@ -503,7 +608,9 @@ class BrowserControl:
                 self.credentials.owner_pending = False
                 self.credentials.selection = None
             self._mode = "agent"
+            self._standby = self._held_by_agent = standby
             self._agent_started = self._clock()
+            self._stale_actions = 0
             self._epoch += 1
             self._revision += 1
             self._last_activity = self._clock()
@@ -532,6 +639,7 @@ class BrowserControl:
             self._epoch += 1
             self._revision += 1
             self._frame = None
+            self._live_screencast = None
             self._notify()
             await self._executor.close()
             self._initialized = False

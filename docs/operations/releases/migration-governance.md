@@ -24,7 +24,7 @@ stateDiagram-v2
   replay: repo and production default
 
   observe: advisory lock acquired
-  observe: creates and reads the schema_migrations_v2 ledger
+  observe: reads the existing migration ledger without DDL
   observe: validates recorded checksums
   observe: executes no migration bodies
 
@@ -295,9 +295,11 @@ to avoid that refusal.
 
 - `replay` preserves the historical replay-all behavior. It remains the repo
   and production default until a separately approved production cutover.
-- `observe` acquires the migration advisory lock, creates/reads the additive
-  ledger authority, and validates any recorded checksums. It executes no
-  migration bodies.
+- `observe` acquires the migration advisory lock and checks recorded checksums
+  without creating or altering the ledger or executing migration bodies. A
+  confirmed absent ledger has no recorded checksums to compare. It supplies
+  no baseline or proof that the schema meets a release contract. A failed
+  inspection must stop the check. Verify schema readiness separately.
 - `ledger` requires a verified baseline marker and executes only pending
   migrations. It fails closed when the baseline is absent or an accepted
   checksum changes. For transactional entries (`transactional=true`),

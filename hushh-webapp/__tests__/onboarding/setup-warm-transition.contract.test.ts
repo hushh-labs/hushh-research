@@ -17,17 +17,17 @@ vi.mock("next/navigation", () => ({ useRouter: () => setup.router, usePathname: 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: setup.user, userId: setup.owner, loading: false }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null }) }));
 vi.mock("@/lib/testing/native-test", () => ({ useNativeTestConfig: () => ({ enabled: false }) }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: setup.error } }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: setup.error } }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));
 vi.mock("@/lib/services/onboarding-route-cookie", () => ({ setOnboardingRequiredCookie: vi.fn(), setOnboardingFlowActiveCookie: vi.fn() }));
 vi.mock("@/lib/services/vault-service", () => ({ VaultService: { checkVault: async () => false } }));
-vi.mock("@/lib/services/kai-profile-service", () => ({ KaiProfileService: {}, computeRiskScore: () => 3, mapRiskProfile: () => "balanced", resolveKaiOnboardingCompletion: () => ({ completed: false }) }));
+vi.mock("@/lib/services/finance-profile-service", () => ({ KaiProfileService: {}, computeRiskScore: () => 3, mapRiskProfile: () => "balanced", resolveKaiOnboardingCompletion: () => ({ completed: false }) }));
 vi.mock("@/lib/services/pre-vault-onboarding-service", () => ({ PreVaultOnboardingService: { load: async () => null, saveDraft: setup.save } }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({ PreVaultUserStateService: { bootstrapState: setup.bootstrap, syncOnboardingJourney: setup.sync, isSetupResolved: () => false } }));
 vi.mock("@/components/onboarding/setup/setup-capability-coordinator", () => ({ useSetupCapabilityCoordinator: () => ({ isReady: true }), SetupCapabilityLoading: () => null, SetupCapabilityTerminalFooter: () => null }));
 vi.mock("@/components/app-ui/native-test-beacon", () => ({ NativeTestBeacon: () => null }));
-vi.mock("@/components/kai/onboarding/kai-invite-handshake", () => ({ KaiInviteHandshake: () => null }));
+vi.mock("@/components/finance/onboarding/finance-invite-handshake", () => ({ KaiInviteHandshake: () => null }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({ VaultUnlockDialog: () => null }));
 
 afterEach(() => { cleanup(); publishValidatedAuthSessionOwner(null); });
@@ -204,7 +204,7 @@ describe("setup warm-transition contract", () => {
   });
 
   it("lets resolved Finance re-entry start Plaid without setup callback writes", () => {
-    const flow = read("components/kai/kai-flow.tsx");
+    const flow = read("components/finance/finance-flow.tsx");
     const plaidConnect = flow.slice(
       flow.indexOf("const handleConnectPlaid"),
       flow.indexOf("useEffect(() => {\n    if (!resumePlaidAfterVault)"),
@@ -229,7 +229,7 @@ describe("setup warm-transition contract", () => {
   });
 
   it("does not send an unconfirmed Finance source choice to Kai", () => {
-    const flow = read("components/kai/kai-flow.tsx");
+    const flow = read("components/finance/finance-flow.tsx");
     const start = flow.indexOf("const finishFinanceSetupIfActive");
     expect(start).toBeGreaterThan(-1);
     const end = flow.indexOf("\n  // Streaming state for real-time progress", start);

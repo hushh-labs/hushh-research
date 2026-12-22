@@ -52,4 +52,97 @@ describe("AgentMarkdown", () => {
     expect(writeText).toHaveBeenCalledWith("curl -sS https://example.com/a?b=1 -o out.csv");
     expect(screen.getByRole("button", { name: "Code copied" })).toBeInTheDocument();
   });
+  it("keeps one plain space around bold words, inline code, links and punctuation", () => {
+    const { container } = render(
+      <AgentMarkdown
+        text={
+          "The invite for\u2003\u00a0**Ana** at **5:29 AM** is ready" +
+          " ( `works_once` , Google Meet). Your calendar ( [mail@example.com](mailto:mail@example.com) ) is\u200b \u200b**read-only** ."
+        }
+      />,
+    );
+    expect(container.textContent).toBe(
+      "The invite for Ana at 5:29 AM is ready (works_once, Google Meet). Your calendar (mail@example.com) is read-only.",
+    );
+  });
+
+  it("leaves code and ordinary spacing exactly as written", () => {
+    const { container } = render(
+      <AgentMarkdown text={"Run `a  ( b )` then (see below), and keep **this** as is.\n\n```\nx  =  ( 1 )\n```"} />,
+    );
+    expect(container.querySelector("p code")?.textContent).toBe("a  ( b )");
+    expect(container.querySelector("p")?.textContent).toBe("Run a  ( b ) then (see below), and keep this as is.");
+    expect(container.querySelector("pre code")?.textContent).toBe("x  =  ( 1 )");
+  });
+
+  it("gives ordered lists wide enough left padding (pl-7) so two-digit markers never clip", () => {
+    const items = Array.from({ length: 12 }, (_, idx) => `${idx + 1}. Step ${idx + 1}`).join("\n");
+    const { container } = render(<AgentMarkdown text={items} />);
+    const ol = container.querySelector("ol");
+    expect(ol).not.toBeNull();
+    expect(ol).toHaveClass("pl-7");
+    expect(ol).not.toHaveClass("pl-5");
+    expect(container.querySelectorAll("ol > li")).toHaveLength(12);
+  });
+
+  it("renders H1-H6 hierarchy, explicit table alignment, inline styles, and soft line breaks", () => {
+    const md = [
+      "# Heading 1",
+      "## Heading 2",
+      "### Heading 3",
+      "#### Heading 4",
+      "##### Heading 5",
+      "###### Heading 6",
+      "",
+      "Line one",
+      "Line two with *italic*, **bold**, ***both***, and ~~removed~~.",
+      "",
+      "| Metric | Status | Target |",
+      "|:---|:---:|---:|",
+      "| Latency | 12 | 24 |",
+    ].join("\n");
+
+    const { container } = render(<AgentMarkdown text={md} />);
+    for (let level = 1; level <= 6; level += 1) {
+      expect(container.querySelector(`[data-md-heading-level="${level}"]`)).not.toBeNull();
+    }
+    expect(container.querySelector("p br")).not.toBeNull();
+    expect(container.querySelector("del")?.textContent).toBe("removed");
+    const cells = [...container.querySelectorAll("tbody td")];
+    expect(cells[0]).toHaveStyle({ textAlign: "left" });
+    expect(cells[1]).toHaveStyle({ textAlign: "center" });
+    expect(cells[2]).toHaveStyle({ textAlign: "right" });
+  });
+
+  it("renders callouts, collapsible details safely, currency without math misparse, and streaming mermaid placeholder", () => {
+    const md = [
+      "> [!NOTE]",
+      "> Synced from your private vault.",
+      "",
+      "> [!WARNING]",
+      "> Fares change frequently.",
+      "",
+      "Nonstop is **$842.60** and one-stop is $796.10, while energy is $E = mc^2$.",
+      "",
+      ":::details Diagnostic log",
+      "Status: **OK**",
+      ":::",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  A[Start] --> B[Finish]",
+    ].join("\n");
+
+    const { container } = render(<AgentMarkdown text={md} />);
+    expect(container.querySelector('[data-agent-callout="note"]')).not.toBeNull();
+    expect(container.querySelector('[data-agent-callout="warning"]')).not.toBeNull();
+    expect(container.textContent).toContain("$842.60");
+    expect(container.textContent).toContain("$796.10");
+    expect(container.querySelectorAll('[data-agent-math-rendered="inline"]')).toHaveLength(1);
+    expect(container.querySelector("details[data-agent-details] summary")?.textContent).toBe(
+      "Diagnostic log",
+    );
+    expect(container.querySelector('[data-agent-mermaid-state="streaming"]')).not.toBeNull();
+    expect(container.querySelector("[data-agent-mermaid-placeholder]")).not.toBeNull();
+  });
 });

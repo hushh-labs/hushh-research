@@ -1,7 +1,7 @@
 import pytest
 
-from hushh_mcp.agents.kai.sentiment_agent import sentiment_agent
-from hushh_mcp.agents.kai.valuation_agent import valuation_agent
+from hushh_mcp.agents.finance.sentiment_agent import sentiment_agent
+from hushh_mcp.agents.finance.valuation_agent import valuation_agent
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@ import {
   coerceA2uiDateObjectToString,
   compactRedundantA2uiProse,
   formatA2uiIsoDateTime,
+  formatMarketQuoteCurrencyValue,
   humanizeA2uiCellValue,
   humanizeA2uiCopy,
   humanizeA2uiKeyLabel,
@@ -42,9 +43,23 @@ describe("humanizeA2uiCopy and everyday persona vocabulary", () => {
     expect(humanizeA2uiCopy("Working inside isolated Confidential Sandbox")).toBe(
       "Browsing privately for you",
     );
+    expect(humanizeA2uiCopy("Google Calendar is connected in this Private Sandbox.")).toBe(
+      "Google Calendar is connected and ready.",
+    );
+    expect(humanizeA2uiCopy("Working inside isolated Private Sandbox")).toBe(
+      "Browsing privately for you",
+    );
+    expect(humanizeA2uiCopy("Opened in Private Sandbox Browser")).toBe("Opened in Private Browser");
     expect(humanizeA2uiCopy("Custom MCP Connectors")).toBe("Custom connections");
     expect(humanizeA2uiCopy("Add MCP server")).toBe("Add connection");
     expect(humanizeA2uiCopy("Recurring pod schedule")).toBe("Recurring schedule");
+    expect(humanizeA2uiCopy("Source: Yahoo Chart (Batch)")).toBe("Source: Market Data");
+    expect(humanizeA2uiCopy("Yahoo Chart")).toBe("Market Data");
+    expect(humanizeA2uiCopy("yfinance")).toBe("Market Data");
+    expect(formatMarketQuoteCurrencyValue("RELIANCE.NS", "$1,246.00")).toBe("₹1,246.00");
+    expect(formatMarketQuoteCurrencyValue("RELIANCE.BO", "$1,245.75")).toBe("₹1,245.75");
+    expect(formatMarketQuoteCurrencyValue("TCS.NS", "$2,540.00")).toBe("₹2,540.00");
+    expect(formatMarketQuoteCurrencyValue("NVDA", "$137.25")).toBe("$137.25");
     expect(humanizeA2uiKeyLabel("Scope")).toBe("Access");
   });
 
@@ -209,5 +224,58 @@ describe("compactRedundantA2uiProse", () => {
     const concise =
       "Yes, you can link another Gmail account right from the card below whenever you are ready.";
     expect(compactRedundantA2uiProse(concise, surfaces)).toBe(concise);
+  });
+
+  it("NEVER truncates Finance verdict, stock comparison table, or advisor prose when SavedPortfolio or Finance DataTable cards attach", () => {
+    const financeSurfaces = reduceA2ui([
+      {
+        version: "1.0",
+        createSurface: {
+          catalogId: ONE_A2UI_CATALOG,
+          surfaceId: "market_quotes_nvda_amd",
+          components: [
+            { id: "root", component: "SurfaceCard", title: "Live market quotes", children: ["tbl"] },
+            {
+              id: "tbl",
+              component: "DataTable",
+              label: "Quotes",
+              columns: ["Ticker", "Price", "Change"],
+              rows: [
+                ["NVDA", "$123.89", "+3.92%"],
+                ["AMD", "$457.18", "+9.95%"],
+              ],
+            },
+          ],
+        },
+      },
+      {
+        version: "1.0",
+        updateDataModel: {
+          surfaceId: "market_quotes_nvda_amd",
+          path: "/",
+          value: { surfaceKind: "market_quotes" },
+        },
+      },
+    ]);
+
+    const comparisonProse = [
+      "Side-by-side winner: **NVDA** offers stronger upside and lower forward multiple than AMD.",
+      "",
+      "### NVDA vs. AMD Comparison",
+      "| Metric | NVDA | AMD |",
+      "| --- | --- | --- |",
+      "| Spot | $123.89 | $457.18 |",
+      "| Target Upside | +87.3% | +40.7% |",
+      "",
+      "- Pullback entry for NVDA: $117.70",
+      "- Pullback entry for AMD: $434.32",
+      "- Verify advisors on [SEC IAPD](https://adviserinfo.sec.gov) or [FINRA BrokerCheck](https://brokercheck.finra.org).",
+    ].join("\n");
+
+    const preserved = compactRedundantA2uiProse(comparisonProse, financeSurfaces);
+    expect(preserved).toContain("### NVDA vs. AMD Comparison");
+    expect(preserved).toContain("| Target Upside | +87.3% | +40.7% |");
+    expect(preserved).toContain("Pullback entry for NVDA: $117.70");
+    expect(preserved).toContain("https://adviserinfo.sec.gov");
   });
 });

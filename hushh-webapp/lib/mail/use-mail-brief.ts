@@ -8,7 +8,7 @@ import {
   type BriefStage,
   type MailBrief,
   type MailCompleted,
-  type ScanWindowDays,
+  type SharedMailHistoryDays,
 } from "@/lib/mail/mail-brief-client";
 import {
   MailOverviewError,
@@ -63,8 +63,7 @@ export type MailBriefState = {
   stage: BriefStage | null;
   completed: BriefPart<MailCompleted>;
   refresh: () => void;
-  /** Answer "how far back should One look?" for this mailbox. Only the first answer counts. */
-  chooseScanWindow: (days: ScanWindowDays) => void;
+  changeHistory?: (days: SharedMailHistoryDays) => void;
 };
 
 function cacheKey(userId: string, scope: string): string {
@@ -116,9 +115,6 @@ export function useMailBrief(input: {
   const flight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const latestScope = useRef(scope);
   latestScope.current = scope;
-  // The owner's answer belongs to the mailbox it was given for. It is sent until the hub reports the
-  // window no longer needs one (it saved it), then forgotten.
-  const windowChoice = useRef<{ scope: string; days: ScanWindowDays } | null>(null);
 
   // A different owner, mailbox or account never inherits what the last one showed.
   if (state.scope !== scope) {
@@ -134,14 +130,13 @@ export function useMailBrief(input: {
     });
   }
 
-  const load = useCallback(() => {
+  const load = useCallback((historyDays?: SharedMailHistoryDays, verifiedAccount?: string) => {
     if (!ready || flight.current?.scope === scope) return;
     flight.current?.controller.abort();
     const controller = new AbortController();
     flight.current = { scope, controller };
     const token = vaultOwnerToken as string;
-    const answer = windowChoice.current?.scope === scope ? windowChoice.current.days : null;
-    const auth = { vaultOwnerToken: token, expectedAccount, signal: controller.signal };
+    const auth = { vaultOwnerToken: token, expectedAccount: expectedAccount ?? verifiedAccount ?? null, signal: controller.signal };
     const current = () => latestScope.current === scope && isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
     const begin = <T,>(part: BriefPart<T>): BriefPart<T> => ({
       ...part,
@@ -164,9 +159,6 @@ export function useMailBrief(input: {
             throw new MailOverviewError("account_changed");
           }
           const fetchedAt = Date.now();
-          if (pick === "brief" && windowChoice.current?.scope === scope && !(data as unknown as MailBrief).window?.needed) {
-            windowChoice.current = null;
-          }
           const cacheable = cachedNow();
           if (userId && accountKey) {
             CacheService.getInstance().set<Cached>(
@@ -215,7 +207,7 @@ export function useMailBrief(input: {
       });
 
     void Promise.all([
-      settle("brief", fetchMailBrief({ ...auth, scanWindowDays: answer, onStage: (step) => { if (current()) setStage(step); } })),
+      settle("brief", fetchMailBrief({ ...auth, ...(historyDays !== undefined && {historyDays}), onStage: (step) => { if (current()) setStage(step); } })),
       settle("completed", fetchMailCompleted(auth)),
     ]).finally(() => {
       if (flight.current?.controller === controller) {
@@ -252,15 +244,16 @@ export function useMailBrief(input: {
     load();
   }, [load]);
 
-  const chooseScanWindow = useCallback(
-    (days: ScanWindowDays) => {
-      windowChoice.current = { scope, days };
-      refresh();
-    },
-    [scope, refresh],
-  );
+  const verifiedAccount = expectedAccount ?? (state.scope === scope ? state.brief.data?.account : undefined);
+  const changeHistory = useCallback((days: SharedMailHistoryDays) => {
+    if (!ready || !verifiedAccount || latestScope.current !== scope || !isVaultSessionEpochCurrent(epoch)) return;
+    flight.current?.controller.abort();
+    flight.current = null;
+    load(days, verifiedAccount);
+  }, [ready, verifiedAccount, scope, epoch, load]);
 
-  return { brief: state.brief, stage, completed: state.completed, refresh, chooseScanWindow };
+  return { brief: state.brief, stage, completed: state.completed, refresh,
+    changeHistory: ready && verifiedAccount ? changeHistory : undefined };
 }
 
 /** Forget what the brief held for one owner (sign-out, disconnect). */

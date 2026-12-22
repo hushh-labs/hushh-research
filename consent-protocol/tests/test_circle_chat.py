@@ -70,6 +70,11 @@ def chat_db():
             cursor.execute((ROOT / "db/migrations/012_user_push_tokens.sql").read_text())
             cursor.execute((ROOT / "db/migrations/201_account_deletion_tombstones.sql").read_text())
             for _ in range(2):
+                cursor.execute(
+                    (
+                        ROOT / "db/migrations/494_direct_message_conversation_preferences.sql"
+                    ).read_text()
+                )
                 cursor.execute((ROOT / "db/migrations/265_circle_chat.sql").read_text())
                 cursor.execute(
                     (ROOT / "db/migrations/266_circle_chat_presentation.sql").read_text()
@@ -1082,6 +1087,46 @@ def test_reaction_route_rejects_unsupported_emoji_before_database_access():
     assert "no-store" in response.headers["cache-control"]
 
 
+def test_revision_uses_for_share_while_writers_keep_for_update():
+    from contextlib import contextmanager
+
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return iter(self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeConn:
+        def execute(self, statement, _params=None):
+            sql = str(statement)
+            executed_sql.append(sql)
+            if "one_location_circles" in sql:
+                return _FakeResult([{"name": "Team", "joined_at": "2026-01-01T00:00:00Z"}])
+            return _FakeResult([{"latest": 42}])
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield _FakeConn()
+
+    service = CircleChatService(SimpleNamespace(engine=_FakeEngine()))
+    result = service.revision("alice", str(uuid.uuid4()))
+    assert result == {"latestSequence": 42}
+    circle_lock_sql = next(sql for sql in executed_sql if "one_location_circles" in sql)
+    assert "FOR SHARE OF c" in circle_lock_sql
+    assert "FOR UPDATE OF c" not in circle_lock_sql
+
+    executed_sql.clear()
+    service._circle(_FakeConn(), "alice", str(uuid.uuid4()))
+    assert "FOR UPDATE OF c" in executed_sql[0]
+
+
 def test_large_reconnect_gap_is_ordered_unique_and_independent_of_doorbell_delivery(
     chat_db, monkeypatch
 ):
@@ -1990,6 +2035,171 @@ def test_direct_push_transaction_queue_read_block_and_expiry(chat_db, monkeypatc
     }
 
 
+def _seed_private_people_preferences(db):
+    from hushh_mcp.services.direct_message_preferences import DirectMessagePreferencesService
+
+    _seed(db)
+    conversation = str(uuid.uuid4())
+    with db.engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO conversations VALUES (:id,'alice','bob')"), {"id": conversation}
+        )
+    return DirectMessagePreferencesService(db), conversation
+
+
+def test_people_preferences_persist_independent_owner_changes_and_idempotent_timestamps(chat_db):
+    from hushh_mcp.services.direct_message_preferences import (
+        DirectMessagePreferencesError,
+        DirectMessagePreferencesService,
+    )
+
+    service, conversation = _seed_private_people_preferences(chat_db)
+    assert service.get("alice", conversation) == {
+        "conversationId": conversation,
+        "muted": False,
+        "favorite": False,
+        "pinnedAt": None,
+        "archivedAt": None,
+        "updatedAt": None,
+    }
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = [
+            pool.submit(service.update, "alice", conversation, changes)
+            for changes in ({"muted": True}, {"favorite": True})
+        ]
+        for write in writes:
+            write.result(timeout=10)
+    saved = service.update("alice", conversation, {"pinned": True, "archived": True})
+    assert saved["muted"] and saved["favorite"] and saved["pinnedAt"] and saved["archivedAt"]
+    assert service.update("alice", conversation, {"pinned": True, "archived": True}) == saved
+    assert DirectMessagePreferencesService(chat_db).get("alice", conversation) == saved
+    assert not service.get("bob", conversation)["muted"]
+    cleared = service.update("alice", conversation, {"muted": False, "pinned": False})
+    assert not cleared["muted"] and cleared["pinnedAt"] is None
+    assert cleared["favorite"] and cleared["archivedAt"] == saved["archivedAt"]
+    for operation in (
+        lambda: service.get("outsider", conversation),
+        lambda: service.update("outsider", conversation, {"muted": True}),
+    ):
+        with pytest.raises(DirectMessagePreferencesError) as error:
+            operation()
+        assert error.value.status_code == 404
+    with chat_db.engine.connect() as conn:
+        assert (
+            conn.execute(
+                text("SELECT count(*) FROM direct_message_conversation_preferences")
+            ).scalar()
+            == 1
+        )
+
+
+def test_people_preference_migration_guards_ownership_erasure_and_lossy_rollback(chat_db):
+    service, conversation = _seed_private_people_preferences(chat_db)
+    service.update("alice", conversation, {"muted": True})
+    for statement in (
+        "INSERT INTO direct_message_conversation_preferences(user_id,conversation_id) VALUES('outsider',:id)",
+        "UPDATE direct_message_conversation_preferences SET user_id='bob' WHERE conversation_id=:id",
+    ):
+        with pytest.raises(IntegrityError):
+            with chat_db.engine.begin() as conn:
+                conn.execute(text(statement), {"id": conversation})
+    rollback = (
+        ROOT / "db/migrations/rollback/494_direct_message_conversation_preferences.rollback.sql"
+    ).read_text()
+    with pytest.raises(Exception, match="contain_state_retain_table"):
+        with chat_db.engine.begin() as conn:
+            conn.exec_driver_sql(rollback)
+    with chat_db.engine.begin() as conn:
+        assert conn.execute(
+            text(
+                "SELECT relrowsecurity AND NOT relforcerowsecurity FROM pg_class WHERE oid='direct_message_conversation_preferences'::regclass"
+            )
+        ).scalar()
+        assert (
+            conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_policy WHERE polrelid='direct_message_conversation_preferences'::regclass"
+                )
+            ).scalar()
+            == 0
+        )
+        conn.execute(text("DELETE FROM actor_profiles WHERE user_id='alice'"))
+        assert (
+            conn.execute(
+                text("SELECT count(*) FROM direct_message_conversation_preferences")
+            ).scalar()
+            == 0
+        )
+    with pytest.raises(IntegrityError, match="delet|tombstone|closed"):
+        service.update("alice", conversation, {"muted": True})
+    with chat_db.engine.begin() as conn:
+        conn.exec_driver_sql(rollback)
+        conn.exec_driver_sql(rollback)
+
+
+@pytest.mark.parametrize("mute_after_admission", [False, True])
+def test_people_mute_suppresses_push_at_both_delivery_boundaries_without_marking_read(
+    chat_db, monkeypatch, mute_after_admission
+):
+    from hushh_mcp.services import direct_message_notifications as direct_push
+    from hushh_mcp.services.direct_messages_service import DirectMessageCipher
+
+    service, conversation = _seed_private_people_preferences(chat_db)
+    monkeypatch.setenv("DIRECT_MESSAGE_ENCRYPTION_KEY_V1", _b64(32))
+    monkeypatch.setattr(direct_push, "get_db", lambda: chat_db)
+    with chat_db.engine.begin() as conn:
+        conn.execute(text("INSERT INTO connections(user_a_id,user_b_id) VALUES ('alice','bob')"))
+    if not mute_after_admission:
+        service.update("bob", conversation, {"muted": True})
+    message = str(uuid.uuid4())
+    sealed = DirectMessageCipher().seal(
+        "Private fixture", conversation_id=conversation, message_id=message, sender_user_id="alice"
+    )
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO messages(id,conversation_id,sender_user_id,content_ciphertext,content_iv,content_algorithm) VALUES (:id,:conversation,'alice',:content_ciphertext,:content_iv,:content_algorithm)"
+            ),
+            {"id": message, "conversation": conversation, **sealed},
+        )
+        conn.execute(
+            text("UPDATE direct_message_push_outbox SET due_at=now() WHERE message_id=:id"),
+            {"id": message},
+        )
+    attempts = []
+
+    def deliver(*args, eligible, **kwargs):
+        attempts.append(True)
+        assert eligible(False)
+        service.update("bob", conversation, {"muted": True})
+        assert not eligible(False) and not eligible(True)
+        return False
+
+    monkeypatch.setattr(direct_push, "deliver_chat_push", deliver)
+    direct_push.dispatch_direct_message_pushes()
+    assert len(attempts) == int(mute_after_admission)
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE direct_message_push_outbox SET due_at=now() WHERE message_id=:id"),
+            {"id": message},
+        )
+    direct_push.dispatch_direct_message_pushes()
+    with chat_db.engine.connect() as conn:
+        assert (
+            conn.execute(
+                text("SELECT status FROM direct_message_push_outbox WHERE message_id=:id"),
+                {"id": message},
+            ).scalar()
+            == "suppressed"
+        )
+        assert conn.execute(
+            text(
+                "SELECT read_at IS NULL AND deleted_for_recipient_at IS NULL FROM messages WHERE id=:id"
+            ),
+            {"id": message},
+        ).scalar()
+
+
 def test_initial_owner_join_is_hidden_but_real_membership_events_remain(chat_db):
     service = CircleChatService(chat_db)
     circle = _seed(chat_db)
@@ -2007,3 +2217,43 @@ def test_initial_owner_join_is_hidden_but_real_membership_events_remain(chat_db)
     assert (
         sum(e["subjectName"] == "Alice" for e in service.messages("alice", circle)["events"]) == 1
     )
+
+
+def test_inbox_projects_only_current_membership_visible_messages_and_unread(chat_db):
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    first = service.send("alice", circle, _payload(service, circle))
+    latest = service.send("alice", circle, _payload(service, circle))
+    rows = service.inbox("bob", [circle])["items"]
+    assert len(rows) == 1 and rows[0]["circleId"] == circle
+    assert rows[0]["latest"]["id"] == latest["id"]
+    assert rows[0]["unreadCount"] == 2
+    assert rows[0]["latest"]["envelope"] == service.messages("bob", circle)["items"][-1]["envelope"]
+    assert service.inbox("outsider", [circle])["items"] == []
+    service.read("bob", circle, first["sequence"])
+    assert service.inbox("bob", [circle])["items"][0]["unreadCount"] == 1
+    service.mutate("bob", circle, latest["id"], {}, scope="me")
+    row = service.inbox("bob", [circle])["items"][0]
+    assert row["latest"]["id"] == first["id"] and row["unreadCount"] == 0
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE circle_id=CAST(:circle AS uuid) AND user_id='bob'"
+            ),
+            {"circle": circle},
+        )
+    assert service.inbox("bob", [circle])["items"] == []
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE one_location_circles SET status='deleted' WHERE id=CAST(:circle AS uuid)"),
+            {"circle": circle},
+        )
+    assert service.inbox("alice", [circle])["items"] == []
+
+
+def test_inbox_rejects_unbounded_batches_before_database_access():
+    service = CircleChatService(SimpleNamespace())
+    for ids in [[], [str(uuid.uuid4()) for _ in range(51)]]:
+        with pytest.raises(CircleChatError) as error:
+            service.inbox("alice", ids)
+        assert error.value.status == 422

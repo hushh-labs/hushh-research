@@ -8,7 +8,7 @@ import {
   TrashIcon as Trash2,
 } from "@/components/icons";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { AgentAiReadiness } from "@/lib/one/ai-selection-agent";
 
@@ -20,6 +20,7 @@ export function OwnerKeyContent({
   providerName,
   busy,
   vault,
+  canStagePreVault = false,
   needsVaultCreation,
   lastFailure,
   draftKey,
@@ -40,9 +41,10 @@ export function OwnerKeyContent({
   providerName: string;
   busy: "checking" | "removing" | "updating" | null;
   vault: boolean;
+  canStagePreVault?: boolean;
   needsVaultCreation: boolean;
   lastFailure: string | null;
-  provider: "openai";
+  provider: "openai" | "anthropic";
   draftKey: string;
   notice: KeyNotice;
   defaultModel: string | null;
@@ -131,7 +133,7 @@ export function OwnerKeyContent({
         )}
       </>
     );
-  } else if (!vault) {
+  } else if (!vault && !canStagePreVault) {
     body = (
       <>
         <HelperText>{`Unlock your vault to use your own ${providerName} key.`}</HelperText>

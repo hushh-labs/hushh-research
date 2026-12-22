@@ -190,4 +190,32 @@ describe("KeyboardInsetManager on mobile web", () => {
       "html.native-keyboard-inset:not(.kb-resizes) :is([data-agent-dock-chat], [data-messages-dock]):not([data-native-agent-dock]) [data-bottom-shell-agent-slot]",
     );
   });
+
+  it("sizes the open mobile-web history drawer against visualViewport metrics while preserving native Capacitor rules", () => {
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+
+    // General mobile-web rule uses --kb-visible-top / --kb-visible-height with bottom: auto
+    // so Android Chrome's bottom toolbar is never double-subtracted against 100dvh.
+    expect(css).toContain(
+      'html.kb-open:not(.native-keyboard-inset) [data-agent-history-drawer][data-state="open"]',
+    );
+    expect(css).toContain("var(--kb-visible-top, 0px)");
+    expect(css).toContain("var(--kb-visible-height, 100dvh)");
+    expect(css).toContain("bottom: auto !important;");
+
+    // Mobile media-query rule explicitly anchors mobile web to the visible viewport band
+    // and scopes the legacy --kb-height / 100dvh subtraction to native Capacitor shells.
+    expect(css).toContain(
+      'html.kb-open:not(.native-keyboard-inset):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"]',
+    );
+    expect(css).toContain(
+      'html.native-keyboard-inset [data-agent-history-drawer][data-state="open"]',
+    );
+    expect(css).toContain(
+      'html.native-keyboard-inset.kb-open:not(.kb-resizes).native-reserved-chrome.native-full-window-overlays:not([data-session-check-active]) [data-agent-history-drawer][data-state="open"]',
+    );
+    expect(css).not.toContain(
+      'html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="open"]',
+    );
+  });
 });

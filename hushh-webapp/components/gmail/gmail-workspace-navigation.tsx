@@ -3,8 +3,10 @@
 import type { ReactNode } from "react";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { ROUTES } from "@/lib/navigation/routes";
+
+import styles from "./mail-workspace.module.css";
 
 /**
  * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
@@ -35,7 +37,7 @@ export function GmailWorkspaceNavigation({
 }) {
   return (
     <TopBarRouteExtension width="agent">
-      <div data-top-chrome-collapse-consumer="">
+      <div className={styles.navigation} data-top-chrome-collapse-consumer="">
         <TopShellTabs
           ariaLabel="Gmail workspace"
           tabSet={{
@@ -70,6 +72,7 @@ export function GmailWorkspacePanels({
   return (
     <SwipeViews
       disabled
+      instantSelection
       options={OPTIONS}
       tabSetId={TAB_SET_ID}
       activeValue={gmailWorkspaceTab(value)}
@@ -77,11 +80,12 @@ export function GmailWorkspacePanels({
       panelInset="none"
       viewportMinHeight="fill"
       heightMode="active"
+      className={styles.workspacePanels}
     >
       {OPTIONS.map((option) => (
         // Tabs sit side by side in the pager. Each one is cut off at its own edge, so the soft shadow of a
         // card that reaches the edge never shows as a grey strip inside the tab next to it.
-        <div key={option.value} className="space-y-4 overflow-x-clip">
+        <div key={option.value} className={`space-y-4 overflow-x-clip ${styles.workspacePanel}`}>
           {panels[option.value]}
         </div>
       ))}

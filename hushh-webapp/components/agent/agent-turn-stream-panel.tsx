@@ -6,7 +6,6 @@ export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order"
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
-  A2uiSurfaceView,
   type A2uiAgentBridgeInstance,
   type A2uiSurfaceActionHandler,
 } from "@/components/a2ui/a2ui-surface-view";
@@ -15,7 +14,7 @@ import {
   type AppStreamProgressItem,
 } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
-import { AgentStructuredExperienceView, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
+import { AgentStructuredExperienceView, AgentTurnSurface, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
 import type {
   AgentStructuredExperience,
   AgentStructuredExperienceWithPresentation,
@@ -208,6 +207,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "propose_calendar_event",
   "propose_calendar_reschedule",
   "propose_calendar_cancellation",
+  "confirm_prepared_calendar_proposal",
 ]);
 
 const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([
@@ -292,6 +292,7 @@ export type AgentTurnStreamPanelProps = {
   streamEvents: AgentVisibleStreamEvent[];
   responseText: string;
   isStreaming: boolean;
+  textSettled?: boolean;
   isError?: boolean;
   pendingPhase?: OneTurnPendingPhase;
   pendingLabel?: string | null;
@@ -525,6 +526,7 @@ export function AgentTurnStreamPanel({
   streamEvents = [],
   responseText,
   isStreaming,
+  textSettled = false,
   isError = false,
   pendingPhase = "thinking",
   pendingLabel = null,
@@ -639,7 +641,25 @@ export function AgentTurnStreamPanel({
       const prov = typeof experience.surface.dataModel?.provider === "string"
         ? experience.surface.dataModel.provider
         : "";
-      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
+      const ticker = typeof experience.surface.dataModel?.ticker === "string"
+        ? experience.surface.dataModel.ticker.trim().toUpperCase()
+        : "";
+      const section = typeof experience.surface.dataModel?.section === "string"
+        ? experience.surface.dataModel.section.trim().toLowerCase()
+        : "";
+      const mode = typeof experience.surface.dataModel?.mode === "string"
+        ? experience.surface.dataModel.mode.trim().toLowerCase()
+        : "";
+      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}:${ticker}:${section}:${mode}`);
+    }
+  }
+  const decisionTickers = new Set<string>();
+  if (nativeSurfaces) {
+    for (const surface of nativeSurfaces.values()) {
+      if (surface.dataModel?.surfaceKind === "stock_decision" && typeof surface.dataModel?.ticker === "string") {
+        const ticker = surface.dataModel.ticker.trim().toUpperCase();
+        if (ticker) decisionTickers.add(ticker);
+      }
     }
   }
   const seenNativeSignatures = new Set<string>();
@@ -649,11 +669,30 @@ export function AgentTurnStreamPanel({
         const kind = typeof surface.dataModel?.surfaceKind === "string"
           ? surface.dataModel.surfaceKind
           : "";
+        if (kind === "stock_preview" && typeof surface.dataModel?.ticker === "string") {
+          const previewTicker = surface.dataModel.ticker.trim().toUpperCase();
+          if (previewTicker && decisionTickers.has(previewTicker)) {
+            return false;
+          }
+        }
         const prov = typeof surface.dataModel?.provider === "string"
           ? surface.dataModel.provider
           : "";
+        const ticker = typeof surface.dataModel?.ticker === "string"
+          ? surface.dataModel.ticker.trim().toUpperCase()
+          : "";
+        const section = typeof surface.dataModel?.section === "string"
+          ? surface.dataModel.section.trim().toLowerCase()
+          : "";
+        const mode = typeof surface.dataModel?.mode === "string"
+          ? surface.dataModel.mode.trim().toLowerCase()
+          : "";
         const rootComp = surface.components.get("root")?.component ?? "";
-        const sig = kind ? `${kind}:${prov}` : rootComp !== "SurfaceCard" ? `root:${rootComp}` : "";
+        const sig = kind
+          ? `${kind}:${prov}:${ticker}:${section}:${mode}`
+          : rootComp !== "SurfaceCard"
+            ? `root:${rootComp}:${ticker}`
+            : "";
         if (sig) {
           if (experienceSurfaceSignatures.has(sig) || seenNativeSignatures.has(sig)) {
             return false;
@@ -675,10 +714,11 @@ export function AgentTurnStreamPanel({
       CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
   const showElapsedLabel =
-    isStreaming &&
+    isStreaming && !textSettled &&
     combinedProgressItems.length === 0 &&
     hasResponseText;
-  const pendingIndicator = <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
+  const hasCards = experienceItems.length > 0 || dedupedNativeSurfaces.length > 0;
+  const pendingIndicator = hasCards ? null : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -705,10 +745,10 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 || dedupedNativeSurfaces.length > 0 ? (
+        hasCards ? (
           <div className="space-y-3">
             {dedupedNativeSurfaces.map(([id, surface]) => (
-              <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
+              <AgentTurnSurface key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
                   ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}

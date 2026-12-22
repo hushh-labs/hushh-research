@@ -34,11 +34,11 @@ test.beforeAll(async () => {
     // Match production React regardless of the parent process build mode.
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
-      ...["next/navigation", "next/image", "@/lib/firebase/auth-context", "@/components/app-ui/native-route-marker", "@/components/vault/vault-lock-guard", "@/lib/services/account-identity-service", "@/lib/services/onboarding-route-cookie", "@/lib/services/post-auth-route-service", "@/lib/services/pre-vault-user-state-service", "@/lib/services/ria-service", "@/lib/kai/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions", "@/lib/services/api-service", "@/lib/observability/client"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") })),
+      ...["next/navigation", "next/image", "@/lib/firebase/auth-context", "@/components/app-ui/native-route-marker", "@/components/vault/vault-lock-guard", "@/lib/services/account-identity-service", "@/lib/services/onboarding-route-cookie", "@/lib/services/post-auth-route-service", "@/lib/services/pre-vault-user-state-service", "@/lib/services/ria-service", "@/lib/finance/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions", "@/lib/services/api-service", "@/lib/observability/client"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") })),
       { find: "@/components/auth/phone-recovery-review", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: "@/lib/services/auth-service", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: /^\.\/auth-service$/, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
@@ -113,7 +113,7 @@ for (const viewport of [
 
       const phoneHeading = page.getByRole("heading", {name:"Enter your phone number", exact:true});
       await expect(phoneHeading).toBeVisible();
-      await expect(phoneHeading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(phoneHeading).toHaveCSS("font-family", /Google Sans Flex/);
       await expect(phoneHeading).toHaveCSS("font-weight", "600");
       await expect(phoneHeading).toHaveCSS("font-size", viewport.width >= 800 ? "42px" : viewport.width <= 355 ? "28px" : "30px");
       const phoneScene = page.locator('[data-phone-scene="phone"]');
@@ -222,19 +222,19 @@ for (const viewport of [
       await expect(codeHeading).toBeHidden();
       const changeNumber = page.getByRole("button", {name:"Use a different number", exact:true});
       const deleteReview = page.getByRole("button", {name:"Delete my previous account", exact:true});
-      await expect(page.locator('[data-phone-conflict]').getByRole("button")).toHaveCount(2);
-      await expect(page.locator('[data-phone-conflict] p')).toHaveCount(0);
-      const titleBox = (await conflictTitle.boundingBox())!;
-      const actionBox = (await changeNumber.boundingBox())!;
-      expect(Math.abs(titleBox.x - actionBox.x)).toBeLessThanOrEqual(1);
-      expect(actionBox.height).toBeGreaterThanOrEqual(44);
-      if (viewport.width < 800) expect(titleBox.height).toBeLessThanOrEqual(await conflictTitle.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)) + 1);
-      await expect(changeNumber).toHaveCSS("box-shadow", "none");
-      await expect(deleteReview).toBeInViewport({ratio:1});
-      expect((await deleteReview.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      for (const label of ["Use this number on this account", "Send a real SMS code", "Recover my previous account", "Sign in to existing account", "Review previous device access", "Account options"]) {
-        await expect(page.getByRole("button", {name:label, exact:true})).toHaveCount(0);
+      // Every recovery choice stays; only the explanatory copy was cut.
+      for (const label of ["Recover my previous account", "Review previous device access", "Delete my previous account", "Use a different number"]) {
+        const choice = page.getByRole("button", {name:label, exact:true});
+        await expect(choice).toBeVisible();
+        expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
+      await expect(page.locator('[data-phone-conflict] p')).toHaveCount(1);
+      if (viewport.width < 800) {
+        const titleBox = (await conflictTitle.boundingBox())!;
+        expect(titleBox.height).toBeLessThanOrEqual(await conflictTitle.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)) + 1);
+      }
+      await deleteReview.scrollIntoViewIfNeeded();
+      await expect(deleteReview).toBeInViewport({ratio:1});
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({path:testInfo.outputPath("phone-conflict.png")});
       await changeNumber.click();

@@ -3,10 +3,11 @@ import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { LiveMirrorViewState } from "@/lib/pkm/use-live-mirror-view";
 import {
-  CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  coreAgentMarkdownIds,
   peekCoreAgentMarkdownFile,
 } from "@/lib/pkm/agent-core-markdown-files";
+import { peekMemoryFormat } from "@/lib/pkm/memory-format";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { formatCommerceMoney } from "@/lib/services/scope-commerce-service";
 import type { MemoryCommerceSummaryModel } from "./memory-commerce-summary";
@@ -27,7 +28,7 @@ export type NativeMemorySavedModel = Pick<PkmNaturalModel,
 
 /** A missing field is not a license to hide a control: null means retain the
  * complete authored React owner until native can represent this state. */
-export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets }: {
+export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets: _openSecrets }: {
   model: NativeMemorySavedModel;
   mirror?: LiveMirrorViewState;
   commerce: MemoryCommerceSummaryModel;
@@ -74,7 +75,7 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
     ),
   ], "Wiki");
 
-  group("core-docs", CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+  group("core-docs", coreAgentMarkdownIds(peekMemoryFormat(model.ownerId)).map((docId) => {
     const meta = CORE_AGENT_MARKDOWN_META[docId];
     const warm = model.ownerId ? peekCoreAgentMarkdownFile(model.ownerId, docId) : null;
     const key =
@@ -113,17 +114,17 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   } else {
     const categories = model.categories.map(category);
     if (!categories.length && model.metadata && !model.bootstrapLoading && !model.bootstrapError && !model.memoryCardsLoading && !model.memoryCardsLoadError) {
-      group("empty", [row("empty", "No sharable scopes saved yet.")]);
+      group("empty", [row("empty", "No categories saved yet.")]);
     }
-    group("categories", categories, model.categories.length ? "Scopes" : undefined);
+    group("categories", categories, model.categories.length ? "Categories" : undefined);
     if (model.bootstrapError) group("bootstrap-error", [row("bootstrap-error", "Some saved details couldn’t be loaded."),
       row("bootstrap-retry", "Try again", undefined, () => model.setRefreshNonce(value => value + 1))]);
     if (model.memoryCardsLoadError) group("refresh-error", [row("refresh-error", "Some saved details couldn’t be refreshed. Your available details are still here."),
       row("refresh-retry", "Retry", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
   }
 
-  group("secrets", [row("secrets-open", "Secrets", "Encrypted website logins, keys, and ID numbers.",
-    hand("secrets", () => openSecrets?.()), { chevron: true })], "Secrets");
+  group("secrets", [row("secrets-open", "Vault & Secrets", "Encrypted logins, Wallet cards, API keys, and IDs.",
+    hand("navigation", () => model.navigate(ROUTES.ONE_VAULT)), { chevron: true })], "Secrets");
 
   if (commerce.user) {
     const earnings = commerce.data?.earnings;

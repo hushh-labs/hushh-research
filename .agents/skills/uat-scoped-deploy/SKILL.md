@@ -57,9 +57,10 @@ Non-owned surfaces:
 1. Default to `scope=auto` so the resolver compares the target SHA against each service's deployed SHA and records both requested and resolved scope.
 2. Force `frontend`, `backend`, or `all` only with target-to-deployed-service delta proof covering every accumulated runtime change.
 3. Follow `admin-release-sop.md` for queue-first or authorized Admin landing without redefining its exact-head authority gate.
-4. Dispatch `deploy-uat.yml` from `main` using only an exact SHA from protected `uat` history; qualify direct candidates against observed serving bases first (see [deploy proof](references/deploy-proof.md) for pins, privilege refusals, and verification selector rules).
-5. Watch the GitHub run to terminal success or concrete blocker, confirm skipped lanes, and discover `(project, region)` via the evidence helper before `gcloud run services describe`.
-6. Capture touched revisions, images, labels, timeout, traffic, env contracts, request IDs, and logs; read `uat-verification-plan` from the exact changed-SHA selector without replacing it with a local list, and never report queued work as done.
+4. Inspect direct candidates from `main` with `operation=inspect` and `preserve_paused_drive_worker=false`. Inspection requires this input and leaves workers untouched. Qualify against observed serving bases.
+5. Dispatch `deploy-uat.yml` separately from `main` using an exact SHA from protected `uat` history. Start with the deployment default `preserve_paused_drive_worker=false` and follow [deploy proof](references/deploy-proof.md) for Drive checks, pins, privilege refusals and verification rules.
+6. Watch the GitHub run to terminal success or concrete blocker, confirm skipped lanes, and discover `(project, region)` via the evidence helper before `gcloud run services describe`.
+7. Capture touched revisions, images, labels, timeout, traffic, env contracts, request IDs, and logs; read `uat-verification-plan` from the exact changed-SHA selector without replacing it with a local list, and never report queued work as done.
 
 ## Handoff Rules
 

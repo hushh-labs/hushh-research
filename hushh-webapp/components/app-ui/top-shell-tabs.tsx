@@ -23,8 +23,8 @@ import {
   useTopShellTabSwipeState,
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
-import { resetKaiBottomChromeVisibility } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
+import { resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
 
@@ -119,6 +119,7 @@ function TopShellTabsBody({
   const usesModuleSegmentedTabs =
     tabSet.id === "public" ||
     tabSet.id === "wallet" ||
+    tabSet.id === "vault" ||
     tabSet.id === "calendar" ||
     tabSet.id === "location" ||
     tabSet.id === "connect" ||
@@ -283,12 +284,16 @@ function TopShellTabsBody({
               // (no authenticated route reachable locally without reviewer
               // credentials) at desktop and mobile widths against Location
               // side by side.
-              tabSet.id === "wallet"
-                ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              //
+              // Wallet joined 2026-12 and no longer has a wider rail of its own:
+              // its shell, its top bar and this strip are all the agent column.
+              tabSet.id === "connect-views"
+                ? "h-11 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
                 : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
+        data-tab-presentation={usesModuleSegmentedTabs ? "pill" : undefined}
       >
         {tabSet.tabs.map((tab, index) => {
           const isActive = tab.value === selectedValue;
@@ -312,11 +317,12 @@ function TopShellTabsBody({
               aria-current={isActive ? "page" : undefined}
               tabIndex={isActive ? 0 : -1}
               className={cn(
-                "relative z-10 flex h-full min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                usesModuleSegmentedTabs ? "h-11 self-center" : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 tabSet.id === "calendar" && "px-1 sm:px-3",
-                tabSet.id === "connect-views" && "px-1 text-[11.5px] tracking-[-0.015em] sm:px-3 sm:text-[13px] sm:tracking-normal",
+                tabSet.id === "connect-views" && "px-1 text-[12px] tracking-[-0.01em] [--type-agent-tab-label-size:12px] sm:px-3 sm:text-[14px] sm:tracking-normal sm:[--type-agent-tab-label-size:14px]",
               )}
               onPointerDown={(event) => {
                 if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {
@@ -404,7 +410,7 @@ function TopShellTabsBody({
               // second animation chasing the first, retargeted every frame.
               tabSwipeState.pagerOwned
                 ? "transition-none"
-                : "transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]",
+                : "transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
             )}
             style={{
               transform: indicatorTransform,

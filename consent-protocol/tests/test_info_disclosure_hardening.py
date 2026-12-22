@@ -10,7 +10,7 @@ Routes covered:
 - POST /api/tickers/sync-holdings/{user_id} (sync_tickers_from_holdings)
 - GET /api/investors/{investor_id}  (get_investor)
 - POST /api/investors/          (create_investor)
-- POST /api/kai/chat/analyze-loser/{ticker} (analyze_loser_endpoint)
+- POST /chat/analyze-loser          (analyze_portfolio_loser)
 
 Each test injects a fake service that raises an exception containing a
 deliberately recognizable secret string (e.g. a connection URI or SQL error)
@@ -19,6 +19,7 @@ and asserts that the 500-response body does NOT contain that string.
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 # Minimal app fixture that mounts only the routes under test.
@@ -120,10 +121,13 @@ class TestInvestorRouteInfoDisclosure:
     def _make_client(self):
         from fastapi import FastAPI
 
+        from api.middleware import require_firebase_auth
         from api.routes.investors import router
 
         app = FastAPI()
         app.include_router(router)
+        # POST /api/investors/ requires a Firebase identity; stand in a caller.
+        app.dependency_overrides[require_firebase_auth] = lambda: "firebase-test-uid"
         return TestClient(app, raise_server_exceptions=False)
 
     def test_get_investor_500_does_not_leak_exception(self):
@@ -148,7 +152,7 @@ class TestInvestorRouteInfoDisclosure:
             response = client.get("/api/investors/99")
 
         assert response.status_code == 500
-        assert "failed to retrieve" in response.text.lower()
+        assert "internal server error" in response.text.lower()
 
     def test_create_investor_500_does_not_leak_exception(self):
         client = self._make_client()
@@ -176,7 +180,7 @@ class TestInvestorRouteInfoDisclosure:
             response = client.post("/api/investors/", json=payload)
 
         assert response.status_code == 500
-        assert "failed to create" in response.text.lower()
+        assert "internal server error" in response.text.lower()
 
     def test_get_investor_404_is_clean(self):
         """404 is already clean, and this test makes sure it stays clean."""
@@ -196,21 +200,23 @@ class TestInvestorRouteInfoDisclosure:
 # Kai/chat loser analysis route.
 
 
+@pytest.mark.usefixtures("shared_hub_owner")  # live Confidential Sandbox owner reaches handler
 class TestKaiChatAnalyzeLoserInfoDisclosure:
-    """POST /api/kai/chat/analyze-loser/{ticker} must not leak internals."""
+    """POST /chat/analyze-loser must not leak internals."""
 
     def _make_client(self):
-        """
-        The analyze-loser endpoint has complex Firebase + consent deps,
-        so we test the error path by patching the analysis service call
-        that sits inside the try/except block.
-        """
+        """Stand in a vault-owner token; the real hub content guard still runs."""
         from fastapi import FastAPI
 
-        from api.routes.kai.chat import router
+        from api.middleware import require_vault_owner_token
+        from api.routes.finance.chat import router
 
         app = FastAPI()
         app.include_router(router)
+        app.dependency_overrides[require_vault_owner_token] = lambda: {
+            "user_id": "u1",
+            "token": "tok",
+        }
         return TestClient(app, raise_server_exceptions=False)
 
     def test_analyze_loser_500_does_not_leak_exception(self):
@@ -223,19 +229,14 @@ class TestKaiChatAnalyzeLoserInfoDisclosure:
         mock_service = MagicMock()
         mock_service.analyze_portfolio_loser = AsyncMock(side_effect=RuntimeError(_POISON_SECRET))
 
-        with (
-            patch("api.routes.kai.chat.require_vault_owner_token") as mock_dep,
-            patch("api.routes.kai.chat.get_kai_chat_service", return_value=mock_service),
-        ):
-            mock_dep.return_value = {"user_id": "u1", "token": "tok"}
-
+        with patch("api.routes.finance.chat.get_kai_chat_service", return_value=mock_service):
             response = client.post(
-                "/api/kai/chat/analyze-loser/AAPL",
+                "/chat/analyze-loser",
                 json={"user_id": "u1", "symbol": "AAPL"},
-                headers={"Authorization": "Bearer tok"},
             )
 
-        # Regardless of status code, internal secret must not leak
+        assert response.status_code == 500
+        mock_service.analyze_portfolio_loser.assert_awaited_once()
         _assert_no_leak(response, _POISON_SECRET)
 
     def test_analyze_loser_error_response_is_static(self):
@@ -247,16 +248,12 @@ class TestKaiChatAnalyzeLoserInfoDisclosure:
             side_effect=Exception("internal crash with secrets")
         )
 
-        with (
-            patch("api.routes.kai.chat.require_vault_owner_token") as mock_dep,
-            patch("api.routes.kai.chat.get_kai_chat_service", return_value=mock_service),
-        ):
-            mock_dep.return_value = {"user_id": "u1", "token": "tok"}
-
+        with patch("api.routes.finance.chat.get_kai_chat_service", return_value=mock_service):
             response = client.post(
-                "/api/kai/chat/analyze-loser/TSLA",
+                "/chat/analyze-loser",
                 json={"user_id": "u1", "symbol": "TSLA"},
-                headers={"Authorization": "Bearer tok"},
             )
 
+        assert response.status_code == 500
+        assert response.json()["detail"] == "Analysis is temporarily unavailable."
         _assert_no_leak(response, "internal crash with secrets")

@@ -143,6 +143,7 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
                 "scope-commerce-secrets.sh",
                 "pod-release-env.sh",
                 "preserve-pod-release.py",
+                "dark_sandbox_route.py",
                 "reconcile-sandbox-cluster.sh",
                 "reconcile-uat-sandbox-edge.sh",
             )

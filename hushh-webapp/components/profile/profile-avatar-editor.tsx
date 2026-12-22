@@ -26,7 +26,7 @@ import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification
 import { pickAvatar } from "@/lib/profile/avatar-capture";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { isNative } from "@/lib/capacitor/platform";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { recordLiveActivity, snapshotLiveActivityOwner } from "@/lib/pkm/live-activity/live-activity-journal";
 import { cn } from "@/lib/utils";
 
@@ -51,7 +51,8 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
   openOnMount?: boolean; optionsOnMount?: boolean; onPresentationClose?: () => void;
 } = {}) {
   const { user } = useAuth();
-  const verified = useIdentityVerificationStatus().status?.status === "verified";
+  const { status } = useIdentityVerificationStatus();
+  const verified = status?.status === "verified";
   const photo = useEffectiveAvatarUrl(768);
   const [sheetOpen, setSheetOpen] = useState(openOnMount && (optionsOnMount || !photo));
   const [photoOpen, setPhotoOpen] = useState(openOnMount && !optionsOnMount && !!photo);

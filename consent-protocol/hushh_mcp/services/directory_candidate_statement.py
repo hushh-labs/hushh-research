@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import time
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
 _NON_DIGITS_RE = re.compile(r"[^0-9]+")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_DIRECTORY_SEPARATOR_FOLD = str.maketrans("-'._/,", "      ")
+
+SUGGESTED_DIRECTORY_CAP = 15
+SEARCH_DIRECTORY_CAP = 20
+TWO_CHAR_STRANGER_PREFIX_CAP = 5
+DIRECTORY_ROTATION_BUCKET_SECONDS = 1800
 
 DIRECTORY_VIEWER_SELF_EXCLUSION_SQL = """
 NOT EXISTS (
@@ -67,6 +76,70 @@ def compact_person_name(name: Any) -> str:
     return _NON_ALNUM_RE.sub("", str(name or "").strip().lower())
 
 
+def compact_search_alnum(value: Any) -> str:
+    """Unicode-normalized alphanumeric key for query length gating and specificity."""
+    normalized = unicodedata.normalize("NFKC", str(value or "").strip().lower())
+    return "".join(ch for ch in normalized if ch.isalnum())
+
+
+def is_exact_directory_name_or_word(display_name: Any, raw_query: Any) -> bool:
+    """Return True when raw_query matches the full normalized name or an exact word token."""
+    folded_name = " ".join(
+        str(display_name or "").lower().translate(_DIRECTORY_SEPARATOR_FOLD).split()
+    )
+    folded_query = " ".join(
+        str(raw_query or "").lower().translate(_DIRECTORY_SEPARATOR_FOLD).split()
+    )
+    if folded_name and folded_query:
+        if folded_name == folded_query:
+            return True
+        query_tokens = folded_query.split()
+        if len(query_tokens) == 1 and query_tokens[0] in folded_name.split():
+            return True
+    compact_q = compact_search_alnum(raw_query)
+    if compact_q and compact_search_alnum(display_name) == compact_q:
+        return True
+    return False
+
+
+def resolve_directory_rotation_seed(
+    owner_user_id: str,
+    rotation_seed: str | None = None,
+    *,
+    now_epoch: float | None = None,
+) -> str:
+    """Viewer-scoped rotating SHA-256 seed (30-minute UTC bucket unless overridden)."""
+    bucket_or_seed = (
+        str(rotation_seed)
+        if rotation_seed is not None
+        else str(
+            int(
+                (time.time() if now_epoch is None else now_epoch)
+                // DIRECTORY_ROTATION_BUCKET_SECONDS
+            )
+        )
+    )
+    return hashlib.sha256(f"{owner_user_id}:{bucket_or_seed}".encode()).hexdigest()
+
+
+def directory_candidate_rotation_digest(
+    candidate_user_id: str, directory_rotation_seed: str
+) -> str:
+    """Exact Python mirror of PostgreSQL ``MD5(a.user_id || :directory_rotation_seed)``."""
+    return hashlib.md5(
+        f"{candidate_user_id}{directory_rotation_seed}".encode(),
+        usedforsecurity=False,
+    ).hexdigest()
+
+
+def directory_query_specificity_score(display_name: Any, needle_alnum: str) -> float:
+    """Coverage ratio len(needle) / max(len(compact_display_name), 1) for search ranking."""
+    if not needle_alnum:
+        return 0.0
+    compact_name = compact_search_alnum(display_name)
+    return len(needle_alnum) / max(len(compact_name), 1)
+
+
 def _verified_email_of(entry: dict[str, Any]) -> str:
     if entry.get("emailVerified") is False or entry.get("email_verified") is False:
         return ""
@@ -88,21 +161,31 @@ def is_viewer_self_identity(
     viewer_user_id: str = "",
     viewer_email: str | None = None,
     viewer_phone: str | None = None,
+    viewer_display_name: str | None = None,
 ) -> bool:
-    """Return True if a candidate row belongs to the viewer via UID, verified email, or verified phone."""
+    """Return True if a candidate row belongs to the viewer via UID, verified email/phone, or alt same-name identity."""
     uid = str(entry.get("userId") or entry.get("user_id") or "").strip()
     if viewer_user_id and uid and uid == viewer_user_id.strip():
         return True
     v_email = normalize_identity_email(viewer_email)
-    if v_email:
-        c_email = _verified_email_of(entry)
-        if c_email and c_email == v_email:
-            return True
+    c_email = _verified_email_of(entry)
+    if v_email and c_email and c_email == v_email:
+        return True
     v_phone = normalize_identity_phone(viewer_phone)
-    if v_phone:
-        c_phone = _verified_phone_of(entry)
-        if c_phone and c_phone == v_phone:
-            return True
+    c_phone = _verified_phone_of(entry)
+    if v_phone and c_phone and c_phone == v_phone:
+        return True
+    v_name = compact_person_name(viewer_display_name)
+    c_name = compact_person_name(entry.get("displayName") or entry.get("display_name"))
+    if len(v_name) >= 5 and v_name == c_name:
+        if v_phone and c_phone and v_phone != c_phone:
+            return False
+        if v_email and c_email and v_email != c_email:
+            local_v = _NON_ALNUM_RE.sub("", v_email.split("@", 1)[0])
+            local_c = _NON_ALNUM_RE.sub("", c_email.split("@", 1)[0])
+            if local_v != local_c:
+                return False
+        return True
     return False
 
 
@@ -165,6 +248,7 @@ def dedupe_person_entries(
     viewer_user_id: str = "",
     viewer_email: str | None = None,
     viewer_phone: str | None = None,
+    viewer_display_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Exclude viewer self-identities and collapse multi-UID duplicates per person."""
     groups: list[dict[str, Any]] = []
@@ -176,6 +260,7 @@ def dedupe_person_entries(
             viewer_user_id=viewer_user_id,
             viewer_email=viewer_email,
             viewer_phone=viewer_phone,
+            viewer_display_name=viewer_display_name,
         ):
             continue
         merged = False
@@ -217,7 +302,8 @@ DIRECTORY_CANDIDATE_SQL = """
             SELECT
               a.user_id, a.display_name, a.email, a.phone_number, a.phone_verified,
               a.public_person_ref, a.photo_url, a.role_label,
-              k.key_id, k.public_key_jwk, k.algorithm, k.created_at AS key_created_at
+              k.key_id, k.public_key_jwk, k.algorithm, k.created_at AS key_created_at,
+              a.has_direct_relationship, a.social_mutual_count
             FROM (
               SELECT
                 profile.user_id, profile.public_person_ref, profile.role_label,
@@ -235,6 +321,36 @@ DIRECTORY_CANDIDATE_SQL = """
                   NULLIF(BTRIM(identity.custom_photo_url), ''),
                   NULLIF(BTRIM(identity.photo_url), '')
                 ) AS photo_url,
+                (
+                  EXISTS (
+                    SELECT 1
+                    FROM connections social_conn
+                    WHERE social_conn.status = 'active'
+                      AND (
+                        (social_conn.user_a_id = :owner_user_id AND social_conn.user_b_id = profile.user_id)
+                        OR (social_conn.user_b_id = :owner_user_id AND social_conn.user_a_id = profile.user_id)
+                      )
+                  )
+                  OR EXISTS (
+                    SELECT 1
+                    FROM connection_requests social_pending
+                    WHERE social_pending.status = 'pending'
+                      AND (
+                        (social_pending.requester_user_id = :owner_user_id AND social_pending.addressee_user_id = profile.user_id)
+                        OR (social_pending.addressee_user_id = :owner_user_id AND social_pending.requester_user_id = profile.user_id)
+                      )
+                  )
+                  OR EXISTS (
+                    SELECT 1
+                    FROM trusted_connections social_edge
+                    WHERE social_edge.status = 'active'
+                      AND (
+                        (social_edge.owner_user_id = :owner_user_id AND social_edge.trusted_user_id = profile.user_id)
+                        OR (social_edge.trusted_user_id = :owner_user_id AND social_edge.owner_user_id = profile.user_id)
+                      )
+                  )
+                ) AS has_direct_relationship,
+                COALESCE(social_mutuals.mutual_count, 0) AS social_mutual_count,
                 -- Whether an email or phone fragment may find this person. A
                 -- name is public in the directory; an email or phone is not, so
                 -- an explicit opt-out keeps a person out of contact lookups for
@@ -280,6 +396,54 @@ DIRECTORY_CANDIDATE_SQL = """
               LEFT JOIN marketplace_public_profiles marketplace
                 ON marketplace.user_id = profile.user_id
               LEFT JOIN ria_profiles ria ON ria.user_id = profile.user_id
+              LEFT JOIN (
+                SELECT
+                  shared_edges.candidate_id,
+                  COUNT(DISTINCT shared_edges.peer_id) AS mutual_count
+                FROM (
+                  SELECT
+                    vp.peer_id,
+                    CASE
+                      WHEN peer_conn.user_a_id = vp.peer_id THEN peer_conn.user_b_id
+                      ELSE peer_conn.user_a_id
+                    END AS candidate_id
+                  FROM (
+                    SELECT
+                      CASE
+                        WHEN viewer_conn.user_a_id = :owner_user_id THEN viewer_conn.user_b_id
+                        ELSE viewer_conn.user_a_id
+                      END AS peer_id
+                    FROM connections viewer_conn
+                    WHERE viewer_conn.status = 'active'
+                      AND (
+                        viewer_conn.user_a_id = :owner_user_id
+                        OR viewer_conn.user_b_id = :owner_user_id
+                      )
+                  ) vp
+                  JOIN connections peer_conn
+                    ON peer_conn.status = 'active'
+                   AND (
+                     peer_conn.user_a_id = vp.peer_id
+                     OR peer_conn.user_b_id = vp.peer_id
+                   )
+                ) shared_edges
+                WHERE shared_edges.peer_id <> :owner_user_id
+                  AND shared_edges.candidate_id <> :owner_user_id
+                  AND shared_edges.candidate_id <> shared_edges.peer_id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM connection_requests social_blocked
+                    WHERE social_blocked.status = 'rejected'
+                      AND social_blocked.metadata ->> 'blocked_by' IS NOT NULL
+                      AND social_blocked.requester_user_id = ANY(
+                        ARRAY[:owner_user_id, shared_edges.peer_id, shared_edges.candidate_id]
+                      )
+                      AND social_blocked.addressee_user_id = ANY(
+                        ARRAY[:owner_user_id, shared_edges.peer_id, shared_edges.candidate_id]
+                      )
+                  )
+                GROUP BY shared_edges.candidate_id
+              ) social_mutuals ON social_mutuals.candidate_id = profile.user_id
               WHERE profile.user_id <> :owner_user_id
                 AND ({viewer_self_exclusion})
                 AND ({mutual_filter_clause})
@@ -323,6 +487,7 @@ DIRECTORY_CANDIDATE_SQL = """
                           IN ('active', 'verified', 'finra_verified')
                 )
               )
+              {social_filter_sql}
             ORDER BY
               {priority_order_sql}
               CASE
@@ -331,6 +496,7 @@ DIRECTORY_CANDIDATE_SQL = """
                 {name_rank_sql}
                 ELSE 4
               END,
+              {post_tier_order_sql}
               {secondary_order_sql},
               a.user_id
             LIMIT :fetch_limit OFFSET :offset
@@ -347,6 +513,8 @@ def build_directory_candidate_statement(
     typed_name_sql: str | None = None,
     secondary_order_sql: str = "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), ''), a.phone_number, a.user_id))",
     priority_order_sql: str = "",
+    post_tier_order_sql: str = "",
+    social_filter_sql: str = "",
 ) -> str:
     """Fill only internal static SQL fragments; caller binds every value."""
     if typed_name_sql is None:
@@ -382,4 +550,6 @@ def build_directory_candidate_statement(
         profile_eligibility=DIRECTORY_PROFILE_ELIGIBILITY_SQL,
         secondary_order_sql=secondary_order_sql,
         priority_order_sql=priority_order_sql,
+        post_tier_order_sql=post_tier_order_sql,
+        social_filter_sql=social_filter_sql,
     )  # nosec B608 # All substitutions are internal static SQL fragments.

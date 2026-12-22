@@ -221,7 +221,8 @@ vi.mock("@/components/app-ui/app-page-shell", () => ({
   ),
 }));
 
-vi.mock("@/components/app-ui/page-sections", () => ({
+vi.mock("@/components/app-ui/page-sections", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/app-ui/page-sections")>(),
   PageHeader: ({
     eyebrow,
     title,
@@ -299,7 +300,7 @@ vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: () => null,
 }));
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & {
     variant?: string;
     size?: string;
@@ -1051,12 +1052,21 @@ describe("ProfileReceiptsPage", () => {
     );
   });
 
-  it("opens connected receipts automatically without a Start sync control", async () => {
+  it("opens receipts automatically and keeps Disconnect available during the scan", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
+    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
     await startReceiptSync();
-    expect(screen.queryByRole("button", { name: /Start sync|Refresh/ })).toBeNull();
+
+    expect(screen.queryByRole("button", { name: /Start sync|Refresh|Sync receipts|Syncing receipts|Sync unavailable/i })).toBeNull();
     expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
     expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
+    const confirmation = await openDisconnectConfirmation();
+    expect(within(confirmation).getByRole("button", { name: "Disconnect" })).toBeEnabled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Keep connected" }));
+    expect(gmailView.disconnectGmail).not.toHaveBeenCalled();
+
+    await act(async () => finish({ items: [], page: 1, per_page: 6, total: 0, has_more: false, coverage: makeLiveCoverage(1) }));
   });
 
   it("restores a mailbox before its delayed scan and ignores its response after another switch", async () => {
@@ -1816,9 +1826,12 @@ describe("ProfileReceiptsPage", () => {
 
     expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Status", { exact: true })).not.toBeInTheDocument();
-    // The Overview is the brief and the mail list; a failed receipt sync takes none of it away.
+    // Failed receipt sync must not hide the brief or the mailbox shortcuts.
     expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Mail tools" })).toBeVisible();
+    const shortcuts = within(screen.getByRole("group", { name: "Mail shortcuts" }));
+    for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
+      expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
+    }
     expect(screen.queryByRole("button", { name: "Write with One" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Browse mail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Manage mailboxes" })).toBeVisible();
@@ -2829,7 +2842,7 @@ describe("ProfileReceiptsPage", () => {
     // 1. The card says who, what and when. (Follow-ups is a retained, inert pane; the Overview is the live one.)
     const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
     expect(overview.getByText("IIT KGP · Follow-up")).toBeVisible();
-    expect(overview.getByTestId("attention-due")).toHaveTextContent("Promised 20 November");
+    expect(overview.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
 
     // 2. Why this? opens the exact message the card rests on, with the quoted words marked.
     fireEvent.click(overview.getByRole("button", { name: "Why this?" }));

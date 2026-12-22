@@ -91,6 +91,11 @@ export class LiveTurnQueue {
     this.accepting = false;
   }
 
+  /** Closing the offer window does not release ownership of the server turn. */
+  get hasActiveTurn(): boolean {
+    return this.conversationId !== null;
+  }
+
   get liveConversationId(): string | null {
     return this.accepting ? this.conversationId : null;
   }

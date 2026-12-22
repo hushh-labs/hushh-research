@@ -9,8 +9,8 @@ import {
   PageSubtitle,
   RowDescription,
 } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
-import { cn } from "@/lib/morphy-ux/cn";
+import { Button } from "@hushh/morphy/ui/button";
+import { cn } from "@hushh/morphy/ui/cn";
 
 /**
  * The presentational parts every "near you" directory shares.
@@ -134,16 +134,17 @@ export function NearbyDirectorySearch({
   return (
     <div className="relative">
       <SearchIcon
-        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/80"
+        className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]"
         aria-hidden
       />
       <Input
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        maxLength={160}
+        onChange={(event) => onChange(event.target.value.slice(0, 160))}
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
-        className={cn("h-10 pl-9", value ? "pr-11" : "pr-3.5")}
+        className={cn("h-11 min-h-11 pl-9", value ? "pr-11" : "pr-3.5")}
         data-testid={testId}
       />
       {value ? (
@@ -151,7 +152,7 @@ export function NearbyDirectorySearch({
           type="button"
           aria-label="Clear search"
           onClick={() => onChange("")}
-          className="absolute right-0 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-0 top-1/2 z-10 inline-flex h-11 w-11 min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="h-4 w-4" aria-hidden />
         </button>

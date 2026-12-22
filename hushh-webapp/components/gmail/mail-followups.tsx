@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
-
-import type { BriefStage, MailBrief, ScanWindowDays } from "@/lib/mail/mail-brief-client";
+import { useRef } from "react";
+import type { BriefStage, MailBrief } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
+import type { MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
+import { MailHero } from "./mail-hero";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
-import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
 
@@ -17,7 +17,8 @@ import styles from "./mail-brief.module.css";
  */
 export function MailFollowups({
   brief,
-  ownerInitial,
+  mailboxAddress,
+  mailboxPortrait,
   draftBusy,
   draftFailure,
   onWhy,
@@ -28,10 +29,10 @@ export function MailFollowups({
   onRetry,
   onReconnect,
   onUnlock,
-  scanWindow,
 }: {
   brief: BriefPart<MailBrief>;
-  ownerInitial: string;
+  mailboxAddress?: string | null;
+  mailboxPortrait?: MailboxPortrait | null;
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
@@ -44,30 +45,15 @@ export function MailFollowups({
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
-  /** Asked once per mailbox, here as on the Overview. */
-  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
 }) {
-  const [chosen, setChosen] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const items = brief.data?.attention ?? [];
   const failure = brief.error ? mailBriefFailureCopy(brief.error, { kept: Boolean(brief.data) }) : null;
   const loading = brief.status === "loading" && !brief.data;
-  // Nothing is read until the owner says how far back to look, so "None waiting" would be untrue.
-  if (brief.data?.window?.needed && scanWindow) {
-    return (
-      <div className={styles.brief} data-testid="mail-followups">
-        <MailScanWindowChoice
-          busy={chosen && scanWindow.updating}
-          onChoose={(days) => {
-            setChosen(true);
-            scanWindow.onChoose(days);
-          }}
-        />
-      </div>
-    );
-  }
   return (
     <div className={styles.brief} data-testid="mail-followups">
-      <section className={styles.section} aria-labelledby="followups-title">
+      <MailHero variant="followups"><h2>Suggested follow-ups</h2><button type="button" onClick={()=>section.current?.scrollIntoView({block:"start"})}>Review suggestions {brief.data ? `(${items.length})` : ""}</button></MailHero>
+      <section ref={section} className={styles.section} aria-labelledby="followups-title">
         <div className={styles.head}>
           <h2 id="followups-title" className={styles.h2}>
             Follow-ups
@@ -102,13 +88,12 @@ export function MailFollowups({
         ) : null}
         {items.length ? (
           <ul className={styles.cards} data-testid="followups-list">
-            {items.map((item, index) => (
+            {items.map((item) => (
               <AttentionCard
                 key={item.id}
-                scope="followups"
                 item={item}
-                ownerInitial={ownerInitial}
-                primary={index === 0}
+                mailboxAddress={mailboxAddress}
+                mailboxPortrait={mailboxPortrait}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,13 +26,13 @@ import { HUSHH_MARK_PATH } from "../lib/brand/hushh-mark";
  * BOOT_SURFACE_SHOT_DIR also captures each stage at 393 in light and dark,
  * and a frame strip plus a video of a full boot.
  */
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 const HALF_PX = 0.5;
 const STAGES = ["session", "vault", "phone", "setup", "workspace"] as const;
 const ALL_STAGES = ["session", "redirect", "reconnect", "vault", "phone", "setup", "workspace"] as const;
-const TITLE = "One is getting ready";
+const TITLE = "Opening Hussh…";
 // The labels the old per-guard loaders painted (fixture LEGACY table).
 const LEGACY_LABELS: Record<(typeof STAGES)[number], string> = {
   session: "Checking session...",
@@ -87,15 +88,15 @@ test.beforeAll(async () => {
         "lib/services/vault-method-prompt-local-service", "lib/services/vault-quick-unlock-trust-local-service",
         "lib/vault/prf-auth", "lib/utils/native-download", "lib/utils/clipboard", "lib/testing/native-test",
       ].map((name) => ({ find: `@/${name}`, replacement: path.join(root, "e2e/fixtures/boot-vault-services.ts") })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
-      lib: { entry: path.join(root, "e2e/fixtures/boot-surface.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      lib: { entry: path.join(root, "e2e/fixtures/boot-surface.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -135,7 +136,7 @@ async function open(page: Page, options: OpenOptions) {
   await page.route("**/_next/image?**", (route) => new URL(new URL(route.request().url()).searchParams.get("url") ?? "/", "http://localhost").pathname === markUrl.pathname
     ? route.fulfill({ contentType: "image/png", body: mark }) : route.continue());
   await page.goto(`http://localhost/boot-surface${stage ? `#stage=${stage}` : ""}`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await page.locator("[data-boot-surface]").waitFor({ state: "attached" });
   await expect.poll(() => page.locator("[data-hushh-mark] img").evaluate((node) => {
@@ -259,7 +260,7 @@ function assertGrid(g: Geometry, label: string, native = false) {
   expect.soft(g.copy.left, `${label}: 16 pt gutter`).toBeCloseTo(16, 0);
 
   // One steady title, centred and whole.
-  expect.soft(g.title.height, `${label}: title row`).toBeCloseTo(24, 0);
+  expect.soft(g.title.height, `${label}: title row`).toBeCloseTo(18, 0);
   expect.soft(Math.abs(centreX(g.title) - g.viewport.width / 2), `${label}: title centred`).toBeLessThanOrEqual(HALF_PX);
   expect.soft(g.title.clipped, `${label}: title clipped`).toBe(false);
   expect.soft(g.lineCount, `${label}: stage sublines removed`).toBe(0);
@@ -582,16 +583,16 @@ test("offline and a hung stage hand the person a way forward", async ({ page, co
   await settleIdle(page);
   await page.evaluate(() => window.bootFixture.set("phone"));
   await page.clock.runFor(400);
-  await expect(page.locator("[data-boot-title]")).toHaveText(TITLE);
+  await expect(page.locator("[data-boot-surface]").getByRole("status")).toHaveText(TITLE);
   await expect(page.locator("[data-boot-line]")).toHaveCount(0);
 
   await context.setOffline(true);
-  await expect(page.locator("[data-boot-title]")).toHaveText(TITLE);
+  await expect(page.locator("[data-boot-surface]").getByRole("status")).toHaveText(TITLE);
   await expect(page.locator("[data-boot-line]")).toHaveCount(0);
   await page.clock.runFor(200);
   await shot(page, "offline-phone-393-light");
   await context.setOffline(false);
-  await expect(page.locator("[data-boot-title]")).toHaveText(TITLE);
+  await expect(page.locator("[data-boot-surface]").getByRole("status")).toHaveText(TITLE);
   await expect(page.locator("[data-boot-line]")).toHaveCount(0);
 
   await page.clock.runFor(10_500);
@@ -608,8 +609,8 @@ for (const dark of [false, true])
   test(`iOS launch surface continues the splash (${dark ? "dark" : "light"})`, async ({ page }) => {
     await open(page, { width: 393, height: 852, dark, native: true, stage: "session" });
     await expect(page.locator("[data-boot-surface]")).toHaveAttribute("data-boot-phase", "launch");
-    await expect(page.locator("[data-boot-title]")).toHaveText(TITLE);
-  await expect(page.locator("[data-boot-line]")).toHaveCount(0);
+    await expect(page.locator("[data-boot-surface]").getByRole("status")).toHaveText(TITLE);
+    await expect(page.locator("[data-boot-line]")).toHaveCount(0);
     // Visible from the first frame on a phone: no show-after for the launch surface.
     await expect(page.locator("[data-boot-surface]")).toHaveCSS("opacity", "1");
     await expect(page.locator("[data-boot-surface]")).toHaveCSS(

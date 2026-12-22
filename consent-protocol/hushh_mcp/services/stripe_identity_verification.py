@@ -6,6 +6,7 @@ Identity Python redirect sample, adapted to Hussh's account and storage boundari
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
@@ -13,11 +14,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
 import stripe
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import GoogleAuthError
+from google.cloud import secretmanager
 
 from db.connection import get_pool
 from hushh_mcp.runtime_settings import get_app_runtime_settings
@@ -40,6 +46,14 @@ _LAST_ERRORS = {
 }
 _EVENT_PREFIX = "identity.verification_session."
 _STATES = frozenset({"requires_input", "processing", "verified", "canceled"})
+_UAT_PROJECT = "hushh-pda-uat"
+_KEY_ENV = "STRIPE_IDENTITY_SECRET_KEY"
+_SIGNING_SECRET_ENV = "STRIPE_IDENTITY_WEBHOOK_SECRET"  # noqa: S105
+_uat_credential_lock = Lock()
+_UAT_LIVE_KEY = "STRIPE_IDENTITY_UAT_LIVE_SECRET_KEY"
+_UAT_ORIGIN = "https://uat.one.hussh.ai"
+_uat_key = ""
+_uat_credential_refresh_at = 0.0
 
 
 class IdentityVerificationError(RuntimeError):
@@ -52,7 +66,7 @@ class IdentityVerificationError(RuntimeError):
 @dataclass(frozen=True)
 class IdentityConfig:
     key: str = field(repr=False)
-    webhook_secret: str = field(repr=False)
+    webhook_secret: str | None = field(repr=False)
     mode: str
     return_url: str
 
@@ -61,14 +75,59 @@ class IdentityConfig:
         return self.mode == "live"
 
 
-def identity_config() -> IdentityConfig:
-    if os.getenv("STRIPE_IDENTITY_ENABLED", "").strip().lower() != "true":
+def _read_uat_live_key() -> str:
+    with secretmanager.SecretManagerServiceClient() as client:
+        return (
+            client.access_secret_version(
+                request={
+                    "name": f"projects/{_UAT_PROJECT}/secrets/{_UAT_LIVE_KEY}/versions/latest"
+                },
+                retry=None,
+                timeout=3,
+            )
+            .payload.data.decode()
+            .strip()
+        )
+
+
+def _uat_live_key() -> str:
+    global _uat_key, _uat_credential_refresh_at
+    with _uat_credential_lock:
+        if monotonic() >= _uat_credential_refresh_at:
+            try:
+                _uat_key = _read_uat_live_key()
+            except (GoogleAPICallError, GoogleAuthError, UnicodeError):
+                _uat_key = ""
+            _uat_credential_refresh_at = monotonic() + (300 if _uat_key else 30)
+        return _uat_key
+
+
+async def identity_config() -> IdentityConfig:
+    enabled = os.getenv("STRIPE_IDENTITY_ENABLED", "").strip().lower()
+    deploy_environment = stripe_environment()
+    production = "production" in {deploy_environment, os.getenv("ENVIRONMENT", "").strip().lower()}
+    shared_uat = (
+        enabled in {"", "true"}
+        and not production
+        and deploy_environment == "uat"
+        and os.getenv("GOOGLE_CLOUD_PROJECT") == _UAT_PROJECT
+        and os.getenv("K_SERVICE") == "consent-protocol"
+    )
+    if enabled != "true" and not shared_uat:
         raise IdentityVerificationError("identity_unavailable", 404)
-    production = "production" in {stripe_environment(), os.getenv("ENVIRONMENT", "").lower()}
-    mode = "live" if production else "test"
-    key = os.getenv("STRIPE_IDENTITY_SECRET_KEY", "").strip()
-    webhook_secret = os.getenv("STRIPE_IDENTITY_WEBHOOK_SECRET", "").strip()
+
     origin = get_app_runtime_settings().app_frontend_origin.rstrip("/")
+    if shared_uat:
+        key = await asyncio.to_thread(_uat_live_key)
+        if not key.startswith("rk_live_") or origin != _UAT_ORIGIN:
+            raise IdentityVerificationError("identity_unavailable", 503)
+        return IdentityConfig(
+            key, None, "live", f"{origin}/one/identity-verification?stripe_return=1"
+        )
+
+    mode = "live" if production else "test"
+    key = os.getenv(_KEY_ENV, "").strip()
+    webhook_secret = os.getenv(_SIGNING_SECRET_ENV, "").strip()
     parsed = urlsplit(origin)
     local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
     if (
@@ -172,17 +231,29 @@ async def _save(
 
 
 async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | datetime | None]:
-    row = await (await get_pool()).fetchrow(
-        """
-        SELECT stripe_identity_status AS status, stripe_identity_error_code AS error_code,
-               stripe_identity_verified_at AS verified_at
+    query = """
+        SELECT stripe_identity_session_id AS session_id, stripe_identity_status AS status,
+               stripe_identity_error_code AS error_code, stripe_identity_verified_at AS verified_at
         FROM public.actor_profiles
         WHERE user_id = $1 AND stripe_identity_mode = $2
           AND NOT public.account_provider_cleanup_pending(user_id)
-        """,
-        uid,
-        cfg.mode,
-    )
+    """
+    pool = await get_pool()
+    if cfg.webhook_secret is None:
+        # Fetch only this owner's bound session. The shared account also runs other Identity flows.
+        async with pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(query + " FOR UPDATE", uid, cfg.mode)
+            if row and row["session_id"]:
+                async with _stripe_client(cfg) as client:
+                    remote = await client.v1.identity.verification_sessions.retrieve_async(
+                        row["session_id"]
+                    )
+                    status, error = await _stripe_state(remote, cfg, client)
+                if (status, error) != (row["status"], row["error_code"]):
+                    await _save(conn, uid, row["session_id"], cfg.mode, status, error)
+                    row = await conn.fetchrow(query, uid, cfg.mode)
+    else:
+        row = await pool.fetchrow(query, uid, cfg.mode)
     return {
         "status": row["status"] if row else "not_started",
         "errorCode": row["error_code"] if row else None,
@@ -205,10 +276,11 @@ async def start_verification(uid: str, cfg: IdentityConfig) -> str | None:
         )
         if row is None:
             raise IdentityVerificationError("profile_required", 409)
-        if row["mode"] not in (None, cfg.mode):
+        legacy_uat_session = cfg.webhook_secret is None and row["mode"] == "test"
+        if row["mode"] not in (None, cfg.mode) and not legacy_uat_session:
             raise IdentityVerificationError("identity_unavailable", 503)
         sessions = client.v1.identity.verification_sessions
-        previous_id = row["session_id"]
+        previous_id = None if legacy_uat_session else row["session_id"]
         if previous_id:
             previous = await sessions.retrieve_async(previous_id)
             status, error = await _stripe_state(previous, cfg, client)
@@ -256,6 +328,8 @@ def _hosted_url(session: stripe.identity.VerificationSession) -> str:
 
 
 async def receive_webhook(payload: bytes, signature: str, cfg: IdentityConfig) -> None:
+    if cfg.webhook_secret is None:
+        raise IdentityVerificationError("identity_unavailable", 404)
     try:
         event = stripe.Webhook.construct_event(payload, signature, cfg.webhook_secret).to_dict()
     except (ValueError, stripe.SignatureVerificationError):

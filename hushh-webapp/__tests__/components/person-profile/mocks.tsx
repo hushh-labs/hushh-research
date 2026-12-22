@@ -130,7 +130,7 @@ vi.mock("@/components/app-ui/page-sections", () => ({
   ),
 }));
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({
     asChild,
     children,
@@ -181,7 +181,7 @@ vi.mock("@/components/ui/textarea", () => ({
   ),
 }));
 
-vi.mock("@/lib/morphy-ux/ui/surface-primitives", () => ({
+vi.mock("@hushh/morphy/ui/surface-primitives", () => ({
   AvatarBubble: () => <span data-testid="avatar" />,
   SectionCard: ({ children }: { children: ReactNode }) => (
     <section>{children}</section>
@@ -199,7 +199,7 @@ vi.mock("@/lib/agent/local-onboarding-actions", () => ({
   useLocalOnboardingActionHandler: vi.fn(),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 

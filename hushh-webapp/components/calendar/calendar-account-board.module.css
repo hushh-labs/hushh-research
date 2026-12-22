@@ -1,4 +1,7 @@
 .shell { min-width: 0; }
+/* Every tab paints the same canvas (#f0f4f9 in Light) across the full width. globals.css gives the header strip, the dock
+ * and the page behind them that same colour, so the header, tabs, content and dock are one surface with no seams. */
+.canvas { background: var(--ins-canvas); }
 .content { width: 100%; min-width: 0; display: grid; gap: 1.1rem; font-family: var(--font-app-body), system-ui, sans-serif; }
 .description { display: block; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); font-weight: 400; }
 .accountSummary :global([data-slot="page-header-row"]) { align-items: center; gap: .75rem; }
@@ -107,8 +110,6 @@
 .insightSummary { padding: 1rem; }
 .insightSummary h2 { --foundation-title2-size: var(--app-side-pane-row-title-size, 14px); --foundation-title2-line: var(--app-side-pane-row-title-line, 22px); --foundation-title2-weight: var(--app-side-pane-row-title-weight, 600); --foundation-title3-size: var(--app-side-pane-row-title-size, 14px); --foundation-title3-line: var(--app-side-pane-row-title-line, 22px); --foundation-title3-weight: var(--app-side-pane-row-title-weight, 600); }
 .insightSummary p { font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); color: var(--app-secondary-label); }
-.footer { display: flex; justify-content: center; padding-top: .3rem; }
-.footer button { min-height: 48px; min-width: min(100%, 20rem); }
 .occasionDialog { --foundation-title2-size: var(--profile-type-dialog-title-size, 20px); --foundation-title2-line: var(--profile-type-dialog-title-line, 28px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 20px); --foundation-title3-line: var(--profile-type-dialog-title-line, 28px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); width: min(calc(100vw - 2rem), 30rem); max-height: min(80dvh, 40rem); overflow-y: auto; gap: .75rem; padding: 1.25rem; font-family: var(--font-app-body); }
 .occasionHeader { gap: .2rem; padding-right: 1.5rem; text-align: left; }
 .occasionList { list-style: none; margin: 0; padding: 0; }
@@ -118,7 +119,8 @@
 .occasionCopy { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
 .occasionCopy strong { color: var(--app-label); font-size: var(--app-side-pane-row-title-size, 14px); font-weight: var(--app-side-pane-row-title-weight, 550); line-height: var(--app-side-pane-row-title-line, 21px); }
 .occasionCopy span { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, 19px); white-space: pre-line; }
-.detail { --foundation-title2-size: var(--profile-type-dialog-title-size, 20px); --foundation-title2-line: var(--profile-type-dialog-title-line, 28px); --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600); --foundation-title3-size: var(--profile-type-dialog-title-size, 20px); --foundation-title3-line: var(--profile-type-dialog-title-line, 28px); --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600); max-height: 86dvh; overflow-y: auto; gap: .75rem; padding: 1.35rem; font-family: var(--font-app-body); }
+.detail { max-width: min(500px, calc(100vw - 2rem)); max-height: 86dvh; overflow: hidden; gap: 0; padding: 0; border-radius: 24px; border: 0; font-family: var(--font-app-body); }
+.detailSheet { max-height: 88dvh; gap: 0; padding: 0 0 env(safe-area-inset-bottom, 0px); overflow: hidden; border-top-left-radius: 24px; border-top-right-radius: 24px; font-family: var(--font-app-body); }
 .detailHeader { gap: .3rem; text-align: left; padding-right: 2.5rem; }
 .detailTitleRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: .5rem .75rem; min-width: 0; }
 .detailTitle { min-width: 0; overflow-wrap: anywhere; }
@@ -180,3 +182,6 @@
 .people small, .people p { color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); white-space: nowrap; }
 .people p { margin: 0; white-space: normal; }
 .detailFiles { display: grid; gap: .6rem; }
+
+/* Invitations: the page heading and the Booking control share one line, 16px / 14px like the other tabs. */
+.invitationDate { display: flex; align-items: center; min-width: 0; margin: -.25rem 0 0; }

@@ -26,9 +26,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from hushh_mcp.agents.email.runtime import run_email_gene
 from hushh_mcp.services.email_mail_brief import (
     AnalysisCategory,
+    MailAnalysisFinding,
     MailAnalysisWireAnswer,
     mail_analysis_outcome,
-    normalize_mail_analysis_answer,
+    read_sender_summary,
 )
 from hushh_mcp.services.email_mail_brief import (
     MailAnalysisAnswer as MailAnalysisAnswer,
@@ -94,7 +95,19 @@ def mail_latency(stage: str, log: logging.Logger | None = None) -> Iterator[Mail
         )
 
 
-_ANALYSIS_CATEGORY_DEADLINE = 25.0
+# Per-attempt analyzer timeout and outer job deadline. Giving the outer job
+# headroom over a single attempt allows run_email_gene's one transient retry
+# (0.5 s backoff + second attempt) to finish instead of being cancelled mid-retry.
+_ANALYSIS_ATTEMPT_TIMEOUT = 25.0
+_ANALYSIS_CATEGORY_DEADLINE = 55.0
+# One delegated read's wall clock. The tail is kept for the answer stage
+# (analysis is bounded at 55 s per job): the mailbox read stops when only
+# the reserve remains, so mail that was read is answered instead of dropped.
+_READ_DEADLINE_SECONDS = 120.0
+_ANSWER_RESERVE_SECONDS = 60.0
+_DEADLINE_NOTHING_READ = (
+    "I ran out of time before I could read your mail. Please try again in a moment."
+)
 
 
 class MailReadPlan(BaseModel):
@@ -286,6 +299,7 @@ _ERRORS = {
     "quota_exceeded": "Gmail's daily read limit was reached. Please try again later.",
     "domain_policy": "Your Google Workspace policy does not allow this Mail read.",
     "retryable": "Gmail is temporarily unavailable. Please try again.",
+    "internal_error": "I couldn't finish checking your inbox just now. Please try again.",
     "source_changed": "The inbox changed during that read. Please try again.",
     "response_too_large": "That inbox result is too large. Try a narrower search.",
     "invalid_argument": (
@@ -293,6 +307,35 @@ _ERRORS = {
         "or an email or conversation to read."
     ),
 }
+
+# Auth, permission, and verified upstream provider errors that must surface directly
+# rather than being masked by a recent-inbox fallback.
+_HARD_NEEDS_REPLY_ERRORS = frozenset(
+    {
+        "connect_required",
+        "reconnect_required",
+        "connection_changed",
+        "permission_denied",
+        "quota_exceeded",
+        "domain_policy",
+        "retryable",
+        "invalid_argument",
+    }
+)
+
+
+def _gmail_api_error_code(exc: GmailApiError) -> str:
+    if exc.code == "GMAIL_NOT_CONNECTED":
+        return "connect_required"
+    if exc.code in {"GMAIL_READ_PERMISSION_REQUIRED", "GMAIL_REAUTH_REQUIRED"}:
+        return "reconnect_required"
+    if exc.status_code in {401, 403}:
+        return "reconnect_required"
+    if exc.status_code in {429, 500, 502, 503, 504} or exc.code == "GMAIL_PROVIDER_RETRYABLE":
+        return "retryable"
+    if exc.status_code == 409:
+        return "connection_changed"
+    return "internal_error"
 
 
 # Calendar-date terms in a Gmail query ("after:2026/09/21"). Gmail resolves
@@ -361,6 +404,109 @@ def _received_at(row: dict[str, Any]) -> datetime | None:
     return received if received.tzinfo is not None else None
 
 
+def _normalize_raw_finding(entry: Any) -> Any:
+    if isinstance(entry, dict) and "update_refs_csv" in entry and "update_refs" not in entry:
+        item = dict(entry)
+        csv_val = item.pop("update_refs_csv")
+        if isinstance(csv_val, str):
+            item["update_refs"] = [part.strip() for part in csv_val.split(",") if part.strip()]
+        else:
+            item["update_refs"] = []
+        return item
+    return entry
+
+
+def _validate_extracted_findings(
+    raw: Any,
+    *,
+    rejected_items: list[str] | None = None,
+    requested_categories: list[AnalysisCategory],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate analyzer findings one by one so one malformed item never discards valid ones.
+
+    Security invariants stay strict: invented source_refs and cross-thread or
+    non-chronological update_refs are always dropped, and a non-empty response
+    where every finding fails validation still fails closed.
+    """
+    if isinstance(raw, (MailAnalysisAnswer, MailAnalysisWireAnswer)):
+        raw_dict: Any = raw.model_dump()
+    else:
+        raw_dict = raw
+    if not isinstance(raw_dict, dict) or not isinstance(raw_dict.get("findings"), list):
+        raise ValueError("invalid_mail_analysis_payload")
+
+    raw_findings: list[Any] = raw_dict["findings"]
+    by_ref = {row["source_ref"]: row for row in rows}
+    requested_set = set(requested_categories)
+    if len(raw_findings) > 60:
+        raise ValueError("too_many_mail_findings")
+    seen: set[tuple[str, ...]] = set()
+    result: list[dict[str, Any]] = []
+    rejected = 0
+
+    for entry in raw_findings:
+        try:
+            finding = MailAnalysisFinding.model_validate(_normalize_raw_finding(entry))
+        except ValidationError:
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=schema")
+            continue
+        if finding.category not in requested_set or finding.source_ref not in by_ref:
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_source")
+            continue
+        if not _analysis_time(finding.due_at) or not _analysis_time(finding.event_at):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_time")
+            continue
+        key = (
+            finding.category,
+            finding.source_ref,
+            " ".join(finding.detail.split()).casefold(),
+            finding.due_at or "",
+            finding.event_at or "",
+        )
+        if key in seen or len(set(finding.update_refs)) != len(finding.update_refs):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=duplicate")
+            continue
+        origin_thread = by_ref[finding.source_ref].get("thread_ref")
+        origin_received = _received_at(by_ref[finding.source_ref])
+        if any(
+            ref not in by_ref
+            or ref == finding.source_ref
+            or not origin_thread
+            or by_ref[ref].get("thread_ref") != origin_thread
+            or origin_received is None
+            or (updated_at := _received_at(by_ref[ref])) is None
+            or updated_at <= origin_received
+            for ref in finding.update_refs
+        ):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_update_ref")
+            continue
+        seen.add(key)
+        result.append(finding.model_dump())
+
+    if rejected and rejected_items is not None:
+        rejected_items.append("invalid_findings")
+    if raw_findings and not result and rejected > 0:
+        raise ValueError("invalid_mail_sources")
+    return result
+
+
+def _analysis_error(error: BaseException) -> str:
+    """Return only a bounded classification, never provider text or mailbox details."""
+    if isinstance(error, TimeoutError):
+        return "analysis_timeout"
+    if isinstance(error, (ValueError, ValidationError)):
+        return "analysis_invalid_output"
+    if isinstance(error, PermissionError):
+        return "analysis_denied"
+    return "analysis_unavailable"
+
+
 async def _analyze_rows(
     *,
     rows: list[dict[str, Any]],
@@ -371,12 +517,13 @@ async def _analyze_rows(
     consent_token: str,
     gene_runner: Callable[..., Awaitable[dict[str, Any]]],
     personal_assessor: Callable[[dict[str, Any]], Awaitable[SensitiveRequestAssessment]],
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Classify one bounded page; category failures remain explicit and separate."""
+    issues: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[AnalysisCategory]]:
+    """Classify one bounded page in one shared analyzer pass plus optional personal classifier."""
     if not rows:
         return [], []
     findings: list[dict[str, Any]] = []
-    failed: list[str] = []
+    failed: list[AnalysisCategory] = []
 
     async def personal() -> list[dict[str, Any]]:
         semaphore = asyncio.Semaphore(4)
@@ -408,68 +555,61 @@ async def _analyze_rows(
             tasks = [group.create_task(one(row)) for row in rows]
         return [result for task in tasks if (result := task.result()) is not None]
 
-    async def extracted(category: AnalysisCategory) -> list[dict[str, Any]]:
-        parsed = normalize_mail_analysis_answer(
-            await gene_runner(
-                gene_id="agent_email_read_analyzer",
-                prompt=json.dumps(
-                    {
-                        "user_request": message,
-                        "requested_categories": [category],
-                        "retrieved_messages": rows,
-                        **time_context,
-                    },
-                    ensure_ascii=False,
-                ),
-                user_id=user_id,
-                consent_token=consent_token,
-                output_schema=MailAnalysisWireAnswer,
-                timeout_seconds=25,
-            )
+    async def extracted(target_categories: list[AnalysisCategory]) -> list[dict[str, Any]]:
+        raw = await gene_runner(
+            gene_id="agent_email_read_analyzer",
+            prompt=json.dumps(
+                {
+                    "user_request": message,
+                    "requested_categories": list(target_categories),
+                    "retrieved_messages": rows,
+                    **time_context,
+                },
+                ensure_ascii=False,
+            ),
+            user_id=user_id,
+            consent_token=consent_token,
+            output_schema=MailAnalysisWireAnswer,
+            timeout_seconds=_ANALYSIS_ATTEMPT_TIMEOUT,
         )
-        by_ref = {row["source_ref"]: row for row in rows}
-        seen: set[tuple[str, str]] = set()
-        result: list[dict[str, Any]] = []
-        for finding in parsed.findings:
-            if finding.category != category or finding.source_ref not in by_ref:
-                raise ValueError("invalid_mail_sources")
-            if not _analysis_time(finding.due_at) or not _analysis_time(finding.event_at):
-                raise ValueError("invalid_mail_analysis_time")
-            key = (finding.category, finding.source_ref)
-            if key in seen or len(set(finding.update_refs)) != len(finding.update_refs):
-                raise ValueError("duplicate_mail_analysis")
-            seen.add(key)
-            origin_thread = by_ref[finding.source_ref].get("thread_ref")
-            origin_received = _received_at(by_ref[finding.source_ref])
-            if any(
-                ref not in by_ref
-                or ref == finding.source_ref
-                or not origin_thread
-                or by_ref[ref].get("thread_ref") != origin_thread
-                or origin_received is None
-                or (updated_at := _received_at(by_ref[ref])) is None
-                or updated_at <= origin_received
-                for ref in finding.update_refs
-            ):
-                raise ValueError("invalid_mail_update_sources")
-            result.append(finding.model_dump())
-        return result
+        return _validate_extracted_findings(
+            raw,
+            requested_categories=target_categories,
+            rejected_items=issues,
+            rows=rows,
+        )
 
-    jobs: list[tuple[list[str], Awaitable[list[dict[str, Any]]]]] = []
+    jobs: list[tuple[list[AnalysisCategory], Awaitable[list[dict[str, Any]]]]] = []
     if "personal_info" in categories:
         jobs.append((["personal_info"], personal()))
-    for category in categories:
-        if category != "personal_info":
-            jobs.append(([category], extracted(category)))
-    # Bound the whole category, including time queued behind the four-message
-    # semaphore. Per-message timeouts otherwise permit three serial 25s waves.
-    # A failed category cancels its own work while preserving finished siblings.
+    non_personal: list[AnalysisCategory] = [
+        category for category in categories if category != "personal_info"
+    ]
+    if non_personal:
+        jobs.append((list(non_personal), extracted(non_personal)))
+    # Bound each job, including time queued behind the four-message personal_info
+    # semaphore or one retry inside run_email_gene. A failed job cancels its own
+    # work while preserving finished siblings.
     outcomes = await asyncio.gather(
         *(asyncio.wait_for(job, timeout=_ANALYSIS_CATEGORY_DEADLINE) for _, job in jobs),
         return_exceptions=True,
     )
     for (owned_categories, _), outcome in zip(jobs, outcomes, strict=True):
         if isinstance(outcome, BaseException):
+            leaf_exc = (
+                outcome.exceptions[0]
+                if isinstance(outcome, BaseExceptionGroup) and outcome.exceptions
+                else outcome
+            )
+            reason = _analysis_error(leaf_exc)
+            if issues is not None and reason not in issues:
+                issues.append(reason)
+            logger.warning(
+                "one_voice.mail.analysis_failed categories=%s error=%s reason=%s",
+                ",".join(owned_categories),
+                type(leaf_exc).__name__,
+                reason,
+            )
             failed.extend(owned_categories)
         else:
             findings.extend(outcome)
@@ -490,6 +630,7 @@ def _result(
     failure_stage: str | None = None,
     failure_reason: str | None = None,
     analysis_failed: tuple[AnalysisCategory, ...] = (),
+    truncation_reasons: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """The specialist turn, plus what a surface needs to show the person.
 
@@ -518,9 +659,16 @@ def _result(
             "sources": list(sources),
             "truncated": truncated,
             "metadata_only": metadata_only,
+            # A key the shared receipt already defines; present only when set.
+            **({"truncation_reasons": list(truncation_reasons)} if truncation_reasons else {}),
         },
         "items": list(items),
         "coverage": dict(coverage) if coverage else None,
+        **(
+            {"may_be_partial": True, "partial_reasons": [failure_stage or "unavailable"]}
+            if status == "unavailable"
+            else {}
+        ),
         # Which messages the rows are, so a caller can bind "the second one" to
         # the message it named. Absent when the operation cannot name one per
         # row, which makes a later positional request refuse instead of guess.
@@ -606,6 +754,59 @@ def _voice_recent_metadata_is_safe(
     )
 
 
+def _metadata_error_result(
+    conversation_id: str,
+    exc: GmailMetadataError,
+    stage: str,
+    analysis_categories: tuple[AnalysisCategory, ...],
+) -> dict[str, Any]:
+    return _result(
+        conversation_id,
+        _ERRORS.get(exc.code, _ERRORS["internal_error"]),
+        (
+            exc.code
+            if exc.code in _ERRORS
+            and exc.code not in {"quota_exceeded", "domain_policy", "retryable", "internal_error"}
+            else "unavailable"
+        ),
+        failure_stage=stage,
+        failure_reason=exc.code if exc.code in _ERRORS else None,
+        analysis_failed=analysis_categories if stage == "analysis" else (),
+    )
+
+
+def _partial_read_text(rows: list[dict[str, Any]]) -> str:
+    """Say what was read when no answer was written, with one next step.
+
+    Only a count and sender display names: never bodies, subjects or
+    addresses, because nothing validated an answer over the rows.
+    """
+    count = len(rows)
+    text = f"I read {count} {'email' if count == 1 else 'emails'} but could not finish the answer."
+    senders = read_sender_summary(rows)
+    if senders:
+        text += f" {senders}"
+    return f"{text}\n\nAsk me to continue and I will finish it."
+
+
+def _partial_read_result(
+    conversation_id: str,
+    rows: list[dict[str, Any]],
+    coverage: dict[str, Any] | None,
+    analysis_failed: tuple[AnalysisCategory, ...] = (),
+) -> dict[str, Any]:
+    """The answer stage stopped for an operational reason after mail was read."""
+    return _result(
+        conversation_id,
+        _partial_read_text(rows),
+        "ok",
+        truncated=True,
+        truncation_reasons=("source_limit",),
+        coverage=coverage,
+        analysis_failed=analysis_failed,
+    )
+
+
 async def run_delegated_mail_read(
     *,
     gmail: Any,
@@ -649,8 +850,11 @@ async def run_delegated_mail_read(
     )
     stage = "planning"
     analysis_categories: tuple[AnalysisCategory, ...] = ()
+    started = time.monotonic()
+    # Set once the mailbox read returns, so a later failure can answer from it.
+    read: tuple[Any, list[dict[str, Any]], dict[str, Any] | None] | None = None
     try:
-        async with asyncio.timeout(105):
+        async with asyncio.timeout(_READ_DEADLINE_SECONDS):
             if not receipt_reads:
                 # Voice can only read the live mailbox. Refuse unavailable
                 # grants before spending a model round trip on planning. A typed
@@ -658,12 +862,7 @@ async def run_delegated_mail_read(
                 try:
                     await gmail.assert_read_ready(user_id=user_id)
                 except GmailApiError as exc:
-                    code = {
-                        "GMAIL_NOT_CONNECTED": "connect_required",
-                        "GMAIL_READ_PERMISSION_REQUIRED": "reconnect_required",
-                        "GMAIL_REAUTH_REQUIRED": "reconnect_required",
-                    }.get(exc.code, "retryable")
-                    raise GmailMetadataError(code) from None
+                    raise GmailMetadataError(_gmail_api_error_code(exc)) from None
             read_ids = message_ids
             read_mailbox = offer_mailbox
             read_account = expect_account
@@ -674,7 +873,9 @@ async def run_delegated_mail_read(
                 # already decided. The planner is skipped rather than asked and
                 # overruled, and `plan_source` records that it was skipped -- an
                 # unrecorded skip is indistinguishable from a planned read.
-                plan = MailReadPlan(operation="read_message", mailbox=offer_mailbox)
+                plan = MailReadPlan.model_validate(
+                    {"operation": "read_message", "mailbox": offer_mailbox}
+                )
                 logger.info("one_voice.mail.latency stage=%s ms=%d status=%s", "plan", 0, "skipped")
             else:
                 with mail_latency("plan"):
@@ -707,7 +908,7 @@ async def run_delegated_mail_read(
             if plan.operation == "use_receipt_functions":
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
-            operation = plan.operation
+            operation: str = plan.operation
             if operation == "read_offered":
                 if plan.query.strip() or plan.target_origin == "newest":
                     raise GmailMetadataError("invalid_argument")
@@ -786,9 +987,67 @@ async def run_delegated_mail_read(
                 expect_account=read_account,
             )
             stage = "retrieval"
-            with mail_latency("fetch"):
-                metadata = await reader.read(operation, arguments)
-                await reader.require_current()
+            window = _READ_DEADLINE_SECONDS - _ANSWER_RESERVE_SECONDS
+            window -= time.monotonic() - started
+            reading = asyncio.timeout(max(window, 0.0))
+            used_needs_reply_fallback = False
+            try:
+                async with reading:
+                    with mail_latency("fetch"):
+                        try:
+                            metadata = await reader.read(operation, arguments)
+                        except (PermissionError, TimeoutError):
+                            raise
+                        except GmailMetadataError as exc:
+                            if (
+                                operation != "list_needs_reply"
+                                or exc.code in _HARD_NEEDS_REPLY_ERRORS
+                            ):
+                                raise
+                            logger.warning(
+                                "one_voice.mail.needs_reply_fallback reason=%s",
+                                exc.code[:23],
+                            )
+                            fallback_reader = reader_factory(
+                                gmail=gmail,
+                                user_id=user_id,
+                                require_access=require_access,
+                                expect_account=read_account,
+                            )
+                            metadata = await fallback_reader.read(
+                                "list_recent",
+                                {"mailbox": "inbox", "limit": arguments.get("limit", 10)},
+                            )
+                            reader = fallback_reader
+                            used_needs_reply_fallback = True
+                        except Exception as exc:  # noqa: BLE001
+                            if operation != "list_needs_reply":
+                                raise
+                            logger.warning(
+                                "one_voice.mail.needs_reply_fallback reason=%s",
+                                type(exc).__name__[:23],
+                            )
+                            fallback_reader = reader_factory(
+                                gmail=gmail,
+                                user_id=user_id,
+                                require_access=require_access,
+                                expect_account=read_account,
+                            )
+                            metadata = await fallback_reader.read(
+                                "list_recent",
+                                {"mailbox": "inbox", "limit": arguments.get("limit", 10)},
+                            )
+                            reader = fallback_reader
+                            used_needs_reply_fallback = True
+            except TimeoutError:
+                if not reading.expired():
+                    raise
+                return _result(
+                    conversation_id, _DEADLINE_NOTHING_READ, "unavailable", failure_stage=stage
+                )
+            await reader.require_current()
+            if metadata.get("untrusted_external_content"):
+                read = (reader, metadata["untrusted_external_content"], metadata.get("coverage"))
             calendar_grant = getattr(reader, "calendar_source_credential_id", None)
             credential_id = calendar_grant() if callable(calendar_grant) else None
             owner_source = (
@@ -806,6 +1065,7 @@ async def run_delegated_mail_read(
                         failure_stage="analysis",
                         analysis_failed=analysis_categories,
                     )
+                issues: list[str] = []
                 with mail_latency("analyze") as span:
                     findings, failed = await _analyze_rows(
                         rows=readable,
@@ -816,17 +1076,24 @@ async def run_delegated_mail_read(
                         consent_token=consent_token,
                         gene_runner=gene_runner,
                         personal_assessor=personal_assessor,
+                        issues=issues,
                     )
                     if failed:
                         span.status = "failed" if len(failed) == len(plan.categories) else "partial"
                 await reader.require_current()
                 if len(failed) == len(plan.categories):
+                    # A failed or refused analysis is still a failed read; it
+                    # says what was read instead of a bare failure.
                     return _result(
                         conversation_id,
-                        "Mail was fetched, but I couldn't complete the requested analysis.",
+                        _partial_read_text(rows),
                         "unavailable",
                         failure_stage="analysis",
                         analysis_failed=analysis_categories,
+                        failure_reason=next(
+                            (issue for issue in issues if issue.startswith("analysis_")),
+                            "analysis_failed",
+                        ),
                     )
                 # Counts are code over the validated findings; see email_mail_brief.
                 outcome = mail_analysis_outcome(
@@ -835,9 +1102,15 @@ async def run_delegated_mail_read(
                     findings=findings,
                     failed=failed,
                     requested=plan.categories,
-                    reader_coverage=metadata.get("coverage"),
+                    reader_coverage={
+                        **(metadata.get("coverage") or {}),
+                        "truncated": metadata["truncated"],
+                        **dict.fromkeys(issues, True),
+                    },
                     plan_source="offer" if read_ids else "planner",
                     checked_at=clock(),
+                    checked_query=plan.query or str(arguments.get("query") or ""),
+                    zone=zone,
                 )
                 offered_ids = reader.offered_message_ids()
                 analysis = _result(
@@ -874,6 +1147,9 @@ async def run_delegated_mail_read(
             # the whole point of computing them here is that prose cannot be
             # trusted with a number. Its prompt stays exactly what it was.
             coverage = dict(metadata.get("coverage") or {})
+            if used_needs_reply_fallback:
+                coverage["fallback_used"] = True
+                coverage["scope"] = "recent_inbox_fallback"
             rows = metadata["untrusted_external_content"]
             if not rows:
                 # No evidence can support model-authored mailbox claims.
@@ -1005,7 +1281,12 @@ async def run_delegated_mail_read(
                 for row in rows
             ]
             text = answer.answer
-            if operation == "list_needs_reply":
+            if used_needs_reply_fallback:
+                text += (
+                    "\n\nI checked your recent inbox messages for emails that may still "
+                    "need a reply; open a thread to confirm whether you have already responded."
+                )
+            elif operation == "list_needs_reply":
                 text += (
                     "\n\nThese are possible replies based on sender metadata; "
                     "I have not confirmed each needs a response."
@@ -1047,28 +1328,38 @@ async def run_delegated_mail_read(
                 ),
             )
     except GmailMetadataError as exc:
-        return _result(
-            conversation_id,
-            _ERRORS.get(exc.code, "Mail is temporarily unavailable. Please try again."),
-            (
-                exc.code
-                if exc.code in _ERRORS
-                and exc.code not in {"quota_exceeded", "domain_policy", "retryable"}
-                else "unavailable"
-            ),
-            failure_stage=stage,
-            failure_reason=exc.code if exc.code in _ERRORS else None,
-            analysis_failed=analysis_categories if stage == "analysis" else (),
-        )
+        return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
     except PermissionError:
         raise
-    except Exception:
+    except Exception as error:
         # Provider exceptions may contain prompts/headers. Do not log them or
         # let partial metadata masquerade as a successful inbox read.
+        if read is not None:
+            # The answer stage stopped after mail was read: recheck authority
+            # and the grant, then say what was covered. An answer that failed
+            # validation stays a failed read; a timeout or runtime failure is
+            # partial coverage the person can continue.
+            read_by, read_rows, read_coverage = read
+            await require_access()
+            try:
+                await read_by.require_current()
+            except GmailMetadataError as exc:
+                return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
+            failed_now = analysis_categories if stage == "analysis" else ()
+            if isinstance(error, (ValueError, ValidationError)):
+                return _result(
+                    conversation_id,
+                    _partial_read_text(read_rows),
+                    "unavailable",
+                    failure_stage=stage,
+                    analysis_failed=failed_now,
+                )
+            return _partial_read_result(conversation_id, read_rows, read_coverage, failed_now)
         return _result(
             conversation_id,
-            "Mail is temporarily unavailable. Please try again.",
+            _ERRORS["internal_error"],
             "unavailable",
             failure_stage=stage,
+            failure_reason="internal_error",
             analysis_failed=analysis_categories if stage == "analysis" else (),
         )

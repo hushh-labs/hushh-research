@@ -1386,7 +1386,7 @@ describe("ApiService.apiFetch", () => {
       expect(details).toEqual([
         {
           code: "account_not_found",
-          path: "/api/kai/analyze/stream",
+          path: "/api/finance/analyze/stream",
           userId: "deleted-stream-owner",
         },
       ]);
@@ -1432,7 +1432,7 @@ describe("ApiService.apiFetch", () => {
         expect(lockDetails).toEqual([
           {
             reason: bridgeCode,
-            path: "/api/kai/analyze/stream",
+            path: "/api/finance/analyze/stream",
           },
         ]);
         expect(invalidationSpy).not.toHaveBeenCalled();
@@ -1565,7 +1565,7 @@ describe("ApiService.apiFetch", () => {
       status: 200,
       headers: { "content-type": "application/json" },
       data: { ok: true },
-      url: "https://api.hushh.ai/api/kai/plaid/vault/link-token",
+      url: "https://api.hushh.ai/api/finance/plaid/vault/link-token",
     });
     const previousBackendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
     const previousServerBackendUrl = process.env.BACKEND_URL;
@@ -1574,7 +1574,7 @@ describe("ApiService.apiFetch", () => {
 
     try {
       const response = await ApiService.apiFetch(
-        "/api/kai/plaid/vault/link-token",
+        "/api/finance/plaid/vault/link-token",
         {
           method: "POST",
           body: "{}",
@@ -1585,7 +1585,7 @@ describe("ApiService.apiFetch", () => {
       expect(response.status).toBe(200);
       expect(capacitorMocks.request).toHaveBeenCalledWith(
         expect.objectContaining({
-          url: "https://api.hushh.ai/api/kai/plaid/vault/link-token",
+          url: "https://api.hushh.ai/api/finance/plaid/vault/link-token",
         }),
       );
     } finally {
@@ -1624,7 +1624,7 @@ describe("ApiService.apiFetch", () => {
       RequestInit,
     ];
     expect(calledUrl).toBe(
-      "/api/kai/market/insights/baseline/user_123?days_back=7",
+      "/api/finance/market/insights/baseline/user_123?days_back=7",
     );
     expect((options.headers as Record<string, string>).Authorization).toBe(
       "Bearer firebase-id-token",
@@ -1643,8 +1643,8 @@ describe("ApiService.apiFetch", () => {
     await ApiService.getKaiMarketBaselineInsights({ userId: "user_123", daysBack: 7, market: "US" });
 
     const urls = mockFetch.mock.calls.map((call) => String(call[0]));
-    expect(urls[0]).toBe("/api/kai/market/insights/baseline/user_123?days_back=7&market=IN");
-    expect(urls[1]).toBe("/api/kai/market/insights/baseline/user_123?days_back=7");
+    expect(urls[0]).toBe("/api/finance/market/insights/baseline/user_123?days_back=7&market=IN");
+    expect(urls[1]).toBe("/api/finance/market/insights/baseline/user_123?days_back=7");
   });
 
   it("keeps US Market session status independent of the viewer timezone", async () => {
@@ -1800,6 +1800,23 @@ describe("retired One Live relay", () => {
   });
 });
 
+
+it("binds pod chat deletion to the derived chat key and exact target", async () => {
+  const request = vi.spyOn(ApiService, "agentChatRequest").mockResolvedValue(Response.json({ deleted: true }));
+  const vaultKey = "0f".repeat(32);
+  try {
+    await ApiService.deleteAgentChatConversation({ conversationId: "thread:side", vaultOwnerToken: "owner", vaultKey });
+    const [path, init] = request.mock.calls[0]!;
+    expect(path).toBe("/api/one/agent-chat/conversations/thread%3Aside");
+    expect(init.method).toBe("DELETE");
+    const headers = new Headers(init.headers);
+    expect(headers.get("Authorization")).toBe("Bearer owner");
+    expect(headers.get("X-Hussh-Chat-Key")).toMatch(/^hck1\.[a-f0-9]{64}$/);
+    expect(JSON.stringify(init)).not.toContain(vaultKey);
+  } finally {
+    request.mockRestore();
+  }
+});
 
 describe("ApiService Browser activity persistence", () => {
   it("sends only exact conversation/task ids to the bound pod and refuses foreign or retired receipts", async () => {

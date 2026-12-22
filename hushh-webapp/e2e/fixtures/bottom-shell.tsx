@@ -2,6 +2,10 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { AppBottomShell } from "../../components/app-ui/app-bottom-shell";
+import {
+  CHAT_COLUMN_CLASSNAME,
+  CHAT_TRANSCRIPT_CLASSNAME,
+} from "../../components/agent/chat-message-styles";
 import { useVoiceSessionStore } from "../../lib/one-voice/session-store";
 import { INITIAL_VOICE_SESSION_STATE } from "../../lib/one-voice/session-types";
 import { AgentDockProvider, AgentDockPortal } from "../../components/agent/agent-dock";
@@ -71,6 +75,39 @@ function Page() {
   }, [draft, chat]);
   return (
     <AgentDockProvider>
+      {dataset.chatWidthProof === "true" ? (
+        <div data-app-inline-measure="bottom-chrome" data-app-chat-active="true">
+          <main data-agent-chat-route="root">
+            <section data-one-chat-split-section="true" className="relative h-72">
+              <header className="agent-chat-header flex items-center justify-between px-[var(--agent-chat-header-inline-gutter)]">
+                <button className="size-11" aria-label="Open history">History</button>
+                <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
+                  <button className="hidden h-11 sm:block">Gemini Helium</button>
+                  <button className="hidden h-11 sm:block">One / Puppy</button>
+                  <button className="size-11" aria-label="Open Profile">Profile</button>
+                </div>
+              </header>
+              <div className={CHAT_TRANSCRIPT_CLASSNAME}>
+                <div className={CHAT_COLUMN_CLASSNAME}>Conversation</div>
+              </div>
+            </section>
+          </main>
+        </div>
+      ) : null}
+      {dataset.chatWidthProof === "true" ? (
+        <>
+          <aside data-agent-history-drawer data-state="open" className="fixed">
+            <div data-agent-history-header-layout="aligned">
+              <button data-agent-history-close>Close history</button>
+            </div>
+          </aside>
+          <aside data-chat-detail-pane data-app-side-pane className="fixed" />
+          <aside data-profile-preview className="fixed inset-y-0 right-0 w-full sm:w-[min(92vw,var(--app-side-pane-max-width))]" />
+          <aside data-app-side-pane data-native-panel-group="profile" data-slot="sheet-content" className="profile-pane-sheet fixed">
+            <button className="profile-pane-close absolute">Close profile</button>
+          </aside>
+        </>
+      ) : null}
       <main
         data-fixture-page=""
         style={{ minHeight: "180vh", padding: "24px 16px" }}

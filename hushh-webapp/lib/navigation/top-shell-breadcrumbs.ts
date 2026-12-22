@@ -7,7 +7,11 @@
 // applies the one cross-cutting policy that isn't itself a graph node (the
 // "setupDismissed" rewrite below, which can apply to ANY route's answer).
 
-import { isOneSetupSurfaceRoute, ROUTES } from "@/lib/navigation/routes";
+import {
+  isOneSetupSurfaceRoute,
+  normalizeInternalRouteHref,
+  ROUTES,
+} from "@/lib/navigation/routes";
 import {
   normalizeBreadcrumbPathname,
   walkBackNavigationGraph,
@@ -40,6 +44,26 @@ export type TopShellBreadcrumbConfig = {
    */
   hideBack?: boolean;
 };
+
+/** The bottom tab bar's peers: each is a tab root, never another's child. */
+const PRIMARY_TAB_ROOT_PATHS: ReadonlySet<string> = new Set([
+  ROUTES.HOME,
+  ROUTES.ONE_HOME,
+  ROUTES.CONNECT,
+  ROUTES.ONE_FEED,
+]);
+
+/** Keep system Back and the visible control on the same route policy. */
+export function showsTopShellBackArrow(
+  pathname: string,
+  breadcrumb: Pick<TopShellBreadcrumbConfig, "backHref" | "hideBack"> | null | undefined,
+): boolean {
+  if (!breadcrumb || breadcrumb.hideBack) return false;
+  const here = normalizeBreadcrumbPathname(pathname);
+  if (here === ROUTES.CONNECT || here === ROUTES.ONE_FEED || !PRIMARY_TAB_ROOT_PATHS.has(here)) return true;
+  const parent = normalizeBreadcrumbPathname(breadcrumb.backHref);
+  return parent === here || !PRIMARY_TAB_ROOT_PATHS.has(parent);
+}
 
 /**
  * Keep the visible top-bar trail to immediate context only.
@@ -121,6 +145,31 @@ export function resolveTopShellBreadcrumb(
   // One's Finance tile carries its origin, so Back works before a local setup
   // hint hydrates. A bare first-run setup entry must still retrace to the hub.
   const here = normalizeBreadcrumbPathname(pathname);
+  if (
+    here === ROUTES.ONE_SETUP_CLOUD ||
+    here === ROUTES.ONE_SETUP_CLOUD_AZURE_RETURN
+  ) {
+    const fromHref = normalizeInternalRouteHref(searchParams?.get("from"));
+    const returnToHref = normalizeInternalRouteHref(
+      searchParams?.get("return_to"),
+    );
+    const hasExplicitPostOnboardingOrigin = Boolean(
+      (fromHref &&
+        !isOneSetupSurfaceRoute(normalizeBreadcrumbPathname(fromHref))) ||
+        (returnToHref &&
+          (normalizeBreadcrumbPathname(returnToHref) ===
+            ROUTES.PROFILE_HOSTING ||
+            returnToHref.includes("profile_panel=hosting"))),
+    );
+    if (!hasExplicitPostOnboardingOrigin) {
+      return {
+        ...config,
+        hideBack: true,
+        items: [],
+        suppressFallbackTitle: true,
+      };
+    }
+  }
   if (here === ROUTES.ONE_SETUP_FINANCE || here === ROUTES.ONE_SETUP_KAI) {
     const backPath = normalizeBreadcrumbPathname(config.backHref);
     if (backPath === ROUTES.ONE_HOME || options?.setupDismissed) {

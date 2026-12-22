@@ -20,7 +20,10 @@ agent can still inspect status and open an inline connection card in Chat.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -28,7 +31,7 @@ from google.adk.tools import FunctionTool
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 
-from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.runtime_settings import one_calendar_enabled, one_mail_enabled, pod_mode
 from hushh_mcp.services.pod_owner_cloud import (
     hosted_ace_runtime,
     owner_cloud_agent,
@@ -51,13 +54,22 @@ def _tool_name(entry: Any) -> str:
     return str(getattr(entry, "name", None) or getattr(entry, "__name__", "") or "")
 
 
-def _state_connected_set(state: Any) -> frozenset[str] | None:
+def workspace_provider_override(state: Any) -> frozenset[str] | None:
+    """Direct toolsets allowed by a fixed runtime restriction or explicit turn list.
+
+    None leaves connection discovery to the toolsets. It does not mean disconnected.
+    """
+    if private_pod_runtime() and not personal_sandbox_workspace_runtime():
+        return frozenset()
     if state is None:
         return None
     getter = getattr(state, "get", None)
     raw = getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) if callable(getter) else None
     if isinstance(raw, (list, tuple, set, frozenset)):
-        return frozenset(str(item).strip().lower() for item in raw if str(item).strip())
+        providers = frozenset(str(item).strip().lower() for item in raw if str(item).strip())
+        if "contacts" in providers and pod_mode() and not owner_cloud_agent():
+            return providers - {"contacts"}
+        return providers
     return None
 
 
@@ -122,6 +134,94 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
     return bool(bridged is not None and bridged.status == credentials.STATUS_CONNECTED)
 
 
+_WORKSPACE_DOMAINS: tuple[WorkspaceDomain, ...] = ("calendar", "gmail", "drive", "contacts")
+
+
+# This turn's connection check, started when the turn began (see below).
+_PREFETCHED_PROVIDERS: ContextVar[asyncio.Task[list[str]] | None] = ContextVar(
+    "hussh_prefetched_workspace_providers", default=None
+)
+
+
+async def _connected_workspace_providers(state: Any) -> list[str]:
+    """Which Workspace apps this owner has connected, checked now."""
+    if not personal_sandbox_workspace_runtime():
+        return []
+    enabled = [
+        domain
+        for domain in _WORKSPACE_DOMAINS
+        if (domain != "calendar" or one_calendar_enabled())
+        and (domain != "gmail" or one_mail_enabled())
+    ]
+    connected = await asyncio.gather(
+        *(_pod_provider_connected(domain, state) for domain in enabled)
+    )
+    return [domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected]
+
+
+@contextmanager
+def prefetch_pod_workspace_providers(turn_state: Mapping[str, Any]) -> Iterator[None]:
+    """Start this turn's connection check while the turn is still being set up.
+
+    The check asks the hub once per turn (no cache, so a revoked Google
+    connection stops at the next turn). Live Dev 2026-12-21 it took 0.23 to
+    0.78 s and ran only after the owner's message was saved, so the first
+    model call waited for both. Started here it overlaps that save. Same
+    inputs, same per-turn freshness; settle_pod_workspace_providers awaits it.
+    Enter inside the owner's runtime scope, since the check reads that scope.
+    """
+    if not pod_mode() or turn_state.get(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
+        yield
+        return
+    task = asyncio.get_running_loop().create_task(_connected_workspace_providers(dict(turn_state)))
+    token = _PREFETCHED_PROVIDERS.set(task)
+    try:
+        yield
+    finally:
+        _PREFETCHED_PROVIDERS.reset(token)
+        if not task.done():
+            task.cancel()
+        elif not task.cancelled():
+            task.exception()  # retrieved: a failed prefetch is not an unhandled error
+
+
+async def _settled_providers(state: Any) -> list[str]:
+    prefetched = _PREFETCHED_PROVIDERS.get()
+    if prefetched is not None:
+        try:
+            return await asyncio.shield(prefetched)
+        except Exception:  # noqa: BLE001 - check again inline, as before the prefetch
+            pass
+    return await _connected_workspace_providers(state)
+
+
+async def settle_pod_workspace_providers(callback_context: Any) -> None:
+    """Decide once, at the start of an agent turn, which Workspace apps are connected.
+
+    The instruction is built before ADK asks the toolsets for their tools, so
+    without this the prompt read "no list" as "every app present" and named
+    Gmail tools a disconnected owner was never given. Writing the toolsets' own
+    answer into the turn's explicit list makes both read the same fact. A list
+    a caller already set wins; outside an agent the toolsets keep deciding.
+    """
+    if not pod_mode():
+        return
+    state = getattr(callback_context, "state", None)
+    getter = getattr(state, "get", None)
+    if state is None or not callable(getter):
+        return
+    if getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
+        return
+    from hushh_mcp.one_adk.agui_turn_timing import record_workspace_settle
+
+    started_at = time.perf_counter()
+    try:
+        providers = await _settled_providers(state)
+    finally:
+        record_workspace_settle((time.perf_counter() - started_at) * 1000)
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = providers
+
+
 class WorkspaceDomainToolset(BaseToolset):
     """Native ADK ``BaseToolset`` gating one Google Workspace domain on live connection."""
 
@@ -140,17 +240,12 @@ class WorkspaceDomainToolset(BaseToolset):
         self,
         readonly_context: ReadonlyContext | None = None,
     ) -> list[BaseTool]:
-        if private_pod_runtime() and not personal_sandbox_workspace_runtime():
-            return []
+        state = getattr(readonly_context, "state", None)
+        explicit = workspace_provider_override(state)
+        if explicit is not None:
+            return list(self._tools) if self.provider in explicit else []
         if readonly_context is None:
             return list(self._tools)
-
-        state = getattr(readonly_context, "state", None)
-        explicit = _state_connected_set(state)
-        if explicit is not None:
-            if self.provider == "contacts" and pod_mode() and not owner_cloud_agent():
-                return []
-            return list(self._tools) if self.provider in explicit else []
 
         if pod_mode():
             if not personal_sandbox_workspace_runtime():
@@ -177,6 +272,8 @@ class CalendarToolset(WorkspaceDomainToolset):
         super().__init__("calendar", tools)
 
     async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        if not one_calendar_enabled():
+            return []
         tools = await super().get_tools(readonly_context)
         if (getattr(readonly_context, "state", None) or {}).get(
             "temp:one_execution_surface"
@@ -202,6 +299,8 @@ class GmailToolset(WorkspaceDomainToolset):
         super().__init__("gmail", tools)
 
     async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        if not one_mail_enabled():
+            return []
         tools = await super().get_tools(readonly_context)
         state = getattr(readonly_context, "state", None)
         if state is None or state.get("temp:one_execution_surface") != "scheduled_task":
@@ -254,7 +353,9 @@ __all__ = [
     "DriveToolset",
     "GmailToolset",
     "STATE_CONNECTED_WORKSPACE_PROVIDERS",
+    "settle_pod_workspace_providers",
     "WorkspaceDomain",
     "WorkspaceDomainToolset",
     "expand_declared_tool_names",
+    "workspace_provider_override",
 ]

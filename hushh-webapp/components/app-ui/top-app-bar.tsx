@@ -20,7 +20,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
-import { TopBarRouteExtensionHost } from "./top-bar-route-extension";
+import {
+  resolveTopShellFrameMaxWidth,
+  TopBarRouteExtensionHost,
+  useActiveTopBarRouteExtensionWidth,
+} from "./top-bar-route-extension";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { OnboardingRouteActions } from "@/components/onboarding/onboarding-route-actions";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
@@ -43,11 +47,9 @@ import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
-  APP_SHELL_FRAME_STYLE,
-  APP_MEASURE_STYLES,
 } from "@/components/app-ui/app-page-shell";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
+import { Icon } from "@hushh/morphy/ui";
 import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import {
   DropdownMenu,
@@ -62,7 +64,7 @@ import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppre
 import { useVault } from "@/lib/vault/vault-context";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { VaultService } from "@/lib/services/vault-service";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import {
   isOneSetupSurfaceRoute,
   KAI_MARKET_PATH,
@@ -75,10 +77,11 @@ import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { AmbientChromeMask } from "@/components/app-ui/ambient-chrome-mask";
 import { NativeShellBack } from "@/components/app-ui/native-shell-back";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import type { Persona } from "@/lib/services/ria-service";
 import {
   resolveTopShellBreadcrumb,
+  showsTopShellBackArrow,
   resolveTopShellTitleSlot,
   type TopShellBreadcrumbConfig,
   type TopShellBreadcrumbItem,
@@ -377,7 +380,7 @@ function TopShellBreadcrumbTrail({
                   requestInternalAppNavigation({
                     href: item.href!,
                     scroll: false,
-                    source: "tap",
+                    source: "back",
                     transitionMode: "full",
                   })
                 }
@@ -892,6 +895,9 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     normalizedPathname !== ROUTES.CALENDAR && normalizedPathname !== ROUTES.ONE_SETUP_CALENDAR;
   const showOneHomeBrand =
     model.mode !== "hidden" && model.brand === "one" && !showOnboardingActions;
+  const showBackArrow = showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb);
+  const tabRootWithoutBack =
+    Boolean(topShellBreadcrumb && !topShellBreadcrumb.hideBack) && !showBackArrow && !showOneHomeBrand;
   const handleTopShellBack = useCallback(() => {
     navigateTopShellBack({
       pathname: normalizedPathname,
@@ -902,7 +908,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           href: action.href,
           replace: action.mode === "replace",
           scroll: false,
-          source: "tap",
+          source: "back",
           transitionMode: action.transitionMode,
           feedback: "light",
         });
@@ -991,6 +997,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     ],
   );
 
+  const activeExtensionWidth = useActiveTopBarRouteExtensionWidth();
+  const resolvedFrameMaxWidth = resolveTopShellFrameMaxWidth({
+    extensionWidth: activeExtensionWidth,
+    breadcrumbWidth: topShellBreadcrumb?.width,
+    pathname: normalizedPathname,
+  });
+
   const nativeRegionRef = useRef<HTMLDivElement>(null);
   useNativePresentationRegions(nativeRegionRef, !hideChrome);
   if (hideChrome) return null;
@@ -998,6 +1011,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   return (
     <div
       data-app-top-bar
+      data-plain-top-title={
+        normalizedPathname === ROUTES.CONNECT || normalizedPathname === ROUTES.ONE_FEED ||
+        normalizedPathname === ROUTES.ONE_HOME || undefined
+      }
       ref={nativeRegionRef}
       data-ui-role="top-navigation"
       data-top-app-bar-tabs-only={tabsOnlyChrome || undefined}
@@ -1042,19 +1059,18 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         </div>
 
         <div
+          data-top-shell-frame-width={
+            activeExtensionWidth ??
+            topShellBreadcrumb?.width ??
+            (normalizedPathname === ROUTES.ONE_HOME ? "reading" : "default")
+          }
           className={cn(
             APP_SHELL_FRAME_CLASSNAME,
-            "pointer-events-none relative flex w-full flex-col",
+            "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
           )}
-          style={
-            topShellBreadcrumb?.width === "agent"
-              ? APP_MEASURE_STYLES.agent
-              : topShellBreadcrumb?.width === "profile"
-                ? APP_MEASURE_STYLES.reading
-                : topShellBreadcrumb?.width === "mutuals"
-                  ? { maxWidth: "70rem" }
-                  : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
-          }
+          style={{
+            maxWidth: `var(--app-workspace-frame-max-width, ${resolvedFrameMaxWidth})`,
+          }}
         >
           <div
             data-testid="top-app-bar-header"
@@ -1088,7 +1104,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                 data-testid="top-app-bar-breadcrumb-row"
                 className="pointer-events-none flex h-full w-full items-center gap-3 sm:gap-4"
               >
-                <div
+                {tabRootWithoutBack ? null : <div
                   data-testid="top-app-bar-nav-slot"
                   className="pointer-events-none flex h-full shrink-0 items-center justify-start"
                   style={{
@@ -1098,10 +1114,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       : "var(--top-bar-side-w)",
                   }}
                 >
-                  {topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (
+                  {showBackArrow ? (
                     // Keep the entire target inside the authored reading frame.
                     <NativeShellBack
-                      label={topShellBreadcrumb.backLabel ?? "Go back"}
+                      label={topShellBreadcrumb?.backLabel ?? "Go back"}
                       onBack={handleTopShellBack}
                       owner={publicLegalBack ? `legal:${normalizedPathname}` : userId ? `account:${userId}` : null}
                       context={`${normalizedPathname}?${searchParams.toString()}`}
@@ -1120,7 +1136,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       />
                       <span
                         aria-hidden
-                        className="whitespace-nowrap text-[20px] font-semibold leading-none tracking-[-0.035em] text-current"
+                        className="whitespace-nowrap text-[16px] font-semibold leading-none tracking-[-0.035em] text-current"
                       >
                         One
                         <span
@@ -1139,7 +1155,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   ) : (
                     <div className="h-10 w-10" aria-hidden />
                   )}
-                </div>
+                </div>}
 
                 {/* Shrink the title/status before it can collide with account actions. */}
                 <div

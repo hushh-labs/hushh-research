@@ -582,6 +582,10 @@ async def test_browser_one_roster_requires_qualified_runtime_and_current_app_sco
         assert fixture.launcher.calls == 0
         return
 
+    from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn
+
+    turn = AdmittedNativePodTurn(thread_id="browser-thread", run_id="turn", state={})
+    await context.stream_native(None, turn).aclose()
     with context._browser_scope():
         assert browser_task_hand_available()
         assert start_browser_task in agent_tree._one_roster_tools(specialist_model="test-model")
@@ -590,6 +594,7 @@ async def test_browser_one_roster_requires_qualified_runtime_and_current_app_sco
         async def delegate(owner, request):
             await owner.check()
             assert owner.environment == wire_environment
+            assert request.conversation_id == turn.thread_id
             return BrowserTaskReceipt(
                 binding=binding(environment=owner.environment), phase="needs_owner", revision=1
             )
@@ -855,18 +860,58 @@ async def test_typing_requires_approval_even_without_enter_and_never_replays_unc
     assert authority.journal == [(1, "dispatch"), (1, "uncertain")]
 
 
+class _ProgressingExecutor(Executor):
+    """Each action shows a new screen, as real browsing does."""
+
+    async def execute(self, action, *, scope=None):
+        frame = await super().execute(action, scope=scope)
+        return frame.model_copy(update={"png": frame.png + str(action.sequence).encode()})
+
+
 async def test_revocation_and_action_limit_before_dispatch():
-    auth, driver = Authority(), Executor()
+    from hushh_mcp.services.pod_browser.control import AUTO_ACTION_CAP
+
+    auth, driver = Authority(), _ProgressingExecutor()
     runtime = control(auth=auth, driver=driver)
     await runtime.initialize()
-    for seq in range(1, 61):
+    # Progress continues past each 60-action segment without the owner...
+    for seq in range(1, AUTO_ACTION_CAP + 1):
         await runtime.execute(BrowserAction(operation="observe", sequence=seq, control_epoch=1))
+    # ...up to the automatic cap, where the owner must continue it.
     with pytest.raises(BrowserRefused, match="CONTINUATION_REQUIRED"):
-        await runtime.execute(BrowserAction(operation="observe", sequence=61, control_epoch=1))
+        await runtime.execute(
+            BrowserAction(operation="observe", sequence=AUTO_ACTION_CAP + 1, control_epoch=1)
+        )
     auth.revoked = True
     with pytest.raises(BrowserRefused, match="BINDING_REFUSED"):
         await runtime.take_control()
-    assert len(driver.calls) == 61
+    assert len(driver.calls) == AUTO_ACTION_CAP + 1
+
+
+async def test_a_looping_task_ends_with_no_progress():
+    from hushh_mcp.services.pod_browser.control import NO_PROGRESS_ACTIONS
+
+    driver = Executor()  # the same screen every time
+    runtime = control(auth=Authority(), driver=driver)
+    await runtime.initialize()
+    for seq in range(1, NO_PROGRESS_ACTIONS + 2):
+        await runtime.execute(BrowserAction(operation="observe", sequence=seq, control_epoch=1))
+    with pytest.raises(BrowserRefused, match="NO_PROGRESS"):
+        await runtime.execute(
+            BrowserAction(operation="observe", sequence=NO_PROGRESS_ACTIONS + 2, control_epoch=1)
+        )
+    assert len(driver.calls) == NO_PROGRESS_ACTIONS + 2  # initialize + bounded actions
+
+
+async def test_a_segment_without_progress_waits_for_the_owner_instead_of_continuing():
+    runtime = control(auth=Authority(), driver=Executor())
+    await runtime.initialize()
+    runtime._actions, runtime._segment_progress = 60, 2
+    with pytest.raises(BrowserRefused, match="CONTINUATION_REQUIRED"):
+        runtime.require_action_budget("agent")
+    runtime._segment_progress = 3
+    runtime.require_action_budget("agent")
+    assert runtime._max_actions == 120
 
 
 async def test_idle_preview_does_not_refresh_activity():

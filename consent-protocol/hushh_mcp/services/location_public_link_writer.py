@@ -38,9 +38,9 @@ def public_link_terms(action: str, binding: dict[str, Any]) -> dict[str, Any]:
             raise ActionDirectiveAuthorityError("Choose the live link to revoke.")
         return {"activeInvite": active}
     duration = binding.get("durationHours")
-    if type(duration) not in {int, float} or duration not in {0.25, 0.5, 1}:
+    if type(duration) not in {int, float} or duration not in {0.25, 0.5, 1, 2}:
         raise ActionDirectiveAuthorityError(
-            "Choose a supported public-link duration, up to one hour."
+            "Choose a supported public-link duration, up to two hours."
         )
     return {"activeInvite": active, "durationHours": duration}
 
@@ -94,6 +94,9 @@ def write_public_link(
                     "operationReceipt": previous,
                 }
         if conn is not None:
+            # Bound lock wait so a contending 20s location heartbeat can never stall
+            # a user's link revoke for 2+ minutes.
+            conn.execute(text("SET LOCAL lock_timeout = '8s'"))
             # Manual callers take this same lock: concurrent initial creates
             # cannot mint two URLs while command confirmation pins no live link.
             conn.execute(

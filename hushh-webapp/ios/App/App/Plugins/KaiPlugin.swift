@@ -174,21 +174,93 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         CAPPluginMethod(name: "getInitialChatState", returnType: CAPPluginReturnPromise)
     ]
     
-    // URLSession with timeouts matching Android (Kai analysis can take 2+ minutes)
+    private final class WeakKaiStreamSessionDelegate: NSObject, URLSessionDataDelegate {
+        weak var owner: KaiPlugin?
+        init(owner: KaiPlugin) {
+            self.owner = owner
+        }
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            owner?.urlSession(session, dataTask: dataTask, didReceive: data)
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            owner?.urlSession(session, task: task, didCompleteWithError: error)
+        }
+    }
+
+    // URLSession with HTTP/2 connection pooling and timeouts matching Android
     private lazy var urlSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 150  // Match Android readTimeout
         config.timeoutIntervalForResource = 170 // Match Android callTimeout
+        config.httpMaximumConnectionsPerHost = 6
+        config.allowsExpensiveNetworkAccess = true
         return URLSession(configuration: config)
     }()
+
+    private var activeSharedStreamSession: URLSession?
+
+    // Shared streaming URLSession: preserves HTTP/2 and TLS session reuse across
+    // portfolio import and stock analysis streams without retaining KaiPlugin strongly.
+    private lazy var sharedStreamSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 3600
+        config.httpMaximumConnectionsPerHost = 6
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.allowsExpensiveNetworkAccess = true
+        let created = URLSession(
+            configuration: config,
+            delegate: WeakKaiStreamSessionDelegate(owner: self),
+            delegateQueue: nil
+        )
+        activeSharedStreamSession = created
+        return created
+    }()
+
+    deinit {
+        activeSharedStreamSession?.invalidateAndCancel()
+    }
     
-    // Streaming: session with delegate to receive incremental SSE data (WKWebView buffers fetch otherwise)
-    private var streamSession: URLSession?
+    // Streaming: thread-safe state protected by streamStateLock across Capacitor and URLSession queues
+    private let streamStateLock = NSLock()
     private var streamCall: CAPPluginCall?
     private var streamBuffer = ""
+    private var streamUtf8Carry = Data()
     private var streamErrorBodyExceededLimit = false
     private var streamTask: URLSessionDataTask?
     private var activeStreamKind: String = "portfolio"
+
+    /// Decode complete UTF-8 scalar prefix while carrying up to 3 trailing continuation lead bytes across packets.
+    private static func decodeStreamingUtf8Chunk(_ incoming: Data, carry: inout Data, flush: Bool = false) -> String {
+        var combined = carry
+        combined.append(incoming)
+        carry.removeAll(keepingCapacity: true)
+        if combined.isEmpty {
+            return ""
+        }
+        if flush {
+            return String(decoding: combined, as: UTF8.self)
+        }
+        if let exact = String(data: combined, encoding: .utf8) {
+            return exact
+        }
+        let maxTrailing = min(3, combined.count)
+        if maxTrailing > 0 {
+            for trim in 1...maxTrailing {
+                let prefixCount = combined.count - trim
+                if prefixCount == 0 {
+                    carry = combined
+                    return ""
+                }
+                let prefix = combined.prefix(prefixCount)
+                if let validPrefix = String(data: prefix, encoding: .utf8) {
+                    carry = Data(combined.suffix(trim))
+                    return validPrefix
+                }
+            }
+        }
+        return String(decoding: combined, as: UTF8.self)
+    }
     
     // MARK: - Configuration
     
@@ -585,21 +657,26 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
     private static let kKaiStreamEvent = "kaiStreamEvent"
     
     private func makeStreamSession() -> URLSession {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 180
-        config.timeoutIntervalForResource = 3600
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        return sharedStreamSession
     }
     
-    private func emitPortfolioEvent(_ data: [String: Any]) {
+    private func emitPortfolioEvents(_ events: [[String: Any]]) {
+        guard !events.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.notifyListeners(KaiPlugin.kPortfolioStreamEvent, data: data)
+            guard let self = self else { return }
+            for data in events {
+                self.notifyListeners(KaiPlugin.kPortfolioStreamEvent, data: data)
+            }
         }
     }
 
-    private func emitKaiEvent(_ data: [String: Any]) {
+    private func emitKaiEvents(_ events: [[String: Any]]) {
+        guard !events.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.notifyListeners(KaiPlugin.kKaiStreamEvent, data: data)
+            guard let self = self else { return }
+            for data in events {
+                self.notifyListeners(KaiPlugin.kKaiStreamEvent, data: data)
+            }
         }
     }
     
@@ -637,89 +714,102 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         return (eventName, eventId, parseJSONObject(dataText))
     }
 
-    private func parseSSEBlocksAndEmit(isKai: Bool) {
+    private func drainSSEBlocksLocked() -> [[String: Any]] {
+        var batchedEvents: [[String: Any]] = []
         while let range = streamBuffer.range(of: "\n\n") {
             let block = String(streamBuffer[..<range.lowerBound])
             streamBuffer = String(streamBuffer[range.upperBound...])
             let parsed = parseSSEBlock(block)
             guard let payload = parsed.payload else { continue }
             let eventType = parsed.eventName ?? "message"
-
-            if isKai {
-                emitKaiEvent([
-                    "event": eventType,
-                    "data": payload,
-                    "id": parsed.eventId ?? "",
-                ])
-            } else {
-                emitPortfolioEvent([
-                    "event": eventType,
-                    "data": payload,
-                    "id": parsed.eventId ?? "",
-                ])
-            }
+            batchedEvents.append([
+                "event": eventType,
+                "data": payload,
+                "id": parsed.eventId ?? "",
+            ])
         }
+        return batchedEvents
     }
     
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        streamStateLock.lock()
         // A detached stream may finish after a new attachment starts. Never let
-        // a stale URLSession emit into, or settle, the newer attachment.
-        guard let activeSession = streamSession, session === activeSession else { return }
-        if let str = String(data: data, encoding: .utf8) {
-            let normalized = str.replacingOccurrences(of: "\r\n", with: "\n")
-            if let statusCode = (dataTask.response as? HTTPURLResponse)?.statusCode,
-               !(200...299).contains(statusCode) {
-                if !streamErrorBodyExceededLimit {
-                    let candidate = streamBuffer + normalized
-                    if candidate.lengthOfBytes(using: .utf8) <= KaiStreamLifecycleErrorClassifier.maxStreamErrorBodyBytes {
-                        streamBuffer = candidate
-                    } else {
-                        streamBuffer = ""
-                        streamErrorBodyExceededLimit = true
-                    }
+        // a stale dataTask emit into, or settle, the newer attachment.
+        guard let activeTask = streamTask, dataTask === activeTask else {
+            streamStateLock.unlock()
+            return
+        }
+        let decoded = KaiPlugin.decodeStreamingUtf8Chunk(data, carry: &streamUtf8Carry, flush: false)
+        guard !decoded.isEmpty else {
+            streamStateLock.unlock()
+            return
+        }
+        let normalized = decoded.replacingOccurrences(of: "\r\n", with: "\n")
+        if let statusCode = (dataTask.response as? HTTPURLResponse)?.statusCode,
+           !(200...299).contains(statusCode) {
+            if !streamErrorBodyExceededLimit {
+                let candidate = streamBuffer + normalized
+                if candidate.lengthOfBytes(using: .utf8) <= KaiStreamLifecycleErrorClassifier.maxStreamErrorBodyBytes {
+                    streamBuffer = candidate
+                } else {
+                    streamBuffer = ""
+                    streamErrorBodyExceededLimit = true
                 }
-                return
             }
-            streamBuffer += normalized
-            // The active stream decides which parser to use.
-            if activeStreamKind == "kai" {
-                parseSSEBlocksAndEmit(isKai: true)
-            } else {
-                parseSSEBlocksAndEmit(isKai: false)
-            }
+            streamStateLock.unlock()
+            return
+        }
+        streamBuffer += normalized
+        let isKai = (activeStreamKind == "kai")
+        let events = drainSSEBlocksLocked()
+        streamStateLock.unlock()
+
+        if isKai {
+            emitKaiEvents(events)
+        } else {
+            emitPortfolioEvents(events)
         }
     }
     
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        // See didReceive: this callback belongs to the URLSession that created
-        // it, not implicitly to whichever attachment is current now.
-        guard let activeSession = streamSession, session === activeSession else { return }
+        streamStateLock.lock()
+        guard let activeTask = streamTask, task === activeTask else {
+            streamStateLock.unlock()
+            return
+        }
         let call = streamCall
-        streamCall = nil
-        streamTask = nil
-        streamSession = nil
-        
+        let isKai = (activeStreamKind == "kai")
+        if !streamUtf8Carry.isEmpty {
+            let tail = KaiPlugin.decodeStreamingUtf8Chunk(Data(), carry: &streamUtf8Carry, flush: true)
+            streamBuffer += tail.replacingOccurrences(of: "\r\n", with: "\n")
+        }
         let responseStatus = (task.response as? HTTPURLResponse)?.statusCode
         let responseBody = streamBuffer
+        var finalEvents: [[String: Any]] = []
 
         if error == nil, let statusCode = responseStatus, (200...299).contains(statusCode) {
-            // Process a final unterminated SSE block only for successful
-            // streams. Error responses are JSON and must never be emitted as
-            // an application stream event.
             if !streamBuffer.isEmpty {
                 streamBuffer += "\n\n"
-                if activeStreamKind == "kai" {
-                    parseSSEBlocksAndEmit(isKai: true)
-                } else {
-                    parseSSEBlocksAndEmit(isKai: false)
-                }
+                finalEvents = drainSSEBlocksLocked()
             }
         }
+        streamCall = nil
+        streamTask = nil
         streamBuffer = ""
+        streamUtf8Carry.removeAll(keepingCapacity: false)
         streamErrorBodyExceededLimit = false
+        streamStateLock.unlock()
+
+        if !finalEvents.isEmpty {
+            if isKai {
+                emitKaiEvents(finalEvents)
+            } else {
+                emitPortfolioEvents(finalEvents)
+            }
+        }
         
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+            guard self != nil else { return }
             if let error = error {
                 call?.reject("Stream error: \(error.localizedDescription)")
                 return
@@ -735,9 +825,28 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             call?.resolve(["success": true])
         }
     }
+
+    private func startLockedStream(call: CAPPluginCall, kind: String, request: URLRequest) -> Bool {
+        let session = makeStreamSession()
+        streamStateLock.lock()
+        if streamCall != nil {
+            streamStateLock.unlock()
+            call.reject("A stream is already in progress")
+            return false
+        }
+        activeStreamKind = kind
+        streamCall = call
+        streamBuffer = ""
+        streamUtf8Carry.removeAll(keepingCapacity: true)
+        streamErrorBodyExceededLimit = false
+        let task = session.dataTask(with: request)
+        streamTask = task
+        streamStateLock.unlock()
+        task.resume()
+        return true
+    }
     
     @objc func streamPortfolioImport(_ call: CAPPluginCall) {
-        activeStreamKind = "portfolio"
         guard let userId = call.getString("userId"),
               let fileName = call.getString("fileName"),
               let mimeType = call.getString("mimeType"),
@@ -754,7 +863,10 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             call.reject("File too large. Maximum size is 25MB.")
             return
         }
-        if streamCall != nil {
+        streamStateLock.lock()
+        let busy = (streamCall != nil)
+        streamStateLock.unlock()
+        if busy {
             call.reject("A stream is already in progress")
             return
         }
@@ -783,16 +895,10 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         request.httpBody = body
         
-        streamCall = call
-        streamBuffer = ""
-        streamErrorBodyExceededLimit = false
-        streamSession = makeStreamSession()
-        streamTask = streamSession?.dataTask(with: request)
-        streamTask?.resume()
+        _ = startLockedStream(call: call, kind: "portfolio", request: request)
     }
 
     @objc func streamPortfolioImportRun(_ call: CAPPluginCall) {
-        activeStreamKind = "portfolio"
         guard let runId = call.getString("runId"),
               let userId = call.getString("userId"),
               let vaultOwnerToken = call.getString("vaultOwnerToken") else {
@@ -800,10 +906,6 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             return
         }
         let cursor = max(0, call.getInt("cursor") ?? 0)
-        if streamCall != nil {
-            call.reject("A stream is already in progress")
-            return
-        }
 
         let backendUrl = getBackendUrl(call)
         let encodedRunId = runId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? runId
@@ -825,12 +927,7 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         request.setValue("Bearer \(vaultOwnerToken)", forHTTPHeaderField: "Authorization")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
-        streamCall = call
-        streamBuffer = ""
-        streamErrorBodyExceededLimit = false
-        streamSession = makeStreamSession()
-        streamTask = streamSession?.dataTask(with: request)
-        streamTask?.resume()
+        _ = startLockedStream(call: call, kind: "portfolio", request: request)
     }
 
     @objc func streamKaiAnalysis(_ call: CAPPluginCall) {
@@ -842,12 +939,14 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             call.reject("Missing body")
             return
         }
-        if streamCall != nil {
+        streamStateLock.lock()
+        let busy = (streamCall != nil)
+        streamStateLock.unlock()
+        if busy {
             call.reject("A stream is already in progress")
             return
         }
 
-        activeStreamKind = "kai"
         let backendUrl = getBackendUrl(call)
         let runId = (body["run_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let request: URLRequest
@@ -895,18 +994,15 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             request = analysisRequest
         }
 
-        streamCall = call
-        streamBuffer = ""
-        streamErrorBodyExceededLimit = false
-        streamSession = makeStreamSession()
-        streamTask = streamSession?.dataTask(with: request)
-        streamTask?.resume()
+        _ = startLockedStream(call: call, kind: "kai", request: request)
     }
 
     @objc func cancelKaiAnalysisStream(_ call: CAPPluginCall) {
         // This is intentionally attachment-only. The debate run remains owned
         // by the backend and may only be canceled through its explicit API.
+        streamStateLock.lock()
         guard activeStreamKind == "kai", let activeTask = streamTask else {
+            streamStateLock.unlock()
             call.resolve(["cancelled": false])
             return
         }
@@ -915,9 +1011,9 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         streamCall = nil
         streamTask = nil
         streamBuffer = ""
+        streamUtf8Carry.removeAll(keepingCapacity: false)
         streamErrorBodyExceededLimit = false
-        streamSession?.invalidateAndCancel()
-        streamSession = nil
+        streamStateLock.unlock()
         activeTask.cancel()
 
         // Settle the original Capacitor promise so its JavaScript wrapper can
@@ -932,11 +1028,6 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
             call.reject("Missing required parameters: body, vaultOwnerToken")
             return
         }
-        if streamCall != nil {
-            call.reject("A stream is already in progress")
-            return
-        }
-        activeStreamKind = "portfolio"
         
         let backendUrl = getBackendUrl(call)
         let urlStr = "\(backendUrl)/api/kai/portfolio/analyze-losers/stream"
@@ -956,12 +1047,7 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         request.setValue("Bearer \(vaultOwnerToken)", forHTTPHeaderField: "Authorization")
         request.httpBody = bodyData
         
-        streamCall = call
-        streamBuffer = ""
-        streamErrorBodyExceededLimit = false
-        streamSession = makeStreamSession()
-        streamTask = streamSession?.dataTask(with: request)
-        streamTask?.resume()
+        _ = startLockedStream(call: call, kind: "portfolio", request: request)
     }
     
     // MARK: - Chat Methods

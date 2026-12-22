@@ -1,7 +1,7 @@
 import surfaceMap from "@/frontend-native-surface-map.generated.json";
 import { APP_ROUTE_LAYOUT_CONTRACT, resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { PUBLIC_ROUTES, PUBLIC_ROUTE_SEMANTICS } from "@/lib/seo/site";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { describe, expect, it } from "vitest";
 import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
@@ -15,7 +15,7 @@ describe("One route voice playbooks", () => {
       .map((route: { id: string; canonical_url: string }) => [route.id, route.canonical_url]);
     const views = (surfaceMap as unknown as { semantic_views?: { id: string; route: string }[] }).semantic_views ?? [];
     expect(views.map(view => [view.id, view.route])).toEqual(expected);
-    expect(views.some(view => view.route === "/one/kai?tab=portfolio")).toBe(true);
+    expect(views.some(view => view.route === "/one/finance?tab=portfolio")).toBe(true);
     const paths = new Set(views.map(view => view.route));
     for (const definition of Object.values(TOP_SHELL_TAB_REGISTRY)) {
       if (!definition.queryParam) continue;
@@ -26,10 +26,16 @@ describe("One route voice playbooks", () => {
       }
     }
   });
-  it.each([["", "Setup", "/one/setup"], ["from=%2Fone%2Fprofile%2Fhosting", "Hosting", "/one/profile/hosting"]])("preserves the cloud visit parent (%s)", (query, label, href) => {
-    const breadcrumb = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams(query));
-    expect(breadcrumb?.items[1]).toEqual({ label, href });
-    expect(breadcrumb?.backHref).toBe(href);
+  it("suppresses first-run setup breadcrumbs on bare /one/setup/cloud while preserving Hosting parent re-entry", () => {
+    const bare = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams(""));
+    expect(bare?.hideBack).toBe(true);
+    expect(bare?.items).toEqual([]);
+    expect(bare?.suppressFallbackTitle).toBe(true);
+
+    const fromHosting = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams("from=%2Fone%2Fprofile%2Fhosting"));
+    expect(fromHosting?.items[1]).toEqual({ label: "Hosting", href: "/one/profile/hosting" });
+    expect(fromHosting?.backHref).toBe("/one/profile/hosting");
+
     const playbook = resolveAppRouteLayout("/one/setup/cloud").voicePlaybook;
     expect(playbook.primaryActionId).toBe("setup.finish_cloud");
   });

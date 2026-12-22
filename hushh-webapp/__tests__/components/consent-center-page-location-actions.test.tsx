@@ -5,7 +5,7 @@ import { ConsentCenterPage } from "@/components/consent/consent-center-page";
 import { resetIdleSchedulerForTests } from "@/lib/perf/idle-scheduler";
 
 // Verifies that One Location rows in the Access Manager (/consents) route their
-// Allow / Don't allow / Revoke CTAs through the dedicated One Location hook
+// Allow / Decline / Revoke CTAs through the dedicated One Location hook
 // (E2E-encrypted endpoints), NOT the generic developer-consent pipeline. This
 // locks the parity fix so the consent manager behaves like the One Location
 // page Activity tab. Regression guard for the UAT "Failed to revoke consent"
@@ -92,7 +92,7 @@ vi.mock("@/lib/consent", () => ({
   }),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
   useVoiceSurfaceControlTracking: () => ({
     activeControlId: null,
@@ -414,12 +414,12 @@ describe("ConsentCenterPage One Location action routing", () => {
     render(<ConsentCenterPage />);
 
     const denyButton = (await screen.findByRole("button", {
-      name: "Don't allow",
+      name: "Decline",
     })) as HTMLButtonElement;
     fireEvent.click(denyButton);
     expect(mocks.handleLocationDeny).not.toHaveBeenCalled();
     expect(mocks.handleDeny).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm Don't allow" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm Decline" }));
     await waitFor(() => {
       expect(mocks.handleLocationDeny).toHaveBeenCalledTimes(1);
     });
@@ -454,7 +454,7 @@ describe("ConsentCenterPage One Location action routing", () => {
       screen.queryByRole("button", { name: "Allow" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Don't allow" }),
+      screen.queryByRole("button", { name: "Decline" }),
     ).not.toBeInTheDocument();
     expect(mocks.handleLocationApprove).not.toHaveBeenCalled();
   });
@@ -485,7 +485,7 @@ describe("ConsentCenterPage One Location action routing", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.shopping.receipts.*",
         undefined,
-        { quiet: true },
+        { quiet: true, counterpartId: null },
       );
     });
     expect(mocks.handleLocationRevoke).not.toHaveBeenCalled();

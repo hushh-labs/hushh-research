@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { User } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { LostVaultDeletePanel } from "@/components/vault/lost-vault-delete-panel";
 import TrustedDevicesPage from "@/components/profile/trusted-devices-page";
 import { useTrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";
@@ -88,7 +88,7 @@ function PhoneRecoveryJourney({ user: activeUser, continuationId, signOut }: Pro
           <p>{user.providerData?.some(provider => provider.providerId === "apple.com") ? "Apple account" : "Google account"}</p>
           {result.action === "recover" ? <Button disabled={signingOut} onClick={() => void continueRecovery()}>Continue to your account</Button> : null}
           {result.action === "delete" ? <><p>Review what will be removed before you confirm.</p><Button variant="destructive" onClick={() => setReviewingDeletion(true)}>Review deletion</Button></> : null}
-          {result.action === "revoke" ? <><TrustedDevicesPage model={devices} />{devices.revocationConfirmed ? <><p role="status">Selected device unlinked.</p><Button disabled={signingOut} onClick={() => void continueRecovery()}>Continue to your account</Button></> : null}</> : null}
+          {result.action === "revoke" ? <><TrustedDevicesPage model={devices} showPuppySetup={false} />{devices.revocationConfirmed ? <><p role="status">Selected device unlinked.</p><Button disabled={signingOut} onClick={() => void continueRecovery()}>Continue to your account</Button></> : null}</> : null}
         </> : <LostVaultDeletePanel user={user} continuationId={continuationId} onBack={() => setReviewingDeletion(false)} onNavigationGuardChange={setBlocked} />}
       </> : null}
     </div>

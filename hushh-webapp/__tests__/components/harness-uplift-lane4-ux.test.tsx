@@ -33,27 +33,27 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: { readForAnswer: mocks.readForAnswer },
 }));
 
-vi.mock("@/lib/kai/portfolio-chat-context", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/kai/portfolio-chat-context")>()),
+vi.mock("@/lib/finance/portfolio-chat-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/finance/portfolio-chat-context")>()),
   rememberPortfolioCard: mocks.rememberPortfolioCard,
 }));
 
-vi.mock("@/components/kai/charts/portfolio-allocation-bar", () => ({
+vi.mock("@/components/finance/charts/portfolio-allocation-bar", () => ({
   PortfolioAllocationBar: () => null,
 }));
-vi.mock("@/components/kai/charts/portfolio-history-chart", () => ({
+vi.mock("@/components/finance/charts/portfolio-history-chart", () => ({
   PortfolioHistoryChart: () => null,
 }));
-vi.mock("@/components/kai/performance/performance-strip", () => ({
+vi.mock("@/components/finance/performance/performance-strip", () => ({
   PerformanceStrip: () => null,
 }));
 
 import walletContract from "@/components/agent/wallet-widgets.voice-action-contract.json";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { A2uiConnectorSurfaceCard } from "@/components/a2ui/a2ui-connector-surface-card";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { ConnectorReadReceipt } from "@/components/agent/connector-read-receipt";
@@ -77,8 +77,8 @@ import {
   RECEIPT_PRIVATE_SESSION_TTL_MS,
 } from "@/lib/agent/receipt-answer-redaction";
 import { humanizeConsentDescription, resolveConsentSupportingCopy } from "@/lib/consent/consent-display";
-import { activePortfolioChatView } from "@/lib/kai/portfolio-chat-context";
-import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
+import { activePortfolioChatView } from "@/lib/finance/portfolio-chat-context";
+import { summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
 import { formatAdkTraceSummary, parseSafeAdkTrace } from "@/lib/services/agent-chat-client";
 import {
   formatLocalScheduleDateTime,
@@ -281,6 +281,66 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
 
       expect(await screen.findByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
       expect(screen.getAllByText("Reconnect needed").length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("renders amber Sign in again rows instead of grey Reading & changes dots when backend reports reconnect_required", async () => {
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([
+        {
+          accountId: "mail-1",
+          email: "jhumma1101@gmail.com",
+          displayName: "Primary",
+          isDefault: true,
+          status: "connected",
+          grantedScopes: [],
+          capabilities: { read: true, manage: true },
+          updatedAt: null,
+        },
+        {
+          accountId: "mail-2",
+          email: "jhumma@hushh.ai",
+          displayName: "Work",
+          isDefault: false,
+          status: "connected",
+          grantedScopes: [],
+          capabilities: { read: true, manage: true },
+          updatedAt: null,
+        },
+      ]);
+      const surfaces = [
+        {
+          version: "1.0",
+          createSurface: {
+            catalogId: ONE_A2UI_CATALOG,
+            surfaceId: "mail-client-rotated",
+            components: [
+              { id: "root", component: "SurfaceCard", title: "Gmail", children: ["actions"] },
+              {
+                id: "actions",
+                component: "ActionRow",
+                actions: [
+                  { label: "Manage", intent: "connector.open_hub:gmail", variant: "outline" },
+                ],
+              },
+            ],
+            dataModel: {
+              surfaceKind: "connector_status",
+              provider: "gmail",
+              status: "reconnect_required",
+            },
+          },
+        },
+      ].reduce<A2uiSurfaces>((acc, msg) => applyA2uiMessage(acc, msg), new Map());
+      const surface = surfaces.get("mail-client-rotated")!;
+      const root = surface.components.get("root") as Extract<A2uiComponent, { component: "SurfaceCard" }>;
+
+      const { container } = render(
+        <A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />,
+      );
+
+      expect(await screen.findByText("Primary · Sign in again")).toBeVisible();
+      expect(screen.getByText("Sign in again")).toBeVisible();
+      expect(container.textContent).not.toContain("Reading & changes");
+      expect(container.querySelectorAll('[data-slot="a2ui-connector-accounts"] .bg-amber-500').length).toBe(2);
     });
   });
 
@@ -741,9 +801,10 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
         expect(onSettled).toHaveBeenCalledWith(cancelled, "cancelled");
       });
 
-      // Local timezone formatting includes explicit timezone abbreviation/offset.
-      const formatted = formatLocalScheduleDateTime(runAt);
-      expect(formatted.length).toBeGreaterThan(8);
+      // An explicit proposal zone can differ from the browser's default.
+      const proposalTime = Date.parse("2026-12-15T04:30:00Z") / 1000;
+      const formatted = formatLocalScheduleDateTime(proposalTime, "Asia/Kolkata");
+      expect(formatted).toContain("10:00");
 
       const proposalView = render(
         <ChatAgentScheduleReview
@@ -753,8 +814,8 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
             title: "Morning reminder",
             instruction: "Remind me at 9 AM.",
             repeat: "once",
-            timezone: "UTC",
-            runAt,
+            timezone: "Asia/Kolkata",
+            runAt: proposalTime,
             endsAt: null,
           }}
           onReply={vi.fn()}
@@ -763,6 +824,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
         />,
       );
       expect(proposalView.container.textContent).toContain(formatted);
+      expect(proposalView.container.textContent).toContain("Asia/Kolkata");
     });
   });
 });

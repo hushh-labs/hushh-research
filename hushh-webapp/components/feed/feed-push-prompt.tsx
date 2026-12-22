@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
+import { SettingsRow } from "@/components/profile/settings-ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,8 +18,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { normalizeBreadcrumbPathname } from "@/lib/navigation/back-navigation-graph";
+import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
@@ -58,15 +62,20 @@ function subscribeBannerDismissal(listener: () => void) {
   };
 }
 
-function bannerDismissKey(userId: string | null | undefined, reason: FeedPushPromptReason): string {
-  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}:${reason}`;
+function bannerDismissKey(userId: string | null | undefined, _reason?: FeedPushPromptReason): string {
+  // Stable per-user dismissal key so shifting permission states ("default" -> "denied")
+  // never resurrects a banner the user explicitly dismissed (Report 3 Fix 7 / F10 / I1).
+  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}`;
 }
 
 function isBannerDismissed(key: string): boolean {
   if (dismissedKeys.has(key)) return true;
   if (typeof window === "undefined") return false;
   try {
-    return window.sessionStorage.getItem(key) === "1";
+    return (
+      window.localStorage.getItem(key) === "1" ||
+      window.sessionStorage.getItem(key) === "1"
+    );
   } catch {
     return false;
   }
@@ -76,9 +85,14 @@ function dismissBanner(key: string): void {
   dismissedKeys.add(key);
   if (typeof window !== "undefined") {
     try {
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // Fall back to sessionStorage / in-memory dismissal when localStorage is unavailable.
+    }
+    try {
       window.sessionStorage.setItem(key, "1");
     } catch {
-      // Fall back to in-memory session dismissal when storage is unavailable.
+      // Ignore storage errors.
     }
   }
   notifyDismissalListeners();
@@ -143,15 +157,17 @@ export function resetOneAppNotificationPermissionPrompt(): void {
 export function resetOneAppNotificationBannerDismissal(): void {
   dismissedKeys.clear();
   if (typeof window !== "undefined") {
-    try {
-      for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
-        const key = window.sessionStorage.key(i);
-        if (key?.startsWith(BANNER_DISMISS_PREFIX)) {
-          window.sessionStorage.removeItem(key);
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      try {
+        for (let i = storage.length - 1; i >= 0; i -= 1) {
+          const key = storage.key(i);
+          if (key?.startsWith(BANNER_DISMISS_PREFIX)) {
+            storage.removeItem(key);
+          }
         }
+      } catch {
+        // Ignore storage access errors in restricted environments.
       }
-    } catch {
-      // Ignore storage access errors in restricted environments.
     }
   }
   notifyDismissalListeners();
@@ -204,6 +220,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   if (permission === "unsupported") return null;
 
   const enable = async () => {
+    if (isRetryingPushRegistration || isRequestingPermission) return;
     setIsRequestingPermission(true);
     try {
       if (Capacitor.isNativePlatform()) {
@@ -303,8 +320,28 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   };
 }
 
-export function FeedPushPrompt({ context = "settings" }: { context?: FeedPushPromptContext } = {}) {
-  return <FeedPushPromptView model={useFeedPushPrompt(context)} />;
+export function FeedPushPrompt({
+  context = "settings",
+  dismissible = false,
+}: {
+  context?: FeedPushPromptContext;
+  dismissible?: boolean;
+} = {}) {
+  const { userId } = useAuth();
+  const model = useFeedPushPrompt(context);
+  const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
+  const dismissed = useSyncExternalStore(
+    subscribeBannerDismissal,
+    () => isBannerDismissed(dismissKey),
+    () => false,
+  );
+  if (dismissible && dismissed) return null;
+  return (
+    <FeedPushPromptView
+      model={model}
+      onDismiss={dismissible ? () => dismissBanner(dismissKey) : undefined}
+    />
+  );
 }
 
 export function FeedPushPromptView({
@@ -342,6 +379,46 @@ export function FeedPushPromptView({
 
   const isBusy = isRetryingPushRegistration || isRequestingPermission;
 
+  if (context === "settings" && variant === "inline" && !onDismiss) {
+    return (
+      <SettingsRow
+        icon={muted ? PROFILE_ICONS.bellOff : PROFILE_ICONS.bell}
+        iconTone="capability"
+        title="Device alerts"
+        description={
+          <>
+            <span>Messages, shares, and requests</span>
+            {" · "}
+            <span role="status" data-profile-role="description">
+              {isBusy ? "Reconnecting notifications…" : message}
+            </span>
+          </>
+        }
+        trailing={
+          canAct ? (
+            <span className="inline-flex min-h-9 items-center">
+              <Button
+                data-profile-role="action"
+                type="button"
+                data-voice-control-id={resolvedVoiceControlId}
+                variant="none"
+                effect="fade"
+                size="sm"
+                className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+                disabled={isBusy}
+                onClick={() => void enable()}
+              >
+                {isBusy ? "Retrying…" : actionLabel}
+              </Button>
+            </span>
+          ) : undefined
+        }
+        className={className}
+        testId="feed-push-prompt"
+      />
+    );
+  }
+
   return (
     <div
       role="status"
@@ -354,11 +431,17 @@ export function FeedPushPromptView({
         className,
       )}
     >
-      <div className="flex min-w-[165px] flex-1 items-center gap-2.5">
+      <div
+        className={cn(
+          "flex min-w-[165px] flex-1 gap-2.5",
+          permission === "denied" && !Capacitor.isNativePlatform() ? "items-start" : "items-center",
+        )}
+      >
         <span
           aria-hidden="true"
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-full",
+            permission === "denied" && !Capacitor.isNativePlatform() && "mt-0.5",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
@@ -370,12 +453,24 @@ export function FeedPushPromptView({
             <Icon className="size-3.5" />
           )}
         </span>
-        <p
-          data-profile-role="description"
-          className="min-w-0 flex-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
-        >
-          {isBusy ? "Reconnecting notifications…" : message}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p
+            data-profile-role="description"
+            className="text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]"
+          >
+            {isBusy ? "Reconnecting notifications…" : message}
+          </p>
+          {permission === "denied" && !Capacitor.isNativePlatform() ? (
+            <ol
+              data-testid="notification-permission-recovery-steps"
+              className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[12px] leading-[17px] text-[color:var(--app-secondary-label)]"
+            >
+              <li>Click the icon just left of the web address, at the top of this window.</li>
+              <li>Turn Notifications on.</li>
+              <li>Come back here or reload this page.</li>
+            </ol>
+          ) : null}
+        </div>
       </div>
       {canAct || onDismiss ? (
         <div className="ms-auto flex shrink-0 items-center gap-1.5">
@@ -387,7 +482,7 @@ export function FeedPushPromptView({
               variant="none"
               effect="fade"
               size="sm"
-              className="h-7 min-h-7 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+              className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
               disabled={isBusy}
               onClick={() => void enable()}
             >
@@ -399,9 +494,9 @@ export function FeedPushPromptView({
               type="button"
               aria-label="Dismiss notification prompt"
               onClick={onDismiss}
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X aria-hidden="true" className="size-3.5" />
+              <X aria-hidden="true" className="size-4" />
             </button>
           ) : null}
         </div>
@@ -420,11 +515,30 @@ export function isOneNotificationBannerSuppressedRoute(
     normalizedPath === ROUTES.AGENT ||
     normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
     normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.ONE_LOCATION ||
+    normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`) ||
     normalizedPath === ROUTES.CONNECT ||
     normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
     normalizedPath === "/connect" ||
-    normalizedPath.startsWith("/connect/")
+    normalizedPath.startsWith("/connect/") ||
+    normalizedPath === "/people" ||
+    normalizedPath.startsWith("/people/")
   );
+}
+
+const AGENT_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-agent)]";
+const READING_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-reading)]";
+
+/**
+ * The recovery strip sits in the same column as the page under it. Pages in the
+ * shared agent column (Location, Mail, Calendar, Finance, Wallet, Files) get
+ * that column, so the strip shares its edges with the tab strip and the cards.
+ * Every other page keeps the narrower reading column.
+ */
+function notificationBannerMeasureClassName(pathname: string | null | undefined): string {
+  const path = normalizeBreadcrumbPathname(normalizeStaticExportPathname(pathname ?? ""));
+  const width = resolveTopShellBreadcrumb(path, null, { setupDismissed: true })?.width;
+  return width === "agent" ? AGENT_COLUMN_BANNER_CLASSNAME : READING_COLUMN_BANNER_CLASSNAME;
 }
 
 /**
@@ -437,7 +551,7 @@ export function OneAppNotificationBanner({
   enabled = true,
   dialogEnabled = false,
   pathname,
-  maxWidthClassName = "max-w-[var(--app-shell-reading)]",
+  maxWidthClassName,
   className,
 }: {
   enabled?: boolean;
@@ -453,7 +567,7 @@ export function OneAppNotificationBanner({
       bannerAllowed={bannerAllowed}
       dialogEnabled={dialogEnabled}
       pathname={pathname}
-      maxWidthClassName={maxWidthClassName}
+      maxWidthClassName={maxWidthClassName ?? notificationBannerMeasureClassName(pathname)}
       className={className}
     />
   );
@@ -616,7 +730,7 @@ function OneAppNotificationBannerContent({
         <div
           data-testid="one-app-notification-banner"
           className={cn(
-            "mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
+            "one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
             maxWidthClassName,
             className,
           )}

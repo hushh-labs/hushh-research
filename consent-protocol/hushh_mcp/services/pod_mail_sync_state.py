@@ -9,8 +9,8 @@ Two things are kept for each connected mailbox, in one sealed object beside the 
 
 This is operational state, not memory. It never holds a message body, a snippet, an attachment or
 a header. A finding keeps only what the owner already sees on a card: a short title and reason,
-a short verified quote and an opaque sealed source id. Nothing here is written to PKM, and a
-finding becomes a Task only when the owner acts on it.
+a short verified quote and an opaque sealed source id. The unlocked owner's task service writes
+verified commitments to PKM separately.
 
 The object is a rebuildable cache. Losing it costs one assessment pass, never an item the owner
 saved. It is sealed with the pod's log key, bound to the owner and the mailbox, written with a
@@ -33,6 +33,7 @@ from typing import Any
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
 from hushh_mcp.services.mail_priority import attention_key, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
+from hushh_mcp.services.pod_mail_accounts import MAX_ACCOUNTS
 
 LEDGER_KEY = "projections/mail-sync-v1.bin"
 SCHEMA = 1
@@ -61,15 +62,17 @@ UNVERIFIED_RECOVERY_ATTEMPTS = 3
 ASSESSMENT_VERSION = 4
 # The contact counts kept per conversation are bounded: the people on one conversation, nothing more.
 _MAX_CONTACTS_PER_THREAD = 12
-# How far back a newly connected mailbox is read, in days. The owner picks one, once, when the
-# mailbox is connected. A mailbox that was already being read before this choice existed keeps the
-# window it was read with, and is never asked.
+# How far back a newly connected mailbox is read, in days, when it has no window of its own yet.
+DEFAULT_WINDOW_DAYS = 7
+# The windows a mailbox can already hold. The owner picked one of the first four while that choice
+# existed, and a mailbox read before that choice was read over 21 days. Each keeps its window.
 WINDOW_CHOICES = (1, 7, 30, 90)
+HISTORY_CHOICES = (7, 30, 90, 180, 365)
 LEGACY_WINDOW_DAYS = 21
 # A reminder stays in view until the day it is about has passed. It is not a passing update: it
 # does not age out with the conversation's last message.
 REMINDER_GRACE_DAYS = 1
-_MAX_MAILBOXES = 8
+_MAX_MAILBOXES = MAX_ACCOUNTS
 
 _logger = logging.getLogger(__name__)
 
@@ -106,7 +109,17 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    optional = {"summary", "requester", "reschedule_missed", "delegated_event"}
+    # Requalify only older open findings through due_again. An unchanged history
+    # checkpoint and conversations without open actions need no new scan.
+    optional = {
+        "summary",
+        "requester",
+        "reschedule_missed",
+        "request_type",
+        "delegated_event",
+        "commitment",
+        "commitment_confidence",
+    }
     for field in optional:
         item.get("properties", {}).pop(field, None)
     if "required" in item:
@@ -118,11 +131,6 @@ def fingerprint(identity: str) -> str:
     )
     digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
     return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
-
-
-def is_window_choice(days: Any) -> bool:
-    """One of the offered windows, as a whole number (a boolean is not a number of days)."""
-    return type(days) is int and days in WINDOW_CHOICES
 
 
 def thread_marks(members: list[dict]) -> str:
@@ -172,6 +180,39 @@ def _history_state() -> dict[str, Any]:
     return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
 
 
+def _needs_qualification(entry: list[Any]) -> bool:
+    """Re-read only legacy open requests whose eligibility was never recorded.
+
+    A fresh rejection is a decision too. A retry keeps its own backoff.
+    """
+    return entry[4] is None and any(
+        ask.get("status") == "open"
+        and (
+            (not card.get("_commitments_checked") and "auto_track" not in ask)
+            or (
+                not card.get("_request_types_checked")
+                and ask.get("kind") == "reply"
+                and "request_type" not in ask
+            )
+        )
+        for card in entry[2]
+        for ask in card.get("obligations") or []
+    )
+
+
+def _review_only(card: dict) -> dict:
+    """Keep a provisional finding visible without granting tracking authority."""
+    if not card.get("obligations"):
+        return card
+    return {
+        **card,
+        "obligations": [
+            {key: value for key, value in ask.items() if key not in ("auto_track", "request_type")}
+            for ask in card["obligations"]
+        ],
+    }
+
+
 class MailboxLedger:
     """One mailbox's checkpoint and assessed conversations. Plain data; no I/O."""
 
@@ -181,7 +222,14 @@ class MailboxLedger:
         self.fingerprint = signature
         self.scan = _scan_state()
         self.history = _history_state()
-        # How far back this mailbox is read, chosen once by the owner. None: not chosen.
+        # The bootstrap survives history recovery and reassessment under new rules.
+        self.initial_bootstrap_completed = False
+        self.covered_since: int | None = None
+        self.uncovered_gaps: list[dict[str, int]] = []
+        self.backfill: dict[str, Any] = {}
+        self.banner: dict[str, Any] | None = None
+        # How far back this mailbox is read. None: a mailbox that was just connected, which starts with
+        # the default window (`start_window`) and keeps it.
         self.window: dict[str, Any] = {"days": None, "at": 0.0}
         # thread id -> [signature, assessed_at, attention, updates, unverified, reminders, contacts,
         #               anchors, links]
@@ -193,24 +241,114 @@ class MailboxLedger:
 
     # -- the first scan's window ---------------------------------------------------------------
 
-    def needs_window(self) -> bool:
-        """True for a mailbox that was just connected and whose owner has not chosen how far back to
-        look. A mailbox already being read (or read before) is never asked."""
-        return (
-            self.window["days"] is None
-            and not self.threads
-            and not self.scan["started"]
-            and not self.history["id"]
-            and self.scan["state"] == "first"
-        )
+    def coverage(self, *, complete: bool, unverified: bool) -> dict[str, Any]:
+        return {
+            "messages": len(self.threads),
+            "window_days": self.window.get("history_days", self.window_days()),
+            "history_since": self.window.get("history_since"),
+            "sync_complete": bool(
+                complete
+                and self.initial_bootstrap_completed
+                and self.history["id"]
+                and not self.backfill
+                and not self.uncovered_gaps
+            ),
+            "initial_bootstrap_completed": self.initial_bootstrap_completed,
+            "covered_since": self.covered_since,
+            "extending_since": self.backfill.get("target"),
+            "uncovered_gaps": list(self.uncovered_gaps),
+            "unverified": unverified,
+            "may_be_partial": bool(
+                not complete or self.backfill or self.uncovered_gaps or unverified
+            ),
+        }
+
+    def history_floor(self, now: float) -> int:
+        """Owner's current lookback. The first scan always uses the original window."""
+        days = self.window.get("history_days", self.window_days())
+        return int(self.window.get("history_since", now - days * 86400))
+
+    def choose_history(self, now: float, *, days: int | None, since: int | None) -> None:
+        """Change future recovery and request only missing history. Keep all findings and live progress."""
+        if days is not None and since is None and type(days) is int and days in HISTORY_CHOICES:
+            preference = {"history_days": days}
+        elif days is None and type(since) is int and 0 < since < now:
+            preference = {"history_since": since}
+        else:
+            raise ValueError("INVALID_MAIL_RANGE")
+        changed = any(self.window.get(key) != value for key, value in preference.items())
+        if changed:
+            self.window.pop("history_days", None)
+            self.window.pop("history_since", None)
+            self.window.update(preference)
+            # A narrower choice must stop outstanding reads beyond the new boundary.
+            # A retry of the same choice keeps its original token and fixed bounds.
+            self.backfill = {}
+            self.dirty = True
+        if not self.backfill:
+            self.request_extension(self.history_floor(now))
+            self.next_extension()
+
+    def request_extension(self, since: int) -> None:
+        """Queue an explicit older range. An in-flight page keeps its exact bounds."""
+        if self.backfill and self.backfill["target"] <= since:
+            return
+        self.backfill["target"] = since
+        self.dirty = True
+
+    def next_extension(self) -> dict[str, Any] | None:
+        """Prefer missing intervals, then older mail. Never replace the live history position."""
+        work = self.backfill
+        if not work or self.covered_since is None:
+            return None
+        if "after" in work:
+            return work
+        target = work["target"]
+        for gap in reversed(self.uncovered_gaps):
+            if gap["to"] > target:
+                start, end = max(target, gap["from"]), gap["to"]
+                break
+        else:
+            start, end = target, self.covered_since
+        self.dirty = True
+        if start >= end:
+            self.backfill = {}
+            return None
+        # Gmail's date comparisons are exclusive. Include the old lower boundary.
+        work.update(after=start, before=end + 1, page=None)
+        return work
+
+    def finish_extension(self) -> None:
+        work = self.backfill
+        start, end = work["after"], work["before"] - 1
+        if self.covered_since == end:
+            self.covered_since = start
+        self.uncovered_gaps = [
+            {"from": gap["from"], "to": start} if gap["to"] == end else gap
+            for gap in self.uncovered_gaps
+            if gap["to"] != end or gap["from"] < start
+        ]
+        self.backfill = {"target": work["target"]}
+        self.dirty = True
+        self.next_extension()
 
     def window_days(self) -> int:
         days = self.window["days"]
-        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else LEGACY_WINDOW_DAYS
+        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS
 
-    def choose_window(self, days: int, now: float) -> bool:
-        """Record the owner's choice. Only the first choice counts, and only before reading began."""
-        if not is_window_choice(days) or not self.needs_window():
+    def start_window(self, now: float, days: int = DEFAULT_WINDOW_DAYS) -> bool:
+        """Give a mailbox that was just connected its window, the default. True when it was given now.
+
+        A mailbox that already has a window, or that is being read or was read before, keeps what it
+        has: this never changes one.
+        """
+        if (
+            self.window["days"] is not None
+            or self.threads
+            or self.scan["started"]
+            or self.history["id"]
+            or self.scan["state"] != "first"
+        ):
             return False
         self.window = {"days": days, "at": now}
         self.dirty = True
@@ -224,7 +362,7 @@ class MailboxLedger:
         if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
             return False
         retry = entry[4]
-        return not (retry and now >= retry["at"])
+        return not (retry and now >= retry["at"]) and not _needs_qualification(entry)
 
     def _parts(self) -> dict[str, mail_related.Part]:
         return {
@@ -254,7 +392,11 @@ class MailboxLedger:
                 and not (retry.get("why") and set(retry["why"]) <= _PATIENT_REASONS)
             )
             if not recovering:
-                attention.extend(effective[thread].cards)
+                cards = effective[thread].cards
+                if (retry and "attention" in retry["sections"]) or entry[1] < self.invalidated_at:
+                    attention.extend(_review_only(card) for card in cards)
+                else:
+                    attention.extend(cards)
             updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
             if entry[4]:
                 unverified.update(entry[4]["sections"])
@@ -297,9 +439,11 @@ class MailboxLedger:
         }
 
     def due_again(self, now: float) -> list[str]:
-        """Conversations whose finding could not be verified and whose pause is over."""
+        """Retry due failures and reassess legacy open commitments on the same bounded path."""
         return [
-            thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
+            thread
+            for thread, entry in self.threads.items()
+            if (entry[4] and now >= entry[4]["at"]) or _needs_qualification(entry)
         ]
 
     def contacts(self) -> dict[str, dict[str, Any]]:
@@ -479,7 +623,10 @@ class MailboxLedger:
         self.threads[thread] = [
             signature,
             now,
-            [_stored(item) for item in attention],
+            [
+                {**_stored(item), "_commitments_checked": True, "_request_types_checked": True}
+                for item in attention
+            ],
             [_stored(item) for item in updates],
             retry if unverified else None,
             [_stored(item) for item in reminders or []],
@@ -565,6 +712,11 @@ class MailboxLedger:
             "scan": self.scan,
             "history": self.history,
             "window": self.window,
+            "initial_bootstrap_completed": self.initial_bootstrap_completed,
+            "covered_since": self.covered_since,
+            "uncovered_gaps": self.uncovered_gaps,
+            "backfill": self.backfill,
+            "banner": self.banner,
             "threads": self.threads,
             "invalidatedAt": self.invalidated_at,
         }
@@ -628,10 +780,43 @@ class MailboxLedger:
             and isinstance(window.get("at"), (int, float))
         ):
             ledger.window = {"days": window["days"], "at": float(window["at"])}
-        elif threads or raw["scan"].get("started") or raw["history"].get("id"):
-            # A mailbox read before the window could be chosen keeps the window it was read with
-            # and is never asked, even if every saved finding was since cleared.
+            if window.get("history_days") in HISTORY_CHOICES:
+                ledger.window["history_days"] = window["history_days"]
+            elif type(window.get("history_since")) is int and window["history_since"] > 0:
+                ledger.window["history_since"] = window["history_since"]
+        elif (
+            threads
+            or raw["scan"].get("started")
+            or raw["history"].get("id")
+            or ledger.scan["state"] != "first"
+        ):
+            # A mailbox read before it had a window keeps the window it was read with, even if every
+            # saved finding was since cleared.
             ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
+        # Older checkpoints already finished the first scan even for empty accounts.
+        ledger.initial_bootstrap_completed = (
+            raw.get(
+                "initial_bootstrap_completed",
+                ledger.scan["state"] == "ready" and bool(ledger.history["id"]),
+            )
+            is True
+        )
+        since = raw.get("covered_since")
+        if isinstance(since, int):
+            ledger.covered_since = since
+        elif ledger.initial_bootstrap_completed:
+            start = ledger.window["at"] or ledger.scan["started"] or ledger.history["at"]
+            if start:
+                ledger.covered_since = int(start - ledger.window_days() * 86400)
+        if isinstance(raw.get("uncovered_gaps"), list):
+            ledger.uncovered_gaps = raw["uncovered_gaps"]
+        if isinstance(raw.get("backfill"), dict):
+            ledger.backfill = raw["backfill"]
+        if isinstance(raw.get("banner"), dict):
+            ledger.banner = raw["banner"]
+        # Old date fallback derived an unsafe upper bound from an entire thread.
+        if ledger.scan["state"] == "first" and ledger.scan["before"] is not None:
+            ledger.settle_scan(before=None, page=None)
         pending = raw.get("invalidatedAt")
         ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
         if raw.get("fingerprint") != signature:
@@ -732,7 +917,16 @@ def _shown(item: dict) -> dict:
     return {
         key: value
         for key, value in item.items()
-        if key not in ("_sort", "_thread", "_since", "_at", *mail_repeats.PRIVATE_KEYS)
+        if key
+        not in (
+            "_sort",
+            "_thread",
+            "_since",
+            "_at",
+            "_commitments_checked",
+            "_request_types_checked",
+            *mail_repeats.PRIVATE_KEYS,
+        )
     }
 
 
@@ -767,7 +961,7 @@ class VolatileStore:
             self._ledgers.popitem(last=False)
         return held
 
-    async def save(self, ledger: MailboxLedger) -> bool:
+    async def save(self, ledger: MailboxLedger, *, initialize: bool = False) -> bool:
         ledger.dirty = False
         return True
 
@@ -798,9 +992,7 @@ class SealedStore:
         try:
             record = self._log._unseal(blob)
         except Exception:
-            # A cache that cannot be read is rebuilt, never trusted.
-            _logger.warning("pod.mail_sync_unreadable")
-            return {}, generation
+            raise RuntimeError("MAIL_SYNC_UNREADABLE") from None
         mailboxes = record.get("mailboxes")
         if (
             record.get("kind") != LEDGER_KEY
@@ -809,7 +1001,7 @@ class SealedStore:
             or record.get("hushhId") != self._hushh_id
             or not isinstance(mailboxes, dict)
         ):
-            return {}, generation
+            raise RuntimeError("MAIL_SYNC_UNREADABLE")
         return mailboxes, generation
 
     async def load(
@@ -819,10 +1011,21 @@ class SealedStore:
         await self._log.require_open()
         return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature, now)
 
-    async def save(self, ledger: MailboxLedger) -> bool:
+    async def save(self, ledger: MailboxLedger, *, initialize: bool = False) -> bool:
         """Write this mailbox, leaving every other one as it is. False when it was not stored."""
         for _ in range(4):
             mailboxes, generation = await self._read()
+            if initialize:
+                saved = MailboxLedger.restore(
+                    mailboxes.get(ledger.credential),
+                    ledger.credential,
+                    ledger.subject,
+                    ledger.fingerprint,
+                    0.0,
+                )
+                if saved.window["days"] is not None:
+                    # A concurrent request initialized this mailbox. Its choice wins.
+                    return False
             mailboxes[ledger.credential] = ledger.dump()
             for stale in list(mailboxes)[:-_MAX_MAILBOXES]:
                 del mailboxes[stale]
@@ -868,7 +1071,24 @@ class SealedStore:
                 return
 
 
-def resolve_store(owner: str) -> VolatileStore | SealedStore:
+async def ensure_window(
+    store: VolatileStore | SealedStore,
+    ledger: MailboxLedger,
+    now: float,
+    initial_days: int | None = None,
+) -> MailboxLedger:
+    """Assign and confirm the first range, or adopt the winning concurrent write."""
+    if not ledger.start_window(now, initial_days or DEFAULT_WINDOW_DAYS):
+        return ledger
+    if await store.save(ledger, initialize=True):
+        return ledger
+    saved = await store.load(ledger.credential, ledger.subject, ledger.fingerprint, now)
+    if saved.window["days"] is None:
+        raise RuntimeError("MAIL_SYNC_WINDOW_NOT_STORED")
+    return saved
+
+
+def resolve_store(owner: str, *, require_durable: bool = False) -> VolatileStore | SealedStore:
     """The owner's durable store when this pod has a log, else this runtime's memory."""
     hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
     if not hushh_id:
@@ -881,12 +1101,13 @@ def resolve_store(owner: str) -> VolatileStore | SealedStore:
         log = getattr(getattr(authority, "_store", None), "_log", None)
         if log is None or getattr(log, "_owner_id", None) != hushh_id:
             log = _resolve_log()
-        if log is None or getattr(log, "_owner_id", None) != hushh_id:
-            return _volatile
-        return SealedStore(log, owner=owner, hushh_id=hushh_id)
+        if log is not None and getattr(log, "_owner_id", None) == hushh_id:
+            return SealedStore(log, owner=owner, hushh_id=hushh_id)
     except Exception:
         _logger.warning("pod.mail_sync_store_unavailable")
-        return _volatile
+    if require_durable:
+        raise RuntimeError("MAIL_SYNC_STORE_UNAVAILABLE")
+    return _volatile
 
 
 async def forget_mailbox(owner: str, credential: str) -> None:

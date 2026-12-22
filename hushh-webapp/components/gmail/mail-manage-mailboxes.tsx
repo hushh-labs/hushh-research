@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Loader2 } from "@/components/icons";
 import styles from "./mail-manage-mailboxes.module.css";
 import mailStyles from "./mail-workspace.module.css";
@@ -28,6 +30,8 @@ export function MailManageMailboxes({
   const [open, setOpen] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const disconnectTrigger = useRef<HTMLButtonElement | null>(null);
+  const managerTrigger = useRef<HTMLButtonElement | null>(null);
   const pending = mailboxes.find((box) => box.id === pendingId) ?? null;
 
   const close = () => {
@@ -53,7 +57,7 @@ export function MailManageMailboxes({
   return (
     <>
       <div className={styles.footer}>
-        <button type="button" className={styles.trigger} onClick={() => setOpen(true)} data-testid="mail-manage-mailboxes">
+        <button ref={managerTrigger} type="button" className={styles.trigger} onClick={() => setOpen(true)} data-testid="mail-manage-mailboxes">
           Manage mailboxes
         </button>
       </div>
@@ -64,27 +68,10 @@ export function MailManageMailboxes({
         }}
         title="Mailboxes"
         mobilePresentation="sheet"
-        desktopMaxWidthClassName="sm:!max-w-[480px]"
+        desktopMaxWidthClassName="sm:!max-w-[560px]"
         surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
         bodyClassName={styles.body}
       >
-        {pending ? (
-          <div className={styles.confirm} data-testid="mail-disconnect-confirm">
-            <p className={styles.confirmTitle}>Disconnect {pending.email}?</p>
-            <p className={styles.confirmBody}>
-              One stops reading it and deletes its receipts and summaries. Other mailboxes and private memory stay.
-            </p>
-            <div className={styles.actions}>
-              <button type="button" className={styles.secondary} disabled={working} onClick={() => setPendingId(null)}>
-                Keep connected
-              </button>
-              <button type="button" className={styles.destructive} disabled={working} onClick={() => void confirm()} data-testid="mail-disconnect-confirm-action">
-                {working ? <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" /> : null}
-                Disconnect
-              </button>
-            </div>
-          </div>
-        ) : (
           <ul className={styles.list}>
             {mailboxes.map((box) => (
               <li key={box.id} className={styles.row}>
@@ -94,7 +81,7 @@ export function MailManageMailboxes({
                   className={styles.disconnect}
                   disabled={busy}
                   aria-label={`Disconnect ${box.email}`}
-                  onClick={() => setPendingId(box.id)}
+                  onClick={event => { disconnectTrigger.current = event.currentTarget; setPendingId(box.id); }}
                   data-testid="mail-disconnect-mailbox"
                 >
                   Disconnect
@@ -102,8 +89,40 @@ export function MailManageMailboxes({
               </li>
             ))}
           </ul>
-        )}
       </AdaptiveDetailSurface>
+      <AlertDialog open={pending !== null} onOpenChange={next => { if (!next && !working) setPendingId(null); }}>
+        <TaskAlertDialogContent
+          taskSize="confirm"
+          data-testid="mail-disconnect-confirm"
+          className={`${mailStyles.typography} ${mailStyles.portal}`}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            // The last mailbox may have removed the manager and its row.
+            requestAnimationFrame(() => {
+              const row = disconnectTrigger.current;
+              if (row?.isConnected) row.focus();
+              else managerTrigger.current?.focus();
+              disconnectTrigger.current = null;
+            });
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect {pending?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              One stops reading it and deletes its receipts and summaries. Other mailboxes and private memory stay.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action" disabled={working}>Keep connected</AlertDialogCancel>
+            <AlertDialogAction size="flow" variant="destructive" disabled={working}
+              onClick={event => { event.preventDefault(); void confirm(); }}
+              data-testid="mail-disconnect-confirm-action">
+              {working ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : null}
+              Disconnect
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

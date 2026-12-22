@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle } from "@/components/icons";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON } from "@/lib/calendar/calendar-invitation-replies";
 import {
-  compactRange, dayLabel, intervalOf, openingLabel,
+  compactRange, dayLabel, intervalOf, openingLabel, organizerFirstName,
   type InvitationDayOpenings, type InvitationOpening,
 } from "@/lib/calendar/calendar-invitation-model";
 import {
-  accountProblem, instantAt, overlaps, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts,
+  accountProblem, availabilityLine, hiddenLabel, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, PROPOSAL_HORIZON_DAYS, unreadAccounts, wallParts,
   type InvitationDayView, type Proposal,
 } from "@/lib/calendar/calendar-invitation-day";
 import { dayBounds, shiftDate, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { CopyMessage } from "./calendar-copy-message";
 import { Sheet } from "./calendar-invitation-sheets";
 import { ProposalTimeline, type TimelineColumn } from "./calendar-proposal-timeline";
 import boardStyles from "./calendar-invitations-board.module.css";
@@ -52,44 +54,57 @@ function minutesOfDay(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 }
 
+const MINUTE = 60_000;
+/** Suggested times shown at once: enough to be a real choice, few enough to be one glance. */
+const SUGGESTED = 6;
+
 export type Proposed = { opening: InvitationOpening; message: string };
-type Line = { tone: "ok" | "warn" | "error" | "info"; text: string; retry?: boolean };
+type Status = { tone: "ok" | "warn" | "error" | "info"; text: string; retry?: boolean };
 
 /**
- * Google's Propose a new time, in One's own frame: the invitation and the proposal on the left (start
- * and end typed or picked, an optional message), the day on the right as a column per person so a slot
- * where everyone is free can be picked. Sending is the same two steps as before (review the email, then
- * decline, hold and email), and nothing here changes what those do. Free/busy only: nobody's meeting
- * titles are read. A person or an account that could not be read is shown as unknown or named with a way
- * to fix it, never as free.
+ * Google's Propose a new time, in One's own frame, with as little on it as it takes. On the left: the
+ * invitation in one line, a few suggested times (a tap on one is the whole choice), the date and the
+ * start to end time locked to the invitation's length, one line saying whether the time suits everyone
+ * who could be read, an optional note and the send. On the right: the day, a column for the owner (every
+ * connected account) and one for each other person whose calendar could be read. Calendars that could
+ * not be read are not drawn as empty columns: they are one pill above the day, with the reason, and
+ * never shown as free. Free/busy only: nobody's meeting titles are read.
+ *
+ * Sending is the same two steps as before (review the email, then decline, hold and email): the email
+ * is the owner's, so they see it before it goes, and nothing here changes what those steps do.
  */
-export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, onReconnect, busy, notice, onSend, onClose }: {
+export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, loadOpenings, loadDayView, onReconnect, busy, notice, mailBlocked = false, onSend, onClose }: {
   event: CalendarInvitation; organizer: string; zone: string; today: string; now: number;
   /** What the owner had chosen, when they come back from reviewing the email. */
   initial?: Proposed;
   loadOpenings: (date: string) => Promise<InvitationDayOpenings>; loadDayView: (date: string) => Promise<InvitationDayView>;
   /** Sign an account of the owner's in again. Absent where that cannot be done from here. */
   onReconnect?: (accountId: string) => void;
-  busy: boolean; notice: string | null; onSend: (proposed: Proposed) => void; onClose: () => void;
+  busy: boolean; notice: string | null;
+  /** Mail could not send the proposal: the message can still be copied and sent another way. */
+  mailBlocked?: boolean;
+  onSend: (proposed: Proposed) => void; onClose: () => void;
 }) {
   const field = useId();
   const original = intervalOf(event.start, event.end);
-  const minutes = original ? Math.max(1, Math.round((original.end - original.start) / 60_000)) : 30;
+  const minutes = original ? Math.max(1, Math.round((original.end - original.start) / MINUTE)) : 30;
   const lastDay = shiftDate(today, PROPOSAL_HORIZON_DAYS);
+  // One date, a start and an end on it. An end at 00:00 is the midnight that closes that same day.
   const [fields, setFields] = useState(() => {
     if (initial) {
       const start = wallParts(Date.parse(initial.opening.start_at), zone), end = wallParts(Date.parse(initial.opening.end_at), zone);
-      return { startDate: start.date, startTime: start.time, endDate: end.date, endTime: end.time };
+      return { date: start.date, startTime: start.time, endTime: end.time };
     }
     const day = original ? wallParts(original.start, zone).date : today, first = day < today ? today : day > lastDay ? lastDay : day;
-    return { startDate: first, startTime: "", endDate: first, endTime: "" };
+    return { date: first, startTime: "", endTime: "" };
   });
   const [touched, setTouched] = useState(Boolean(initial));
   const [message, setMessage] = useState(initial?.message ?? "");
   const [attempt, setAttempt] = useState(0);
   const [checking, setChecking] = useState(false);
   const [late, setLate] = useState<string | null>(null);
-  const date = fields.startDate;
+  const [showHidden, setShowHidden] = useState(false);
+  const date = fields.date;
 
   const [suggestions] = useDayRead(date, attempt, loadOpenings, value => value.complete);
   const [day, forgetDay] = useDayRead(date, attempt, loadDayView, value => value.you.complete);
@@ -98,18 +113,27 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
   const reading = day.state === "loading" || day.date !== date;
   const busyNow = busy || checking;
 
-  const startAt = fields.startTime ? instantAt(fields.startDate, fields.startTime, zone) : null;
-  const endAt = fields.endTime ? instantAt(fields.endDate, fields.endTime, zone) : null;
+  const endDate = fields.endTime === "00:00" && fields.startTime !== "00:00" ? shiftDate(fields.date, 1) : fields.date;
+  const startAt = fields.startTime ? instantAt(fields.date, fields.startTime, zone) : null;
+  const endAt = fields.endTime ? instantAt(endDate, fields.endTime, zone) : null;
   const proposal: Proposal | null = startAt !== null && endAt !== null ? { start: startAt, end: endAt } : null;
   const problem = proposal ? proposalProblem(proposal, { now, zone, today }) : fields.startTime || fields.endTime ? "Choose a start and an end." : null;
+  // What a tap on the day, a new start time or a suggestion keeps: the proposal's own length, else the invitation's.
+  const length = proposal && proposal.end > proposal.start ? proposal.end - proposal.start : minutes * MINUTE;
 
   const set = (next: Proposal) => {
     const start = wallParts(next.start, zone), end = wallParts(next.end, zone);
     setTouched(true); setLate(null);
-    setFields({ startDate: start.date, startTime: start.time, endDate: end.date, endTime: end.time });
+    setFields({ date: start.date, startTime: start.time, endTime: end.time });
   };
-  const changeDay = (value: string) => { setLate(null); if (value) setFields(previous => ({ ...previous, startDate: value, endDate: value })); };
+  const changeDay = (value: string) => { setLate(null); if (value) setFields(previous => ({ ...previous, date: value })); };
   const type = (change: Partial<typeof fields>) => { setTouched(true); setLate(null); setFields(previous => ({ ...previous, ...change })); };
+  // A new start moves the end with it, so the length stays the invitation's; the end can still be set on its own.
+  const changeStart = (value: string) => {
+    const start = value ? instantAt(fields.date, value, zone) : null;
+    if (start === null) { type({ startTime: value }); return; }
+    set({ start, end: Math.min(start + length, dayBounds(fields.date, zone).end) });
+  };
 
   // Until the owner picks something, the suggestion nearest the requested time of day is the proposal.
   useEffect(() => {
@@ -123,35 +147,35 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
   }, [offered, touched]);
 
   const youBusy = Boolean(proposal && ready && overlaps(proposal, ready.you.busy));
-  const busyPeople = proposal && ready ? ready.people.filter(person => person.state === "known" && overlaps(proposal, person.busy)) : [];
-  const unseen = ready ? ready.people.filter(person => person.state === "unknown") : [];
-  const names = (list: { label: string }[]) => list.length > 2 ? `${list.slice(0, 2).map(person => person.label).join(", ")} and ${list.length - 2} more` : list.map(person => person.label).join(" and ");
+  const known = ready ? ready.people.filter(person => person.state === "known") : [];
+  const hidden = ready ? ready.people.filter(person => person.state === "unknown") : [];
+  const busyPeople = proposal && !problem ? known.filter(person => overlaps(proposal, person.busy)) : [];
+  const read = peopleRead(ready?.people ?? []);
   const problems = unreadAccounts(ready?.you.accounts, offered?.accounts);
   const canSend = Boolean(proposal) && !problem && !busyNow && Boolean(ready?.you.complete) && !youBusy;
 
+  // The day is drawn for the owner and for the people who could be read. Everyone else is the pill above it.
   const columns: TimelineColumn[] = ready ? [
     { key: "you", label: "You", state: ready.you.complete ? "known" : "unknown", hint: ready.you.complete ? undefined : "Not fully read", busy: ready.you.busy, summary: busySummary(ready.you.busy, zone) },
-    ...ready.people.map(person => ({
-      key: person.key, label: person.label, state: person.state, busy: person.busy,
-      hint: person.state === "unknown" ? (person.reason === "not_shared" ? "Calendar not shared" : "Couldn’t be checked") : person.organizer ? "Organizer" : undefined,
-      summary: person.state === "known" ? busySummary(person.busy, zone) : "not visible, so not shown as free",
+    ...known.map(person => ({
+      key: person.key, label: person.label, state: "known" as const, busy: person.busy,
+      hint: person.organizer ? "Organizer" : undefined, summary: busySummary(person.busy, zone),
     })),
   ] : [{ key: "you", label: "You", state: "unknown", hint: reading ? "Checking…" : "Couldn’t be checked", busy: [], summary: reading ? "still being read" : "could not be read" }];
 
-  const status: Line[] = [];
-  if (late) status.push({ tone: "error", text: late });
-  else if (problem) status.push({ tone: "error", text: problem });
-  else if (reading) status.push({ tone: "info", text: "Checking availability…" });
-  else if (day.state === "failed") status.push({ tone: "error", text: "This day couldn’t be checked, so no time can be confirmed as free.", retry: true });
-  else if (ready && !ready.you.complete) status.push({ tone: "error", text: "Some of your calendars couldn’t be checked, so this time can’t be confirmed as free." });
-  else if (youBusy) status.push({ tone: "error", text: "You’re busy at this time. Pick a free time." });
-  else if (proposal) status.push({ tone: "ok", text: `Free on your calendars. ${organizer} confirms after you send.` });
-  else status.push({ tone: "info", text: "Pick a time on the day, or choose a suggestion." });
-  if (!problem && busyPeople.length) status.push({ tone: "warn", text: `${names(busyPeople)} ${busyPeople.length === 1 ? "looks" : "look"} busy then.` });
-  if (unseen.length) status.push({ tone: "info", text: `You can’t see ${names(unseen)}’s ${unseen.length === 1 ? "calendar" : "calendars"}.` });
+  // One line, in order of what matters most: a mistake, a read still in flight, then how the time suits people.
+  let status: Status;
+  if (late) status = { tone: "error", text: late };
+  else if (problem) status = { tone: "error", text: problem };
+  else if (reading) status = { tone: "info", text: "Checking availability…" };
+  else if (day.state === "failed") status = { tone: "error", text: "This day couldn’t be checked, so no time can be confirmed as free.", retry: true };
+  else if (ready && !ready.you.complete) status = { tone: "error", text: "Some of your calendars couldn’t be checked, so this time can’t be confirmed as free." };
+  else if (proposal) status = availabilityLine({ youBusy, busy: busyPeople.map(person => person.label), read });
+  else status = { tone: "info", text: "Pick a time on the day, or choose a suggestion." };
 
   const aim = proposal?.start ?? original?.start ?? now;
-  const chips = offered?.complete ? [...offered.openings].sort((a, b) => Math.abs(Date.parse(a.start_at) - aim) - Math.abs(Date.parse(b.start_at) - aim)).slice(0, 6).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at)) : [];
+  const chips = offered?.complete ? [...offered.openings].sort((a, b) => Math.abs(Date.parse(a.start_at) - aim) - Math.abs(Date.parse(b.start_at) - aim)).slice(0, SUGGESTED).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at)) : [];
+  const loadingChips = suggestions.state === "loading" || suggestions.date !== date;
 
   const submit = async () => {
     if (!proposal || !canSend) return;
@@ -170,7 +194,11 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
   };
 
   const bounds = dayBounds(date, zone);
-  const when = original ? `${dayLabel(original.start, zone)} · ${compactRange(original, zone)}` : "";
+  const when = original ? `${dayLabel(original.start, zone)} · ${compactRange(original, zone)}` : "All day";
+  const copyText = proposal ? proposalMessage({
+    first: organizerFirstName(event.organizer), title: event.title, requested: original ? `${dayLabel(original.start, zone)}, ${compactRange(original, zone)}` : "",
+    proposed: `${dayLabel(proposal.start, zone)}, ${compactRange(proposal, zone)}`, note: message,
+  }) : "";
   const retry = <> <button type="button" className={boardStyles.inlineLink} disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></>;
   return <Sheet title="Propose a new time" wide onClose={onClose} busy={busyNow}
     footer={<>
@@ -180,36 +208,7 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
     <div className={boardStyles.form}>
       <form id={`${field}-form`} className={styles.proposal} onSubmit={submitted => { submitted.preventDefault(); void submit(); }}>
         <div className={styles.top}>
-          <div className={styles.eventHead}><strong>{event.title}</strong><span>{organizer}</span></div>
-          <dl className={styles.facts}>
-            <div className={styles.fact}><dt>Current event time</dt><dd>{when || "All day"}</dd></div>
-            <div className={styles.fact}><dt>RSVP</dt><dd>Needs your reply</dd></div>
-          </dl>
-          <p className={styles.heading}>Your proposal</p>
-          <div className={styles.group} role="group" aria-label="Starts">
-            <span>Starts</span>
-            <div className={styles.pair}>
-              <input type="date" aria-label="Start date" required min={today} max={lastDay} value={fields.startDate} disabled={busyNow} onChange={changed => changeDay(changed.target.value)} />
-              <input type="time" aria-label="Start time" required step={300} value={fields.startTime} disabled={busyNow} onChange={changed => type({ startTime: changed.target.value })} />
-            </div>
-          </div>
-          <div className={styles.group} role="group" aria-label="Ends">
-            <span>Ends</span>
-            <div className={styles.pair}>
-              <input type="date" aria-label="End date" required min={fields.startDate} max={shiftDate(lastDay, 1)} value={fields.endDate} disabled={busyNow} onChange={changed => { if (changed.target.value) type({ endDate: changed.target.value }); }} />
-              <input type="time" aria-label="End time" required step={300} value={fields.endTime} disabled={busyNow} onChange={changed => type({ endTime: changed.target.value })} />
-            </div>
-          </div>
-          <ul className={styles.notes} role="status" aria-live="polite">
-            {status.map(line => <li key={line.text} data-tone={line.tone}>{line.text}{line.retry ? retry : null}</li>)}
-          </ul>
-          {problems.length ? <ul className={styles.problems} role="alert">
-            {problems.map(account => { const known = accountProblem(account); return <li key={`${account.accountId}:${account.reason}`}>
-              <span>{known.text}</span>
-              {known.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Sign in again</button> : null}
-            </li>; })}
-            <li><button type="button" disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></li>
-          </ul> : null}
+          <div className={styles.eventHead}><strong>{event.title}</strong><span>{`${when} · From ${organizer}`}</span></div>
           {chips.length ? <div className={styles.suggested}><span>Suggested</span>
             <div className={styles.chips}>{chips.map(opening => {
               const picked = proposal !== null && Date.parse(opening.start_at) === proposal.start && Date.parse(opening.end_at) === proposal.end;
@@ -217,30 +216,52 @@ export function ProposeTimeSheet({ event, organizer, zone, today, now, initial, 
                 onClick={() => set({ start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) })}>{openingLabel(opening, zone)}</button>;
             })}</div></div>
             : offered?.complete ? <p className={boardStyles.hint}>{`Nothing is free for the full ${minutes} minutes on this day. Pick any free time on the day.`}</p>
-              : suggestions.state === "failed" ? <p className={boardStyles.hint}>Suggested times couldn’t be loaded.</p> : null}
+              : suggestions.state === "failed" ? <p className={boardStyles.hint}>Suggested times couldn’t be loaded.</p>
+                : loadingChips ? <p className={boardStyles.hint}>Finding free times…</p> : null}
+          <div className={styles.when} role="group" aria-label="Proposed time">
+            <input type="date" aria-label="Start date" required min={today} max={lastDay} value={fields.date} disabled={busyNow} onChange={changed => changeDay(changed.target.value)} />
+            <div className={styles.span}>
+              <input type="time" aria-label="Start time" required step={300} value={fields.startTime} disabled={busyNow} onChange={changed => changeStart(changed.target.value)} />
+              <span aria-hidden="true">–</span>
+              <input type="time" aria-label="End time" required step={300} value={fields.endTime} disabled={busyNow} onChange={changed => type({ endTime: changed.target.value })} />
+            </div>
+          </div>
+          <p className={styles.line} data-tone={status.tone} role="status" aria-live="polite">
+            {status.tone === "ok" ? <CheckCircle aria-hidden weight="fill" className={styles.lineIcon} /> : status.tone === "warn" || status.tone === "error" ? <AlertTriangle aria-hidden weight="fill" className={styles.lineIcon} /> : null}
+            <span>{status.text}{status.retry ? retry : null}</span>
+          </p>
+          {problems.length ? <ul className={styles.problems} role="alert">
+            {problems.map(account => { const fix = accountProblem(account); return <li key={`${account.accountId}:${account.reason}`}>
+              <span>{fix.text}</span>
+              {fix.reconnect && onReconnect ? <button type="button" disabled={busyNow} onClick={() => onReconnect(account.accountId)}>Sign in again</button> : null}
+            </li>; })}
+            <li><button type="button" disabled={busyNow} onClick={() => setAttempt(value => value + 1)}>Try again</button></li>
+          </ul> : null}
+          <input id={`${field}-note`} className={styles.note} name="message" type="text" autoComplete="off" aria-label="Add a note (optional)" placeholder="Add a note (optional)"
+            maxLength={Math.min(240, MAX_REASON)} value={message} disabled={busyNow} onChange={changed => setMessage(changed.target.value)} />
+          <p className={boardStyles.hint}>Holds this time until they reply.</p>
+          {notice ? <p role="alert" className={boardStyles.notice}>{notice}</p> : null}
+          {mailBlocked ? <CopyMessage text={copyText} disabled={busyNow} /> : null}
         </div>
         <div className={styles.dayArea}>
           <div className={styles.timeline}>
             <div className={styles.bar}>
               <strong>{dayLabel(bounds.start, zone, { weekday: "long", day: "numeric", month: "short" })}</strong>
+              {hidden.length ? <button type="button" className={styles.hiddenPill} aria-expanded={showHidden} aria-controls={`${field}-hidden`} onClick={() => setShowHidden(value => !value)}>{hiddenLabel(read)}</button> : null}
               <span className={styles.step}>
                 <button type="button" aria-label="Previous day" disabled={busyNow || date <= today} onClick={() => changeDay(shiftDate(date, -1))}>‹</button>
                 <button type="button" aria-label="Next day" disabled={busyNow || date >= lastDay} onClick={() => changeDay(shiftDate(date, 1))}>›</button>
               </span>
             </div>
+            {hidden.length && ready?.workspaceDomain ? <p className={styles.workspaceHint}>{`Sign in with your @${ready.workspaceDomain} account to see teammate busy times.`}</p> : null}
+            {hidden.length && showHidden ? <ul id={`${field}-hidden`} className={styles.hiddenList}>
+              {hidden.map(person => <li key={person.key}><strong>{person.label}</strong><span>{person.reason === "not_shared" ? "Calendar not shared" : "Couldn’t be checked"}</span></li>)}
+            </ul> : null}
             <ProposalTimeline date={date} zone={zone} columns={columns} original={ready?.original ?? original} proposal={proposal}
-              minutes={proposal && proposal.end > proposal.start ? Math.max(5, Math.round((proposal.end - proposal.start) / 60_000)) : minutes} now={now} disabled={busyNow} onPick={set} />
-          </div>
-        </div>
-        <div className={styles.bottom}>
-          <div className={styles.group}>
-            <label htmlFor={`${field}-message`}>Message (optional)</label>
-            <textarea id={`${field}-message`} name="message" maxLength={Math.min(240, MAX_REASON)} placeholder={`A line for ${organizer}`} value={message} disabled={busyNow} onChange={changed => setMessage(changed.target.value)} />
-            <p className={boardStyles.hint}>{`One declines this invite, holds the time for you and emails ${organizer}. You review the email first.`}</p>
+              minutes={proposal && proposal.end > proposal.start ? Math.max(5, Math.round((proposal.end - proposal.start) / MINUTE)) : minutes} now={now} disabled={busyNow} onPick={set} />
           </div>
         </div>
       </form>
     </div>
-    {notice ? <p role="alert" className={boardStyles.notice}>{notice}</p> : null}
   </Sheet>;
 }

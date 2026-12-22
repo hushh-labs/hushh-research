@@ -1,14 +1,14 @@
 "use client";
 
-import { buildDecisionHistoryRawCard } from "@/lib/kai/decision-history-record";
+import { buildDecisionHistoryRawCard } from "@/lib/finance/decision-history-record";
 
 import { ApiService } from "@/lib/services/api-service";
-import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
-import type { KaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
+import { consumeCanonicalKaiStream } from "@/lib/streaming/finance-stream-client";
+import type { KaiStreamEnvelope } from "@/lib/streaming/finance-stream-types";
 import {
   KaiHistoryService,
   type AnalysisHistoryEntry,
-} from "@/lib/services/kai-history-service";
+} from "@/lib/services/finance-history-service";
 import { enforceMinimumRetryDelayMs } from "@/lib/runtime/retry-delay";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
@@ -346,12 +346,16 @@ class DebateRunManager {
   private runSecrets = new Map<string, RunSecrets>();
   private streamControllers = new Map<string, AbortController>();
   private ensureRunInFlight = new Map<string, InFlightEnsureRun>();
-  private debateSessionId: string;
+  private cachedSessionId?: string;
   private reattachPointerSnapshot: string | null = null;
 
   constructor() {
-    this.debateSessionId = this.loadOrCreateSessionId();
     this.hydrate();
+  }
+
+  // Consent and memory cards import this module without starting a debate.
+  private get debateSessionId(): string {
+    return this.cachedSessionId ??= this.loadOrCreateSessionId();
   }
 
   private loadOrCreateSessionId(): string {
@@ -389,7 +393,7 @@ class DebateRunManager {
         }
       }
       if (parsed.debateSessionId && parsed.debateSessionId.trim()) {
-        this.debateSessionId = parsed.debateSessionId.trim();
+        this.cachedSessionId = parsed.debateSessionId.trim();
         setSessionItem(RUN_MANAGER_SESSION_KEY, this.debateSessionId);
       }
     } catch {

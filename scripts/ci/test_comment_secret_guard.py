@@ -8,15 +8,25 @@ ever exists in repository source.
 
 from __future__ import annotations
 
+import io
+import json
+import os
+import tempfile
 import textwrap
 import types
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "comment-secret-guard.yml"
+LEGACY_DUPLICATE_WORKFLOW_PATH = (
+    REPO_ROOT / ".github" / "workflows" / "pr-comment-secret-guard.yml"
+)
 
 
 def _load_workflow() -> dict[str, Any]:
@@ -37,20 +47,27 @@ def _load_guard_module() -> types.ModuleType:
     return module
 
 
-def test_workflow_is_zero_checkout_fast_and_least_privilege() -> None:
+def test_workflow_is_single_source_zero_checkout_and_public_repo_safe() -> None:
+    assert not LEGACY_DUPLICATE_WORKFLOW_PATH.exists(), (
+        "Duplicate pr-comment-secret-guard.yml must stay retired in favor of "
+        "single-source comment-secret-guard.yml."
+    )
+
     workflow = _load_workflow()
     triggers = workflow.get("on") or workflow.get(True)
     assert isinstance(triggers, dict)
-    # Must NEVER run on code-push pull_request events so PR/Queue CI stays unaffected.
-    assert "pull_request" not in triggers
+    # Public repos restrict pull_request_target by default (startup_failure).
+    assert "pull_request_target" not in triggers
     assert "push" not in triggers
     assert "merge_group" not in triggers
     assert set(triggers.keys()) == {
         "issue_comment",
         "pull_request_review_comment",
         "issues",
-        "pull_request_target",
+        "pull_request",
     }
+    # pull_request must run ONLY on opened/edited (never synchronize code pushes).
+    assert triggers["pull_request"] == {"types": ["opened", "edited"]}
 
     permissions = workflow["permissions"]
     assert permissions == {
@@ -62,7 +79,7 @@ def test_workflow_is_zero_checkout_fast_and_least_privilege() -> None:
     job = workflow["jobs"]["guard"]
     assert job["timeout-minutes"] <= 5
     for step in job["steps"]:
-        # Zero checkout on pull_request_target guarantees no untrusted code runs.
+        # Zero checkout guarantees no untrusted fork code runs.
         assert "checkout" not in str(step.get("uses", ""))
         run_block = str(step.get("run", ""))
         # Never interpolate untrusted GitHub event fields into shell.
@@ -147,7 +164,7 @@ def test_review_comment_and_pr_body_remediation_paths() -> None:
 
     body_calls: list[tuple[str, str, dict[str, Any] | None]] = []
     pr_result = guard.process_event(
-        "pull_request_target",
+        "pull_request",
         {
             "pull_request": {
                 "number": 10621,
@@ -171,6 +188,163 @@ def test_review_comment_and_pr_body_remediation_paths() -> None:
     )
 
 
+def test_consolidated_detectors_catch_oauth_refresh_client_secret_and_developer_keys() -> (
+    None
+):
+    guard = _load_guard_module()
+    fake_refresh = "1" + "//" + "04gXyZ9876543210AbCdEfGhIjKlMnOpQrStUvWxYz"
+    fake_client_secret = "GOC" + "SPX-" + "Ab12Cd34Ef56Gh78Ij90KlMnOp"
+    fake_dev_secret = "hushh" + "_secret_" + "9f8e7d6c5b4a3210ZxYwVuTsRqPo"
+    fake_pkm_key = "pkm" + "_key_" + "AbCdEf0123456789GhIjKlMnOpQr"
+
+    cases = [
+        (f"Refresh token: {fake_refresh}", "google_oauth_refresh_token", fake_refresh),
+        (
+            f"Client secret: {fake_client_secret}",
+            "google_oauth_client_secret",
+            fake_client_secret,
+        ),
+        (f"Dev secret: {fake_dev_secret}", "hussh_developer_secret", fake_dev_secret),
+        (f"PKM key: {fake_pkm_key}", "hussh_developer_secret", fake_pkm_key),
+    ]
+    for sample, expected_rule, secret_val in cases:
+        redacted, rules = guard.redact_secrets(sample)
+        assert expected_rule in rules, f"Expected {expected_rule} to match sample"
+        assert secret_val not in redacted
+        assert f"<REDACTED_BY_COMMENT_SECRET_GUARD:{expected_rule}>" in redacted
+
+
+def test_external_fork_read_only_fallback_and_loud_exit_without_secret_echo() -> None:
+    guard = _load_guard_module()
+    fake_client_secret = "GOC" + "SPX-" + "QwErTy1234567890AsDfGhJkLz"
+    event = {
+        "pull_request": {
+            "number": 10999,
+            "user": {"login": "external-contributor"},
+            "body": f"Accidental secret: {fake_client_secret}",
+        }
+    }
+
+    def read_only_api(
+        _method: str, path: str, _token: str, _payload: dict[str, Any] | None
+    ) -> None:
+        raise urllib.error.HTTPError(
+            url=f"https://api.github.com{path}",
+            code=403,
+            msg="Resource not accessible by integration",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=None,
+        )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        event_file = Path(tmpdir) / "event.json"
+        event_file.write_text(json.dumps(event), encoding="utf-8")
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_EVENT_PATH": str(event_file),
+            "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
+            "GITHUB_TOKEN": "read-only-fork-token",
+        }
+        with (
+            patch.dict(os.environ, env, clear=False),
+            patch.object(guard, "_github_request", side_effect=read_only_api),
+            redirect_stdout(out_buf),
+            redirect_stderr(err_buf),
+        ):
+            rc = guard.main()
+
+    stdout_text = out_buf.getvalue()
+    stderr_text = err_buf.getvalue()
+    assert rc == 1
+    assert "detected_read_only_fallback" in stdout_text
+    assert "google_oauth_client_secret" in stdout_text
+    assert "::error title=Comment Secret Guard::" in stdout_text
+    assert fake_client_secret not in stdout_text
+    assert fake_client_secret not in stderr_text
+
+
+def test_main_fails_loudly_after_auto_redaction_and_passes_on_clean_events() -> None:
+    guard = _load_guard_module()
+    fake_oauth = "ya" + "29." + "a0A" + ("ZxYwVu9876543210_-" * 3)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dirty_event = Path(tmpdir) / "dirty.json"
+        dirty_event.write_text(
+            json.dumps(
+                {
+                    "comment": {
+                        "id": 42,
+                        "user": {"login": "teammate-dev"},
+                        "body": f"Oops {fake_oauth}",
+                    },
+                    "issue": {"number": 10998},
+                }
+            ),
+            encoding="utf-8",
+        )
+        dirty_calls: list[tuple[str, str]] = []
+        dirty_out = io.StringIO()
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_EVENT_NAME": "issue_comment",
+                    "GITHUB_EVENT_PATH": str(dirty_event),
+                    "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
+                    "GITHUB_TOKEN": "write-token",
+                },
+                clear=False,
+            ),
+            patch.object(
+                guard,
+                "_github_request",
+                side_effect=lambda m, p, _t, _b=None: dirty_calls.append((m, p)),
+            ),
+            redirect_stdout(dirty_out),
+        ):
+            dirty_rc = guard.main()
+
+        assert dirty_rc == 1
+        assert len(dirty_calls) == 2
+        assert "deleted_and_reposted_redacted" in dirty_out.getvalue()
+        assert "::error title=Comment Secret Guard::" in dirty_out.getvalue()
+        assert fake_oauth not in dirty_out.getvalue()
+
+        clean_event = Path(tmpdir) / "clean.json"
+        clean_event.write_text(
+            json.dumps(
+                {
+                    "pull_request": {
+                        "number": 10997,
+                        "user": {"login": "teammate-dev"},
+                        "body": "Routine PR summary with zero credentials.",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        clean_out = io.StringIO()
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_EVENT_NAME": "pull_request",
+                    "GITHUB_EVENT_PATH": str(clean_event),
+                    "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
+                    "GITHUB_TOKEN": "write-token",
+                },
+                clear=False,
+            ),
+            redirect_stdout(clean_out),
+        ):
+            clean_rc = guard.main()
+
+        assert clean_rc == 0
+        assert '"action": "clean"' in clean_out.getvalue()
+
+
 def test_false_positive_resistance_and_bot_loop_prevention() -> None:
     guard = _load_guard_module()
     safe_samples = [
@@ -178,6 +352,9 @@ def test_false_positive_resistance_and_bot_loop_prevention() -> None:
         'CLOUDSDK_AUTH_ACCESS_TOKEN="$(gcloud auth application-default print-access-token)"',
         "CLOUDSDK_AUTH_ACCESS_TOKEN=<REDACTED_TOKEN_PLACEHOLDER_EXAMPLE_VALUE_123456>",
         "GH" + "_TOKEN=" + ("ab20beb943" * 4),
+        "GOC" + "SPX-EXAMPLE_PLACEHOLDER_1234567890",
+        "hushh" + "_secret_TEST_PLACEHOLDER_1234567890",
+        "https://example.com/v" + "1" + "//" + "something_long_path_segment_1234567890abcdef",
         f"{guard.GUARD_MARKER}\nAlready guarded notice.",
     ]
     for sample in safe_samples:

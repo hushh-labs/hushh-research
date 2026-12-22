@@ -31,6 +31,18 @@ describe("One presence moments", () => {
     expect(second.result.current).toBe(false);
   });
 
+  it("does not reconnect after a real turn or wake verdict interrupts the opening clip", () => {
+    const view = renderHook((active: boolean) => useAppOpening(active), { initialProps: false });
+    expect(view.result.current).toBe(true);
+    act(() => vi.advanceTimersByTime(150));
+    view.rerender(true);
+    expect(view.result.current).toBe(false);
+    view.rerender(false);
+    expect(view.result.current).toBe(false);
+    view.unmount();
+    expect(renderHook(() => useAppOpening()).result.current).toBe(false);
+  });
+
   it("holds Done for a finished reply with output, then lets go", () => {
     const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
       { initialProps: { streaming: true, output: true } });
@@ -39,6 +51,35 @@ describe("One presence moments", () => {
     expect(view.result.current).toBe(true);
     act(() => vi.advanceTimersByTime(ONE_DONE_HOLD_MS + 1));
     expect(view.result.current).toBe(false);
+  });
+
+  it("clears Done when output disappears during the hold and never revives it on restore", () => {
+    const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
+      { initialProps: { streaming: true, output: true } });
+    view.rerender({ streaming: false, output: true });
+    act(() => vi.advanceTimersByTime(ONE_DONE_HOLD_MS / 2));
+    expect(view.result.current).toBe(true);
+
+    view.rerender({ streaming: false, output: false });
+    expect.soft(view.result.current).toBe(false);
+    act(() => vi.advanceTimersByTime(ONE_DONE_HOLD_MS));
+    expect.soft(view.result.current).toBe(false);
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(false);
+  });
+
+  it("does not celebrate a failed partial reply or replay its hold on transcript recovery", () => {
+    const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
+      { initialProps: { streaming: true, output: true } });
+    view.rerender({ streaming: false, output: false });
+    expect(view.result.current).toBe(false);
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(false);
+    view.rerender({ streaming: true, output: true });
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(true);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("does not read a stop, an error or a new turn as Done", () => {

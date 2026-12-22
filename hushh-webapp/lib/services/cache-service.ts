@@ -303,6 +303,7 @@ class CacheService {
       CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
       CACHE_KEYS.DIRECT_MESSAGE_ROUTES(userId),
       CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_ROUTE_SESSION(userId),
       CACHE_KEYS.PKM_METADATA(userId),
       CACHE_KEYS.PKM_BLOB(userId),
       CACHE_KEYS.PKM_DECRYPTED_BLOB(userId),
@@ -339,6 +340,7 @@ class CacheService {
       CACHE_KEYS.FEED_PRESENTATION(userId),
       CACHE_KEYS.CONNECTIONS_INCOMING(userId),
       CACHE_KEYS.CONNECTOR_FEATURES(userId),
+      CACHE_KEYS.GOALS_ACTION_COUNT(userId),
     ]);
 
     for (const key of this.cache.keys()) {
@@ -454,6 +456,7 @@ export const CACHE_KEYS = {
   DIRECT_MESSAGE_THREADS: (userId: string) => `direct_message_threads_${userId}`,
   DIRECT_MESSAGE_ROUTES: (userId: string) => `direct_message_routes_${userId}`,
   DIRECT_MESSAGE_SESSION: (userId: string) => `direct_message_session_${userId}`,
+  DIRECT_MESSAGE_ROUTE_SESSION: (userId: string) => `direct_message_route_session_${userId}`,
   GOOGLE_CONNECTION: (userId: string, service: "drive" | "calendar", generation: number, vaultEpoch: number, revision: number) =>
     `google_connection_${userId}_${service}_${generation}_${vaultEpoch}_${revision}`,
   PKM_METADATA: (userId: string) => `pkm_metadata_${userId}`,
@@ -490,6 +493,7 @@ export const CACHE_KEYS = {
   PKM_DOMAIN_RESOURCE: (userId: string, domain: string, segmentSignature: string) =>
     `pkm_domain_resource_${userId}_${domain}_${segmentSignature}`,
   DOMAIN_DATA: (userId: string, domain: string) => `domain_data_${userId}_${domain}`,
+  GOALS_ACTION_COUNT: (userId: string) => `goals_action_count_${userId}`,
   ENCRYPTED_DOMAIN_BLOB: (userId: string, domain: string) => `domain_blob_${userId}_${domain}`,
   PENDING_CONSENTS: (userId: string) => `pending_consents_${userId}`,
   CONSENT_AUDIT_LOG: (userId: string) => `consent_audit_log_${userId}`,

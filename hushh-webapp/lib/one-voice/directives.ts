@@ -34,7 +34,7 @@ import {
 } from "@/lib/navigation/profile-pane";
 import { ROUTES, buildPersonProfileRoute } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 
 export const ONE_VOICE_FOCUS_PENDING_EVENT = "one-voice:focus-pending" as const;
 export const ONE_VOICE_REFRESH_EVENT = "one-voice:refresh" as const;
@@ -401,7 +401,7 @@ async function defaultCopyText(text: string): Promise<boolean> {
 
 function defaultNotify(message: string): void {
   // Lazy so this module stays importable in the reducer tests without sonner.
-  void import("@/lib/morphy-ux/morphy").then(({ morphyToast }) =>
+  void import("@hushh/morphy/ui/morphy").then(({ morphyToast }) =>
     morphyToast.success(message),
   );
 }

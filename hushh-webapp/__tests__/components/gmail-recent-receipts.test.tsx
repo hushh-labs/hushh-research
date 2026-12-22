@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import {
   act,
   fireEvent,
@@ -60,9 +61,25 @@ describe("receipt merchant logo", () => {
     await screen.findByTestId("receipt-detail");
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Subscription");
   });
+  it.each([
+    ["docx_attachment", "Word attachment"],
+    ["txt_attachment", "Text attachment"],
+    ["pdf_attachment", "PDF attachment"],
+  ] as const)("shows the live %s source when saved provenance is absent", async (source, label) => {
+    const item: ReceiptListItem = {
+      id: 8, source_id: "document-source", gmail_message_id: "document-message",
+      merchant_name: "Book Shop", amount: 20, currency: "USD", amount_provenance: null,
+    };
+    render(<GmailRecentReceipts accountKey="test" receipts={[item]}
+      loadReceiptDetail={detailLoader([{ ...item, amount_provenance: source }])} />);
+    fireEvent.click(screen.getByRole("button", { name: /Book Shop/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    expect(await detail.findByText(label)).toBeVisible();
+  });
+
   it("shows enriched metadata from the selected backend receipt", async () => {
     const receipts: ReceiptListItem[] = [{
-      id: 1, source_id: "rich-source", gmail_message_id: "rich-message",
+      ...settledReceipt("USD 20"), source_kind: "gmail_live", id: 1, source_id: "rich-source", gmail_message_id: "rich-message",
       merchant_name: "Store", category: "Subscription", category_confidence: 0.95,
       short_detail: "Monthly membership", status: "paid", amount: 20, currency: "USD",
       identifier_kind: "invoice", identifier_value: "INV-20",
@@ -82,7 +99,7 @@ describe("receipt merchant logo", () => {
       {
         id: 1,
         source_id: "paid",
-        gmail_message_id: "paid-message",
+        ...settledReceipt("USD 10"), source_kind: "gmail_live", gmail_message_id: "paid-message",
         merchant_name: "Paid Store",
         category: "Shopping",
         category_confidence: 0.95,
@@ -145,7 +162,7 @@ describe("receipt merchant logo", () => {
       {
         id: 6,
         source_id: "refunded",
-        gmail_message_id: "refunded-message",
+        ...settledReceipt(null, "refunded"), source_kind: "gmail_live", gmail_message_id: "refunded-message",
         merchant_name: "Refunded Store",
         category: "Shopping",
         category_confidence: 0.95,
@@ -162,15 +179,18 @@ describe("receipt merchant logo", () => {
     );
 
     expect(screen.queryByTestId("receipt-summary")).not.toBeInTheDocument();
-    const typeFilter = screen.getByTestId("receipt-type-filter") as HTMLSelectElement;
+    const typeFilter = screen.getByTestId("receipt-type-filter") as HTMLButtonElement;
     const chooseType = (value: string) => fireEvent.change(typeFilter, { target: { value } });
     expect(typeFilter.value).toBe("all");
-    expect(within(typeFilter).queryByRole("option", { name: "Due" })).toBeNull();
+    fireEvent.click(typeFilter);
+    const typeListbox = screen.getByRole("listbox");
+    expect(within(typeListbox).queryByRole("option", { name: "Due" })).toBeNull();
+    fireEvent.keyDown(typeListbox, { key: "Escape" });
     expect(
       screen.getAllByTestId("receipt-month-group").map(group => group.querySelector("h3")?.textContent),
     ).toEqual(["October 2026", "September 2026"]);
     expect(screen.getAllByTestId("receipt-row")[0]).toHaveAccessibleName(
-      /Supabase.*Cloud & Infra.*124\.01.*Overdue/i,
+      /Supabase.*Cloud & Infra.*Overdue.*124\.01/i,
     );
     for (const summary of screen.getAllByTestId("receipt-month-summary")) expect(summary).toHaveTextContent(/payments?/);
 
@@ -247,6 +267,7 @@ describe("receipt merchant logo", () => {
         merchant_name: `Store ${index}`,
         category: "Shopping",
         category_confidence: 0.95,
+        ...(index < 12 ? settledReceipt(null) : {}),
         status: index < 12 ? "paid" : "overdue",
         amount: null,
         currency: null,
@@ -289,7 +310,7 @@ describe("receipt merchant logo", () => {
     ).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Close detail panel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect((screen.getByTestId("receipt-type-filter") as HTMLSelectElement).value).toBe("paid");
+    expect((screen.getByTestId("receipt-type-filter") as HTMLButtonElement).value).toBe("paid");
     expect(screen.getByText("2 / 2")).toBeVisible();
     await waitFor(() => expect(selectedRow).toHaveFocus());
 
@@ -460,7 +481,7 @@ describe("receipt merchant logo", () => {
     expect(within(detail).getByText("INV-12")).toBeVisible();
     expect(within(detail).getByText("Email preview")).toBeVisible();
     expect([...detail.querySelectorAll("dt")].map(label => label.textContent)).toEqual([
-      "Amount", "Status", "Attention", "Category", "Document", "Recurrence", "Invoice", "Details", "Date", "Sender",
+      "Invoice total", "Status", "Attention", "Category", "Document", "Recurrence", "Invoice", "Details", "Date", "Sender",
     ]);
     const visit = within(detail).getByRole("button", { name: "Visit merchant" });
     expect(detail.lastElementChild).toContainElement(visit);
@@ -887,10 +908,21 @@ describe("receipt merchant logo", () => {
     expect(document.querySelector("img")).toBeNull();
 
     // Dynamic category filter includes Healthcare & Software & Subscriptions.
-    const categorySelect = screen.getByTestId("receipt-category-filter") as HTMLSelectElement;
-    expect(Array.from(categorySelect.options).map((o) => o.value)).toEqual(
-      expect.arrayContaining(["all", "Healthcare", "Software & Subscriptions"]),
+    const categorySelect = screen.getByTestId("receipt-category-filter") as HTMLButtonElement;
+    fireEvent.click(categorySelect);
+    const categoryListbox = await screen.findByRole("listbox");
+    expect(
+      within(categoryListbox)
+        .getAllByRole("option")
+        .map((o) => o.textContent ?? ""),
+    ).toEqual(
+      expect.arrayContaining([
+        "All categories",
+        expect.stringContaining("Healthcare"),
+        expect.stringContaining("Software & Subscriptions"),
+      ]),
     );
+    fireEvent.keyDown(categoryListbox, { key: "Escape" });
     fireEvent.change(categorySelect, { target: { value: "Healthcare" } });
     expect(screen.getAllByTestId("receipt-row")).toHaveLength(1);
     expect(screen.getByText("Apollo Clinic")).toBeVisible();
@@ -924,10 +956,12 @@ describe("receipt merchant logo", () => {
       expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
     });
     expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
-    const persisted = await loadReceiptPreferences(prefsSession, "google-account-phase3");
-    expect(persisted?.merchant_overrides.letsaimit).toMatchObject({
-      category: "AI Tools",
-      icon_hint: "cloud",
+    await waitFor(async () => {
+      const persisted = await loadReceiptPreferences(prefsSession, "google-account-phase3");
+      expect(persisted?.merchant_overrides.letsaimit).toMatchObject({
+        category: "AI Tools",
+        icon_hint: "cloud",
+      });
     });
   });
 
@@ -1422,9 +1456,9 @@ describe("receipt merchant logo", () => {
       />,
     );
 
-    // Calendar date "2026-10-01" renders "1 Oct" inside October 2026 without UTC-to-local backward shift.
+    // Calendar date "2026-10-01" renders "Oct 1" inside October 2026 without UTC-to-local backward shift.
     expect(screen.getByText(/October 2026/)).toBeVisible();
-    expect(screen.getAllByTestId("receipt-row")[0]).toHaveTextContent("1 Oct");
+    expect(screen.getAllByTestId("receipt-row")[0]).toHaveTextContent("Oct 1");
 
     // Open Detail -> synchronous double-click dispatches only ONCE, then 503 busy copy surfaces!
     fireEvent.click(screen.getByRole("button", { name: /Apollo Clinic/ }));
@@ -1547,6 +1581,11 @@ describe("receipt merchant logo", () => {
     // List row subtitle (secondaryDetail) must update immediately alongside the detail drawer.
     expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
     expect(screen.getByTestId("receipt-row")).not.toHaveTextContent("Software & Subscriptions");
+    // Wait for background optimistic persistence to commit before simulating vault lock on the next edit.
+    await waitFor(async () => {
+      const committed = await loadReceiptPreferences(prefsSession, "prefs-race-account");
+      expect(committed?.merchant_overrides.cursor?.category).toBe("AI Tools");
+    });
 
     // Now the stale initial load finishes with null -> MUST NOT clobber "AI Tools"!
     act(() => {
@@ -1558,7 +1597,7 @@ describe("receipt merchant logo", () => {
     expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
     expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
 
-    // Vault locks mid-save -> saveReceiptPreferencesWithRevision rejects with authority_changed!
+    // Vault locks mid-save -> background save rejects with authority_changed, rolls back, and reopens picker with alert!
     const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
     vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
       advanceVaultSessionEpoch();
@@ -1572,6 +1611,7 @@ describe("receipt merchant logo", () => {
     await waitFor(() => {
       expect(within(screen.getByTestId("receipt-category-picker")).getByRole("alert")).toBeVisible();
     });
+    expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
     const persisted = await loadReceiptPreferences(prefsSession, "prefs-race-account");
     expect(persisted?.merchant_overrides.cursor?.category).toBe("AI Tools");
   });

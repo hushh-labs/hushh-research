@@ -585,6 +585,10 @@ describe("Connectors owner and mutation fences", () => {
           drive_document_indexing: true,
         },
       });
+      state.nativePickerConfirm.mockImplementation(async () => {
+        state.nativePickerPending.mockResolvedValue(null);
+        return { documents: [] };
+      });
       state.nativePickerPending.mockResolvedValue({
         attemptId: "picker_1234567890123",
         expiresAt: new Date(Date.now() + 30_000).toISOString(),
@@ -607,6 +611,7 @@ describe("Connectors owner and mutation fences", () => {
       });
       await screen.findByRole("region", { name: "Confirm selected files" });
       expect(screen.getByText("Six months of statements.pdf")).toBeVisible();
+      expect(screen.getByText("Previously added files").closest("details")).not.toHaveAttribute("open");
       expect(state.nativePickerConfirm).not.toHaveBeenCalled();
       expect(state.documents).not.toHaveBeenCalledWith(
         expect.stringContaining("drive_file"),
@@ -643,9 +648,11 @@ describe("Connectors owner and mutation fences", () => {
           screen.getByRole("button", { name: "Add selected files" }),
         ),
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Add selected files" }),
-      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add selected files" }),
+        );
+      });
       await waitFor(() =>
         expect(state.nativePickerConfirm).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -660,11 +667,10 @@ describe("Connectors owner and mutation fences", () => {
           screen.queryByRole("region", { name: "Confirm selected files" }),
         ).toBeNull(),
       );
-      await waitFor(() =>
-        expect(document.activeElement).toBe(
-          screen.getByRole("button", { name: "Choose files" }),
-        ),
-      );
+      const choose = screen.getByRole("button", { name: "Choose files" });
+      await waitFor(() => expect(choose).toHaveFocus());
+      expect(choose).toBeVisible();
+      expect(state.nativePickerConfirm).toHaveBeenCalledTimes(1);
     } finally {
       restoreAnimationFrames();
     }
@@ -701,6 +707,9 @@ describe("Connectors owner and mutation fences", () => {
 
   it("cancels a staged native Picker selection without adding documents", async () => {
     state.native = true;
+    state.nativePickerCancel.mockImplementation(async () => {
+      state.nativePickerPending.mockResolvedValue(null);
+    });
     state.nativePickerPending.mockResolvedValue({
       attemptId: "picker_1234567890123",
       expiresAt: new Date(Date.now() + 30_000).toISOString(),
@@ -721,12 +730,21 @@ describe("Connectors owner and mutation fences", () => {
       );
     });
     await screen.findByRole("region", { name: "Confirm selected files" });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+    });
     await waitFor(() =>
       expect(state.nativePickerCancel).toHaveBeenCalledWith(
         expect.objectContaining({ attemptId: "picker_1234567890123" }),
       ),
     );
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Confirm selected files" })).toBeNull(),
+    );
+    const choose = screen.getByRole("button", { name: "Choose files" });
+    await waitFor(() => expect(choose).toHaveFocus());
+    expect(choose).toBeVisible();
+    expect(state.nativePickerCancel).toHaveBeenCalledTimes(1);
     expect(state.nativePickerConfirm).not.toHaveBeenCalled();
   });
 

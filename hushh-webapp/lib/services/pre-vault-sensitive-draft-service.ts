@@ -15,9 +15,11 @@ import {
   AI_BYOK_CONFIGS_REF,
   AI_SELECTED_MODEL_REF,
   AI_SELECTED_PROVIDER_REF,
+  defaultAiConfigurationLabel,
   type SavedAiConfiguration,
+  type SupportedByokProvider,
 } from "@/lib/one/ai-selection-vault";
-import type { KaiPreferencesUpdate } from "@/lib/services/kai-profile-service";
+import type { KaiPreferencesUpdate } from "@/lib/services/finance-profile-service";
 import {
   addSavedLocation,
   defaultLabelForCategory,
@@ -179,10 +181,122 @@ export class PreVaultSensitiveDraftService {
       state.activeConfigId && sanitized.some((c) => c.id === state.activeConfigId)
         ? state.activeConfigId
         : null;
+    const activeConfig = activeConfigId
+      ? sanitized.find((c) => c.id === activeConfigId) ?? null
+      : null;
+    if (activeConfig?.provider !== "gemini") {
+      this.clearGeminiRuntime(userId);
+    }
     aiConfigDrafts.set(userId, {
       configurations: sanitized,
       activeConfigId,
     });
+  }
+
+  static setAiConfigDraft(
+    userId: string,
+    input: {
+      id?: string;
+      provider: SupportedByokProvider;
+      label?: string | null;
+      apiKey: string;
+      model?: string | null;
+      transport?: GeminiRuntimeTransport | null;
+      vertexProject?: string | null;
+      vertexLocation?: string | null;
+    },
+    options: { activate?: boolean } = {},
+  ): SavedAiConfiguration {
+    if (!userId) throw new Error("A signed-in user is required.");
+    const trimmedKey = input.apiKey.trim();
+    if (!trimmedKey) {
+      throw new Error("An API key is required.");
+    }
+    const current = aiConfigDrafts.get(userId) ?? {
+      configurations: [],
+      activeConfigId: null,
+    };
+    const now = Date.now();
+    const transport: GeminiRuntimeTransport | null =
+      input.provider === "gemini"
+        ? input.transport === "vertex_api_key"
+          ? "vertex_api_key"
+          : "developer_api"
+        : null;
+    const id =
+      input.id?.trim() ||
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `cfg_${now}`);
+    const existing = current.configurations.find((entry) => entry.id === id);
+    const saved: SavedAiConfiguration = {
+      id,
+      provider: input.provider,
+      label:
+        (input.label ?? "").trim().slice(0, 64) ||
+        defaultAiConfigurationLabel(input.provider, transport),
+      apiKey: trimmedKey,
+      model: input.model?.trim() || null,
+      transport,
+      vertexProject:
+        transport === "vertex_api_key"
+          ? input.vertexProject?.trim() || null
+          : null,
+      vertexLocation:
+        transport === "vertex_api_key"
+          ? input.vertexLocation?.trim() || null
+          : null,
+      createdAtMs: existing?.createdAtMs ?? now,
+      updatedAtMs: now,
+    };
+    const configurations = [
+      ...current.configurations.filter((entry) => entry.id !== id),
+      saved,
+    ].slice(-10);
+    const activeConfigId =
+      options.activate !== false ? saved.id : current.activeConfigId;
+    this.stageAiConfigurations(userId, { configurations, activeConfigId });
+    return saved;
+  }
+
+  static removeAiConfigDraftByProvider(
+    userId: string,
+    provider: SupportedByokProvider,
+  ): void {
+    const state = aiConfigDrafts.get(userId);
+    if (!state) return;
+    for (const config of state.configurations) {
+      if (config.provider === provider) {
+        config.apiKey = "";
+      }
+    }
+    const remaining = state.configurations.filter(
+      (entry) => entry.provider !== provider,
+    );
+    const activeConfigId =
+      state.activeConfigId &&
+      remaining.some((entry) => entry.id === state.activeConfigId)
+        ? state.activeConfigId
+        : null;
+    if (remaining.length === 0) {
+      aiConfigDrafts.delete(userId);
+      return;
+    }
+    aiConfigDrafts.set(userId, {
+      configurations: remaining,
+      activeConfigId,
+    });
+  }
+
+  static hasStagedProviderKey(
+    userId: string,
+    provider: SupportedByokProvider,
+  ): boolean {
+    const state = aiConfigDrafts.get(userId);
+    if (!state) return false;
+    return state.configurations.some(
+      (entry) => entry.provider === provider && entry.apiKey.trim().length > 0,
+    );
   }
 
   static getStagedAiConfigurations(userId: string): PreVaultAiDraftState | null {
@@ -310,6 +424,15 @@ export class PreVaultSensitiveDraftService {
         finalizeInFlight.delete(params.userId);
       }
     });
+  }
+
+  static flushToVault(params: {
+    userId: string;
+    vaultKey: string;
+    vaultOwnerToken: string;
+    beforeEffect?: () => Promise<void>;
+  }): Promise<void> {
+    return this.finalizeForVault(params);
   }
 
   private static async finalizeCurrentDrafts(params: {
@@ -509,7 +632,7 @@ export class PreVaultSensitiveDraftService {
       if (wasCancelled()) return;
       const preferences = financePreferences.get(params.userId);
       if (preferences) {
-        const { KaiProfileService } = await import("@/lib/services/kai-profile-service");
+        const { KaiProfileService } = await import("@/lib/services/finance-profile-service");
         if (wasCancelled()) return;
         if (financePreferences.get(params.userId) !== preferences) continue;
         await KaiProfileService.savePreferences({

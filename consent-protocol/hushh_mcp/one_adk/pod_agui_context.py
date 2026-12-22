@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import tempfile
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, nullcontext
+from contextvars import Context
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from weakref import WeakSet
 
 from fastapi import HTTPException
 
@@ -18,6 +23,7 @@ from hushh_mcp.one_adk.pod_adk_session_repository import (
     PodAdkSessionRepository,
 )
 from hushh_mcp.services.chat_key import bind_request_chat_key_owner, request_has_chat_key
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -28,22 +34,37 @@ if TYPE_CHECKING:
     from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn
     from hushh_mcp.one_adk.pod_chat_memory import PodChatMemory
 
+logger = logging.getLogger(__name__)
+
 _projection: PodAdkSessionProjection | None = None
+_FIRST_REPLY_PREPARED: WeakSet[Any] = WeakSet()
+_FIRST_REPLY_TASKS: set[asyncio.Task[None]] = set()
 _TERMINAL_MANAGERS: dict[tuple[str, str, str], Any] = {}
 
 
 class PodChatContext:
+    async def _propose_task(self, **fields):
+        from hushh_mcp.services.pod_chat_task_journal import Propose
+        from hushh_mcp.services.pod_chat_tasks import ChatTasks
+
+        proposal = Propose(**fields)
+        task = await ChatTasks(self, proposal.conversation_id).propose(proposal)
+        await self.require_access()
+        return {"status": task.state, "task_id": str(task.task_id), "confirmation_required": True}
+
     async def _finish_snapshot(self, _input: Any) -> None:
         await self.require_access()
-        # Catch up the in-memory session projection before RUN_FINISHED; the
-        # durable checkpoint upload runs in detached post-turn settlement so the
-        # SSE stream closes immediately without delaying the next turn.
+        # Native chat awaits both phases. AG-UI detaches its post-turn hook.
+        started = time.monotonic()
         await self.projection.snapshot(force_save=False)
+        pod_phase("chat_snapshot", started)
         await self.require_access()
 
     async def _finish_post_turn(self, memory: Any, input: Any) -> None:
         await self.require_access()
+        started = time.monotonic()
         await self.projection.snapshot(force_save=True)
+        pod_phase("chat_checkpoint", started)
         wrote = False
         if memory is not None:
             wrote = bool(await memory.commit(input))
@@ -280,12 +301,63 @@ class PodChatContext:
             self.authority.local_token(self.claims),
         )
 
+    def prepare_first_reply(self) -> None:
+        """Once per agent start, read saved details in the background.
+
+        The first read without a sealed summary covers the whole history, so it
+        starts when the app opens instead of when the first message arrives.
+        """
+        if self.log in _FIRST_REPLY_PREPARED:
+            return
+        _FIRST_REPLY_PREPARED.add(self.log)
+        # An empty context: the request's chat key must not outlive the request.
+        task = asyncio.create_task(self._prepare_first_reply(), context=Context())
+        _FIRST_REPLY_TASKS.add(task)
+        task.add_done_callback(_FIRST_REPLY_TASKS.discard)
+
+    async def _prepare_first_reply(self) -> None:
+        from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+        from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
+        from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+        started = time.monotonic()
+        try:
+            # One after the other: each may hold a full history read.
+            await self._core_files.list_overrides(self.owner)
+            await resolve_pod_pkm_store(self.owner)
+            # Without a starting point the first Send reads the whole history and
+            # can pass its deadline on a large account.
+            await PodActionProposalStore(
+                log_resolver=lambda: self.log, hushh_id=self.hushh_id
+            ).prepare()
+            await PodAgentChatStore(
+                owner_user_id=self.owner,
+                hushh_id=self.hushh_id,
+                log=self.log,
+                require_access=self.require_access,
+                agent_id="agent_one",
+            ).prepare()
+        except Exception as exc:  # noqa: BLE001 - the first message reads for itself
+            _FIRST_REPLY_PREPARED.discard(self.log)
+            logger.warning("pod_chat.first_reply_prepare_failed kind=%s", type(exc).__name__)
+            return
+        logger.info(
+            "pod_chat.first_reply_prepared duration_ms=%d",
+            int((time.monotonic() - started) * 1000),
+        )
+
     @cached_property
     def _core_files(self):
         # AG-UI prepares and runs the same request in separate runtime scopes.
         from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 
         return PodCommitLogCoreFilesStore(self.log, self.require_access)
+
+    @cached_property
+    def _personal_ledger(self):
+        from hushh_mcp.one_adk.pod_personal_ledger import PodCommitLogPersonalLedgerStore
+
+        return PodCommitLogPersonalLedgerStore(self.log, self.require_access)
 
     @contextmanager
     def runtime_scope(self):
@@ -297,6 +369,7 @@ class PodChatContext:
             PodChatSessionAccess,
             pod_chat_session_scope,
         )
+        from hushh_mcp.one_adk.pod_personal_ledger import pod_personal_ledger_scope
         from hushh_mcp.one_adk.tasks_feed_tools import (
             OwnerFeedPodFeedPort,
             PodCommitLogTasksStore,
@@ -315,6 +388,7 @@ class PodChatContext:
                     owner_id=self.owner,
                     sessions=self.sessions,
                     require_access=self.require_access,
+                    propose_task=self._propose_task,
                 )
             ),
             pod_tasks_feed_scope(
@@ -322,6 +396,7 @@ class PodChatContext:
                 feed_port=OwnerFeedPodFeedPort(),
             ),
             pod_core_files_scope(self._core_files),
+            pod_personal_ledger_scope(self._personal_ledger),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),
             self._terminal_scope(),
@@ -385,13 +460,24 @@ class PodChatContext:
         )
         from hushh_mcp.one_adk.pod_chat_memory import build_memory_hooks
 
+        # ``native_app_setup`` took about 1 s on Dev (2026-12-18) with no breakdown.
+        # Numbers only, correlated by the edge request number.
+        started = time.monotonic()
         await self._core_files.list_overrides(self.owner)
+        pod_phase("native_head_core_files", started)
+        started = time.monotonic()
         memory, prepare = await build_memory_hooks(
-            self, owner_model=owner_model, provider=provider, model=model
+            self,
+            owner_model=owner_model,
+            provider=provider,
+            model=model,
+            single_memory=options.single_memory,
         )
+        pod_phase("native_head_memory_hooks", started)
 
         from hushh_mcp.services.pod_consent_read import PodConsentReadPort
 
+        started = time.monotonic()
         with self._browser_scope(), self._terminal_scope():
             head = build_one_text_agent(
                 model=owner_model,
@@ -400,8 +486,20 @@ class PodChatContext:
                 include_thought_summaries=True,
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
+                single_memory=options.single_memory,
             )
-        return head, memory, prepare
+        pod_phase("native_head_agent_build", started)
+
+        async def prepare_chat(turn: Any) -> None:
+            from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT
+
+            # Both transports prepare before their normal get-or-create.
+            # The per-request service applies this only on first creation.
+            if turn.state.pop(REQUEST_MAIN_CHAT, False) is True:
+                self.sessions.request_main_chat(user_id=self.owner, session_id=turn.thread_id)
+            await prepare(turn)
+
+        return head, memory, prepare_chat
 
     def stream_native(
         self, options: PodTurnRequest, turn: AdmittedNativePodTurn
@@ -411,10 +509,11 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
-        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+        self._active_conversation_id = turn.thread_id
 
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+            from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
 
             head, memory, prepare_memory = await self._prepare_text_head(
                 options, include_client_receipt_tools=False
@@ -432,12 +531,15 @@ class PodChatContext:
                         FunctionTool(turn.plaid_read.sync_plaid_connector),
                     ]
                 )
+            if turn.receipt_read is not None:
+                head.tools.extend(turn.receipt_read.tools())
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,
                 plugins=[
                     _PrivateLiveAccessPlugin(self.require_access),
                     *product_activity_plugins("agent_one"),
+                    *empty_reply_retry_plugins(),
                 ],
                 finance_only=turn.state.get(STATE_DEV_FINANCE_VISUALS) is True,
             )
@@ -449,6 +551,7 @@ class PodChatContext:
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
         from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
         from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
+        from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
         from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
         from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 
@@ -465,6 +568,7 @@ class PodChatContext:
             plugins=[
                 _PrivateLiveAccessPlugin(self.require_access),
                 *product_activity_plugins("agent_one"),
+                *empty_reply_retry_plugins(),
             ],
         )
         agent.configure_pod_turn(

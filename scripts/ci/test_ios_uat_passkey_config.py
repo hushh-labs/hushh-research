@@ -5,6 +5,7 @@
 
 import json
 import importlib.util
+import os
 import plistlib
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class UatPasskeyConfigurationTests(unittest.TestCase):
-    def exercise_distribution_export(self, *, dry_run=False, invalid_apns=False):
+    def exercise_distribution_export(self, *, dry_run=False, invalid_apns=False, uat=False, reject=None):
         path = ROOT / "scripts/ci/export-ios-distribution.py"
         spec = importlib.util.spec_from_file_location("distribution_export", path)
         exporter = importlib.util.module_from_spec(spec)
@@ -44,6 +45,18 @@ class UatPasskeyConfigurationTests(unittest.TestCase):
                         (export_path / "App.ipa").touch()
                 elif command[0] == "ditto":
                     (Path(command[-1]) / "Payload/App.app").mkdir(parents=True)
+                elif Path(command[1]).name == "verify-uat-bundle.py":
+                    params = dict(zip(command[2::2], command[3::2]))
+                    self.assertEqual(params["--expected-backend"], "https://api.uat.hushh.ai")
+                    self.assertEqual(params["--build"], "41")
+                    self.assertEqual(params["--version"], "26.12.5")
+                    app = Path(params["--app"])
+                    step = "archive" if app == root / "App.xcarchive/Products/Applications/App.app" else "ipa"
+                    if step == "ipa":
+                        self.assertEqual(app.parts[-2:], ("Payload", "App.app"))
+                    events.append(step)
+                    if step == reject:
+                        raise subprocess.CalledProcessError(1, command)
                 else:
                     self.assertEqual(
                         Path(command[1]).name, "verify-ios-push-entitlements.py"
@@ -53,7 +66,8 @@ class UatPasskeyConfigurationTests(unittest.TestCase):
                     if invalid_apns:
                         raise subprocess.CalledProcessError(1, command)
 
-            with patch.object(exporter.subprocess, "run", side_effect=run):
+            pins = {"NEXT_PUBLIC_BACKEND_URL": "https://api.uat.hushh.ai", "IOS_MARKETING_VERSION": "26.12.5"}
+            with patch.dict(os.environ, pins), patch.object(exporter.subprocess, "run", side_effect=run):
                 try:
                     exporter.export_distribution(
                         root / "App.xcarchive",
@@ -63,11 +77,22 @@ class UatPasskeyConfigurationTests(unittest.TestCase):
                         "test-key",
                         "test-issuer",
                         dry_run,
+                        uat_build="41" if uat else None,
                     )
                 except subprocess.CalledProcessError:
-                    self.assertEqual(events, ["export", "verify"])
+                    self.assertNotIn("upload", events)
+                    self.assertEqual(events[-1], reject or "verify")
                     raise
         return events, signing_options
+
+    def test_uat_archive_and_export_must_pass_before_upload(self):
+        events, _ = self.exercise_distribution_export(uat=True)
+        self.assertEqual(events, ["archive", "export", "verify", "ipa", "upload"])
+        dry, _ = self.exercise_distribution_export(uat=True, dry_run=True)
+        self.assertEqual(dry, events[:-1])
+        for reject in ("archive", "ipa"):
+            with self.subTest(reject=reject), self.assertRaises(subprocess.CalledProcessError):
+                self.exercise_distribution_export(uat=True, reject=reject)
 
     def test_distribution_export_is_verified_before_existing_xcode_upload(self):
         events, options = self.exercise_distribution_export()
