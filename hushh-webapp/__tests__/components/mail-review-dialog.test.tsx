@@ -78,12 +78,13 @@ it.each(["reply", "follow_up"] as const)("uses two choices for each tone in the 
     expect(screen.getByRole("button", { name: tone + " signed document update" })).toBeVisible();
     expect(directions).toHaveBeenLastCalledWith(item.origin, "lead", item.title, { tone, purpose }, expect.anything());
     expect(screen.getByRole("textbox")).toHaveValue("");
-    fireEvent.click(choice);
-    expect(screen.getByRole("textbox")).toHaveValue(tone + " signed document timing");
+    expect(choice).not.toHaveAttribute("aria-pressed");
     expect(select).not.toHaveBeenCalled();
   }
-  fireEvent.click(screen.getByRole("button", { name: /Write my/ }));
-  expect(select).toHaveBeenCalledExactlyOnceWith(card, "Brief signed document timing", "Brief");
+  const note = purpose === "reply" ? "Brief signed document update" : "Brief signed document timing";
+  fireEvent.click(screen.getByRole("button", { name: note }));
+  expect(select).toHaveBeenCalledExactlyOnceWith(card, note, "Brief");
+  expect(screen.getByRole("textbox")).toHaveValue("");
 });
 
 it("ignores a late answer and keeps custom text when the new tone cannot load", async () => {

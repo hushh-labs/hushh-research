@@ -2247,8 +2247,9 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
         }
         seen_keys: set[str] = set()
         advisors: list[dict[str, Any]] = []
-        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
-            for item in source_items:
+
+        def _append_candidates(items: list[Any]) -> None:
+            for item in items:
                 if not isinstance(item, dict):
                     continue
                 person_ref = _safe_advisor_identifier(item.get("personRef"))
@@ -2315,6 +2316,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                         "connected": bool(person_ref and person_ref in connected_refs),
                     }
                 )
+                if len(advisors) >= 50:
+                    break
+
+        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
+            _append_candidates(source_items)
+            if len(advisors) >= 50:
+                break
+
+        # If global empty-query discovery returned 0 real advisors (e.g. directory cap saturated
+        # by test profiles), pull verified service-listed advisors so One Chat matches Finance
+        # "Recommend advisor" parity.
+        if not advisors:
+            for svc in (
+                "portfolio_management",
+                "tax_planning",
+                "retirement_planning",
+                "estate_planning",
+            ):
+                try:
+                    svc_page = advisor_candidates(owner_id, service=svc, page=1) or {}
+                except Exception:  # noqa: BLE001
+                    continue
+                _append_candidates(svc_page.get("items") or [])
                 if len(advisors) >= 50:
                     break
 

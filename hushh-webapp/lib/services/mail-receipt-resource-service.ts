@@ -462,10 +462,15 @@ export class MailReceiptResourceService {
         const durable = await loadReceiptSnapshot(guarded, account);
         let previous = durable?.value ?? null;
         let expected = durable ?? absentExpected;
-        const pending = previous?.sync?.pending;
+        // Deltas never revisit unchanged messages. Reuse the existing bounded,
+        // resumable bootstrap once for pre-evidence snapshots. Retain their
+        // records and source handles when Gmail is unavailable or incomplete.
+        const revisit = Boolean(previous?.sync && !previous.sync.settlement_version &&
+          previous.rows.some(row => row.events.some(e => e.status === "paid" || e.status === "refunded" || e.kind === "refund")));
+        const pending = revisit ? null : previous?.sync?.pending;
         const resumable = pending && Date.now() - pending.started_at >= 0 && Date.now() - pending.started_at < 100 * 60_000;
         let observedHint: ReceiptSyncHint | null = null;
-        if (options.privateMailbox && !forceRun && previous && previous.sync?.checkpoint && !resumable) {
+        if (options.privateMailbox && !forceRun && !revisit && previous && previous.sync?.checkpoint && !resumable) {
           const hintOutcome = await trySyncHintShortCircuit({
             key, account, session, guarded, privateMailbox: options.privateMailbox, previous, expected, signal, current,
           });
@@ -481,7 +486,7 @@ export class MailReceiptResourceService {
         const startedAt = resumable ? pending.started_at : Date.now();
         const priorPartial = resumable ? pending.prior_partial : previous?.coverage.partial ?? false;
         let cursor: string | null = resumable ? pending.cursor : null;
-        let checkpoint = previous?.sync?.checkpoint ?? null;
+        let checkpoint = revisit ? null : previous?.sync?.checkpoint ?? null;
         let items: ReceiptListItem[] = [];
         const unavailable = new Set<string>();
         let response: GmailLiveReceiptScanResponse;

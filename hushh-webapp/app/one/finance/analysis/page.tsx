@@ -57,6 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toInvestorLoading, toInvestorMessage } from "@/lib/copy/investor-language";
 import { useStockPreview } from "@/lib/finance/use-stock-preview";
+import { useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { CacheService } from "@/lib/services/cache-service";
 import {
   deriveAnalysisRouteIntent,
@@ -148,6 +149,11 @@ export function KaiAnalysisPageContent() {
   const [showHistoryWhileActive, setShowHistoryWhileActive] = useState(false);
   const [historyCount, setHistoryCount] = useState(0);
   const [selectedStockSymbol, setSelectedStockSymbol] = useState<string | null>(null);
+  const savedStockDecisions = useSavedStockDecisions(
+    userId,
+    vaultKey,
+    `${historyCount}:${liveEntry?.timestamp ?? ""}:${stocksLanding ? 1 : 0}`,
+  );
   // Landing shows the summary "table"; debate is its own ?view=debate route.
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("summary");
   const workspaceTabRef = useRef<WorkspaceTab>("summary");
@@ -1474,7 +1480,7 @@ export function KaiAnalysisPageContent() {
           <AppPageContentRegion className="min-w-0 max-w-full">
             <SurfaceStack compact className="min-w-0 max-w-full">
           {startingPreviewDebate ? <p role="status" className="py-2 text-sm text-muted-foreground">Preparing analysis…</p> : null}
-          <KaiStocksView browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => setShowHistoryWhileActive(false)} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
+          <KaiStocksView savedDecisions={savedStockDecisions} browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => setShowHistoryWhileActive(false)} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
             userId={userId}
             vaultKey={vaultKey}
             vaultOwnerToken={vaultOwnerToken || ""}

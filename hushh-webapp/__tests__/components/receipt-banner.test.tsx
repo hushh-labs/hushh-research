@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
@@ -16,6 +17,7 @@ import { PrivateMailStateService } from "@/lib/services/private-mail-state-servi
 const session = { userId: "owner", vaultKey: "12".repeat(32), vaultOwnerToken: "token" };
 const coverage = { partial: false, truncated: false, source_count: 4, window_from: null, window_to: null, source: "gmail_live" as const };
 const receipt = (id: number, extra: Partial<ReceiptListItem> = {}): ReceiptListItem => ({
+  ...settledReceipt(`${extra.currency ?? "USD"} ${extra.amount ?? 12.5}`, extra.status),
   id, source_id: `source-${id}`, source_kind: "gmail_live", gmail_message_id: `message-${id}`,
   merchant_name: `Merchant ${id}`, merchant_domain: `shop${id}.example`,
   category: "Shopping", category_confidence: 0.99, status: "paid", event_type: "purchase", document_kind: "receipt",

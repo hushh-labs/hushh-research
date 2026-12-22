@@ -101,7 +101,7 @@ export function GmailReceiptOnboardingHero({
           </p>
           <div className="mx-auto mt-5 w-full max-w-[244px] @md:mx-0 @md:mt-7">
             <Button
-              className="w-full justify-center"
+              className="w-full justify-center !rounded-[var(--app-radius-pill)]"
               data-voice-action-id="profile.gmail.sync_now"
               data-voice-control-id="sync_gmail_receipts"
               data-voice-label="Start sync"
