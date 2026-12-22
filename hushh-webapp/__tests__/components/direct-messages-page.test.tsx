@@ -805,14 +805,14 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
   });
 
-  it("shows the inbox's latest message immediately without narrowing the first history page", async () => {
+  it("waits for the first history page instead of painting a newest-only transcript", async () => {
     let finish!: (value: unknown) => void;
     mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: visibleMessage }], unreadCount: 1 });
     mocks.getConversationMessages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled());
-    expect(screen.getByTestId("direct-message-list")).toHaveTextContent(visibleMessage.content);
-    expect(screen.queryByText("Loading messages…")).not.toBeInTheDocument();
+    expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
+    expect(screen.getByRole("status", { name: "Loading message history" })).toBeVisible();
     const older = { ...visibleMessage, id: "earlier-message", content: "Earlier history", createdAt: "2026-10-06T10:00:00.000Z" };
     await act(async () => finish({ conversation: mocks.conversation, items: [older, visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null }));
