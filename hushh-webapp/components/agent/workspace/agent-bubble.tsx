@@ -1446,25 +1446,25 @@ export function ChatTimeSeparatorRow({ separator }: { separator: ChatTimeSeparat
  * identity pill's border edge (`data-agent-state`), so no presence dot is drawn
  * beside the text; `id` lets the pill name this line as its description.
  */
-export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: string; working: boolean; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; id?: string }) {
-  const [display, setDisplay] = useState({ text, working, brand, icon });
+export function ChatAgentSubtitle({ text, brand, icon, id }: { text: string; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; id?: string }) {
+  const [display, setDisplay] = useState({ text, brand, icon });
   const [visible, setVisible] = useState(true);
   useEffect(() => {
-    if (display.text === text && display.working === working && display.brand === brand && display.icon === icon) {
+    if (display.text === text && display.brand === brand && display.icon === icon) {
       setVisible(true);
       return;
     }
     setVisible(false);
     // The mark and label are one projection, including during the fade.
-    const timer = window.setTimeout(() => { setDisplay({ text, working, brand, icon }); setVisible(true); }, 90);
+    const timer = window.setTimeout(() => { setDisplay({ text, brand, icon }); setVisible(true); }, 90);
     return () => window.clearTimeout(timer);
-  }, [display, text, working, brand, icon]);
+  }, [display, text, brand, icon]);
   if (!display.text) return null;
   return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
+    {/* Equal side columns keep the words centered under the name when a tool mark leads them. */}
     <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
-        {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
+      {display.brand || display.icon ? <span className="me-1.5 justify-self-end">
+        <AgentActivityMark brand={display.brand} icon={display.icon} />
       </span> : null}
       <span className="col-start-2 truncate">{display.text}</span>
     </span>
