@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CircleChatSession } from "@/lib/services/circle-chat-service";
+import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/hooks/use-auth";
@@ -33,6 +33,7 @@ import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
 
+type CirclePreview = { text: string; createdAt: string; unreadCount: number };
 type CircleRowPrefs = { pinnedIds: string[]; archivedIds: string[] };
 const CIRCLE_ROW_PREFS_PREFIX = "one.messages.circle-row-prefs.v1:";
 
@@ -60,6 +61,7 @@ function writeCircleRowPrefs(ownerId: string | null | undefined, prefs: CircleRo
 
 const CircleInboxRow = memo(function CircleInboxRow({
   circle,
+  preview,
   selected,
   pinned,
   archived,
@@ -70,6 +72,7 @@ const CircleInboxRow = memo(function CircleInboxRow({
   onRequestRetire,
 }: {
   circle: OneLocationCircleSummary;
+  preview?: CirclePreview;
   selected: boolean;
   pinned: boolean;
   archived: boolean;
@@ -127,8 +130,12 @@ const CircleInboxRow = memo(function CircleInboxRow({
               <span className="truncate">{circle.name}</span>
               {pinned && !archived ? <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
             </strong>
-            <span>{circle.memberCount} {circle.memberCount === 1 ? "member" : "members"}</span>
+            <span className={styles.preview}>{preview?.text ?? `${circle.memberCount} ${circle.memberCount === 1 ? "member" : "members"}`}</span>
           </span>
+          {preview ? <span className={styles.rowMeta}>
+            <time dateTime={preview.createdAt}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(preview.createdAt))}</time>
+            {preview.unreadCount > 0 ? <span className={styles.unread} aria-label={`${preview.unreadCount} unread messages`}>{preview.unreadCount > 99 ? "99+" : preview.unreadCount}</span> : null}
+          </span> : null}
         </button>
         <DropdownMenuTrigger asChild>
           <button type="button" className={peopleStyles.conversationOptions} aria-label="Circle options" disabled={disabled}>
@@ -179,7 +186,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   const ownerId = userId;
   const vaultKey = vault?.vaultKey ?? null;
   const directoryScope = useMemo(() => ({ ownerId, token, vaultKey }), [ownerId, token, vaultKey]);
-  const [loaded, setLoaded] = useState<{ scope: typeof directoryScope; circles: OneLocationCircleSummary[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ scope: typeof directoryScope; circles: OneLocationCircleSummary[]; previews?: Record<string, CirclePreview> } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(initialCircleId);
   const [loadingScope, setLoadingScope] = useState<typeof directoryScope | null>(null);
   const [errorScope, setErrorScope] = useState<typeof directoryScope | null>(null);
@@ -209,6 +216,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   const [management, setManagement] = useState<{ scope: typeof directoryScope; circleId: string | null } | null>(null);
   const managementRef = useRef(management); managementRef.current = management;
   const paneActiveRef = useRef(active); paneActiveRef.current = active;
+  const previewCache = useRef<{ scope: typeof directoryScope; previews: Record<string, CirclePreview> } | null>(null);
+  if (previewCache.current?.scope !== directoryScope) previewCache.current = null;
   const directoryScopeRef = useRef(directoryScope); directoryScopeRef.current = directoryScope;
   const refreshDirectory = useRef<((isCurrent?: () => boolean) => Promise<OneLocationCircleSummary[] | null>) | null>(null);
   const managementScope = useMemo(() => ownerId && token && vaultKey ? { ownerId, token, vaultKey } : null, [ownerId, token, vaultKey]);
@@ -244,6 +253,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
     if (!token || !ownerId || !vaultKey) return;
     let active = true;
     let requestVersion = 0;
+    const inboxReads = new Map<string, ReturnType<typeof CircleChatService.inbox>>();
     const refresh = async (isCurrent: () => boolean = () => true) => {
       if (!isCurrent()) return null;
       const version = ++requestVersion;
@@ -255,7 +265,31 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           (circle) => !circle.isSystem && !circle.systemKind,
         );
         if (!active || version !== requestVersion || !isCurrent()) return null;
-        setLoaded({ scope: directoryScope, circles });
+        let previews: Record<string, CirclePreview> = previewCache.current?.scope === directoryScope ? previewCache.current.previews : {};
+        try {
+          const ids = circles.map(circle => circle.id).sort();
+          const key = JSON.stringify(ids);
+          let read = inboxReads.get(key);
+          if (!read) {
+            read = CircleChatService.inbox({ userId: ownerId, vaultOwnerToken: token, vaultKey }, ids).finally(() => { if (inboxReads.get(key) === read) inboxReads.delete(key); });
+            inboxReads.set(key, read);
+          }
+          const inbox = await read;
+          previews = {};
+          const admitted = new Set(circles.map(circle => circle.id));
+          await Promise.all(inbox.items.filter(item => admitted.has(item.circleId)).map(async item => {
+            let text = "Encrypted message";
+            if (item.latest.deletedForEveryoneAt) text = "This message was deleted.";
+            else try {
+              const content = await CircleChatService.preview({ circleId: item.circleId, userId: ownerId, vaultOwnerToken: token, vaultKey }, item.latest);
+              text = content.text.trim() || content.attachment?.name || (content.image ? "Photo" : "Message");
+            } catch { /* Keep metadata readable when this device cannot open old keys. */ }
+            previews[item.circleId] = { text: Array.from(text).slice(0, 160).join(""), createdAt: item.latest.createdAt, unreadCount: item.unreadCount };
+          }));
+        } catch { /* Directory remains usable if its independent chat projection is unavailable. */ }
+        if (!active || version !== requestVersion || !isCurrent()) return null;
+        previewCache.current = { scope: directoryScope, previews };
+        setLoaded({ scope: directoryScope, circles, previews });
         setErrorScope(null);
         return circles;
       } catch {
@@ -268,8 +302,8 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
     refreshDirectory.current = refresh;
     const onFocus = () => { void refresh(); };
     const onChatChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ userId?: string; membershipChanged?: boolean }>).detail;
-      if (detail?.userId === ownerId && detail.membershipChanged) void refresh();
+      const detail = (event as CustomEvent<{ userId?: string; membershipChanged?: boolean; messagesChanged?: boolean }>).detail;
+      if (detail?.userId === ownerId && (detail.membershipChanged || detail.messagesChanged)) { inboxReads.clear(); void refresh(); }
     };
     const removeLocationListener = subscribeToOneLocationStateChanges((detail) => {
       if (detail.userId === ownerId && detail.domains.includes("circles")) void refresh();
@@ -512,6 +546,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         <CircleInboxRow
           key={circle.id}
           circle={circle}
+          preview={loaded?.scope === directoryScope ? loaded.previews?.[circle.id] : undefined}
           selected={selectedId === circle.id}
           pinned={pinnedSet.has(circle.id)}
           archived={archivedSet.has(circle.id)}

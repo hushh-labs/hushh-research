@@ -198,10 +198,11 @@ class CirclePhoto(StrictModel):
     photoUrl: str | None = Field(max_length=410000)
 
 
-def _call(response: Response, method: str, owner: dict, circle: UUID, *args, **kwargs):
+def _call(response: Response, method: str, owner: dict, circle: UUID | None, *args, **kwargs):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return getattr(CircleChatService(), method)(owner["user_id"], str(circle), *args, **kwargs)
+        scope = [str(circle)] if circle is not None else []
+        return getattr(CircleChatService(), method)(owner["user_id"], *scope, *args, **kwargs)
     except CircleChatError as exc:
         raise HTTPException(
             exc.status,
@@ -218,6 +219,17 @@ def _call(response: Response, method: str, owner: dict, circle: UUID, *args, **k
             },
             headers={"Cache-Control": "private, no-store"},
         ) from None
+
+
+@router.get("/chat-inbox")
+@limiter.limit(AUTOMATIC_READ_LIMIT)
+def chat_inbox(
+    request: Request,
+    response: Response,
+    circleIds: list[UUID] = Query(min_length=1, max_length=50),
+    owner: dict = Depends(require_vault_owner_token),
+):
+    return _call(response, "inbox", owner, None, [str(circle) for circle in circleIds])
 
 
 @router.get("/{circle}/chat")
