@@ -223,6 +223,8 @@ class ConnectionsChatService:
                 near_matches: list[dict[str, Any]] = []
                 prompt_parts: list[str] = []
                 for spoken_name in spoken_names:
+                    if any(_is_definite_row(spoken_name, row) for row in definite_items):
+                        continue
                     ranked_demoted = rank_candidates(
                         spoken_name, demoted_items, limit=min(5, len(demoted_items))
                     )
@@ -243,13 +245,7 @@ class ConnectionsChatService:
                     if suggestions:
                         near_matches.append({"query": spoken_name, "suggestions": suggestions})
                         names = join_names_for_speech([s["displayName"] for s in suggestions])
-                        has_definite = any(
-                            _is_definite_row(spoken_name, row) for row in definite_items
-                        )
-                        if has_definite:
-                            prompt_parts.append(f"Did you also mean {names} for {spoken_name}?")
-                        else:
-                            prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
+                        prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
                 updated = {**page_result, "items": definite_items}
                 if not page_result.get("hasMore"):
                     if "total" in updated and isinstance(updated["total"], int):

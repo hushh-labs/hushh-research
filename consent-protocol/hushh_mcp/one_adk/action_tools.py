@@ -2836,35 +2836,31 @@ def _filter_connections_with_near_matches(
         definite_rows = [
             row for row in connections if _is_definite_connection_match(clean_name, row)
         ]
-        definite_keys = {_row_key(row) for row in definite_rows}
-        for row in definite_rows:
-            key = _row_key(row)
-            if key not in seen_matched:
-                seen_matched.add(key)
-                matched.append(row)
+        if definite_rows:
+            for row in definite_rows:
+                key = _row_key(row)
+                if key not in seen_matched:
+                    seen_matched.add(key)
+                    matched.append(row)
+            continue
 
-        ranked = rank_candidates(clean_name, connections, limit=max(len(connections), 5))
-        near_items = [item for item in ranked if _row_key(item.candidate) not in definite_keys][:5]
-        if near_items:
+        ranked = rank_candidates(clean_name, connections, limit=5)
+        if ranked:
             suggestions = [
                 {
                     "displayName": item.display_name,
                     **({"email": item.candidate["email"]} if item.candidate.get("email") else {}),
                     "match_kind": "fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
                 }
-                for item in near_items
+                for item in ranked
                 if item.display_name
             ]
             if suggestions:
                 near_matches.append({"query": clean_name, "suggestions": suggestions})
                 spoken_list = join_names_for_speech([s["displayName"] for s in suggestions])
-                if definite_rows:
-                    prompt_parts.append(f"Did you also mean {spoken_list} for {clean_name}?")
-                else:
-                    prompt_parts.append(f"Did you mean {spoken_list} instead of {clean_name}?")
+                prompt_parts.append(f"Did you mean {spoken_list} instead of {clean_name}?")
                 continue
-        if not definite_rows:
-            unmatched.append(clean_name)
+        unmatched.append(clean_name)
 
     payload: dict[str, Any] = {
         "connections": matched,
