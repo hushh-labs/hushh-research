@@ -152,6 +152,7 @@ export function DirectMessageSharedContent({
           grantId={locationShare}
           senderIsViewer={senderIsViewer}
           onShareAgain={onShareAgain}
+          onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
         />
       </SharedCardErrorBoundary>
     );
