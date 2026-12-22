@@ -289,8 +289,8 @@ export function OneMarketMovers({
                   normalizedChangePct === null || normalizedChangePct === 0
                     ? "text-muted-foreground"
                     : normalizedChangePct > 0
-                      ? "text-[color:var(--one-up)]"
-                      : "text-[color:var(--one-down)]";
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400";
 
                 const body = (
                   <>
@@ -314,7 +314,7 @@ export function OneMarketMovers({
                           ) : null}
                           <span
                             className={cn(
-                              "ui-text-row-label-emphasized shrink-0 text-right tabular-nums",
+                              "text-sm font-semibold shrink-0 text-right tabular-nums",
                               key === "active" ? changeBadgeTone : marketBriefingStyles.moverAccent,
                             )}
                           >
@@ -335,6 +335,7 @@ export function OneMarketMovers({
                           name={row.companyName}
                           size="md"
                           logo={linkable}
+                          loading="eager"
                           className="size-4 shrink-0 rounded-full [&_img]:size-4"
                         />
                         <span className="truncate" title={row.companyName}>
