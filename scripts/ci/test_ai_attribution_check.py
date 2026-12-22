@@ -24,8 +24,9 @@ class AiAttributionCheckTest(unittest.TestCase):
         msg = (
             "fix(auth): refresh expired token\n\n"
             "Generated with generate_capability_graph.py.\n\n"
-            "Co-Authored-By: Jane Doe <jane@example.com>\n"
-            "Signed-off-by: Bryan Zane <bzane09@gmail.com>\n"
+            "Co-Authored-By: Jane Doe <jane@cursor.example>\n"
+            "Co-Authored-By: Claude Dupont <claude.dupont@example.com>\n"
+            "Signed-off-by: Dev <dev@example.com>\n"
         )
         self.assertEqual(ai_attribution_check.find_violations(msg), [])
 
@@ -37,6 +38,8 @@ class AiAttributionCheckTest(unittest.TestCase):
             "Co-Authored-By: GitHub Copilot <copilot@github.com>",
             "Co-Authored-By: Gemini <gemini@google.com>",
             "Co-Authored-By: Cursor Agent <cursor@cursor.sh>",
+            "Co-Authored-By: Claude Opus 5.5 <claude@example.com>",
+            "Co-Authored-By: Pair Helper <noreply@anthropic.com>",
         ]
         for trailer in cases:
             with self.subTest(trailer=trailer):
@@ -49,6 +52,7 @@ class AiAttributionCheckTest(unittest.TestCase):
             "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
             "Generated with Claude Code",
             "Generated with Cursor",
+            "Generated with help from Claude",
             "🤖 Generated with something",
         ]
         for byline in cases:
@@ -60,7 +64,7 @@ class AiAttributionCheckTest(unittest.TestCase):
     def test_ignores_git_comments_and_scissors_diff(self) -> None:
         msg = (
             "chore(ci): add check\n\n"
-            "Signed-off-by: Bryan Zane <bzane09@gmail.com>\n"
+            "Signed-off-by: Dev <dev@example.com>\n"
             "# Co-Authored-By: Claude <noreply@anthropic.com>\n"
             "# ------------------------ >8 ------------------------\n"
             "+Co-Authored-By: Claude <noreply@anthropic.com>\n"
@@ -104,7 +108,11 @@ class AiAttributionCheckTest(unittest.TestCase):
 
             def run(*args: str, **kwargs) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
-                    args, cwd=tmp, capture_output=True, text=True, **({"env": env} | kwargs)
+                    args,
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                    **({"env": env} | kwargs),
                 )
 
             run("git", "init", "-q")
@@ -120,10 +128,17 @@ class AiAttributionCheckTest(unittest.TestCase):
             self.assertEqual(rejected.returncode, 1)
             self.assertIn(byline, rejected.stderr)
 
+            # A release promotion carries commits that are already on dev.
+            run("git", "update-ref", "refs/remotes/origin/dev", head)
+            promotion = run("bash", str(dco), env=pr_env)
+            self.assertEqual(promotion.returncode, 0, promotion.stderr)
+
             replay = run("bash", str(dco), base, head)
             self.assertEqual(replay.returncode, 0, replay.stderr)
             # Production recovery pipes the script, so it has no path on disk.
-            piped = run("bash", "-s", "--", base, head, input=dco.read_text(encoding="utf-8"))
+            piped = run(
+                "bash", "-s", "--", base, head, input=dco.read_text(encoding="utf-8")
+            )
             self.assertEqual(piped.returncode, 0, piped.stderr)
 
 

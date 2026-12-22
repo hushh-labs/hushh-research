@@ -16,24 +16,17 @@ from pathlib import Path
 
 SCISSORS_LINE = "# ------------------------ >8 ------------------------"
 
-CO_AUTHOR_AI_RE = re.compile(
-    r"^\s*co-authored-by\s*:.*("
-    r"\b(?:claude|anthropic|codex|copilot|gemini|cursor|openai)\b"
-    r"|noreply@anthropic\.com"
-    r")",
-    re.IGNORECASE,
+AI_TOOL = r"\b(?:claude|anthropic|codex|copilot|gemini|cursor|openai)\b"
+# A co-author is an AI tool when the whole name is, so "Claude Dupont" passes.
+AI_NAME_WORD = (
+    r"(?:claude|anthropic|codex|copilot|gemini|cursor|openai|github|google"
+    r"|opus|sonnet|haiku|fable|code|cli|agent|bot|[\d.]+)(?:\[bot\])?"
 )
-
-GENERATED_WITH_AI_RE = re.compile(
-    r"^\s*(?:[^\w\s]*\s*)?generated\s+with\b.*("
-    r"\b(?:claude|anthropic|codex|copilot|gemini|cursor|openai|ai)\b"
-    r"|\[.*?(?:claude|anthropic|codex|copilot|gemini|cursor|openai).*?\]"
-    r")",
-    re.IGNORECASE,
-)
-
-ROBOT_GENERATED_WITH_RE = re.compile(
-    r"^\s*🤖\s*generated\s+with\b",
+AI_BYLINE_RE = re.compile(
+    rf"^\s*(?:co-authored-by\s*:\s*(?=[^<]*{AI_TOOL})(?:{AI_NAME_WORD}\s+)*{AI_NAME_WORD}\s*(?:<|$)"
+    r"|co-authored-by\s*:.*@(?:anthropic\.com|openai\.com|cursor\.(?:com|sh))\s*>"
+    rf"|[^\w\s]*\s*generated\s+with\b.*(?:{AI_TOOL}|\bai\b)"
+    r"|🤖\s*generated\s+with\b)",
     re.IGNORECASE,
 )
 
@@ -46,11 +39,7 @@ def find_violations(message: str) -> list[str]:
             break
         if raw_line.lstrip().startswith("#"):
             continue
-        if (
-            CO_AUTHOR_AI_RE.search(raw_line)
-            or GENERATED_WITH_AI_RE.search(raw_line)
-            or ROBOT_GENERATED_WITH_RE.search(raw_line)
-        ):
+        if AI_BYLINE_RE.search(raw_line):
             violations.append(raw_line.strip())
     return violations
 

@@ -115,11 +115,17 @@ if [ "${#COMMITS[@]}" -eq 0 ]; then
   exit 0
 fi
 
-# An explicit range replays accepted history, which the forward-only attribution
-# rule leaves alone. Pull request and merge queue runs never pass one.
-check_attribution=1
-if [ "$#" -ge 2 ]; then
-  check_attribution=0
+# The attribution rule is forward-only: commits already on a protected branch are
+# accepted history, so release promotions and explicit ranges skip them.
+attribution_commits=""
+if [ "$#" -lt 2 ]; then
+  accepted=()
+  for ref in origin/dev origin/uat origin/main; do
+    if git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null; then
+      accepted[${#accepted[@]}]="^${ref}"
+    fi
+  done
+  attribution_commits="$(git rev-list --no-merges "$COMMIT_RANGE" ${accepted[@]+"${accepted[@]}"})"
 fi
 
 missing=0
@@ -130,10 +136,13 @@ for commit in "${COMMITS[@]}"; do
     echo "Missing DCO signoff on commit ${commit}: $(git log -1 --format=%s "$commit")" >&2
     missing=1
   fi
-  if [ "$check_attribution" -eq 1 ] && ! printf '%s\n' "$body" |
-    python3 "$(dirname -- "${BASH_SOURCE[0]}")/ai_attribution_check.py" --stdin --commit "$commit"; then
-    ai_violation=1
-  fi
+  case "$attribution_commits" in
+    *"$commit"*)
+      printf '%s\n' "$body" |
+        python3 "$(dirname -- "${BASH_SOURCE[0]}")/ai_attribution_check.py" --stdin --commit "$commit" ||
+        ai_violation=1
+      ;;
+  esac
 done
 
 if [ "$missing" -ne 0 ]; then
