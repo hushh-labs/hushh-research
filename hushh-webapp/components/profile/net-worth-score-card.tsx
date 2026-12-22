@@ -49,8 +49,8 @@ export function NetWorthScoreCard({
       {status && <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">{status}</p>}
       {primary || secondary ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {primary ? <Button type="button" size="flow" onClick={primary.run}>{primary.label}</Button> : null}
-          {secondary ? <Button type="button" size="action" variant="secondary" onClick={secondary.run}>{secondary.label}</Button> : null}
+          {primary ? <Button type="button" size="standard" className="rounded-[9px]" onClick={primary.run}>{primary.label}</Button> : null}
+          {secondary ? <Button type="button" size="standard" className="rounded-[9px]" variant="secondary" onClick={secondary.run}>{secondary.label}</Button> : null}
         </div>
       ) : null}
     </section>
