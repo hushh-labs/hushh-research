@@ -217,8 +217,9 @@ def _function_declarations(types: Any) -> list:
             name="request_device_location_permission",
             description=(
                 "Ask the device to (re-)prompt the OS location permission dialog. "
-                "Call this whenever the user asks you to (re-)ask for location "
-                "permission. Coordinate-free; the prompt happens on-device."
+                "ONLY call this if the user explicitly asks to enable/re-ask for "
+                "location permission or if device location permission is confirmed off/denied. "
+                "Never call this when Location is already ON; use search_places instead."
             ),
             parameters=schema(type=kind.OBJECT, properties={}, required=[]),
         ),
