@@ -1,5 +1,7 @@
 "use client";
 
+import { uniquePlaces, NEARBY_EMPTY_MESSAGE } from "./place-results";
+
 import {
   useCallback,
   useEffect,
@@ -812,7 +814,7 @@ export function NearbyCheckInSheet({
       : placesInCategory(automaticPlaces, category);
     // Coordinates resolved on demand for searched places, which arrive without
     // them, so the map can pin whatever the owner is looking at.
-    return visible.map((place) => {
+    return uniquePlaces(visible).map((place) => {
       if (placePoint(place)) return place;
       const resolved = resolvedPlacePoints[place.placeId];
       return resolved ? { ...place, ...resolved } : place;
@@ -1529,7 +1531,9 @@ export function NearbyCheckInSheet({
           }
           setSearchResults(suggestions);
           if (suggestions.length === 0) {
-            setPlacesError("No matching places found.");
+            setPlacesError(
+              NEARBY_EMPTY_MESSAGE
+            );
           }
         })
         .catch((error) => {

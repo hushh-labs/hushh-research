@@ -20,7 +20,7 @@ export function LocationMapCloseControl({ owner, toneClassName, closing, onClose
 }
 export function LocationMapCheckInControl({ owner, toneClassName, checkedIn, count, onOpen }: Base & { checkedIn: boolean; count: number; onOpen: () => void }) {
   return <ShellActionSurface variant="pill" wrapperClassName="min-w-0 shrink"
-    className={`pointer-events-auto min-w-0 border shadow-lg backdrop-blur-md ${toneClassName}`}
+    className={`pointer-events-auto min-h-[44px] min-w-[44px] border shadow-lg backdrop-blur-md ${toneClassName}`}
     aria-label={checkedIn ? `Checked in${count > 0 ? `, ${count} nearby` : ""}` : "Check in nearby"}
     nativeAction={{ kind: "map-check-in", owner, context: "immersive-map-check-in", label: "Check in nearby", value: checkedIn ? "active" : "idle", onActivate: onOpen }}
     data-testid="one-location-map-nearby-check-in" onClick={onOpen}>

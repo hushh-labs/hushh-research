@@ -1357,7 +1357,7 @@ export function SaveLocationModal({
           </header>
 
           <div
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-10"
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-5 pb-8 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-10"
             data-testid="one-location-onboarding-save-place-scroll"
           >
             <div className="mx-auto w-full max-w-[1120px]">

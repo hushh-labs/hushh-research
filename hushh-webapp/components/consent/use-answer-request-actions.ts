@@ -13,7 +13,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 type Action = (token: string, epoch: number, isCurrent: () => boolean) => Promise<unknown>;
-type Run = (action: Action) => Promise<void>;
+type Run = (action: Action, feedback?: { optimistic: () => void; rollback: () => void }) => Promise<void>;
 
 /** One synchronous action lease, retired on unmount, participant, auth or vault change. */
 export function useAnswerRequestAction({ userId, requestId, load, setBusy, setError }: {
@@ -32,7 +32,7 @@ export function useAnswerRequestAction({ userId, requestId, load, setBusy, setEr
     return () => { mounted.current = false; operation.current = null; };
   }, []);
   useEffect(() => { operation.current = null; }, [userId, requestId]);
-  return useCallback(async (action: Action) => {
+  return useCallback(async (action: Action, feedback?: { optimistic: () => void; rollback: () => void }) => {
     if (operation.current || !mounted.current) return;
     const lease = Symbol();
     operation.current = lease;
@@ -44,6 +44,7 @@ export function useAnswerRequestAction({ userId, requestId, load, setBusy, setEr
     setBusy(true);
     setError(null);
     try {
+      feedback?.optimistic();
       const token = await AuthService.getIdToken();
       if (!token) throw new Error("Sign in to continue.");
       if (!current()) throw new Error("Session changed. Open this request again.");
@@ -53,7 +54,10 @@ export function useAnswerRequestAction({ userId, requestId, load, setBusy, setEr
       dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
       await load();
     } catch (cause) {
-      if (current()) setError(cause instanceof Error ? cause.message : "That could not be completed.");
+      if (current()) {
+        feedback?.rollback();
+        setError(cause instanceof Error ? cause.message : "That could not be completed.");
+      }
     } finally {
       if (operation.current === lease) {
         operation.current = null;

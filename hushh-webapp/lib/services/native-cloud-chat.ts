@@ -188,6 +188,7 @@ export async function streamNativeCloudChat(input: {
     }
     let visualResponse = response;
     let activityObserver: Promise<void> | null = null;
+    let activityReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     if (typeof response.body?.tee === "function") {
       const [visualBody, activityBody] = response.body.tee();
       visualResponse = new Response(visualBody, {
@@ -195,8 +196,9 @@ export async function streamNativeCloudChat(input: {
         statusText: response.statusText,
         headers: response.headers,
       });
+      const reader = activityBody.pipeThrough(boundedAgentEvents()).getReader();
+      activityReader = reader;
       activityObserver = (async () => {
-        const reader = activityBody.pipeThrough(boundedAgentEvents()).getReader();
         const decoder = new TextDecoder("utf-8", { fatal: true });
         let remainder = "";
         let sawStart = false;
@@ -477,6 +479,7 @@ export async function streamNativeCloudChat(input: {
         handlers.onToolWaiting?.(toolEvent);
       }
     });
+    void activityReader?.cancel().catch(() => undefined);
     await activityObserver?.catch(() => undefined);
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
     return result;

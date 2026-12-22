@@ -64,7 +64,7 @@ export const CHECK_IN_SUBSECTION_TITLE_CLASSNAME =
  * size of 15/20. The row itself remains a one-line horizontal scroller.
  */
 export const CHECK_IN_CATEGORY_CHIP_CLASSNAME =
-  "shrink-0 rounded-full text-[14px] font-semibold leading-[18px] sm:text-[15px] sm:leading-5";
+  "min-h-[44px] min-w-[44px] shrink-0 rounded-full px-4 text-[12px] font-semibold leading-4";
 
 /** The visibility preference uses the Location accent. */
 export const CHECK_IN_VISIBILITY_SWITCH_CLASSNAME =
@@ -105,7 +105,7 @@ export const CHECK_IN_PLACE_ROW_ON_CLASSNAME =
 
 /** The venue name. One line, always — a wrapped name doubles every row. */
 export const CHECK_IN_PLACE_NAME_CLASSNAME =
-  "block truncate text-sm font-semibold leading-5";
+  "block truncate text-[14px] font-semibold leading-5";
 
 /** The single supporting line under it: what kind of place this is. */
 export const CHECK_IN_PLACE_META_CLASSNAME =

@@ -1374,3 +1374,56 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
         profile.assert_awaited_once()
         labels.assert_not_awaited()
         load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,query,asked",
+    # Recent is the Inbox alone; a search covers all mail.
+    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+)
+async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
+    monkeypatch, operation, query, asked
+):
+    held = SimpleNamespace(
+        credential_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        gmail_mailbox_id="mailbox-c",
+        status="connected",
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda _slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    threads = {"aa01": "cafe01", "aa02": "beef02", "aa03": "cafe01"}
+    listed = []
+
+    async def get(_self, _client, _token, path, params, **_kwargs):
+        if path == "/messages":
+            listed.append((params.get("labelIds"), params.get("q")))
+            return {"messages": [{"id": i, "threadId": t} for i, t in threads.items()]}
+        identity = path.rsplit("/", 1)[1]
+        return {
+            "id": identity,
+            "threadId": threads[identity],
+            "internalDate": "1797606000000",
+            "payload": {"headers": []},
+        }
+
+    async def session(_self, body, **_kwargs):
+        return await body(None, "token")
+
+    monkeypatch.setattr(mail.GmailMetadataReader, "_get", get)
+    monkeypatch.setattr(mail.GmailMetadataReader, "_session", session)
+    monkeypatch.setattr(mail.GmailMetadataReader, "require_current", AsyncMock())
+    result = await mail.run_mail(
+        operation,
+        (mail.Search if query else mail.Selection)(account="mail-c", connection="slot-c", **query),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert listed == [asked]
+    assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
+    assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
+    assert "cafe01" not in str(result) and "beef02" not in str(result)
