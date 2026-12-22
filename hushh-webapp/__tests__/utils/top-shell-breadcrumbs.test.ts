@@ -1223,10 +1223,6 @@ it("labels the Mail entry by its rendered purpose and preserves its authored par
   expect(profile?.items?.map(item => item.label)).toEqual(["Profile", "Mail Agent"]);
 });
 
-// Tab roots have no back arrow: Chat, Dashboard, Connect and Feed are peers in
-// the bottom tab bar, not children of one another. The title and the
-// declared parent (used by system Back) stay; only the visible arrow goes.
-// A nested state inside a tab (a Circle, mutuals, a Feed record) keeps it.
 describe("visible back arrow on tab roots", () => {
   function arrow(href: string): boolean {
     const url = new URL(href, "https://one.test");
