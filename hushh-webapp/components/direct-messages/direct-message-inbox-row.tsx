@@ -39,7 +39,7 @@ export function DirectMessageInboxRow({
   onToggleArchive?: () => void;
   onDelete: () => void;
   children: ReactNode;
-  actions?: ReactNode;
+  actions?: ReactNode | ((closeMenu: () => void) => ReactNode);
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const held = useRef(false);
@@ -70,7 +70,7 @@ export function DirectMessageInboxRow({
       </DropdownMenuTrigger>
     </div>
     <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
-      {actions}
+      {typeof actions === "function" ? actions(() => setMenuOpen(false)) : actions}
       {onTogglePin && !archived ? (
         <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
           {pinned ? (

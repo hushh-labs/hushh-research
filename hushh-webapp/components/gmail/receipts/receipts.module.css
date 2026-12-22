@@ -51,7 +51,10 @@
   --foundation-headline-tracking: normal;
 }
 .monthTitle {
+  --foundation-title3-size: 14px;
   --foundation-headline-size: 14px;
+  font-size: 14px;
+  line-height: 20px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;

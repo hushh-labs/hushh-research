@@ -111,6 +111,7 @@ import {
   waitForWatchedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
+import { AGENT_TURN_FINALIZE_WATCHDOG_REASON } from "@/lib/agent/chat-finalization-watchdog";
 
 const TEST_VAULT_KEY = "0f".repeat(32);
 const TEST_CHAT_KEY = "hck1.0a3419cafc7896f9384d95ec76704bb30b272e913e80702075270f69a2feae8b";
@@ -3655,8 +3656,130 @@ describe("a chat turn never waits forever", () => {
     expect(mockTransport.aborted).toBe(true);
   });
 
+  it("completes cleanly when native ADK stream hits EOF after settled text without done", async () => {
+    const onError = vi.fn();
+    const onComplete = vi.fn();
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    vi.mocked(ApiService.ownerPodRequest)
+      .mockReset()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1 })))
+      .mockResolvedValueOnce(
+        new Response(
+          'event: start\ndata: {"sessionId":"thread-settled-eof"}\n\n' +
+            'data: {"id":"m1","author":"one","content":{"parts":[{"text":"Settled answer."}]}}\n\n',
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+      );
+    try {
+      const result = await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Summarize my day",
+        conversationId: "thread-settled-eof",
+        vaultOwnerToken: "owner-token",
+        handlers: { onNativeOutput: vi.fn(), onComplete, onError },
+      });
+      expect(result).toMatchObject({
+        conversationId: "thread-settled-eof",
+        text: "Settled answer.",
+        interrupted: false,
+        detached: false,
+      });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
+  it("completes cleanly when AG-UI stream hits EOF after TEXT_MESSAGE_END without RUN_FINISHED", async () => {
+    const onError = vi.fn();
+    const onComplete = vi.fn();
+    const onTextEnd = vi.fn();
+    const frames = [
+      'data: {"type":"RUN_STARTED","threadId":"thread-agui-eof","runId":"r1"}\n\n',
+      'data: {"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}\n\n',
+      'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"Settled AG-UI answer."}\n\n',
+      'data: {"type":"TEXT_MESSAGE_END","messageId":"m1"}\n\n',
+    ].join("");
+    vi.mocked(ApiService.agentChatRequest).mockResolvedValueOnce(
+      new Response(frames, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    mockTransport.nativeMode = true;
+    try {
+      const result = await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Summarize my day",
+        conversationId: "thread-agui-eof",
+        vaultOwnerToken: "owner-token",
+        handlers: { onTextEnd, onComplete, onError },
+      });
+      expect(result).toMatchObject({
+        conversationId: "thread-agui-eof",
+        text: "Settled AG-UI answer.",
+      });
+      expect(onTextEnd).toHaveBeenCalledTimes(1);
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      mockTransport.nativeMode = false;
+    }
+  });
 
+  it("closes a hanging tail via AGENT_TURN_FINALIZE_WATCHDOG_REASON without calling server /stop", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(
+          encoder.encode(
+            'event: start\ndata: {"sessionId":"thread-watchdog"}\n\n' +
+              'data: {"id":"m1","author":"one","content":{"parts":[{"text":"Answer complete."}]}}\n\n',
+          ),
+        );
+        // Intentionally never closes or sends event: done.
+      },
+    });
+    const podSpy = vi.mocked(ApiService.ownerPodRequest)
+      .mockReset()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1 })))
+      .mockResolvedValueOnce(
+        new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      );
+    try {
+      let sawSettled!: () => void;
+      const settledPromise = new Promise<void>((resolve) => {
+        sawSettled = resolve;
+      });
+      const turn = streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Tell me my schedule",
+        conversationId: "thread-watchdog",
+        vaultOwnerToken: "owner-token",
+        signal: controller.signal,
+        handlers: {
+          onNativeOutput: (output) => {
+            if (output.settledText === "Answer complete." && !output.partialText) {
+              sawSettled();
+            }
+          },
+        },
+      });
+      await settledPromise;
+      controller.abort(AGENT_TURN_FINALIZE_WATCHDOG_REASON);
+      await expect(turn).rejects.toBe(AGENT_TURN_FINALIZE_WATCHDOG_REASON);
+      const calledPaths = podSpy.mock.calls.map(([route]) => route);
+      expect(calledPaths).not.toContain("agent-chat/runs/thread-watchdog/stop");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 // The slow-reply notice is fed only by the transport: bytes, the first visible

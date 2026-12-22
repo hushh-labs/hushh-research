@@ -63,6 +63,7 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { scopeItemsFromRequestable, type ConsentScopeItem } from "@/lib/consent/consent-scope-items";
 import { resolveScopePhosphorIcon } from "@/lib/consent/scope-icon-resolver";
 import { selectedRequestScopes, toggleRequestScopes } from "@/lib/consent/request-scope-selection";
+import { copyToClipboard } from "@/lib/utils/clipboard";
 import {
   ConnectionsService,
   type ConnectionReportReason,
@@ -267,10 +268,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       : initialProfile?.personRef === resolvedPersonRef ? initialProfile : null;
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
+  const [connectPrivacyDetailsOpen, setConnectPrivacyDetailsOpen] = useState(false);
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [blockingUser, setBlockingUser] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("spam");
+  const [reportingUser, setReportingUser] = useState(false);
   const [publicReadFailed, setPublicReadFailed] = useState(false);
   const publicProfileUnavailable = profileMissing || publicReadFailed;
   const nativeTestDataState = profile
@@ -909,6 +912,31 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     }
   };
 
+  const reportableRequestId = viewerProfile?.relationship.status === "pending_incoming"
+    ? viewerProfile.relationship.requestId
+    : null;
+
+  const handleReportPerson = async () => {
+    if (!user || !userId || !reportableRequestId || reportingUser) return;
+    setReportingUser(true);
+    try {
+      const idToken = await user.getIdToken();
+      await ConnectionsService.report({
+        idToken,
+        requestId: reportableRequestId,
+        reason: reportReason as ConnectionReportReason,
+      });
+      CacheSyncService.onConnectionGraphMutated(userId);
+      setReportOpen(false);
+      toast.success("Report submitted. Their request is declined and they are blocked.");
+      setViewerReloadToken((value) => value + 1);
+    } catch (reason) {
+      toast.error(oneLocationErrorMessage(reason, "Could not submit report. Try again."));
+    } finally {
+      setReportingUser(false);
+    }
+  };
+
   const handleBlockPerson = async () => {
     if (!user || !userId || blockingUser) return;
     setBlockingUser(true);
@@ -1171,9 +1199,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                   Block user
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
-                  Report user
-                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : relationship ? (
@@ -1196,9 +1221,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                       Block user
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
-                      Report user
-                    </DropdownMenuItem>
+                    {/* The server only accepts a report on a request this person sent. */}
+                    {reportableRequestId ? (
+                      <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                        Report user
+                      </DropdownMenuItem>
+                    ) : null}
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
@@ -1241,8 +1269,11 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               ref={requestScopeReturnFocusRef}
               aria-label="Share profile"
               onClick={() => {
-                void navigator.clipboard.writeText(new URL(buildPersonProfileRoute(resolvedPersonRef), window.location.origin).href);
-                toast.success("Profile link copied");
+                void copyToClipboard(new URL(buildPersonProfileRoute(resolvedPersonRef), window.location.origin).href)
+                  .then((copied) => {
+                    if (copied) toast.success("Profile link copied");
+                    else toast.error("Could not copy the profile link. Try again.");
+                  });
               }}
             >
               <span className="inline-flex items-center gap-2">
@@ -1371,6 +1402,30 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 portfolio and private vault records are never shared unless you separately review
                 and approve sharing them.
               </p>
+              <button
+                type="button"
+                aria-expanded={connectPrivacyDetailsOpen}
+                data-testid="person-profile-privacy-answer-toggle"
+                onClick={() => setConnectPrivacyDetailsOpen((open) => !open)}
+                className="inline-flex min-h-11 items-center text-left text-[12px] font-medium text-[color:var(--app-accent)] underline underline-offset-4 hover:opacity-85"
+              >
+                What will {profile.displayName || "this person"} see?
+              </button>
+              {connectPrivacyDetailsOpen ? (
+                <p
+                  data-testid="person-profile-privacy-answer-body"
+                  className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
+                >
+                  {profile.displayName || "This person"} will see your display name, profile photo,
+                  and that you requested to connect. Nothing private (mail, calendar, location, or
+                  vault files) is shared unless you approve it later.
+                </p>
+              ) : null}
+              {relationshipBusy ? (
+                <p role="status" className="text-[12px] text-muted-foreground">
+                  Sending your connection request…
+                </p>
+              ) : null}
             </div>
             <DialogFooter className="gap-2 sm:gap-2">
               <Button
@@ -1424,7 +1479,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
             <DialogHeader className="pr-8 text-left">
               <DialogTitle>Report {profile.displayName || "user"}</DialogTitle>
               <DialogDescription>
-                Choose a reason and block this account or notify Hussh Safety.
+                Choose a reason. Reporting notifies Hussh, declines their request and blocks this account.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2">
@@ -1451,34 +1506,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 effect="fill"
                 size="compact"
                 data-testid="person-profile-report-submit"
-                onClick={() => {
-                  void (async () => {
-                    const pendingReqId = viewerProfile?.relationship.requestId;
-                    if (
-                      user &&
-                      viewerProfile?.relationship.status === "pending_incoming" &&
-                      pendingReqId
-                    ) {
-                      try {
-                        const idToken = await user.getIdToken();
-                        await ConnectionsService.report({
-                          idToken,
-                          requestId: pendingReqId,
-                          reason: reportReason as ConnectionReportReason,
-                        });
-                        if (userId) CacheSyncService.onConnectionGraphMutated(userId);
-                        setViewerReloadToken((value) => value + 1);
-                      } catch (reason) {
-                        toast.error(oneLocationErrorMessage(reason, "Could not submit report. Try again."));
-                        return;
-                      }
-                    }
-                    setReportOpen(false);
-                    toast.success("Report submitted. You can also block this user from the profile menu.");
-                  })();
-                }}
+                disabled={reportingUser || !reportableRequestId}
+                onClick={() => void handleReportPerson()}
               >
-                Submit report
+                {reportingUser ? "Submitting…" : "Submit report"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1560,6 +1591,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               data-testid="person-profile-available"
             >
               <h2 id="available-to-request" className={styles.heading}>Available to request</h2>
+              <p className="text-[12px] text-muted-foreground" data-testid="person-profile-available-explainer">
+                Needs {profile.displayName || "their"} approval first. Paid items are only charged if they accept.
+              </p>
               <fieldset disabled={!viewerProfile} className="min-w-0">
               <ConsentScopeNestedList
                 items={scopeItems}

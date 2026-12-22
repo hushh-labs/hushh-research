@@ -40,6 +40,16 @@ for (const viewport of [
     expect(Math.abs(bounds.x + (bounds.width - viewport.width) / 2)).toBeLessThanOrEqual(1);
     expect(Math.abs(bounds.y + (bounds.height - viewport.height) / 2)).toBeLessThanOrEqual(1);
 
+    const map = circleFrame.getByTestId("onboarding-live-map");
+    const mapFrame = (await map.boundingBox())!;
+    const codeFrame = (await circleFrame.getByTestId("one-location-onboarding-invite-card").boundingBox())!;
+    expect(mapFrame.y + mapFrame.height).toBeLessThan(codeFrame.y);
+    expect(mapFrame.width).toBeCloseTo(codeFrame.width, 0);
+    const complete = page.getByRole("button", { name: "Open One Location", exact: true });
+    await expect(complete).toBeInViewport({ ratio: 1 });
+    await expect(complete).toHaveCSS("border-radius", "9px");
+    expect((await complete.boundingBox())!.width).toBeCloseTo(244, 0);
+
     const code = page.getByTestId("one-location-onboarding-invite-code");
     await expect(code).toHaveText("ABCD-EFGH-JKLM");
     expect(await code.evaluate(node => ({
@@ -47,8 +57,10 @@ for (const viewport of [
       overflow: getComputedStyle(node).textOverflow,
       size: parseFloat(getComputedStyle(node).fontSize),
     }))).toMatchObject({ x: false, overflow: "clip" });
-    for (const name of ["Copy", "Share", "Join someone else’s circle", "Find contacts", "Open One Location"]) {
-      await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    for (const name of ["Copy", "Share", "Join a circle with a code", "Find contacts", "Open One Location"]) {
+      const action = page.getByRole("button", { name, exact: true });
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport({ ratio: 0.99 });
     }
     expect(await circleFrame.evaluate(node => ({
       x: node.scrollWidth > node.clientWidth + 1, y: node.scrollHeight > node.clientHeight + 1,

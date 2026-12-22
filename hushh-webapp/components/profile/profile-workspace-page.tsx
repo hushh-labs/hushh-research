@@ -4664,9 +4664,11 @@ function ProfilePageContent({
           >
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
-              onRevokeAccess={async (scope) => {
+              onRevokeAccess={async (scope, requestId) => {
                 const grant = selectedConnection.grants.find(
-                  (candidate) => candidate.scope === scope,
+                  (candidate) =>
+                    candidate.scope === scope &&
+                    (!requestId || candidate.requestId === requestId),
                 );
                 setPendingAccessStop({
                   scope,
@@ -4979,7 +4981,7 @@ function ProfilePageContent({
                 const secondaryEntries = group.entries.filter((entry) => !PRIMARY_SETTING_IDS.has(entry.id));
 
                 return (
-                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
+                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="content">
                     {primaryEntries.map(renderMenuRow)}
                     {secondaryEntries.length > 0 ? (
                       <ProfileInlineDisclosure

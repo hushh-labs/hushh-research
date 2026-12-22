@@ -489,20 +489,20 @@ html.native-keyboard-inset.kb-open
   --type-large-page-title-line: 34px;
   --type-large-page-title-weight: 600;
   --type-large-page-title-tracking: normal;
-  --type-page-title-size: 28px;
-  --type-page-title-line: 34px;
+  --type-page-title-size: 16px;
+  --type-page-title-line: 22px;
   --type-page-title-weight: 600;
   --type-page-title-tracking: normal;
   --type-agent-title-size: 28px;
   --type-agent-title-line: 34px;
   --type-agent-title-weight: 600;
   --type-agent-title-tracking: normal;
-  --type-navigation-title-size: 17px;
+  --type-navigation-title-size: 16px;
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 550;
   --type-navigation-title-tracking: normal;
-  --type-major-section-title-size: 20px;
-  --type-major-section-title-line: 25px;
+  --type-major-section-title-size: 14px;
+  --type-major-section-title-line: 20px;
   --type-major-section-title-weight: 600;
   --type-major-section-title-tracking: normal;
   --type-section-title-weight: 600;
@@ -550,15 +550,15 @@ html.native-keyboard-inset.kb-open
   --type-button-label-size: 13.5px;
   --type-button-label-line: 18px;
   --type-button-label-weight: 560;
-  --type-compact-button-label-size: 12.5px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-line: 16px;
   --type-compact-button-label-weight: 550;
   --type-eyebrow-size: 12px;
   --type-eyebrow-line: 16px;
   --type-eyebrow-weight: 400;
   --type-eyebrow-tracking: 0.04em;
-  --type-tab-label-size: 11px;
-  --type-tab-label-line: 13px;
+  --type-tab-label-size: 12px;
+  --type-tab-label-line: 16px;
   --type-tab-label-weight: 550;
   --type-tab-label-tracking: 0;
   --type-agent-tab-label-size: 15px;
@@ -7404,7 +7404,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
     calc(100% - var(--ambient-chrome-top-fade-span))
   );
   --ambient-chrome-tail-wash: 0%;
-  background-color: transparent;
+  background-color: var(--background);
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -8068,6 +8068,28 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 90%,
     transparent
   );
+}
+
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"] {
+  --type-navigation-title-size: 16px;
+  --profile-type-header-size: 16px;
+  --profile-type-header-line: 22px;
+}
+
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-one-brand"]::before {
+  content: none;
+}
+
+/* Feed search is portalled into the top bar and uses the shared Input type. */
+[data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
+  --type-input-value-size: 16px;
+}
+
+@media (min-width: 640px) {
+  [data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
+    --type-input-value-size: 12px;
+  }
 }
 
 /* Top controls consume the same foreground token as the top mask. This is
@@ -9129,7 +9151,8 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [role="radio"] {
   color: #6e6e73 !important;
-  min-height: 42px;
+  min-height: 44px;
+  min-width: 44px;
   gap: 1px !important;
   padding: 2px 2px !important;
   letter-spacing: 0;
@@ -9189,7 +9212,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 /* Desktop & tablet: keep exact symmetric 48px outer dock height across stacked
-   mobile and inline desktop styles (concentric 42px active pill + 2px inset),
+   mobile and inline desktop styles (concentric 44px active pill + 2px inset),
    matching the 48px Agent Bar capsule cleanly at every viewport width. */
 @media (min-width: 640px) {
   .kai-bottom-nav-pill {
@@ -9199,7 +9222,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
   .kai-bottom-nav-pill [role="radio"] {
     flex-direction: row !important;
-    min-height: 42px;
+    min-height: 44px;
     gap: 6px !important;
     padding: 0 12px !important;
   }
@@ -13036,15 +13059,6 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 :where([data-app-inline-measure="bottom-chrome"])
-  [data-agent-chat-route="root"]
-  [data-one-chat-split-section="true"]:not([data-workspace-split-open="true"]) > .agent-chat-header {
-  --agent-chat-header-inline-gutter: max(
-    var(--app-bottom-shell-inline-inset),
-    calc((100% - var(--app-workspace-content-max-width)) / 2)
-  );
-}
-
-:where([data-app-inline-measure="bottom-chrome"])
   [data-agent-chat-route="root"] .agent-chat-transcript-scroll {
   padding-inline: 0;
 }
@@ -13055,33 +13069,51 @@ html.native-android [data-agent-settled-row="true"] {
   max-width: 100%;
 }
 
-/* Close controls in the two portalled Chat panes share the opener's position.
- * The panes keep their interior rail and move inward on wide screens. */
-:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  :is(
-    [data-agent-history-drawer],
-    [data-chat-detail-pane][data-app-side-pane],
-    [data-native-panel-group="profile"],
-    [data-profile-preview]
-  ) {
-  --agent-chat-header-inline-gutter: max(
-    var(--app-bottom-shell-inline-inset),
-    calc((100vi - var(--app-bottom-shell-max-width)) / 2)
-  );
-  --app-side-pane-left-inset: max(
-    env(safe-area-inset-left, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-  );
-  --app-side-pane-right-inset: max(
-    env(safe-area-inset-right, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-  );
+/* Compact Chat keeps the drawer controls aligned with the header and dock. */
+@media (width < 1024px) {
+  :where([data-app-inline-measure="bottom-chrome"])
+    [data-agent-chat-route="root"]
+    [data-one-chat-split-section="true"]:not([data-workspace-split-open="true"]) > .agent-chat-header {
+    --agent-chat-header-inline-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100% - var(--app-workspace-content-max-width)) / 2)
+    );
+  }
+
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    :is(
+      [data-agent-history-drawer],
+      [data-chat-detail-pane][data-app-side-pane],
+      [data-native-panel-group="profile"],
+      [data-profile-preview]
+    ) {
+    --agent-chat-header-inline-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
+    );
+    --app-side-pane-left-inset: max(
+      env(safe-area-inset-left, 0px),
+      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+    );
+    --app-side-pane-right-inset: max(
+      env(safe-area-inset-right, 0px),
+      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+    );
+  }
+
+  /* The right-edge gesture preview lands at the account pane's open edge. */
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    [data-profile-preview] {
+    right: var(--app-side-pane-right-inset);
+  }
 }
 
-/* The right-edge gesture preview lands at the account pane's open edge. */
-:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  [data-profile-preview] {
-  right: var(--app-side-pane-right-inset);
+/* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
+@media (min-width: 1024px) {
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    :is([data-native-panel-group="profile"], [data-profile-preview]) {
+    --app-side-pane-max-width: 430px;
+  }
 }
 
 /* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):
@@ -14859,3 +14891,116 @@ input[type="password"]::-ms-clear,
   }
 }
 
+/* ==========================================================================
+   Feed-only typography scale (BUG-FEED-06):
+   16px ultra header, 14px common/detail/section headers, 12px body & CTAs.
+   Scoped strictly to active Feed surfaces, portaled Feed sheets, and
+   AppBottomShell while /one/feed is active so other modules are unaffected.
+   ========================================================================== */
+[data-feed-page],
+[data-feed-surface="true"],
+.feed-surface-sheet {
+  --profile-type-header-size: var(--one-type-title-size);
+  --profile-type-header-line: var(--one-type-title-line);
+  --profile-type-header-weight: var(--one-type-title-weight);
+  --profile-type-header-tracking: var(--one-type-title-tracking);
+  --app-side-pane-section-size: var(--one-type-heading-size);
+  --app-side-pane-section-line: var(--one-type-heading-line);
+  --app-side-pane-section-weight: var(--one-type-heading-weight);
+  --app-side-pane-section-tracking: var(--one-type-heading-tracking);
+  --app-side-pane-row-title-size: var(--one-type-heading-size);
+  --app-side-pane-row-title-line: var(--one-type-heading-line);
+  --profile-type-label-size: var(--one-type-label-size);
+  --profile-type-label-line: var(--one-type-label-line);
+  --profile-type-description-size: var(--one-type-caption-size);
+  --profile-type-description-line: var(--one-type-caption-line);
+  --profile-type-action-size: var(--one-type-action-size);
+  --profile-type-action-line: var(--one-type-action-line);
+  --profile-type-dialog-title-size: var(--one-type-heading-size);
+  --profile-type-dialog-title-line: var(--one-type-heading-line);
+  --profile-type-dialog-description-size: var(--one-type-caption-size);
+  --profile-type-dialog-description-line: var(--one-type-caption-line);
+  --profile-type-dialog-action-size: var(--one-type-action-size);
+}
+
+@layer base {
+  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
+    :is(
+      [data-testid="top-app-bar-breadcrumb-trail"],
+      [data-testid="top-app-bar-title"]
+    ) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+  }
+
+  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
+    [data-app-bottom-shell]
+    :is(
+      .agent-bar-voice-launcher,
+      .agent-bar-voice-launcher > span,
+      .kai-bottom-nav-pill [role="radio"] > span:last-of-type
+    ) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(h1, [data-profile-role="header"]) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(
+      h2,
+      h3,
+      [data-slot="dialog-title"],
+      [data-slot="alert-dialog-title"],
+      [data-slot="sheet-title"],
+      [data-slot="drawer-title"],
+      [data-slot="settings-group-heading"],
+      [data-profile-role="group-label"],
+      [data-profile-role="name"],
+      [data-slot="settings-row-title"],
+      [data-slot="feed-search-title"],
+      [data-slot="select-value"]
+    ) {
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(
+      p,
+      li,
+      dt,
+      dd,
+      time,
+      button:not([data-slot="select-trigger"]),
+      [data-profile-role="description"],
+      [data-slot="settings-row-description"],
+      [data-slot="feed-source-label"],
+      [data-slot="feed-event-time"],
+      [data-profile-role="action"],
+      [data-slot="dialog-description"],
+      [data-slot="sheet-description"],
+      [data-slot="drawer-description"]
+    ) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+  }
+
+  /* Keep 16px on <640px mobile viewports to prevent iOS Safari auto-zoom on focus;
+     enforce 12px on >=640px viewports. */
+  @media (min-width: 640px) {
+    :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
+      font-size: var(--one-type-caption-size) !important;
+      line-height: var(--one-type-caption-line) !important;
+    }
+  }
+}

@@ -90,7 +90,7 @@ const model = {
 function Fixture() {
   return (
     <main className="app-page-shell mx-auto w-full max-w-xl space-y-5 p-4">
-      <SettingsGroup title="Your settings" separatorInset>
+      <SettingsGroup title="Your settings" separatorInset rowSizing="uniform">
         <SettingsRow icon={PROFILE_ICONS.account} iconTone="capability" title="Your account" chevron />
         <SettingsRow icon={PROFILE_ICONS.connectors} iconTone="capability" title="Connectors" chevron />
         <SettingsRow icon={PROFILE_ICONS.preferences} iconTone="capability" title="Preferences" chevron />

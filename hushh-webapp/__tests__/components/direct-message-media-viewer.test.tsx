@@ -1,0 +1,50 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { DirectMessageMediaViewer } from "@/components/direct-messages/direct-message-media-viewer";
+import type { DirectMessage } from "@/lib/services/direct-messages-service";
+import { downloadFileBlob } from "@/lib/utils/native-download";
+import { shareFile } from "@/lib/share/share-file";
+vi.mock("@/lib/utils/native-download", () => ({ downloadFileBlob: vi.fn(async () => true) }));
+vi.mock("@/lib/share/share-file", () => ({ shareFile: vi.fn(async () => "download") }));
+vi.mock("@/components/direct-messages/direct-message-shared-content", () => ({ directMessagePlainText: (content: string) => content }));
+const message = { id: "photo-1", conversationId: "conversation-1", senderIsViewer: false, content: "Caption", createdAt: "2026-12-22T10:00:00Z", attachment: { name: "photo.png", kind: "photo", mimeType: "image/png", size: 24 } } as DirectMessage;
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("opens actual media with metadata and separates download/share/forward from jumping", async () => {
+  const create = vi.fn(() => "blob:fixture-photo"), revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+  const load = vi.fn(async () => new Blob(["synthetic-photo"], { type: "image/png" }));
+  const forward = vi.fn(), jump = vi.fn(), back = vi.fn();
+  const view = render(<DirectMessageMediaViewer message={message} peerLabel="Synthetic peer" loadAttachment={load} isCurrentVisit={() => true} onForward={forward} onJump={jump} onBack={back} />);
+  expect(await screen.findByRole("img", { name: "photo.png" })).toHaveAttribute("src", "blob:fixture-photo");
+  expect(screen.getByText(/Synthetic peer/)).toBeVisible();
+  expect(jump).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Download", exact: true }));
+  await waitFor(() => expect(downloadFileBlob).toHaveBeenCalledOnce());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Share", exact: true })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Share", exact: true }));
+  await waitFor(() => expect(shareFile).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "Forward", exact: true }));
+  expect(forward).toHaveBeenCalledOnce();
+  expect(jump).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Go to message", exact: true }));
+  expect(jump).toHaveBeenCalledOnce();
+  view.unmount();
+  expect(revoke).toHaveBeenCalledWith("blob:fixture-photo");
+});
+
+it("retires a delayed read on close and never allocates or presents its readable bytes", async () => {
+  const create = vi.fn(), revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+  let resolve!: (blob: Blob) => void;
+  const pending = new Promise<Blob>(done => { resolve = done; });
+  const load = vi.fn((_message: DirectMessage, _current: () => boolean) => pending);
+  const view = render(<DirectMessageMediaViewer message={message} peerLabel="Synthetic peer" loadAttachment={load} isCurrentVisit={() => true} onJump={vi.fn()} onBack={vi.fn()} />);
+  expect(load).toHaveBeenCalledOnce();
+  const admitted = load.mock.calls[0]![1];
+  view.unmount();
+  await act(async () => resolve(new Blob(["late-bytes"], { type: "image/png" })));
+  expect(admitted()).toBe(false);
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});

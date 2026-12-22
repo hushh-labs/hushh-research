@@ -821,7 +821,9 @@ class GoogleMapsService:
             normalized_text = str(text or "").strip()[:500]
             if normalized_place_id and len(normalized_place_id) <= 300 and normalized_text:
                 distance = prediction.get("distanceMeters")
-                if nearby_only and isinstance(distance, (int, float)):
+                if nearby_only:
+                    if not isinstance(distance, (int, float)):
+                        continue
                     normalized_distance = float(distance)
                     if (
                         not math.isfinite(normalized_distance)
