@@ -1545,17 +1545,12 @@ async def _load_stream_committee_dossier(
     renaissance_context: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Assemble shared cached filings, news, quotes, ratios, and peer quotes for the stream committee."""
-    from api.routes.market_quotes import (
-        LIVE_FRESH_TTL_SECONDS,
-        _load_delta_backed_quotes,
-    )
+    from api.routes.market_quotes import resolve_public_market_quote
     from hushh_mcp.one_adk.finance_market_tools import get_cached_stock_verdict
 
     async def _load_live_public_quote() -> dict[str, Any] | None:
         try:
-            batch = await _load_delta_backed_quotes([ticker], fresh_ttl=LIVE_FRESH_TTL_SECONDS)
-            quotes = batch.get("quotes") if isinstance(batch, dict) else None
-            row = quotes.get(ticker) if isinstance(quotes, dict) else None
+            row = await resolve_public_market_quote(ticker, live=True)
             return dict(row) if isinstance(row, dict) else None
         except Exception:  # noqa: BLE001 - fall back cleanly to verdict bundle quote
             return None

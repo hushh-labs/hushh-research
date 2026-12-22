@@ -138,22 +138,39 @@ def _priced(
     }
 
 
+def _is_already_live_priced_row(row: dict[str, Any]) -> bool:
+    """Return True when the browser already repriced this row with exact live quotes."""
+    if str(row.get("price_basis") or "").strip().lower() != "live":
+        return False
+    mv = _number(row.get("market_value"))
+    return mv is not None and mv > 0
+
+
 async def _price_rows(
     rows: list[Any], *, symbol_key: str, gain_key: str, pct_key: str
 ) -> tuple[list[Any], dict[str, Any]]:
-    eligible = [
-        str(row.get(symbol_key) or "").strip().upper()
-        for row in rows
-        if isinstance(row, dict)
-        and str(row.get(symbol_key) or "").strip()
-        and not _is_cash_equivalent_row(row, str(row.get(symbol_key) or "").strip().upper())
-        and (_number(row.get("quantity")) or 0) > 0
-    ]
+    already_live_count = 0
+    eligible: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get(symbol_key) or "").strip().upper()
+        if not sym or _is_cash_equivalent_row(row, sym):
+            continue
+        if _is_already_live_priced_row(row):
+            already_live_count += 1
+            continue
+        if (_number(row.get("quantity")) or 0) > 0:
+            eligible.append(sym)
     quotes = await live_quotes(eligible) if eligible else {}
     priced_rows: list[Any] = []
     value_change = 0.0
-    priced = 0
+    priced = already_live_count
+    total_eligible = already_live_count + len(eligible)
     for row in rows:
+        if isinstance(row, dict) and _is_already_live_priced_row(row):
+            priced_rows.append(row)
+            continue
         sym = str(row.get(symbol_key) or "").strip().upper() if isinstance(row, dict) else ""
         quote = (
             quotes.get(sym)
@@ -171,12 +188,12 @@ async def _price_rows(
     as_of = max((str(q.get("as_of") or "") for q in quotes.values()), default="")
     valuation = {
         "basis": "live"
-        if priced and priced == len(eligible)
+        if priced and priced == total_eligible
         else "mixed"
         if priced
         else "statement",
         "priced_live": priced,
-        "holdings_with_shares": len(eligible),
+        "holdings_with_shares": total_eligible,
         "prices_as_of": as_of or datetime.now(UTC).isoformat(timespec="seconds"),
         "value_change": round(value_change, 2),
     }

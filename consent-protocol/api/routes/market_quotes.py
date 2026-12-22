@@ -376,6 +376,30 @@ async def public_market_quotes(
     }
 
 
+async def resolve_public_market_quote(
+    symbol: str,
+    *,
+    live: bool = True,
+) -> dict[str, Any] | None:
+    """Resolve one symbol through the exact public quote cache and closed-market fallback as GET /api/market/quotes."""
+    normalized = normalize_symbols(symbol)
+    if not normalized:
+        return None
+    sym = normalized[0]
+    try:
+        payload = await public_market_quotes(symbols=sym, live=live)
+    except HTTPException:
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    rows = payload.get("quotes") if isinstance(payload, dict) else None
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("symbol") or "").strip().upper() == sym:
+                return dict(row)
+    return None
+
+
 def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
     """Reject empty or all-white raster logos that render as a blank circle on white cards."""
     if not content:

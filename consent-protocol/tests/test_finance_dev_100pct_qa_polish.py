@@ -124,3 +124,205 @@ async def test_stock_committee_scrubs_caution_token_and_normalizes_bias() -> Non
     )
     assert dossier["screening"]["recommendation_bias"] == "neutral"
     assert "CAUTION" not in (dossier["screening"]["summary"] or "")
+
+
+def test_is_dummy_advisor_profile_excludes_dasd_and_keeps_real_advisors() -> None:
+    """Dev QA Pass A: dummy lowercase test profiles without CRD/firm must never leak into discovery."""
+    from hushh_mcp.services.advisor_review_directory import is_dummy_advisor_profile
+
+    assert is_dummy_advisor_profile(name="dasd", crd=None, firm_name=None) is True
+    assert is_dummy_advisor_profile(name="test", crd="", firm_name="") is True
+    assert is_dummy_advisor_profile(name="", crd=None, firm_name=None) is True
+    assert (
+        is_dummy_advisor_profile(
+            name="Andrew Stephen Williams",
+            crd="1037916",
+            firm_name="Not Currently Registered",
+        )
+        is False
+    )
+    assert is_dummy_advisor_profile(name="Bob", crd="123456", firm_name=None) is False
+    assert is_dummy_advisor_profile(name="Marcus Sterling, CFP", crd=None, firm_name=None) is False
+
+
+@pytest.mark.asyncio
+async def test_read_advisors_falls_back_to_service_directory_when_global_has_only_dummy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dev QA Pass B: One Chat Suggest an advisor must see verified service advisors if global only has dummy rows."""
+    from hushh_mcp.services import advisor_review_directory, advisor_review_service
+    from hushh_mcp.services.pod_data_door import _read_advisors
+
+    def _fake_candidates(viewer: str, **kwargs: Any) -> dict[str, Any]:
+        if kwargs.get("connected"):
+            return {"items": [], "hasMore": False}
+        if kwargs.get("service") == "portfolio_management":
+            return {
+                "items": [
+                    {
+                        "userId": "adv-1037916",
+                        "riaProfileId": "ria-1037916",
+                        "personRef": "11111111-1111-4111-8111-111111111111",
+                        "name": "Andrew Stephen Williams",
+                        "crd": "1037916",
+                        "firmName": "Not Currently Registered",
+                        "locality": "Naples, FL",
+                        "feeSummary": "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
+                        "servicesOffered": ["Portfolio Management"],
+                        "verified": True,
+                        "ready": True,
+                    }
+                ],
+                "hasMore": False,
+            }
+        if kwargs.get("service") is None:
+            return {
+                "items": [
+                    {
+                        "userId": "adv-dasd",
+                        "personRef": "22222222-2222-4222-8222-222222222222",
+                        "name": "dasd",
+                        "crd": None,
+                        "firmName": None,
+                        "verified": True,
+                        "ready": True,
+                    }
+                ],
+                "hasMore": False,
+            }
+        return {"items": [], "hasMore": False}
+
+    class _EmptyHistory:
+        def history(self, _owner: str, current_ui: bool = True) -> dict[str, Any]:
+            assert current_ui is True
+            return {"items": []}
+
+    monkeypatch.setattr(advisor_review_directory, "candidates", _fake_candidates)
+    monkeypatch.setattr(advisor_review_service, "AdvisorReviewService", _EmptyHistory)
+
+    state = await _read_advisors("owner-qa-1")
+    names = [adv["name"] for adv in state["advisors"]]
+    assert "dasd" not in names
+    assert "Andrew Stephen Williams" in names
+    assert state["advisors"][0]["crd"] == "1037916"
+
+
+@pytest.mark.asyncio
+async def test_stream_dossier_merges_closed_market_public_quote_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N5: Stream analysis must use resolve_public_market_quote (including closed-market fallback)."""
+    from api.routes import market_quotes
+    from api.routes.finance import stream as finance_stream
+    from hushh_mcp.one_adk import finance_market_tools
+
+    async def _fake_verdict(_ticker: str) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "ticker": "SPY",
+            "quote": {"ticker": "SPY", "price": 730.72, "change_percent_today": 0.46},
+            "screening": {"is_investable": False, "is_avoid": False},
+        }
+
+    async def _fake_resolve(symbol: str, *, live: bool = True) -> dict[str, Any] | None:
+        assert symbol == "SPY"
+        assert live is True
+        return {
+            "symbol": "SPY",
+            "price": 731.82,
+            "change_percent": 0.61,
+            "change_pct": 0.61,
+            "quoted_at": "2026-12-21T20:55:00Z",
+            "is_stale": True,
+            "market_state": "closed",
+        }
+
+    async def _empty_async(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(finance_market_tools, "get_cached_stock_verdict", _fake_verdict)
+    monkeypatch.setattr(market_quotes, "resolve_public_market_quote", _fake_resolve)
+    monkeypatch.setattr(finance_stream, "fetch_shared_sec_facts", _empty_async)
+    monkeypatch.setattr(finance_stream, "fetch_shared_news", _empty_async)
+
+    dossier = await finance_stream._load_stream_committee_dossier(
+        "SPY",
+        user_id="owner-qa-1",
+        consent_token="tok-test",  # noqa: S106
+        renaissance_context={},
+    )
+    assert dossier["quote"]["price"] == 731.82
+    assert dossier["quote"]["change_percent_today"] == 0.61
+
+
+def test_compute_portfolio_analytics_detects_bond_funds_and_international_etfs() -> None:
+    """Dev QA Pass B: DBLTX/Fixed Income and EWZ must not trigger false 'no bonds or intl' claims."""
+    from hushh_mcp.one_adk.finance_domain_toolset import compute_portfolio_analytics
+
+    analytics = compute_portfolio_analytics(
+        {
+            "total_value": 24274.88,
+            "cash_value": 12345.68,
+            "allocation": [
+                {"bucket": "Equities", "value": 10854.16, "percent": 44.7},
+                {"bucket": "Fixed Income", "value": 965.04, "percent": 4.0},
+                {"bucket": "Cash", "value": 12345.68, "percent": 50.9},
+            ],
+            "holdings": [
+                {"symbol": "SBSI", "name": "Southside Bancshares Inc.", "market_value": 6083.28},
+                {
+                    "symbol": "DBLTX",
+                    "name": "DoubleLine Total Return Bond Fund",
+                    "asset_type": "Fixed Income",
+                    "market_value": 16.96,
+                },
+                {
+                    "symbol": "EWZ",
+                    "name": "iShares MSCI Brazil ETF",
+                    "asset_type": "Equity",
+                    "market_value": 149.40,
+                },
+            ],
+        }
+    )
+    assert analytics["has_bonds"] is True
+    assert analytics["has_international"] is True
+
+
+@pytest.mark.asyncio
+async def test_mark_portfolio_read_live_preserves_already_live_priced_pennies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dev QA Pass B: client-repriced price_basis='live' rows keep exact penny totals ($24,274.88)."""
+    from hushh_mcp.one_adk import finance_live_valuation
+
+    called = False
+
+    async def _should_not_fetch(_symbols: list[str]) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(finance_live_valuation, "live_quotes", _should_not_fetch)
+    result = await finance_live_valuation.mark_portfolio_read_live(
+        {
+            "status": "ok",
+            "total_value": 24274.88,
+            "holdings": {
+                "positions": [
+                    {
+                        "ticker": "SBSI",
+                        "quantity": 213.0,
+                        "market_value": 6083.28,
+                        "unrealized_gain": -306.72,
+                        "unrealized_gain_pct": -4.8,
+                        "price_basis": "live",
+                    }
+                ]
+            },
+        }
+    )
+    assert called is False
+    assert result["total_value"] == 24274.88
+    assert result["valuation"]["basis"] == "live"
+    assert result["valuation"]["priced_live"] == 1
