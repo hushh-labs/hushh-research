@@ -65,7 +65,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain("--infinity-mask-top-edge: var(--infinity-top-edge, 0);");
     expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-0, 1) * var(--infinity-mask-top-edge))) 0px");
     expect(styles).toContain('--infinity-mask-top-edge: 0;');
-    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%");
+    expect(styles).toContain("--infinity-mask-bottom-edge: var(--infinity-bottom-edge, 0);");
+    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%");
+    expect(styles).toContain("--infinity-mask-bottom-edge: 0;");
     expect(styles).toContain(
       "--ambient-chrome-wash: var(--ambient-chrome-fade-solid)",
     );
@@ -127,7 +129,7 @@ describe("tabbed ambient chrome contract", () => {
     );
   });
 
-  it("keeps the bottom feather tokens while leaving the bottom navigation unmasked", () => {
+  it("keeps the bottom feather tokens and mirrors the Option A bottom dissolve mask", () => {
     const styles = read("app/globals.css");
     const mask = read("components/app-ui/ambient-chrome-mask.tsx");
 
@@ -148,7 +150,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       "html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom",
     );
-    expect(read("components/app-ui/app-bottom-shell.tsx")).not.toContain("<AmbientChromeMask");
+    expect(read("components/app-ui/app-bottom-shell.tsx")).toContain(
+      '<AmbientChromeMask edge="bottom"',
+    );
   });
 
   it("drives top-shell collapse directly from the shared scroll progress", () => {
@@ -197,11 +201,11 @@ describe("tabbed ambient chrome contract", () => {
     expect(ambient).toContain('foreground: "--ambient-chrome-bottom-fg"');
   });
 
-  it("contracts the bottom navigation with the scroll-hidden slot", () => {
+  it("contracts the bottom navigation with the scroll-hidden slot and bottom ambient mask", () => {
     const bottomShell = read("components/app-ui/app-bottom-shell.tsx");
 
     expect(bottomShell).toContain("var(--bottom-chrome-progress, 0)");
     expect(bottomShell).toContain("var(--bottom-nav-travel, 0px)");
-    expect(bottomShell).not.toContain("<AmbientChromeMask");
+    expect(bottomShell).toContain('<AmbientChromeMask edge="bottom"');
   });
 });

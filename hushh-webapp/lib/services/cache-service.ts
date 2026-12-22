@@ -303,6 +303,7 @@ class CacheService {
       CACHE_KEYS.DIRECT_MESSAGE_THREADS(userId),
       CACHE_KEYS.DIRECT_MESSAGE_ROUTES(userId),
       CACHE_KEYS.DIRECT_MESSAGE_SESSION(userId),
+      CACHE_KEYS.DIRECT_MESSAGE_ROUTE_SESSION(userId),
       CACHE_KEYS.PKM_METADATA(userId),
       CACHE_KEYS.PKM_BLOB(userId),
       CACHE_KEYS.PKM_DECRYPTED_BLOB(userId),
@@ -455,6 +456,7 @@ export const CACHE_KEYS = {
   DIRECT_MESSAGE_THREADS: (userId: string) => `direct_message_threads_${userId}`,
   DIRECT_MESSAGE_ROUTES: (userId: string) => `direct_message_routes_${userId}`,
   DIRECT_MESSAGE_SESSION: (userId: string) => `direct_message_session_${userId}`,
+  DIRECT_MESSAGE_ROUTE_SESSION: (userId: string) => `direct_message_route_session_${userId}`,
   GOOGLE_CONNECTION: (userId: string, service: "drive" | "calendar", generation: number, vaultEpoch: number, revision: number) =>
     `google_connection_${userId}_${service}_${generation}_${vaultEpoch}_${revision}`,
   PKM_METADATA: (userId: string) => `pkm_metadata_${userId}`,
