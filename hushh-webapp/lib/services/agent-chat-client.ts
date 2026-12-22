@@ -475,6 +475,11 @@ function isVisibleWorkEvent(type: string): boolean {
   return type === "CUSTOM" || VISIBLE_WORK_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
+/** A message (with its pasted text) is longer than the agent reads in one turn. */
+export function messageTooLongError(maxChars: number): string {
+  return `This message is too long for One to read at once (${maxChars.toLocaleString("en-US")} characters at most). Split it into parts, or attach it as a .txt file.`;
+}
+
 /** Shown when a turn failed and no safer, more specific cause is known. */
 export const GENERIC_AGENT_CHAT_ERROR =
   "One couldn't complete that response. Please try again.";
@@ -2672,6 +2677,7 @@ async function streamAgentChatAttempt(input: {
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
     let agentReadsReceipts = false;
+    let agentMessageMaxChars = 8_000;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
@@ -2680,6 +2686,7 @@ async function streamAgentChatAttempt(input: {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentReadsReceipts = capabilities.receiptReads;
+          agentMessageMaxChars = capabilities.messageMaxChars;
         },
       );
       admissionSignal.throwIfAborted();
@@ -2738,6 +2745,10 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
+      // The agent refuses a longer message outright; say so before sending it.
+      if (mergedUserText.length > agentMessageMaxChars) {
+        throw new Error(messageTooLongError(agentMessageMaxChars));
+      }
       const ownerMemory = input.pkmContext?.trim() ?? "";
       const emailMemory = input.emailMemoryProjection?.markdown?.trim();
       const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
@@ -2871,6 +2882,12 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
         const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
         if (explanation) throw new Error(explanation, { cause: error });
+        // The pod refused the request itself (an HTTP error with a code). Its bare
+        // code is not a sentence: map it like any other terminal chat code.
+        const refusedCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : null;
+        if (refusedCode && error instanceof Error && error.message === refusedCode) {
+          throw new Error(formatAgentChatErrorMessage("", refusedCode), { cause: error });
+        }
         throw error;
       } finally {
         input.signal?.removeEventListener("abort", cancel);
