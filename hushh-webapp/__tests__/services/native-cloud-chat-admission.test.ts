@@ -42,7 +42,7 @@ describe("native chat admission", () => {
     expect(onWaking).not.toHaveBeenCalled();
   });
 
-  it("says whether the agent can run on the one memory.md, take pending email drafts and read saved receipts", async () => {
+  it("says whether the agent can run on the one memory.md, take pending email drafts, read saved receipts and how long a message may be", async () => {
     const seen = vi.fn();
     ownerPodRequest.mockResolvedValueOnce(capabilities());
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
@@ -50,14 +50,16 @@ describe("native chat admission", () => {
       nativeAdkChatVersion: 1,
       singleMemoryVersion: 1,
       pendingEmailDraftVersion: 1,
+      chatMessageMaxChars: 64_000,
     })));
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
-    ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 })));
+    ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1, chatMessageMaxChars: 10 })));
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
     expect(seen.mock.calls).toEqual([
-      [{ singleMemory: false, pendingEmailDraft: false, receiptReads: false }],
-      [{ singleMemory: true, pendingEmailDraft: true, receiptReads: false }],
-      [{ singleMemory: false, pendingEmailDraft: false, receiptReads: true }],
+      [{ singleMemory: false, pendingEmailDraft: false, receiptReads: false, messageMaxChars: 8_000 }],
+      [{ singleMemory: true, pendingEmailDraft: true, receiptReads: false, messageMaxChars: 64_000 }],
+      // A limit below what every agent accepts is not believed.
+      [{ singleMemory: false, pendingEmailDraft: false, receiptReads: true, messageMaxChars: 8_000 }],
     ]);
   });
 
