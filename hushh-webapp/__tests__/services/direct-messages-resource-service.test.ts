@@ -44,6 +44,17 @@ describe("DirectMessagesResourceService", () => {
     if (reason !== "message-change") expect(resource.readRoute("owner", "dm1.test")).toBeNull();
   });
 
+  it("preserves in-flight route writes across message-change SSE invalidations while still fencing on sign-out", () => {
+    const routeSession = resource.beginRouteRequest("owner");
+    CacheSyncService.onDirectMessagesMutated("owner");
+    resource.writeRoute("owner", routeSession, { token: "dm1.ok", kind: "conversation", ref: "chat" });
+    expect(resource.readRoute("owner", "dm1.ok")).toEqual({ kind: "conversation", ref: "chat" });
+
+    CacheService.getInstance().invalidateUser("owner");
+    resource.writeRoute("owner", routeSession, { token: "dm1.out", kind: "conversation", ref: "chat" });
+    expect(resource.readRoute("owner", "dm1.out")).toBeNull();
+  });
+
   it("retains a valid message-id pagination cursor when bounding a large snapshot", () => {
     const messages = Array.from({ length: 601 }, (_, index) => ({ ...message, id: `row-${index}` }));
     resource.writeThread("owner", resource.beginRequest("owner"), "person:person", thread, messages);
