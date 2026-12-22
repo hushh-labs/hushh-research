@@ -410,6 +410,9 @@ def synthesize_finance_follow_ups(
 
 _LOCATION_ZERO_ACTIVE_SHARE_MARKERS = (
     "all clear",
+    "both are stopped",
+    "stopped and withdrawn",
+    "nothing is sharing",
     "no active location",
     "no active share",
     "no active shares",
@@ -470,10 +473,20 @@ def synthesize_location_follow_ups(
             "Check who currently has my location",
         ]
     elif "get_location_checkin_history" in tool_set:
-        candidates = [
-            "Check out from nearby",
-            "Check who currently has my location",
-        ]
+        has_active_checkin = isinstance(location_meta, Mapping) and bool(
+            location_meta.get("has_active_checkin")
+            or location_meta.get("has_active_nearby_checkin")
+        )
+        if has_active_checkin:
+            candidates = [
+                "Check out from nearby",
+                "Check who currently has my location",
+            ]
+        else:
+            candidates = [
+                "Check in at my current place",
+                "Check who currently has my location",
+            ]
     elif "get_my_location_live_summary" in tool_set:
         has_active_shares = _location_summary_has_active_shares(
             location_meta=location_meta,

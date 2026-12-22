@@ -569,7 +569,15 @@ describe("SosPanel", () => {
     ).toBeNull();
     expect(screen.queryByText("No emergency contacts")).toBeNull();
     expect(screen.getByTestId("sms-empty-setup-guide")).toBeInTheDocument();
-    expect(screen.getByText("How SMS works")).toBeInTheDocument();
+    expect(screen.queryByText("How SMS works")).toBeNull();
+    expect(
+      screen.getByText(
+        /Add trusted contacts to your SMS Circle, then hold for 2 seconds to alert them with your live location\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/You can stop the alert anytime with one tap once you are safe\./i),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
     ).toBeInTheDocument();
@@ -616,6 +624,13 @@ describe("SosPanel", () => {
     expect(screen.queryByText("No emergency contacts")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reflects paused device updates in the hold caption when deviceLocationPaused is true", () => {
+    render(<SosPanel {...baseProps} deviceLocationPaused />);
+    expect(
+      screen.getByText(/location updates are paused; will try to include your location or send without updates/i),
     ).toBeInTheDocument();
   });
 

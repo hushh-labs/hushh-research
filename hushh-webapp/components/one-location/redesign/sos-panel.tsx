@@ -457,11 +457,7 @@ export function SosPanel({
         </PageSubtitle>
         {recipientsLoading && noContacts ? (
           <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
-        ) : noContacts ? (
-          <HelperText as="p" className="text-[color:var(--sos-label)]">
-            Set up your emergency circle before you need it.
-          </HelperText>
-        ) : (
+        ) : noContacts ? null : (
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
@@ -498,57 +494,13 @@ export function SosPanel({
         </div>
       ) : !active && noContacts ? (
         <div className="mt-6 space-y-5" data-testid="sms-empty-setup-guide">
-          <div className="space-y-4 rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
-            <RowLabel as="h2">How SMS works</RowLabel>
-            <ol className="space-y-3">
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  1
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Choose trusted emergency contacts</RowLabel>
-                  <RowDescription>
-                    Add people to your SMS Circle so they receive your live location during an alert.
-                  </RowDescription>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  2
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Hold 2 seconds to alert</RowLabel>
-                  <RowDescription>
-                    Deliberate confirmation prevents accidental triggers and starts precise live sharing right away.
-                  </RowDescription>
-                </div>
-              </li>
-              <li className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
-                  3
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <RowLabel as="p">Stop anytime once you are safe</RowLabel>
-                  <RowDescription>
-                    End the alert with one confirmation to stop live sharing and let your SMS Circle know.
-                  </RowDescription>
-                </div>
-              </li>
-            </ol>
-            {emergency?.number ? (
-              <HelperText
-                as="p"
-                data-testid="sms-local-emergency-reference"
-                className="border-t border-[color:var(--app-separator)] pt-3 text-[color:var(--sos-label)]"
-              >
-                Local emergency number
-                {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
-                <span className="font-semibold text-[color:var(--app-label)]">
-                  {emergency.number}
-                </span>
-                . Dial emergency services directly in an immediate emergency.
-              </HelperText>
-            ) : null}
+          <div className="space-y-2 rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
+            <RowLabel as="p">
+              Add trusted contacts to your SMS Circle, then hold for 2 seconds to alert them with your live location.
+            </RowLabel>
+            <RowDescription>
+              You can stop the alert anytime with one tap once you are safe.
+            </RowDescription>
           </div>
           <Button
             type="button"
@@ -560,6 +512,20 @@ export function SosPanel({
           >
             Add emergency contacts
           </Button>
+          {emergency?.number ? (
+            <HelperText
+              as="p"
+              data-testid="sms-local-emergency-reference"
+              className="text-center text-[color:var(--sos-label)]"
+            >
+              Local emergency number
+              {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
+              <span className="font-semibold text-[color:var(--app-label)]">
+                {emergency.number}
+              </span>
+              . Dial emergency services directly in an immediate emergency.
+            </HelperText>
+          ) : null}
         </div>
       ) : active ? (
         <div className="mt-6 space-y-6">
@@ -765,7 +731,9 @@ export function SosPanel({
             <HelperText as="p" className="mt-1 text-center text-[color:var(--sos-label)]">
               {locationBlocked
                 ? "Turn on location to include it with your alert."
-                : `Alert ${formattedRecipientNames || "your emergency contacts"} with ${selectedMessage ? "your message and live location" : "your live location"}.`}
+                : deviceLocationPaused
+                  ? `Alert ${formattedRecipientNames || "your emergency contacts"} (location updates are paused; will try to include your location or send without updates).`
+                  : `Alert ${formattedRecipientNames || "your emergency contacts"} with ${selectedMessage ? "your message and live location" : "your live location"}.`}
             </HelperText>
           </div>
         </>

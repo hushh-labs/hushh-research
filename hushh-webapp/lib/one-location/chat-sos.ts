@@ -91,9 +91,11 @@ function sameSet(left: readonly string[], right: readonly string[]) {
   return expected.size === new Set(right).size && right.every((value) => expected.has(value));
 }
 
-function assertMeasuredPoint(point: PlainLocationPoint) {
+const SOS_SESSION_FALLBACK_MAX_AGE_MS = 5 * 60_000;
+
+function assertMeasuredPoint(point: PlainLocationPoint, maxAgeMs = DEFAULT_MAX_FIX_AGE_MS) {
   const age = Date.now() - Date.parse(point.capturedAt);
-  if (!Number.isFinite(age) || Math.abs(age) > DEFAULT_MAX_FIX_AGE_MS ||
+  if (!Number.isFinite(age) || Math.abs(age) > maxAgeMs ||
       !Number.isFinite(point.latitude) || Math.abs(point.latitude) > 90 ||
       !Number.isFinite(point.longitude) || Math.abs(point.longitude) > 180) {
     throw new Error("Couldn’t get a recent location. Try again.");
@@ -122,6 +124,7 @@ export async function sendChatSos(session: OwnerSession & {
       typeof LocationBus.getRecentMeasuredFix === "function"
         ? LocationBus.getRecentMeasuredFix(ownerId, 50_000)
         : null;
+    let pointMaxAgeMs = DEFAULT_MAX_FIX_AGE_MS;
     const captureSosPoint = async (): Promise<PlainLocationPoint> => {
       try {
         return await OneLocationService.captureCurrentPosition({
@@ -140,6 +143,27 @@ export async function sendChatSos(session: OwnerSession & {
           const age = Date.now() - Date.parse(fallback.capturedAt);
           if (Number.isFinite(age) && Math.abs(age) <= DEFAULT_MAX_FIX_AGE_MS) {
             return fallback;
+          }
+        }
+        // On desktop/indoor browsers where geolocation momentarily fails after
+        // an earlier verified fix in this same owner session, fall back to that
+        // same-session measurement (<= 5 min, permission === "granted") rather
+        // than aborting an explicit Save My Soul emergency alert.
+        const sessionFallback =
+          typeof LocationBus.getRecentMeasuredFix === "function"
+            ? LocationBus.getRecentMeasuredFix(ownerId, SOS_SESSION_FALLBACK_MAX_AGE_MS)
+            : null;
+        if (sessionFallback) {
+          const age = Date.now() - Date.parse(sessionFallback.capturedAt);
+          if (Number.isFinite(age) && Math.abs(age) <= SOS_SESSION_FALLBACK_MAX_AGE_MS) {
+            pointMaxAgeMs = SOS_SESSION_FALLBACK_MAX_AGE_MS;
+            return {
+              latitude: sessionFallback.latitude,
+              longitude: sessionFallback.longitude,
+              accuracyM: sessionFallback.accuracyM ?? null,
+              capturedAt: sessionFallback.capturedAt,
+              sourcePlatform: sessionFallback.sourcePlatform ?? "web",
+            };
           }
         }
         throw captureError;
@@ -168,7 +192,7 @@ export async function sendChatSos(session: OwnerSession & {
         recipients.some((recipient) => reviewedKeys.get(recipient.userId) !== recipient.keyId)) {
       throw new Error("Your emergency contacts changed. Review the current list before sending.");
     }
-    assertMeasuredPoint(point);
+    assertMeasuredPoint(point, pointMaxAgeMs);
 
     let failure: string | undefined;
     const { delivery, ...incident } = await runSosPanic({
@@ -187,7 +211,7 @@ export async function sendChatSos(session: OwnerSession & {
       publish: async (grant, recipient, measuredPoint) => {
         const published = await publishPointToGrants({
           point: measuredPoint, grants: [grant], recipientsByUserId: new Map([[recipient.userId, recipient]]),
-          precision: "precise", sos: true, vaultOwnerToken: token,
+          precision: "precise", sos: true, vaultOwnerToken: token, maxFixAgeMs: pointMaxAgeMs,
           encrypt: encryptLocationForRecipient,
           store: (params) => OneLocationService.storeEnvelope({ ...params, isEffectCurrent: canSend }),
         });
