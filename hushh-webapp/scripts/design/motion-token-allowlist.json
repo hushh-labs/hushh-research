@@ -148,7 +148,6 @@
       "components/agent/one-agent-profile-sheet.module.css": 1,
       "components/app-ui/profile-pane-drag.tsx": 6,
       "components/app-ui/swipe-keep-remove-row.module.css": 1,
-      "components/app-ui/top-shell-route-swipe.tsx": 1,
       "components/app-ui/top-shell-tabs.tsx": 1,
       "components/calendar/booking-link-dialog.module.css": 2,
       "components/calendar/calendar-connect-entrance.ts": 1,

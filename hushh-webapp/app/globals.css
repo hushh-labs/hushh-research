@@ -7600,6 +7600,86 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --ambient-chrome-bottom-tail-wash: 0%;
 }
 
+/* Edge-to-edge bottom dim (Option A - Exponential Canvas Dissolve): exact
+ * mirror of .ambient-chrome-mask--top::after for the persistent bottom bar,
+ * Agent Bar, and embedded Agent Chat composer dock. Zero flat plateau, zero
+ * Mach-band shelf, zero blur overhead, full Light/Dark parity, and automatic
+ * fade-out to zero clutter once scrolled to the bottom. */
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 0;
+  height: calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather));
+  pointer-events: none;
+  opacity: var(--infinity-shell-bottom-edge, 1);
+  transform: translate3d(
+    0,
+    calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)),
+    0
+  );
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  --bottom-veil-chrome-height: var(--app-bottom-shell-height, 96px);
+  --bottom-veil-feather: clamp(
+    var(--bottom-veil-feather-min, 52px),
+    calc(var(--bottom-veil-chrome-height) * 0.55),
+    var(--bottom-veil-feather-max, 72px)
+  );
+  --bottom-chrome-dim: var(--bottom-veil-dim, 0.11);
+  --bottom-chrome-matte: var(--bottom-veil-matte, 92%);
+  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+  --bottom-veil-matte-color: color-mix(
+    in srgb,
+    var(--bottom-veil-surface) var(--bottom-chrome-matte),
+    transparent
+  );
+  background:
+    linear-gradient(
+      to top,
+      var(--bottom-veil-matte-color) 0%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 92%, transparent) 14%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 78%, transparent) 28%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 59%, transparent) 42%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 39%, transparent) 56%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 22%, transparent) 68%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 10%, transparent) 80%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 3%, transparent) 90%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to top,
+      rgb(0 0 0 / var(--bottom-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.03)) 76%,
+      rgb(0 0 0 / 0) 100%
+    );
+}
+
+.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+.dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  --bottom-chrome-dim: var(--bottom-veil-dim-dark, 0.42);
+  --bottom-chrome-matte: var(--bottom-veil-matte-dark, 94%);
+}
+
+:root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+}
+
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  z-index: -1;
+  opacity: var(--infinity-shell-bottom-edge, 0);
+  transform: none;
+  --bottom-veil-chrome-height: calc(
+    var(--agent-chat-composer-bottom, 1rem) +
+      var(--agent-chat-composer-stack-height, 3.25rem)
+  );
+  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+}
+
 html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   background-image: none;
   -webkit-backdrop-filter: none;
@@ -7645,6 +7725,96 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
         var(--tw-exit-scale, 1)
       )
       rotate(var(--tw-exit-rotate, 0));
+  }
+}
+
+/* First-principles GPU spring-linear motion for Radix Select dropdowns (Model
+ * Picker and shared comboboxes): strictly transform + opacity anchored to
+ * --radix-select-content-transform-origin, symmetric enter/exit, zero blur. */
+@keyframes morphy-select-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(
+        var(--select-slide-x, 0px),
+        var(--select-slide-y, -4px),
+        0
+      )
+      scale3d(0.96, 0.96, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes morphy-select-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(
+        var(--select-slide-x, 0px),
+        var(--select-slide-y, -4px),
+        0
+      )
+      scale3d(0.96, 0.96, 1);
+  }
+}
+
+[data-slot="select-content"] {
+  --select-slide-x: 0px;
+  --select-slide-y: -4px;
+  transform-origin: var(--radix-select-content-transform-origin);
+}
+
+[data-slot="select-content"][data-side="top"] {
+  --select-slide-x: 0px;
+  --select-slide-y: 4px;
+}
+
+[data-slot="select-content"][data-side="bottom"] {
+  --select-slide-x: 0px;
+  --select-slide-y: -4px;
+}
+
+[data-slot="select-content"][data-side="left"] {
+  --select-slide-x: 4px;
+  --select-slide-y: 0px;
+}
+
+[data-slot="select-content"][data-side="right"] {
+  --select-slide-x: -4px;
+  --select-slide-y: 0px;
+}
+
+[data-slot="select-content"][data-state="open"] {
+  animation: morphy-select-enter var(--motion-popover-enter-duration)
+    var(--morphy-spring-default-ease) both;
+}
+
+[data-slot="select-content"][data-state="closed"] {
+  animation: morphy-select-exit var(--motion-popover-exit-duration)
+    var(--morphy-spring-default-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes morphy-select-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes morphy-select-exit {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
   }
 }
 
@@ -7779,6 +7949,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
 [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: var(--infinity-top-edge, 0);
+  --infinity-mask-bottom-edge: var(--infinity-bottom-edge, 0);
   mask-mode: alpha;
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -7795,15 +7966,15 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%
   );
   mask-image: linear-gradient(
     to bottom,
@@ -7820,15 +7991,15 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%
   );
 }
 
@@ -12834,6 +13005,7 @@ html.native-android [data-agent-settled-row="true"] {
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
+  --infinity-mask-bottom-edge: 0;
 }
 
 [data-one-chat-split-section="true"] {
