@@ -4,24 +4,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PersonLookup
+from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PLAIN_REPLY, PersonLookup
 
 _NEXT_STEP = (
     "Prepare nothing yet. Keep the time, length and every guest. Never ask again for someone "
-    "already found. In one short question cover "
-    "everyone in people at once: say who is ready, show each ambiguous person's choices with "
-    "their email addresses, say who is on Hussh but not connected and offer a connection request "
-    "or an email address, and ask whether a similar name is the person meant. Ask for an address "
-    "only for the rest. A suggestion or directory match is never a guest until the owner says so. "
-    "If a source is in unavailable, say it could not be checked, never that the person is missing. "
-    "If hussh_directory is in unchecked, say only that they are not in the owner's connections. "
-    "Never pick a choice yourself, and never show a status or reason code."
+    "already found. Cover everyone in people in this one reply: who is ready; for each ambiguous person, every choice on its own line under "
+    "its own number, with the email address; who is on Hussh but not connected, with a connection "
+    "request or an email address as the two ways forward; a similar name as 'did you mean'; and "
+    "the date, time or length if the owner has not given it. Ask for an address only for the "
+    "rest. A suggestion or directory match is never a guest until the owner says so, and never "
+    "pick a choice yourself. If a source is in unavailable, say it could not be checked, never "
+    "that the person is missing. If hussh_directory is in unchecked, say only that they are not "
+    f"in the owner's connections. {PLAIN_REPLY}"
 )
 _SOURCE_NAMES = {CONNECTIONS: "The owner's connections", DIRECTORY: "Other people on Hussh"}
 _UNAVAILABLE_NEXT_STEP = (
     "Say in one plain sentence what could not be checked just now, exactly as in message, and "
     "offer to try again. Blame no other source. Keep the time, length and every attendee "
-    "already named. If the person gives an email address, use it. Never show a status or reason code."
+    "already named. If the person gives an email address, use it. "
+    f"{PLAIN_REPLY}"
 )
 
 

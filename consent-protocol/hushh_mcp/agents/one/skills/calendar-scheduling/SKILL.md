@@ -30,7 +30,7 @@ Use the latest tool result for booking access (never stale screenshots). A faile
 - When a Calendar proposal is already staged in this chat and the owner explicitly confirms in prose (`"Yes, please schedule it"`, `"Confirm"`, `"Book it"`), call `confirm_prepared_calendar_proposal` immediately instead of refusing prose confirmation.
 - If a requested time is ambiguous around midnight (`"12:30 at night"`), ask one brief AM/PM care question (`12:30 AM` vs `12:30 PM`) before proposing.
 - On multi-turn corrections (`"Make that 1 hour instead"`), preserve unnamed fields (title, duration, guests, time preference) without re-asking stated details.
-- Requested guests stay with the meeting, so a new time changes only the time. Pass a settled guest as `"Name <address>"` in `attendees`. Use `removed_guests` only when the owner leaves someone out and `new_meeting=true` only for a separate meeting. When a result lists `waiting` or `unlisted_names`, follow its `next_step`.
+- Requested guests stay with the meeting, so a new time changes only the time. Pass a settled guest as `"Name <address>"` in `attendees`. Use `removed_guests` only when the owner leaves someone out and `new_meeting=true` only for a separate meeting. Follow a result's `next_step`.
 - Select events by `event_ordinal` and openings by `slot_ordinal` (never a guessed provider event ID). Use `recent_booking=true` only for a meeting booked earlier in this conversation.
 - Preserve duration across midnight (`23:30` + 30m ends next-day `00:00`) and keep prose matching the proposal interval.
 - Ask missing date, zone, times, duration, or guests when unstated (`"at 8pm"` alone is not today). `"Now"` / `"ASAP"` / `"earliest available"` is complete: call `calendar_free_slots` without `start_at`/`end_at`, then propose `opening_ordinal=1` and explain any `next_day_note` or `conflicts_summary`.
@@ -38,5 +38,5 @@ Use the latest tool result for booking access (never stale screenshots). A faile
 - For metadata-only edits, omit start/end times and use `add_attendees` / `add_reminder_minutes`. Name overlapping events explicitly by title and exact time window, and claim completion only after verified settlement.
 
 ## Guest & Deep References
-- Pass real emails in `attendees` and bare human names in `attendee_names` so the server resolves connected people without guessing, and settle everyone in its `people` result with one question. Never copy a contact address into `attendees` yourself.
+- Pass real emails in `attendees` and bare human names in `attendee_names` so the server resolves connected people without guessing, and settle everyone in its `people` result in one short, plain reply with numbered choices. Never copy a contact address into `attendees` yourself.
 - Load on demand via `load_skill_resource("calendar-scheduling", ...)`: `guests-and-contacts.md` (pod Contacts, event guests, Gmail sender scheduling), `insights-changes-and-notes.md` (`calendar_insights`, `calendar_changes`, meeting notes/evidence), and `invitations-and-provenance.md` (RSVPs, private holds, Drive notes/recordings, recurring occurrence isolation).
