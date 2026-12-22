@@ -61,6 +61,7 @@ export async function loadCircleDraftConnections(
       connectionId: person.connectionId,
       userId: person.userId,
       displayName: connectPersonName(person),
+      email: person.email ?? null,
       photoUrl: person.photoUrl,
       connectedAt: person.createdAt,
       connectedFromContacts: person.connectedFromContacts,
