@@ -16,6 +16,7 @@ import secrets
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from typing import Any, Protocol
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -27,6 +28,7 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.owner_time import owner_zone
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +135,29 @@ def _clean_text(value: object, *, limit: int) -> str:
 def _clean_body(value: object, *, limit: int = 2000) -> str:
     raw = str(value or "").strip()
     return "".join(ch for ch in raw if ch.isprintable() or ch in ("\n", "\t"))[:limit].strip()
+
+
+_TIMESTAMP_KEYS = frozenset({"createdAt", "editedAt", "last_message_at"})
+
+
+def _in_owner_time(value: Any, tool_context: ToolContext) -> Any:
+    """Restate UTC timestamps on the owner's clock, so chat names the day their thread shows."""
+    zone = owner_zone(str(tool_context.state.get("hussh:timezone") or "").strip())
+
+    def walk(node: Any, key: str = "") -> Any:
+        if isinstance(node, dict):
+            return {name: walk(child, name) for name, child in node.items()}
+        if isinstance(node, list):
+            return [walk(child) for child in node]
+        if key not in _TIMESTAMP_KEYS or not isinstance(node, str):
+            return node
+        try:
+            moment = datetime.fromisoformat(node)
+        except ValueError:
+            return node
+        return moment.astimezone(zone).isoformat() if moment.tzinfo else node
+
+    return walk(value)
 
 
 def _admit_owner(tool_context: ToolContext) -> tuple[str | None, dict[str, Any] | None]:
@@ -270,7 +295,7 @@ async def list_recent_messages(
         "channel": "one_direct_message",
         "unread_count": int(state.get("unreadCount") or 0),
         "count": len(summaries),
-        "threads": summaries,
+        "threads": _in_owner_time(summaries, tool_context),
     }
 
 
@@ -333,7 +358,7 @@ async def read_message_thread(
         "can_send": bool(matched.get("canSend", True)),
         "unread_count": int(matched.get("unreadCount") or 0),
         "count": len(messages),
-        "messages": messages,
+        "messages": _in_owner_time(messages, tool_context),
     }
 
 
@@ -386,7 +411,7 @@ async def list_circle_messages(
             "unread_count": int(matched.get("unreadCount") or 0),
             "muted": bool(matched.get("muted")),
             "count": len(recent),
-            "messages": recent,
+            "messages": _in_owner_time(recent, tool_context),
             "encryption_note": (
                 "Circle chat messages are end-to-end encrypted on your devices; "
                 "open the Circle thread in One to decrypt message bodies."
@@ -411,7 +436,7 @@ async def list_circle_messages(
         "status": "ok",
         "channel": "one_circle_chat",
         "count": len(overview),
-        "circles": overview,
+        "circles": _in_owner_time(overview, tool_context),
     }
 
 

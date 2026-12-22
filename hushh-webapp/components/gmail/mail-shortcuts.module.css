@@ -28,7 +28,7 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  min-height: 44px;
+  min-height: 32px;
   gap: 6px;
   padding: 0 12px;
   font: inherit;
@@ -37,7 +37,7 @@
   font-weight: 600;
   background: var(--mail-fill);
 }
-.toolbar button { border-radius: var(--app-radius-pill, 9999px); }
+.toolbar button { border-radius: 9px; }
 .toolbar button:enabled { cursor: pointer; }
 .toolbar button:enabled:hover { filter: brightness(0.96); }
 .toolbar button:enabled:active { filter: brightness(0.88); }
@@ -52,12 +52,11 @@
   min-width: 20px;
   padding-inline: 5px;
   border-radius: 20px;
-  line-height: 21px;
+  line-height: 18px;
   font-weight: 700;
   color: #4b5566;
   background: #e7eaf0;
 }
-.folder span[data-unread="true"] { color: #265cdb; background: #deebff; }
 .toolbar .compose {
   background: var(--mail-blue);
   color: white;
@@ -66,7 +65,7 @@
   box-shadow: 0 3px 8px rgb(57 116 250 / 23%);
 }
 .field {
-  border-radius: 12px;
+  border-radius: 9px;
   border: 1px solid var(--mail-line);
   padding: 0 10px 0 0;
   gap: 0;
@@ -81,7 +80,7 @@
   outline: none;
   border: none;
   padding: 0;
-  min-height: 40px;
+  min-height: 32px;
   background: transparent;
   color: var(--mail-ink);
 }
@@ -95,4 +94,8 @@
 @container (max-width: 380px) {
   .folder svg, .toolbar .compose svg { display: none; }
   .toolbar { grid-template-columns: 1fr 0.65fr 1fr; gap: 4px; }
+}
+
+@media (pointer: coarse) {
+  .toolbar button, .field input { min-height: 44px; }
 }
