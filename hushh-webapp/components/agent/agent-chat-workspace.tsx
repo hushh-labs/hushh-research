@@ -16758,7 +16758,7 @@ export function AgentChatWorkspace({
                   isPuppySurface,
                   activeToolCalls: headerToolCalls,
                   statusText,
-                })} brand={headerTool?.brand}
+                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   id={agentHeaderStatusId} />
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>

@@ -735,15 +735,14 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
 });
 
 test.describe("chat header pill width", () => {
-  // The statuses of an ordinary reply are words alone. A tool step adds its 14px
-  // mark and may widen the pill, but its words stay centered too.
+  // The statuses of an ordinary reply. Working ones carry the 12px spinner.
   const STATUSES = [
-    { text: "Ready", marked: false },
-    { text: ONE_TURN_PHASE_LABELS.thinking, marked: false },
-    { text: "Reading Drive…", marked: true },
-    { text: "Writing…", marked: false },
-    { text: "Finishing…", marked: false },
-    { text: "Done", marked: false },
+    { text: "Ready", working: false },
+    { text: ONE_TURN_PHASE_LABELS.waking, working: true },
+    { text: ONE_TURN_PHASE_LABELS.thinking, working: true },
+    { text: "Writing…", working: true },
+    { text: "Finishing…", working: false },
+    { text: "Done", working: false },
   ];
   // Read from ChatAgentSubtitle, so a layout change there is measured here.
   const BUBBLE = "components/agent/workspace/agent-bubble.tsx";
@@ -751,19 +750,19 @@ test.describe("chat header pill width", () => {
   const shipped = (pattern: RegExp, what: string) => one(subtitle, pattern, what, BUBBLE)[1]!;
   const STATUS = shipped(/data-testid="agent-chat-header-status" className="([^"]+)"/, "status line class");
   const LINE = shipped(/<span className=\{`([^$`]+) \$\{visible/, "status row class");
-  const MARK = shipped(/display\.icon \? <span className="([^"]+)">/, "status mark class");
+  const MARK = shipped(/display\.working \? <span className="([^"]+)">/, "status mark class");
   const WORDS = shipped(/<span className="([^"]+)">\{display\.text\}/, "status words class");
 
   for (const layout of ["portrait", "compact"] as const) {
     for (const width of [390, 1280]) {
       test(`holds one width and centers its words through a reply (${layout}, ${width}px)`, async ({ page }) => {
         const headers = STATUSES.map(
-          ({ text, marked }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
+          ({ text, working }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
               <div data-agent-chat-header-region="identity" class="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
                 <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
                 <div data-agent-chat-identity-pill="true" class="min-w-0">
                   <div class="truncate text-base font-semibold leading-5">One</div>
-                  <p class="${STATUS}"><span class="${LINE}">${marked ? `<span class="${MARK}"><svg class="size-3.5 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
+                  <p class="${STATUS}"><span class="${LINE}">${working ? `<span class="${MARK}"><svg class="size-3 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
                 </div>
               </div>
             </div>`,
@@ -778,9 +777,9 @@ test.describe("chat header pill width", () => {
           return { width: box.width, offset: Math.abs(words.left + words.width / 2 - (box.left + box.width / 2)) };
         }));
         expect(pills).toHaveLength(STATUSES.length);
-        const widths = pills.filter((_, index) => !STATUSES[index]!.marked).map((pill) => pill.width);
+        const widths = pills.map((pill) => pill.width);
         expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
-        // The words sit under the middle of the pill, tool mark or not.
+        // The words sit under the middle of the pill, spinner or not.
         const offsets = pills.map((pill) => pill.offset);
         expect(Math.max(...offsets), offsets.join(", ")).toBeLessThan(1);
       });
