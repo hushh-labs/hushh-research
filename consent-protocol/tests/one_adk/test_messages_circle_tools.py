@@ -90,33 +90,22 @@ async def test_message_times_are_on_the_owners_clock() -> None:
     sent = "2026-12-21T23:19:00+00:00"
     local = "2026-12-22T04:49:00+05:30"
     message = {"content": "See you", "createdAt": sent, "editedAt": sent}
+    recent = {"recentMessages": [message]}
+    chat = {"peerDisplayName": "Priya Nair", "lastMessageAt": sent, "latestMessage": message}
     ctx = _ctx()
     ctx.state["hussh:timezone"] = "Asia/Kolkata"
-    messages_port = _FakeMessagesPort(
-        {
-            "conversations": [
-                {
-                    "conversationId": "c-1",
-                    "peerDisplayName": "Priya Nair",
-                    "lastMessageAt": sent,
-                    "latestMessage": message,
-                    "recentMessages": [message],
-                }
-            ]
-        }
-    )
-    circle_port = _FakeCirclePort({"circles": [{"name": "Team", "recentMessages": [message]}]})
-    with mct.pod_messages_circle_scope(messages_port=messages_port, circle_chat_port=circle_port):
-        inbox = await mct.list_recent_messages(ctx)
-        thread = await mct.read_message_thread("Priya Nair", ctx)
-        circle = await mct.list_circle_messages(ctx, "Team")
-        circles = await mct.list_circle_messages(ctx)
-    assert inbox["threads"][0]["last_message_at"] == local
-    assert inbox["threads"][0]["latest_message"]["createdAt"] == local
-    assert thread["messages"][0]["createdAt"] == local
-    assert thread["messages"][0]["editedAt"] == local
-    assert circle["messages"][0]["createdAt"] == local
-    assert circles["circles"][0]["recent_messages"][0]["createdAt"] == local
+    with mct.pod_messages_circle_scope(
+        messages_port=_FakeMessagesPort({"conversations": [chat | recent]}),
+        circle_chat_port=_FakeCirclePort({"circles": [{"name": "Team"} | recent]}),
+    ):
+        (thread,) = (await mct.list_recent_messages(ctx))["threads"]
+        (shown,) = (await mct.read_message_thread("Priya Nair", ctx))["messages"]
+        (in_circle,) = (await mct.list_circle_messages(ctx, "Team"))["messages"]
+        (circle,) = (await mct.list_circle_messages(ctx))["circles"]
+    assert thread["last_message_at"] == local
+    restated = message | {"createdAt": local, "editedAt": local}
+    for seen in (thread["latest_message"], shown, in_circle, *circle["recent_messages"]):
+        assert seen == restated
 
 
 @pytest.mark.parametrize(
