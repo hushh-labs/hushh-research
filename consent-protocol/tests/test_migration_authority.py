@@ -463,6 +463,61 @@ def test_location_duration_replay_preserves_only_validated_circle_trips(referral
             conn.rollback()
 
 
+def test_location_auto_approve_scope_replay_preserves_only_validated_timed_window(
+    referral_replay_postgres,
+):
+    conn, _ = referral_replay_postgres
+    migrations_dir = Path(__file__).resolve().parents[1] / "db/migrations"
+    entry = build_manifest_entries(
+        migrations_dir,
+        ["199_one_location_auto_approve_multi_circle_scope.sql"],
+    )[0]
+    migration_466 = (migrations_dir / "466_location_auto_approve_window.sql").read_text(
+        encoding="utf-8"
+    )
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE one_location_auto_approve_preferences (
+                user_id text PRIMARY KEY,
+                enabled boolean NOT NULL DEFAULT false,
+                scope_kind text,
+                circle_id uuid,
+                enabled_at timestamptz
+            )
+        """)
+        cur.execute(_replay_sql(entry))
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at)
+                VALUES ('u-invalid', true, 'timed', now())
+                """
+            )
+        conn.rollback()
+        cur.execute(migration_466)
+        cur.execute(
+            """
+            INSERT INTO one_location_auto_approve_preferences
+                (user_id, enabled, scope_kind, enabled_at, expires_at)
+            VALUES ('u-timed', true, 'timed', now(), now() + interval '2 hours')
+            """
+        )
+        for _ in range(2):
+            cur.execute(_replay_sql(entry))
+        cur.execute("SELECT user_id, scope_kind FROM one_location_auto_approve_preferences")
+        assert cur.fetchall() == [("u-timed", "timed")]
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at, expires_at)
+                VALUES ('u-expired-bad', true, 'timed', now(), now() - interval '1 hour')
+                """
+            )
+        conn.rollback()
+
+
 @pytest.mark.parametrize(
     "filename",
     (
@@ -470,6 +525,7 @@ def test_location_duration_replay_preserves_only_validated_circle_trips(referral
         "338_one_referral_usd_catalogue.sql",
         "425_account_phone_transfers.sql",
         "150_one_location_until_stopped_grants.sql",
+        "199_one_location_auto_approve_multi_circle_scope.sql",
         "341_pwm_research_lifecycle.sql",
     ),
 )
