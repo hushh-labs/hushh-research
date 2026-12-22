@@ -16034,7 +16034,7 @@ export function AgentChatWorkspace({
       row.scrollIntoView({ block: "nearest", behavior: "instant" });
     }
     row.focus({ preventScroll: true });
-  }, [messages, isHistoryDrawerOpen]);
+  }, [messages, isHistoryDrawerOpen, beginTranscriptProgrammaticScroll, transcriptOccluder]);
   const renderHistorySidebar = (
     historySearch: ChatHistorySearch | undefined,
     sidebarClassName?: string,
