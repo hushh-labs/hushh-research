@@ -119,6 +119,49 @@ def _extract_finance_follow_up_meta(tool_name: str, payload: Any) -> dict[str, A
     return meta
 
 
+_NEUTRAL_LOCATION_HELPER_TOOLS = frozenset(
+    {
+        "get_current_time",
+        "google_search",
+        "list_skills",
+        "load_skill",
+        "load_skill_resource",
+        "load_tools",
+    }
+)
+
+
+def _extract_location_follow_up_meta(tool_name: str, payload: Any) -> dict[str, Any]:
+    """Extract strictly non-private structural metadata (active share flags) for follow-ups."""
+    if not isinstance(payload, dict) or tool_name != "get_my_location_live_summary":
+        return {}
+    meta: dict[str, Any] = {}
+    if isinstance(payload.get("allClear"), bool):
+        meta["all_clear"] = payload["allClear"]
+    private_shares = payload.get("activePrivateShares")
+    checkin_shares = payload.get("activeCheckInShares")
+    sms_alerts = payload.get("activeSaveMySoulAlerts")
+    public_links = payload.get("activePublicLinks")
+    active_links = (
+        int(public_links.get("activeCount") or 0) if isinstance(public_links, dict) else 0
+    )
+    active_outgoing = (
+        (len(private_shares) if isinstance(private_shares, list) else 0)
+        + (len(checkin_shares) if isinstance(checkin_shares, list) else 0)
+        + (len(sms_alerts) if isinstance(sms_alerts, list) else 0)
+        + active_links
+    )
+    meta["has_active_outgoing_shares"] = active_outgoing > 0
+    meta["has_active_nearby_checkin"] = payload.get("activeNearbyCheckIn") is not None
+    pending_in = payload.get("pendingIncomingRequests")
+    pending_out = payload.get("pendingOutgoingRequests")
+    meta["has_pending_requests"] = bool(
+        (isinstance(pending_in, list) and pending_in)
+        or (isinstance(pending_out, list) and pending_out)
+    )
+    return meta
+
+
 # A new chat did not fit: the owner already keeps the most chats a pod holds.
 _CHAT_LIMIT = b'event: error\ndata: {"code":"CHAT_LIMIT_REACHED"}\n\n'
 
@@ -153,8 +196,10 @@ async def native_chat_frames(
         started = False
         saw_follow_ups = False
         saw_location_proposal = False
+        saw_non_location_domain_tool = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
         location_tool_calls: list[str] = []
+        location_follow_up_meta: dict[str, Any] = {}
         seen_thoughts: set[str] = set()
         async with aclosing(open_source()) as source:
             async for event in source:
@@ -227,6 +272,14 @@ async def native_chat_frames(
                                 "needs_location_permission",
                             }:
                                 location_tool_calls.append(resp.name)
+                                location_follow_up_meta.update(
+                                    _extract_location_follow_up_meta(resp.name, raw_payload)
+                                )
+                        elif (
+                            resp.name not in SIDECAR_PRESENTATION_TOOL_NAMES
+                            and resp.name not in _NEUTRAL_LOCATION_HELPER_TOOLS
+                        ):
+                            saw_non_location_domain_tool = True
                 if announce_start and (
                     activity := encode_native_activity_frames(event, seen_thoughts=seen_thoughts)
                 ):
@@ -277,6 +330,8 @@ async def native_chat_frames(
                 fallback_chips = synthesize_location_follow_ups(
                     location_tool_calls,
                     answer_text=final_answer_text,
+                    location_meta=location_follow_up_meta,
+                    multi_domain_turn=saw_non_location_domain_tool,
                 )
             if fallback_chips and (
                 fallback_frame := encode_follow_up_suggestions_frame(fallback_chips)
