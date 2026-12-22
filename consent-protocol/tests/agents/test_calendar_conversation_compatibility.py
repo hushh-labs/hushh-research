@@ -24,8 +24,6 @@ from tests.agents.test_calendar_guest_clarification import (
 )
 from tests.agents.test_calendar_request_scope import call
 
-pytestmark = pytest.mark.usefixtures("calendar_participants")
-
 
 @pytest.mark.parametrize("personal", [False, True])
 async def test_complete_request_goes_directly_to_one_review(monkeypatch, personal):
