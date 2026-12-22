@@ -639,6 +639,7 @@ export function getGmailEmailDraftPayload(
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
+  const proposalId = mailProposalId(rawDraftRecord?.proposalId);
   const initialDraft = {
     to: draftField("to", 2_048),
     cc: draftField("cc", 2_048),
@@ -650,7 +651,9 @@ export function getGmailEmailDraftPayload(
     ? {
         instruction,
         driveFileId: driveFileId && driveFileId.length <= 256 ? driveFileId : null,
-        initialDraft: Object.values(initialDraft).some(Boolean) ? initialDraft : null,
+        initialDraft: Object.values(initialDraft).some(Boolean)
+          ? { ...initialDraft, ...(proposalId ? { proposalId } : {}) }
+          : null,
         gmailSend: result?.gmailSend ?? null,
         ...(result?.primaryAction ? { primaryAction: result.primaryAction } : {}),
         ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
@@ -658,6 +661,30 @@ export function getGmailEmailDraftPayload(
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
       }
     : null;
+}
+
+function mailProposalId(value: unknown): string | null {
+  return typeof value === "string" && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(value) ? value : null;
+}
+
+/** A typed "Confirm and send" that sent, or may have sent, the draft One had prepared. */
+export function getTypedEmailSendOutcome(
+  event: AgentChatToolEvent | null,
+): { proposalId: string; status: "sent" | "outcome_unknown" } | null {
+  if (event?.raw?.toolName !== "gmail_manage_drafts") return null;
+  let result: unknown = event.raw.result;
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result);
+    } catch {
+      return null;
+    }
+  }
+  const { status, proposal_id } = (result ?? {}) as Record<string, unknown>;
+  const proposalId = mailProposalId(proposal_id);
+  if (!proposalId) return null;
+  if (status === "sent" || status === "already_sent") return { proposalId, status: "sent" };
+  return status === "outcome_unknown" ? { proposalId, status } : null;
 }
 
 /**
@@ -691,6 +718,7 @@ export function mergeOpenEmailDraft(
       subject: incomingDraft?.subject ?? "",
       body: incomingDraft?.body ?? "",
       ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
     };
   }
   const incomingTo = incomingDraft?.to?.trim() ?? "";
@@ -710,6 +738,7 @@ export function mergeOpenEmailDraft(
       subject: incomingDraft?.subject ?? "",
       body: incomingDraft?.body ?? "",
       ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
     };
   }
 
@@ -717,6 +746,7 @@ export function mergeOpenEmailDraft(
     incoming?.trim() ? incoming : current;
   const mergedDriveFileId =
     incomingDriveFileId?.trim() || currentOpenDraft.driveFileId?.trim() || "";
+  const proposalId = incomingDraft?.proposalId ?? currentOpenDraft.proposalId;
   return {
     to: pick(incomingDraft?.to, currentOpenDraft.to),
     cc: pick(incomingDraft?.cc, currentOpenDraft.cc),
@@ -724,6 +754,7 @@ export function mergeOpenEmailDraft(
     subject: pick(incomingDraft?.subject, currentOpenDraft.subject),
     body: pick(incomingDraft?.body, currentOpenDraft.body),
     ...(mergedDriveFileId ? { driveFileId: mergedDriveFileId } : {}),
+    ...(proposalId ? { proposalId } : {}),
   };
 }
 

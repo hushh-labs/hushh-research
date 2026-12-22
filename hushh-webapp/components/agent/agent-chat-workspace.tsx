@@ -792,6 +792,7 @@ import {
   isSilentMemoryToolEvent,
   getConsentRequiredPayload,
   getGmailEmailDraftPayload,
+  getTypedEmailSendOutcome,
   mergeOpenEmailDraft,
   getGmailInformationRequestReplyPayload,
   getOneStreamEventPayload,
@@ -5229,7 +5230,10 @@ export function AgentChatWorkspace({
     };
   }, [emailDraftOpen, emailDraftInitialValue, gmailKycEmailDraftEnvelope, gmailKycEmailDraftWorkflowId]);
 
-  const handleEmailSendStarted = (draft: EmailDraft): string => {
+  const handleEmailSendStarted = (
+    draft: EmailDraft,
+    settled: Pick<EmailDeliveryHistoryItem, "status" | "actionId"> = { status: "sending" },
+  ): string => {
     const id = `email-delivery-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setEmailDeliveryHistory((current) => [
       ...current,
@@ -5237,7 +5241,7 @@ export function AgentChatWorkspace({
         id,
         instruction: emailDraftInstruction,
         draft,
-        status: "sending",
+        ...settled,
         sourceBoundWorkflowId: gmailKycEmailDraftWorkflowId,
         anchorMessageId:
           emailDraftAnchorMessageId ??
@@ -11731,6 +11735,14 @@ export function AgentChatWorkspace({
             }
             if (isSilentMemoryToolEvent(toolEvent)) return;
             openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
+            const typedSend = getTypedEmailSendOutcome(toolEvent);
+            const openDraft = emailDraftCardValueRef.current;
+            if (typedSend && openDraft?.proposalId === typedSend.proposalId) {
+              // The owner sent this draft by typing. Its card becomes the record of that send.
+              handleEmailSendStarted(openDraft, {
+                status: typedSend.status, actionId: typedSend.proposalId,
+              });
+            }
             const calendarDirective = getCalendarDirectiveFromToolEvent(toolEvent);
             const rawToolName = String(toolEvent.raw?.toolName ?? "");
             if (
