@@ -89,7 +89,7 @@ async def test_message_times_are_on_the_owners_clock() -> None:
     """A 04:49 message in Kolkata is stored as 23:19 UTC the previous day."""
     sent = "2026-12-21T23:19:00+00:00"
     local = "2026-12-22T04:49:00+05:30"
-    message = {"content": "See you", "createdAt": sent, "editedAt": None}
+    message = {"content": "See you", "createdAt": sent, "editedAt": sent}
     ctx = _ctx()
     ctx.state["hussh:timezone"] = "Asia/Kolkata"
     messages_port = _FakeMessagesPort(
@@ -114,5 +114,25 @@ async def test_message_times_are_on_the_owners_clock() -> None:
     assert inbox["threads"][0]["last_message_at"] == local
     assert inbox["threads"][0]["latest_message"]["createdAt"] == local
     assert thread["messages"][0]["createdAt"] == local
+    assert thread["messages"][0]["editedAt"] == local
     assert circle["messages"][0]["createdAt"] == local
     assert circles["circles"][0]["recent_messages"][0]["createdAt"] == local
+
+
+@pytest.mark.parametrize(
+    ("zone", "stored", "shown"),
+    [
+        # The same zone on either side of a daylight-saving change.
+        ("America/New_York", "2026-03-08T06:30:00+00:00", "2026-03-08T01:30:00-05:00"),
+        ("America/New_York", "2026-03-08T07:30:00+00:00", "2026-03-08T03:30:00-04:00"),
+        # An unknown zone stays in UTC, and a time that cannot be placed is left alone.
+        ("", "2026-12-21T23:19:00+00:00", "2026-12-21T23:19:00+00:00"),
+        ("Not/AZone", "2026-12-21T23:19:00+00:00", "2026-12-21T23:19:00+00:00"),
+        ("Asia/Kolkata", "2026-12-21T23:19:00", "2026-12-21T23:19:00"),
+        ("Asia/Kolkata", "yesterday", "yesterday"),
+    ],
+)
+def test_owner_time_is_exact_or_left_alone(zone: str, stored: str, shown: str) -> None:
+    ctx = _ctx()
+    ctx.state["hussh:timezone"] = zone
+    assert mct._in_owner_time({"createdAt": stored}, ctx) == {"createdAt": shown}
