@@ -365,6 +365,41 @@ export class DirectMessagesService {
     };
   }
 
+  /** Search decrypted human plaintext messages across the authenticated owner's conversations. */
+  static async searchConversations(input: {
+    idToken: string;
+    query: string;
+    limit?: number;
+    signal?: AbortSignal;
+    isCurrent?: () => boolean;
+  }): Promise<{ conversationIds: string[]; snippets: Record<string, string> }> {
+    const trimmed = input.query.trim();
+    if (!trimmed) return { conversationIds: [], snippets: {} };
+    const parameters = new URLSearchParams({ query: trimmed });
+    if (input.limit) parameters.set("limit", String(input.limit));
+    const response = await ApiService.apiFetch(
+      `/api/one/messages/conversations/search?${parameters}`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers: authHeaders(input.idToken),
+        signal: input.signal,
+        isEffectCurrent: input.isCurrent,
+      },
+    );
+    const payload = await jsonOrThrow<{ conversationIds?: unknown; snippets?: unknown }>(response);
+    const conversationIds = Array.isArray(payload.conversationIds)
+      ? payload.conversationIds.filter((item): item is string => typeof item === "string" && item.length > 0)
+      : [];
+    const snippets: Record<string, string> = {};
+    if (payload.snippets && typeof payload.snippets === "object") {
+      for (const [key, value] of Object.entries(payload.snippets as Record<string, unknown>)) {
+        if (typeof value === "string" && value.trim()) snippets[key] = value;
+      }
+    }
+    return { conversationIds, snippets };
+  }
+
   /** Aggregate People and Circle metadata; never fetch message previews. */
   static async unreadCount(input: { idToken: string }): Promise<number> {
     const response = await ApiService.apiFetch("/api/one/messages/unread-count", {
