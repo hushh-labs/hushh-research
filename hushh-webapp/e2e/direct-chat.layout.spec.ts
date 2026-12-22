@@ -1905,3 +1905,20 @@ test("draft persistence: account switching erases encrypted drafts before the ow
   await expect(editor).toBeEnabled();
   await expect(editor).toHaveValue("");
 });
+
+
+for (const width of [390, 1280]) for (const dark of [false, true]) {
+  test(`Circle inbox preview metadata fits at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const errors = await mount(page, dark, false, true, "idle", { workspace: true });
+    await page.getByRole("tab", { name: "Circles 3" }).click();
+    const preview = page.getByText("Circle preview audit", { exact: true });
+    await expect(preview).toBeVisible();
+    const row = preview.locator('xpath=ancestor::button[1]');
+    await expect(row.getByLabel("3 unread messages")).toBeVisible();
+    await expect(row.locator("time")).toBeVisible();
+    const geometry = await row.evaluate(node => ({ width: node.clientWidth, content: node.scrollWidth }));
+    expect(geometry.content).toBeLessThanOrEqual(geometry.width + 1);
+    expect(errors).toEqual([]);
+  });
+}

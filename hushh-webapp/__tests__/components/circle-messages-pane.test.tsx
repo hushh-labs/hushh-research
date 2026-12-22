@@ -16,7 +16,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import type { OneLocationCircleDetail, OneLocationCircleSummary } from "@/lib/one-location/types";
 
-const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
+const mocks = vi.hoisted(() => ({ ownerId: "viewer", inbox: vi.fn(), open: vi.fn(), listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
   overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(), update: vi.fn(), add: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
 }));
@@ -47,6 +47,11 @@ vi.mock("@/lib/one-location/service", () => ({ OneLocationService: {
   listNamedCircleEligibleConnectionsPage: (...args: unknown[]) => mocks.eligible(...args),
   addNamedCircleMembers: (...args: unknown[]) => mocks.add(...args),
 } }));
+vi.mock("@/lib/services/circle-chat-service", () => ({ CircleChatService: {
+  inbox: (...args: unknown[]) => mocks.inbox(...args),
+  preview: (...args: unknown[]) => mocks.open(...args),
+} }));
+beforeEach(() => { mocks.inbox.mockResolvedValue({ items: [] }); mocks.open.mockResolvedValue({ text: "A group update" }); });
 vi.mock("@/components/connect/circles/circle-chat", () => ({
   CircleChat: ({ session, active = true }: { session: { circleId: string }; active?: boolean }) => {
     useEffect(() => {
@@ -71,6 +76,39 @@ function detail(id: string): OneLocationCircleDetail {
 }
 
 describe("CircleMessagesPane saved selection", () => {
+  it("shows an opened preview, timestamp and unread count from one inbox batch", async () => {
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 3, latest: { id: "message", createdAt: "2026-12-22T10:00:00Z" } }] });
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    expect(await screen.findByText("A group update")).toBeVisible();
+    expect(screen.getByLabelText("3 unread messages")).toBeVisible();
+    expect(document.querySelector('time[datetime="2026-12-22T10:00:00Z"]')).not.toBeNull();
+    expect(mocks.inbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains unread metadata when this device cannot open a historical preview", async () => {
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 2, latest: { id: "old-message", createdAt: "2026-12-22T10:00:00Z" } }] });
+    mocks.open.mockRejectedValueOnce(new Error("Historical key unavailable"));
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    expect(await screen.findByText("Encrypted message")).toBeVisible();
+    expect(screen.getByLabelText("2 unread messages")).toBeVisible();
+    expect(mocks.inbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the preview and unread badge after a message-change signal", async () => {
+    const latest = { id: "message", createdAt: "2026-12-22T10:00:00Z" };
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 3, latest }] });
+    mocks.listCircles.mockResolvedValue([circle("family")]);
+    render(<CircleMessagesPane />);
+    await screen.findByLabelText("3 unread messages");
+    mocks.open.mockResolvedValue({ text: "New group message" });
+    mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 0, latest }] });
+    act(() => dispatchCircleChatChanged("viewer", "family", { messagesChanged: true }));
+    expect(await screen.findByText("New group message")).toBeVisible();
+    expect(screen.queryByLabelText("3 unread messages")).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
     mocks.ownerId = "viewer";
     publishValidatedAuthSessionOwner("viewer");
