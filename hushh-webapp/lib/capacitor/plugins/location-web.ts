@@ -433,7 +433,12 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     const EXTENDED_CACHED_FALLBACK_MAX_AGE_MS = 2 * 60_000;
     const lastResortCachedFix = async (): Promise<WebFix> => {
       try {
-        return await readOnce(false, LAST_RESORT_MAX_AGE_MS);
+        // Bound the 30s cached read under fastNetworkFallback so the 2-minute
+        // extended cached fallback always retains enough budget to recover.
+        const firstCachedBudgetMs = options?.fastNetworkFallback
+          ? Math.min(2_000, Math.max(500, Math.floor(remainingMs() / 2)))
+          : undefined;
+        return await readOnce(false, LAST_RESORT_MAX_AGE_MS, 0, firstCachedBudgetMs);
       } catch (cachedRaw) {
         const cachedError = cachedRaw as
           | Partial<GeolocationPositionError>

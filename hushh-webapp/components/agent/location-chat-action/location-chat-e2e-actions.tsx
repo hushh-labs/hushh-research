@@ -1374,30 +1374,35 @@ export function LocationChatE2eActions({
                 kind: "other",
               });
               if (!active) return;
-              setCreatedCircle({ id: created.id, name: created.name });
               if (orderedPeers.length > 0) {
-                const membership = await OneLocationService.addNamedCircleMembers({
-                  vaultOwnerToken: token,
-                  circleId: created.id,
-                  inviteeUserIds: orderedPeers.map((p) => p.userId),
-                });
-                if (!active) return;
-                const outcome = formatCircleMemberAddOutcome({
-                  circleName: created.name,
-                  createdNew: true,
-                  peers: orderedPeers,
-                  result: membership,
-                  unmatchedNames: [],
-                });
-                const totalMembers = 1 + membership.added.length;
-                const countSuffix = ` (${totalMembers} ${totalMembers === 1 ? "member" : "members"} including you${membership.invited.length ? `; ${membership.invited.length} pending invite` : ""}).`;
-                const msg = `${outcome.message.replace(/\.$/, "")}${countSuffix}`;
-                announce();
-                setResultTitle(outcome.title);
-                setStatus(msg);
-                setSettled(true);
-                emitConversationText(msg);
-                return;
+                try {
+                  const membership = await OneLocationService.addNamedCircleMembers({
+                    vaultOwnerToken: token,
+                    circleId: created.id,
+                    inviteeUserIds: orderedPeers.map((p) => p.userId),
+                  });
+                  if (!active) return;
+                  const outcome = formatCircleMemberAddOutcome({
+                    circleName: created.name,
+                    createdNew: true,
+                    peers: orderedPeers,
+                    result: membership,
+                    unmatchedNames: [],
+                  });
+                  const totalMembers = 1 + membership.added.length;
+                  const countSuffix = ` (${totalMembers} ${totalMembers === 1 ? "member" : "members"} including you${membership.invited.length ? `; ${membership.invited.length} pending invite` : ""}).`;
+                  const msg = `${outcome.message.replace(/\.$/, "")}${countSuffix}`;
+                  announce();
+                  setResultTitle(outcome.title);
+                  setStatus(msg);
+                  setSettled(true);
+                  emitConversationText(msg);
+                  return;
+                } catch (addErr) {
+                  if (!active) return;
+                  setCreatedCircle({ id: created.id, name: created.name });
+                  throw addErr;
+                }
               }
               const msg = `Created ${created.name} Circle (1 member — only you so far).`;
               announce();
@@ -3034,6 +3039,19 @@ export function LocationChatE2eActions({
 
   // Row 68 / P20: In-chat Multi-Person Invite to One card (zero punting to Connections)
   if (proposal.action === "invite_to_one") {
+    if (settled) {
+      if (onConversationText && !error) return null;
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: resultTitle ?? "Invite to One",
+            status: status ?? inviteCopiedNotice ?? "Invite link ready to share.",
+            error,
+          }}
+        />
+      );
+    }
     const inviteShare = buildInviteToOneShare();
     const invitedNames = (proposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
     const tier3List = notOnHusshPeople.length ? notOnHusshPeople : invitedNames;
@@ -3088,8 +3106,10 @@ export function LocationChatE2eActions({
         busy={busy || sendingConnectUserId !== null}
         onRecover={(actionId) => {
           if (actionId === "done") {
+            const doneMsg = inviteCopiedNotice || "Invite link ready to share.";
             setSettled(true);
-            setStatus(inviteCopiedNotice || "Invite link ready to share.");
+            setStatus(doneMsg);
+            onConversationText?.(doneMsg);
             return;
           }
           if (actionId.startsWith("connect:")) {
@@ -3283,13 +3303,28 @@ export function LocationChatE2eActions({
         proposal.circles?.[0]?.trim() ||
         newCircleName ||
         "New Circle";
+      if (busy && !error && proposal.autoExecute === true) {
+        return (
+          <LocationChatActionCard
+            model={{
+              phase: "result",
+              title: `Creating “${targetName}”`,
+              status: personLabels
+                ? `Creating ${targetName} and adding ${personLabels}…`
+                : `Creating ${targetName}…`,
+            }}
+            busy
+          />
+        );
+      }
+      const showCreatedRetry = Boolean(createdCircle && (!busy || error));
       return (
         <LocationChatActionCard
           model={{
             phase: "review",
             title: existingOwnedCircle
               ? `Add members to “${targetName}”`
-              : createdCircle
+              : showCreatedRetry
                 ? `Add members to “${targetName}”`
                 : `Create Circle “${targetName}”`,
             facts: [
@@ -3301,7 +3336,7 @@ export function LocationChatE2eActions({
               ? personLabels
                 ? `You already have a ${targetName} circle. Add ${personLabels} without creating a duplicate Circle.${unmatchedNotice}`
                 : `You already have a ${targetName} circle.${unmatchedNotice}`
-              : createdCircle
+              : showCreatedRetry
                 ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${unmatchedNotice}`
                 : personLabels
                   ? `Creates ${targetName} and adds ${personLabels}.${unmatchedNotice} No live location is shared automatically.`
@@ -3310,7 +3345,7 @@ export function LocationChatE2eActions({
                     : `Creates a new Location Circle named ${targetName}.`,
             confirmLabel: existingOwnedCircle
               ? `Add to ${targetName}`
-              : createdCircle
+              : showCreatedRetry
                 ? "Retry adding members"
                 : "Create Circle",
             error,
