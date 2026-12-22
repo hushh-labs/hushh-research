@@ -3767,7 +3767,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <label className="sr-only" htmlFor="direct-message-draft">
-                      {hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
+                      {attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
                     </label>
                     <textarea
                       id="direct-message-draft"
@@ -3784,7 +3784,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       }}
                       onPaste={(event) => guardMessagePaste(event, setComposerError)}
                       onBeforeInput={(event) => guardMessageTyping(event, setComposerError)}
-                      placeholder={hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
+                      placeholder={attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
                       maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                       disabled={!canCompose || recordingVoice}
                       readOnly={sending || hasUnconfirmedSend}
