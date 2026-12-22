@@ -156,6 +156,41 @@ class MarketCacheStoreService:
             ),
         )
 
+    async def get_entries(self, cache_keys: list[str]) -> dict[str, MarketCacheStoreEntry]:
+        """Batch-fetch L2 cache entries by exact keys in one parameterized query."""
+        keys = list(dict.fromkeys(str(k).strip() for k in cache_keys if str(k).strip()))
+        if not keys:
+            return {}
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    cache_key,
+                    payload_json,
+                    fresh_until,
+                    stale_until,
+                    updated_at,
+                    provider_status_json
+                FROM kai_market_cache_entries
+                WHERE cache_key = ANY($1::text[])
+                """,
+                keys,
+            )
+        entries: dict[str, MarketCacheStoreEntry] = {}
+        for row in rows:
+            provider_status = self._to_json_obj(row["provider_status_json"])
+            key = str(row["cache_key"])
+            entries[key] = MarketCacheStoreEntry(
+                cache_key=key,
+                payload=self._to_json_obj(row["payload_json"]),
+                fresh_until_ts=self._to_ts(row["fresh_until"]),
+                stale_until_ts=self._to_ts(row["stale_until"]),
+                updated_at_ts=self._to_ts(row["updated_at"]),
+                provider_status=provider_status if isinstance(provider_status, dict) else {},
+            )
+        return entries
+
     async def find_latest_by_prefix(
         self,
         prefix: str,
