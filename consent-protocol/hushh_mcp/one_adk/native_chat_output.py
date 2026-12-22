@@ -412,15 +412,30 @@ def _mail_brief_surface(result: Any) -> dict[str, Any] | None:
     if provenance.connector != "mail" or provenance.status != "ok" or provenance.metadata_only:
         return None
     refs = {source.source_ref for source in provenance.sources if source.kind == "message"}
-    cited_items = [
-        (item.subject or "Mail", item.detail or item.state)
-        for item in brief.items
-        if item.source_ref in refs
-    ]
-    if not cited_items:
+    cited_brief_items = [item for item in brief.items if item.source_ref in refs]
+    if not cited_brief_items:
         return None
+    closed_states = {"completed", "cancelled"}
+    open_brief_items = [item for item in cited_brief_items if item.state not in closed_states]
+    closed_brief_items = [item for item in cited_brief_items if item.state in closed_states]
+    if open_brief_items:
+        visible_brief_items = open_brief_items
+        open_noun = "item needs" if len(open_brief_items) == 1 else "items need"
+        subtitle = f"{len(open_brief_items)} {open_noun} attention"
+        if closed_brief_items:
+            subtitle = f"{subtitle} · {len(closed_brief_items)} already handled"
+    else:
+        visible_brief_items = closed_brief_items
+        subtitle = f"{len(closed_brief_items)} already handled"
+    cited_items = [
+        (item.subject or "Mail", item.detail or item.state) for item in visible_brief_items
+    ]
     try:
-        return build_mail_brief_surface(items=cited_items, surface_id=uuid4().hex)
+        return build_mail_brief_surface(
+            items=cited_items,
+            subtitle=subtitle,
+            surface_id=uuid4().hex,
+        )
     except ValueError:
         return None
 
