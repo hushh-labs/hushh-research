@@ -53,6 +53,7 @@ import {
   directoryMatchNote,
   directoryRequestTargets,
   resolveUnconnectedLocationPeople,
+  directoryPersonLabel,
   uncheckedPeopleNote,
   sendChatConnectionRequest,
   type DirectoryPersonMatch,
@@ -482,6 +483,7 @@ export function LocationChatE2eActions({
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
   const [unmatchedPeople, setUnmatchedPeople] = useState<string[]>([]);
   const [directoryMatches, setDirectoryMatches] = useState<DirectoryPersonMatch[]>([]);
+  const [uncheckedPeople, setUncheckedPeople] = useState<string[]>([]);
   const [notOnHusshPeople, setNotOnHusshPeople] = useState<string[]>([]);
   const [sendingConnectUserId, setSendingConnectUserId] = useState<string | null>(null);
   const [sentConnectUserIds, setSentConnectUserIds] = useState<string[]>([]);
@@ -1230,6 +1232,7 @@ export function LocationChatE2eActions({
               uncheckedNames = tierRes.unchecked;
               setDirectoryMatches(tier2Matches);
               setNotOnHusshPeople(tier3Names);
+              setUncheckedPeople(uncheckedNames);
             }
 
             const op = currentProposal.circleMemberOp ?? "add";
@@ -1422,13 +1425,13 @@ export function LocationChatE2eActions({
             }
 
             if (op === "add" && orderedPeers.length === 0 && missingPeople.length > 0) {
-              const hint =
+              const found =
                 tier2Matches.length > 0
                   ? `${directoryMatchNote(tier2Matches, " but not connected yet.")} Send a connection request below, and once they accept you can add them to ${fallback?.name || currentProposal.circles?.[0] || "your Circle"}.`
-                  : uncheckedNames.length > 0
-                    ? uncheckedPeopleNote(uncheckedNames)
-                  : `${missingPeople.map(formatPersonDisplayCase).join(", ")} ${missingPeople.length === 1 ? "isn’t" : "aren’t"} on Hussh yet. Share an invite link below so they can join One first.`;
-              emitConversationText(hint);
+                  : tier3Names.length > 0 || uncheckedNames.length === 0
+                    ? `${(tier3Names.length ? tier3Names : missingPeople.map(formatPersonDisplayCase)).join(", ")} ${(tier3Names.length || missingPeople.length) === 1 ? "isn’t" : "aren’t"} on Hussh yet. Share an invite link below so they can join One first.`
+                    : "";
+              emitConversationText([found, uncheckedPeopleNote(uncheckedNames)].filter(Boolean).join(" "));
             }
             return;
           }
@@ -3032,14 +3035,14 @@ export function LocationChatE2eActions({
     const inviteActions = [
       ...directoryTargets.choose.map((m) => ({
         id: `choose:${m.userId}`,
-        label: `I mean ${m.displayName}`,
+        label: `I mean ${directoryPersonLabel(m)}`,
         variant: "secondary" as const,
       })),
       ...directoryTargets.connect
         .filter((m) => !sentConnectUserIds.includes(m.userId))
         .map((m) => ({
           id: `connect:${m.userId}`,
-          label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
+          label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${directoryPersonLabel(m)}`,
           variant: "primary" as const,
         })),
       ...(inviteShare
@@ -3070,7 +3073,7 @@ export function LocationChatE2eActions({
             ...(tier3List.length ? [{ label: "Invitees", value: tier3List.join(", ") }] : []),
             ...(inviteShare?.url ? [{ label: "Invite link", value: inviteShare.url }] : []),
             ...directoryMatches.map((m) => ({
-              label: m.displayName,
+              label: directoryPersonLabel(m),
               value:
                 sentConnectUserIds.includes(m.userId) || m.relationship === "pending_outgoing"
                   ? "Connection request sent"
@@ -3195,17 +3198,17 @@ export function LocationChatE2eActions({
       const recoveryActions = [
         ...directoryTargets.choose.map((m) => ({
           id: `choose:${m.userId}`,
-          label: `I mean ${m.displayName}`,
+          label: `I mean ${directoryPersonLabel(m)}`,
           variant: "secondary" as const,
         })),
         ...directoryTargets.connect
           .filter((m) => !sentConnectUserIds.includes(m.userId))
           .map((m) => ({
             id: `connect:${m.userId}`,
-            label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
+            label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${directoryPersonLabel(m)}`,
             variant: "primary" as const,
           })),
-        ...(inviteShare && (notOnHusshPeople.length > 0 || directoryMatches.length === 0)
+        ...(inviteShare && (notOnHusshPeople.length > 0 || (directoryMatches.length === 0 && uncheckedPeople.length === 0))
           ? [{ id: "copy-invite", label: inviteCopiedNotice ? "Invite link copied" : "Copy invite link", variant: "secondary" as const }]
           : []),
         { id: "cancel", label: "Not now" },
@@ -3220,11 +3223,13 @@ export function LocationChatE2eActions({
               (directoryMatches.length > 0
                 ? directoryTargets.choose.length
                   ? directoryMatchNote(directoryMatches, " but not connected yet.")
-                  : `${directoryMatches.map((m) => m.displayName).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below — once they accept, you can add them to ${circleLabel}.`
-                : `${unmatchedPeople.map(formatPersonDisplayCase).join(", ")} ${unmatchedPeople.length === 1 ? "isn’t" : "aren’t"} in your connections yet. Share an invite link so they can join One first.`),
+                  : `${directoryMatches.map(directoryPersonLabel).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below — once they accept, you can add them to ${circleLabel}.`
+                : uncheckedPeople.length > 0 && notOnHusshPeople.length === 0
+                  ? uncheckedPeopleNote(uncheckedPeople)
+                  : `${unmatchedPeople.map(formatPersonDisplayCase).join(", ")} ${unmatchedPeople.length === 1 ? "isn’t" : "aren’t"} in your connections yet. Share an invite link so they can join One first.`),
             facts: [
               ...directoryMatches.map((m) => ({
-                label: m.displayName,
+                label: directoryPersonLabel(m),
                 value:
                   sentConnectUserIds.includes(m.userId) || m.relationship === "pending_outgoing"
                     ? "Connection request sent"
@@ -3232,6 +3237,9 @@ export function LocationChatE2eActions({
               })),
               ...(notOnHusshPeople.length
                 ? [{ label: "Not on Hussh yet", value: notOnHusshPeople.join(", ") }]
+                : []),
+              ...(uncheckedPeople.length
+                ? [{ label: "Couldn’t check just now", value: uncheckedPeople.join(", ") }]
                 : []),
             ],
             actions: recoveryActions,

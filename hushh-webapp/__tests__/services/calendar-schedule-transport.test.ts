@@ -53,7 +53,14 @@ describe("connected Calendar transport authority", () => {
     expect(apiFetch.mock.calls[0][1].method).toBe("DELETE");
     apiFetch.mockResolvedValueOnce(Response.json({ status: "executed" }));
     await expect(cancel()).rejects.toThrow("already went ahead");
-    apiFetch.mockResolvedValueOnce(Response.json({ status: "unknown" }));
+    // Being saved is not the same as done, and a review that is gone never "went ahead".
+    apiFetch.mockResolvedValueOnce(Response.json({ status: "executing" }));
+    await expect(cancel()).rejects.toThrow("being saved right now");
+    for (const status of ["unknown", "failed"]) {
+      apiFetch.mockResolvedValueOnce(Response.json({ status }));
+      await expect(cancel()).rejects.toThrow("no longer open");
+    }
+    apiFetch.mockResolvedValueOnce(Response.json({}));
     await expect(cancel()).rejects.toThrow("may still be open");
     apiFetch.mockResolvedValueOnce(new Response("{}", { status: 503 }));
     await expect(cancel()).rejects.toThrow();

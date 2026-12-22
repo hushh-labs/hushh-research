@@ -28,6 +28,7 @@ import {
   directoryMatchNote,
   directoryRequestTargets,
   resolveUnconnectedLocationPeople,
+  directoryPersonLabel,
   uncheckedPeopleNote,
   sendChatConnectionRequest,
   type DirectoryPersonMatch,
@@ -2071,10 +2072,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           tier2Matches.length === 1 && !tier2Matches[0]?.similar && !tier2Matches[0]?.ambiguous
             ? tier2Matches[0]
             : undefined;
-        const openTierNote =
-          tier2Matches.length > 0
-            ? directoryMatchNote(tier2Matches, "")
-            : uncheckedPeopleNote(uncheckedPeople);
+        const openTierNote = [
+          tier2Matches.length > 0 ? directoryMatchNote(tier2Matches, "") : "",
+          uncheckedPeopleNote(uncheckedPeople),
+        ].filter(Boolean).join(" ");
         question = choicePage.text
           ? `${currentChoice.promptQuestion ?? `Which ${displayMissing} did you mean? Reply with the number.`}\n${choicePage.text}`
           : viewCanOfferAsk
@@ -2213,14 +2214,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       const tier2Text = tier2Matches.length
         ? ` ${directoryMatchNote(tier2Matches, " — you can send a connection request right below.")}`
         : "";
+      const uncheckedText = uncheckedPeople.length ? ` ${uncheckedPeopleNote(uncheckedPeople)}` : "";
       const tier3Text = tier3NotOnHussh.length
         ? ` ${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link below.`
-        : uncheckedPeople.length
-          ? ` ${uncheckedPeopleNote(uncheckedPeople)}`
-        : tier2Matches.length === 0
+        : tier2Matches.length === 0 && !uncheckedText
           ? ` You can send ${missingList} a temporary public link or copy an invite link below.`
           : "";
-      question = `${question} Note: ${missingList} ${verb} in your connections yet, ${scopeBit}${selected.length === 1 ? "" : "s"}.${tier2Text}${tier3Text}`;
+      question = `${question} Note: ${missingList} ${verb} in your connections yet, ${scopeBit}${selected.length === 1 ? "" : "s"}.${tier2Text}${tier3Text}${uncheckedText}`;
     }
     if (
       stage === "settled" &&
@@ -2730,7 +2730,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           onClick={() => setChosenMatchIds((prev) => [...prev, match.userId])}
           className="min-h-11 rounded-full px-4"
         >
-          {`I mean ${match.displayName}`}
+          {`I mean ${directoryPersonLabel(match)}`}
         </Button>
       ))}
       {pendingTier2Matches.map((match) => {
@@ -2753,7 +2753,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 });
                 setSentConnectIds((prev) => [...prev, match.userId]);
                 setCopiedInviteNotice(
-                  `Connection request sent to ${match.displayName}. Once they accept, you can share your location with them right away.`,
+                  `Connection request sent to ${directoryPersonLabel(match)}. Once they accept, you can share your location with them right away.`,
                 );
               } catch (caught) {
                 setError(
@@ -2768,10 +2768,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             className="min-h-11 rounded-full px-4"
           >
             {alreadySent
-              ? `Request sent to ${match.displayName}`
+              ? `Request sent to ${directoryPersonLabel(match)}`
               : sendingConnectId === match.userId
-                ? `Sending to ${match.displayName}…`
-                : `Send connection request to ${match.displayName}`}
+                ? `Sending to ${directoryPersonLabel(match)}…`
+                : `Send connection request to ${directoryPersonLabel(match)}`}
           </Button>
         );
       })}

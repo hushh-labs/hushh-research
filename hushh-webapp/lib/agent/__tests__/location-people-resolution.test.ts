@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   directoryMatchNote,
+  directoryPersonLabel,
   directoryRequestTargets,
   recallLearnedDirectoryPerson,
   rememberDirectoryPerson,
@@ -133,4 +134,58 @@ it("offers a request at once only for one certain person, and otherwise after a 
   directory.mockResolvedValue({ items: [person("c", "Robbie Ray")] });
   const certain = await resolveUnconnectedLocationPeople(nextOwner(), ["robb"]);
   expect(directoryRequestTargets(certain.onHussh, []).connect).toHaveLength(1);
+});
+
+it("looks again for a remembered first name, so a second person with it is found", async () => {
+  const id = nextOwner();
+  learned(id, "a", "Robin Vale", "robin");
+  directory.mockResolvedValue({ items: [person("a", "Robin Vale"), person("b", "Robin Shaw")] });
+  const found = await resolveUnconnectedLocationPeople(id, ["Robin"]);
+  expect(directory).toHaveBeenCalled();
+  expect(found.people[0]?.status).toBe("ambiguous");
+  expect(directoryRequestTargets(found.onHussh, []).connect).toEqual([]);
+});
+
+it.each([["Alexandor", "Alexander"], ["Alexandor", "Alexander Reed"], ["Katherine", "Catherine"]])(
+  "asks whether %s means %s, even when that spelling was remembered before",
+  async (said, displayName) => {
+    const id = nextOwner();
+    learned(id, "a", displayName, said.toLowerCase());
+    directory.mockResolvedValue({ items: [person("a", displayName)] });
+    const found = await resolveUnconnectedLocationPeople(id, [said]);
+    expect(found.people[0]?.status).toBe("similar_name_needs_clarification");
+    expect(directoryRequestTargets(found.onHussh, []).connect).toEqual([]);
+    // Nor does the old memory answer for them when the search is down.
+    directory.mockRejectedValue(new Error("synthetic timeout"));
+    const down = await resolveUnconnectedLocationPeople(id, [said]);
+    expect(down).toMatchObject({ onHussh: [], unchecked: [said] });
+  },
+);
+
+it("tells two people with one display name apart, and adds nothing when names differ", async () => {
+  directory.mockResolvedValue({
+    items: [
+      { ...person("a", "Robin Vale"), maskedEmail: "r***@one.example" },
+      { ...person("b", "Robin Vale"), maskedEmail: "v***@two.example" },
+      { ...person("c", "Robin Shaw"), maskedEmail: "s***@two.example" },
+    ],
+  });
+  const { onHussh } = await resolveUnconnectedLocationPeople(nextOwner(), ["Robin"]);
+  expect(onHussh.map(directoryPersonLabel)).toEqual([
+    "Robin Vale (r***@one.example)", "Robin Vale (v***@two.example)", "Robin Shaw",
+  ]);
+  directory.mockResolvedValue({ items: [person("a", "Robin Vale"), person("b", "Robin Vale")] });
+  const bare = await resolveUnconnectedLocationPeople(nextOwner(), ["Robin"]);
+  expect(new Set(bare.onHussh.map(directoryPersonLabel)).size).toBe(2);
+});
+
+it("keeps the names it could not check when other names were found", async () => {
+  directory.mockImplementation(async ({ query }: { query: string }) => {
+    if (/bela/i.test(query)) throw new Error("synthetic timeout");
+    return { items: /robb/i.test(query) ? [person("a", "Robbie Ray")] : [] };
+  });
+  const found = await resolveUnconnectedLocationPeople(nextOwner(), ["robb", "Bela", "Cato"]);
+  expect(found.onHussh.map((match) => match.userId)).toEqual(["a"]);
+  expect(found.unchecked).toEqual(["Bela"]);
+  expect(found.notOnHussh).toEqual(["Cato"]);
 });
