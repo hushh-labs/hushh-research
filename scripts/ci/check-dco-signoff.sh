@@ -119,13 +119,10 @@ fi
 # accepted history, so release promotions and explicit ranges skip them.
 attribution_commits=""
 if [ "$#" -lt 2 ]; then
-  accepted=()
-  for ref in origin/dev origin/uat origin/main; do
-    if git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null; then
-      accepted[${#accepted[@]}]="^${ref}"
-    fi
-  done
-  attribution_commits="$(git rev-list --no-merges "$COMMIT_RANGE" ${accepted[@]+"${accepted[@]}"})"
+  attribution_commits="$(
+    git for-each-ref --format='^%(refname)' refs/remotes/origin/{dev,uat,main} |
+      git rev-list --no-merges --stdin "$COMMIT_RANGE"
+  )"
 fi
 
 missing=0
@@ -136,13 +133,11 @@ for commit in "${COMMITS[@]}"; do
     echo "Missing DCO signoff on commit ${commit}: $(git log -1 --format=%s "$commit")" >&2
     missing=1
   fi
-  case "$attribution_commits" in
-    *"$commit"*)
-      printf '%s\n' "$body" |
-        python3 "$(dirname -- "${BASH_SOURCE[0]}")/ai_attribution_check.py" --stdin --commit "$commit" ||
-        ai_violation=1
-      ;;
-  esac
+  if [[ "$attribution_commits" == *"$commit"* ]]; then
+    printf '%s\n' "$body" |
+      python3 "$(dirname -- "${BASH_SOURCE[0]}")/ai_attribution_check.py" --stdin --commit "$commit" ||
+      ai_violation=1
+  fi
 done
 
 if [ "$missing" -ne 0 ]; then
@@ -150,8 +145,6 @@ if [ "$missing" -ne 0 ]; then
   exit 1
 fi
 
-if [ "$ai_violation" -ne 0 ]; then
-  exit 1
-fi
+[ "$ai_violation" -eq 0 ] || exit 1
 
 echo "DCO signoff check passed for ${#COMMITS[@]} commit(s) in ${COMMIT_RANGE}."
