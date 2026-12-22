@@ -451,7 +451,20 @@ async def search_verified_advisors(
         }
 
     mirror, state_persona, state_locality = _extract_state_context(tool_context, owner)
-    eff_persona = _clean_text(investor_persona, limit=60).lower() or state_persona
+    raw_setup = state.get("setupStatus")
+    setup_meta: dict[str, Any] = raw_setup if isinstance(raw_setup, dict) else {}
+    feed_persona = (
+        str(
+            setup_meta.get("riskProfile")
+            or setup_meta.get("risk_profile")
+            or setup_meta.get("investorPersona")
+            or state.get("riskProfile")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    eff_persona = _clean_text(investor_persona, limit=60).lower() or state_persona or feed_persona
     eff_locality = _clean_text(locality, limit=80) or state_locality
     eff_focus = _clean_text(portfolio_focus, limit=80)
 
@@ -519,8 +532,10 @@ async def search_verified_advisors(
         p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
     )
     inferred_persona = canonical_persona
-    if inferred_persona is None and not is_cross_border and tech_pct < 35.0:
-        if (equity_pct is not None and equity_pct >= 80.0) or losing_count > 0:
+    if inferred_persona is None and not is_cross_border:
+        if tech_pct >= 35.0:
+            inferred_persona = "growth"
+        elif (equity_pct is not None and equity_pct >= 80.0) or losing_count > 0:
             inferred_persona = "careful"
         else:
             inferred_persona = "balanced"
