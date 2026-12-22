@@ -404,6 +404,38 @@ class PodActionProposalStore:
         peeked: dict[str, Any] = copy.deepcopy(proposal.get("payload") or {})
         return peeked
 
+    async def supersede(
+        self, *, proposal_id: str, owner_id: str, kind: str, expire: bool = True
+    ) -> Optional[str]:
+        """Expire a pending proposal the owner has replaced; returns its final status.
+
+        Never touches a proposal that is executing or settled. With ``expire=False``
+        it only reports the status.
+        """
+        from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
+
+        log = self._log()
+        for _ in range(_ATTEMPTS):
+            state, last_seq = await self._snapshot(log)
+            held = state.get(proposal_id)
+            if held is None:
+                return None
+            proposal = held["proposal"]
+            if proposal.get("ownerId") != owner_id or proposal.get("kind") != kind:
+                return None
+            if held["status"] != STATUS_PENDING or not expire:
+                return str(held["status"])
+            try:
+                await log.append(
+                    SETTLED_KIND,
+                    self._settled(proposal_id, STATUS_EXPIRED),
+                    expected_seq=last_seq,
+                )
+            except PodLogConflict:
+                continue
+            return STATUS_EXPIRED
+        raise ProposalStoreUnavailable("the earlier proposal could not be replaced")
+
     async def claim(
         self, *, proposal_id: str, owner_id: str, kind: str, review_hash: str | None = None
     ) -> Optional[dict]:

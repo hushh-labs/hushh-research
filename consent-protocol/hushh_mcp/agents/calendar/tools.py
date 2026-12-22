@@ -2039,6 +2039,109 @@ async def _resolve_calendar_connection_attendees(
     return merged, None
 
 
+async def _retire_earlier_review(
+    tool_context: ToolContext, action: str, *, new_meeting: bool = False
+) -> None:
+    """A change to a meeting under review makes its earlier card unusable first.
+
+    Cards prepared in this same turn, or for a separate meeting, stay valid. An
+    executed review closes its guest list, so the next booking starts clean.
+    """
+    from hushh_mcp.agents.calendar.guest_review import close_review, enforced
+
+    pending = tool_context.state.get(_STATE_PENDING_CALENDAR_PROPOSAL)
+    if (
+        not enforced(tool_context)
+        or not isinstance(pending, dict)
+        or pending.get("action") != action
+        or pending.get("conversation_id") != _conversation_id(tool_context)
+        or pending.get("invocation_id") == getattr(tool_context, "invocation_id", None)
+    ):
+        return
+    proposal_id = str(pending.get("proposal_id") or "")
+    service = _calendar_service(str(pending.get("account_id") or "default"))
+    supersede = getattr(getattr(service, "proposals", None), "supersede", None)
+    status = (
+        await supersede(
+            user_id=_user_id(tool_context), proposal_id=proposal_id, expire=not new_meeting
+        )
+        if callable(supersede)
+        else None
+    )
+    if status in {"executed", "executing"}:
+        close_review(tool_context, proposal_id)
+    if not new_meeting or status != "pending":
+        tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
+        tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = None
+
+
+def _contact_guests(
+    tool_context: ToolContext, ordinals: list[int] | None, selection: Any
+) -> list[tuple[str, str]]:
+    """Each verified Contacts choice with the guest name it was searched for."""
+    if not ordinals or selection is None:
+        return []
+    from hushh_mcp.agents.calendar.guest_review import enforced
+    from hushh_mcp.one_adk.contacts_tool import calendar_contact_names
+
+    if not enforced(tool_context):
+        return []
+    names = calendar_contact_names(tool_context, list(dict.fromkeys(ordinals)))
+    return [(name or email, email) for name, email in zip(names, selection[0], strict=False)]
+
+
+async def _checked_guests(
+    tool_context: ToolContext,
+    *,
+    action: Literal["create", "reschedule"],
+    attendees: list[str] | None,
+    attendee_names: list[str] | None,
+    **review: Any,
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Guest mailboxes for a review, or what must be settled first."""
+    from hushh_mcp.agents.calendar.guest_review import enforced, review_guests
+
+    if not enforced(tool_context):
+        return await _resolve_calendar_connection_attendees(tool_context, attendees, attendee_names)
+    from hushh_mcp.agents.calendar.guest_clarification import issuing_question
+    from hushh_mcp.agents.calendar.request_scope import require_action
+    from hushh_mcp.one_adk.pod_connector_tools import (
+        calendar_reads_via_door,
+        calendar_turn_refusal,
+    )
+
+    if calendar_reads_via_door() or await calendar_turn_refusal(tool_context):
+        return [], {
+            "status": "runtime_unavailable",
+            "message": "Prepare and confirm calendar changes in the owner app.",
+        }
+    try:
+        user_id = _user_id(tool_context)
+        # A turn that may not prepare this change must not touch its guest list either.
+        refused = await require_action(tool_context, action) or issuing_question(tool_context)
+        if refused is not None:
+            return [], refused
+        await _retire_earlier_review(
+            tool_context, action, new_meeting=bool(review.get("new_meeting"))
+        )
+    except GoogleConnectionError as exc:
+        return [], {
+            "status": "input_required",
+            "reason_code": exc.reason_code or "google_not_connected",
+            "message": str(exc),
+        }
+    except Exception as exc:  # noqa: BLE001 - never leave two live reviews for one meeting
+        return [], _calendar_failure(exc)
+    return await review_guests(
+        tool_context,
+        user_id=user_id,
+        action=action,
+        attendees=attendees,
+        attendee_names=attendee_names,
+        **review,
+    )
+
+
 async def propose_calendar_event(
     tool_context: ToolContext,
     title: str,
@@ -2065,6 +2168,8 @@ async def propose_calendar_event(
     repeat_until: str | None = None,
     reminder_minutes: list[int] | None = None,
     attendee_names: list[str] | None = None,
+    removed_guests: list[str] | None = None,
+    new_meeting: bool = False,
 ) -> dict[str, Any]:
     """Prepare a meeting for review. It is not created until the owner confirms.
 
@@ -2090,6 +2195,11 @@ async def propose_calendar_event(
     in one call, even while the date or time is still open. The server checks
     connections, then Hussh, and answers for each person in people. Never ask
     for an email address first, and never leave out a name it could not match.
+    Requested guests stay with this meeting across turns, so a change of time
+    keeps them all. When the owner settles a guest, pass "Name <address>" in
+    attendees. Put a name in removed_guests only when the owner says to leave
+    that person out. Set new_meeting=true only for a separate meeting. The
+    title may list only people who are invited.
     Use contact_ordinals only for exact, numbered attendee choices from
     search_my_contacts(for_calendar=true) in this conversation. Pass literal
     addresses the owner supplied separately in attendees. Ask which person
@@ -2168,11 +2278,23 @@ async def propose_calendar_event(
                 "reason_code": "contact_selection_unavailable",
                 "message": "The contact choice is no longer available. Look up the guest again.",
             }
-    resolved_attendees, attendee_error = await _resolve_calendar_connection_attendees(
-        tool_context, attendees, attendee_names
-    )
-    if attendee_error is not None:
-        return attendee_error
+    # The bare "who should join?" question names nobody yet, so there is no list to check.
+    if clarification is None or attendees or attendee_names:
+        resolved_attendees, attendee_error = await _checked_guests(
+            tool_context,
+            action="create",
+            title=title,
+            attendees=attendees,
+            attendee_names=attendee_names,
+            removed_guests=removed_guests,
+            new_meeting=new_meeting,
+            contact_guests=_contact_guests(tool_context, contact_ordinals, contact_selection),
+            selected=calendar_guests,
+        )
+        if attendee_error is not None:
+            return attendee_error
+    else:
+        resolved_attendees = []
     return await _propose(
         action="create",
         payload={
@@ -2235,6 +2357,7 @@ async def propose_calendar_reschedule(
     add_reminder_minutes: list[int] | None = None,
     add_meet_link: bool | None = None,
     attendee_names: list[str] | None = None,
+    removed_guests: list[str] | None = None,
 ) -> dict[str, Any]:
     """Prepare a reschedule for a real event id. It is not changed until confirmed.
 
@@ -2250,7 +2373,9 @@ async def propose_calendar_reschedule(
     existing guest, attendee_names to add people by name from the owner's
     connections (never ask for their email first), or contact_ordinals for
     verified Contacts choices. Do not mix
-    additions and a replacement attendees list. add_reminder_minutes preserves
+    additions and a replacement attendees list. People still being settled stay
+    with this change across turns; put a name in removed_guests only when the
+    owner says to leave that person out. add_reminder_minutes preserves
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
     """
@@ -2273,31 +2398,6 @@ async def propose_calendar_reschedule(
         "time_zone": _timezone(tool_context) if tool_context else "UTC",
         "send_updates": send_updates,
     }
-    if attendees is not None:
-        resolved_replace, replace_error = await _resolve_calendar_connection_attendees(
-            tool_context, attendees, None
-        )
-        if replace_error is not None:
-            return replace_error
-        attendees = resolved_replace
-    if add_attendees is not None or attendee_names is not None:
-        resolved_add, add_error = await _resolve_calendar_connection_attendees(
-            tool_context, add_attendees, attendee_names
-        )
-        if add_error is not None:
-            return add_error
-        add_attendees = resolved_add
-    changes = {
-        "title": title,
-        "attendees": attendees,
-        "description": description,
-        "location": location,
-        "add_attendees": add_attendees,
-        "reminder_minutes": reminder_minutes,
-        "add_reminder_minutes": add_reminder_minutes,
-        "add_meet_link": True if add_meet_link is True else None,
-    }
-    payload.update({key: value for key, value in changes.items() if value is not None})
     contact_selection = None
     if contact_ordinals is not None:
         from hushh_mcp.one_adk.contacts_tool import resolve_calendar_contact_attendees
@@ -2309,6 +2409,34 @@ async def propose_calendar_reschedule(
                 "reason_code": "contact_selection_unavailable",
                 "message": "The contact choice expired. Look up the guest again.",
             }
+    replaces = attendees is not None
+    guests, guest_error = await _checked_guests(
+        tool_context,
+        action="reschedule",
+        target=event_id or ("recent" if recent_booking else str(event_ordinal or "")),
+        attendees=attendees if replaces else add_attendees,
+        attendee_names=attendee_names,
+        removed_guests=removed_guests,
+        contact_guests=_contact_guests(tool_context, contact_ordinals, contact_selection),
+        replaces_list=replaces,
+    )
+    if guest_error is not None:
+        return guest_error
+    if replaces:
+        attendees = guests
+    elif guests or add_attendees is not None or attendee_names is not None:
+        add_attendees = guests
+    changes = {
+        "title": title,
+        "attendees": attendees,
+        "description": description,
+        "location": location,
+        "add_attendees": add_attendees,
+        "reminder_minutes": reminder_minutes,
+        "add_reminder_minutes": add_reminder_minutes,
+        "add_meet_link": True if add_meet_link is True else None,
+    }
+    payload.update({key: value for key, value in changes.items() if value is not None})
     return await _propose(
         action="reschedule",
         payload=payload,
@@ -2985,7 +3113,11 @@ async def _propose(
         "action": action,
         "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
         "conversation_id": _conversation_id(tool_context),
+        "invocation_id": getattr(tool_context, "invocation_id", None),
     }
+    from hushh_mcp.agents.calendar.guest_review import note_review
+
+    note_review(tool_context, action, str(proposal_id))
     if isinstance(reply_preview, dict):
         return {
             "status": "confirmation_required",
@@ -3185,6 +3317,11 @@ async def confirm_prepared_calendar_proposal(
                 "alreadyConfirmed": True,
             }
         else:
+            from hushh_mcp.agents.calendar.guest_review import confirmation_block
+
+            blocked = confirmation_block(tool_context, resolved_id)
+            if blocked is not None:
+                return blocked
             result = await service.execute(
                 user_id=user_id,
                 proposal_id=resolved_id,
@@ -3220,6 +3357,9 @@ async def confirm_prepared_calendar_proposal(
 
     tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = None
+    from hushh_mcp.agents.calendar.guest_review import close_review
+
+    close_review(tool_context, resolved_id)
 
     already_confirmed = bool(result.get("alreadyConfirmed") or result.get("already_confirmed"))
     action = str(result.get("action") or default_action)

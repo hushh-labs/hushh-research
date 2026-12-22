@@ -245,33 +245,50 @@ async def search_directory_for(
     return merged
 
 
+async def active_connections(owner: str) -> list[dict[str, Any]] | None:
+    """The owner's active roster, or None when it could not be read."""
+    from hushh_mcp.one_adk import email_draft_recipients
+
+    try:
+        async with asyncio.timeout(_ROSTER_TIMEOUT_SECONDS):
+            return await asyncio.to_thread(email_draft_recipients._active_connections, owner)
+    except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
+        logger.warning("one.person_lookup outcome=unavailable error=%s", type(exc).__name__)
+        return None
+
+
+_UNREAD: Any = object()
+
+
 async def lookup_people(
-    owner: str, names: list[str], *, directory_names: Collection[str] = ()
+    owner: str,
+    names: list[str],
+    *,
+    directory_names: Collection[str] = (),
+    rows: list[dict[str, Any]] | None = _UNREAD,
 ) -> list[PersonLookup]:
     """One result per distinct name, in the order said, from one roster read.
 
     ``directory_names`` are the names that may be searched outside the owner's
-    connections; callers pass only names the owner said (``owner_said``).
+    connections; callers pass only names the owner said (``owner_said``). Pass
+    ``rows`` when the roster was already read (None means it could not be).
     """
-    from hushh_mcp.one_adk import email_draft_recipients
-
     distinct = {normalize_spoken_name(name): name.strip() for name in reversed(names)}
     distinct.pop("", None)
     wanted = list(reversed(distinct.values()))
     if not wanted:
         return []
-    try:
-        async with asyncio.timeout(_ROSTER_TIMEOUT_SECONDS):
-            rows = await asyncio.to_thread(email_draft_recipients._active_connections, owner)
-        results = await asyncio.to_thread(lambda: [match_connection(rows, n) for n in wanted])
-    except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
-        logger.warning("one.person_lookup outcome=unavailable error=%s", type(exc).__name__)
+    if rows is _UNREAD:
+        rows = await active_connections(owner)
+    if rows is None:
         return [
             PersonLookup(
                 name, "search_unavailable_or_timeout", searched=(), unavailable=(CONNECTIONS,)
             )
             for name in wanted
         ]
+    known = rows
+    results = await asyncio.to_thread(lambda: [match_connection(known, n) for n in wanted])
     results = await search_directory_for(results, owner=owner, directory_names=directory_names)
     counts: dict[str, int] = {}
     for item in results:
@@ -304,6 +321,7 @@ __all__ = [
     "DIRECTORY",
     "PersonLookup",
     "PersonStatus",
+    "active_connections",
     "lookup_people",
     "match_connection",
     "owner_said",

@@ -1713,7 +1713,12 @@ async def test_calendar_read_then_booking_prepares_review_without_executing_and_
                 user_id="owner",
                 session_id="booking",
                 new_message=types.Content(
-                    role="user", parts=[types.Part(text="Check free time and prepare a meeting.")]
+                    role="user",
+                    parts=[
+                        types.Part(
+                            text="Check free time and prepare a meeting with guest@example.test."
+                        )
+                    ],
                 ),
                 state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
             )
