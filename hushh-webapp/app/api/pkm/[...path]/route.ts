@@ -213,12 +213,33 @@ async function proxyPkmRequest(
           : pathStr.startsWith("upgrade/status/")
             ? PKM_UPGRADE_STATUS_PROXY_TIMEOUT_MS
           : PKM_PROXY_TIMEOUT_MS;
-      const response = await fetch(backendUrl, {
-        method,
-        headers,
-        body,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const attemptFetch = async (): Promise<Response> =>
+        fetch(backendUrl, {
+          method,
+          headers,
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      let response: Response;
+      try {
+        response = await attemptFetch();
+        if (
+          method === "GET" &&
+          (response.status === 502 || response.status === 503 || response.status === 504)
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          response = await attemptFetch();
+        }
+      } catch (firstError) {
+        const isAbort =
+          firstError instanceof Error &&
+          (firstError.name === "TimeoutError" || firstError.name === "AbortError");
+        if (method !== "GET" || isAbort) {
+          throw firstError;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        response = await attemptFetch();
+      }
 
       const payload = await response
         .json()
