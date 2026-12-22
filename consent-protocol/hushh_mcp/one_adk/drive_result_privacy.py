@@ -137,6 +137,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         tool_name.startswith("calendar_")
         or tool_name == "open_calendar_invitation"
         or tool_name.startswith("propose_calendar_")
+        or tool_name == "confirm_prepared_calendar_proposal"
     ):
         return "calendar"
     if tool_name in {
