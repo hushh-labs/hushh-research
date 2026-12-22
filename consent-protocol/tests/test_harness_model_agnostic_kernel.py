@@ -756,6 +756,8 @@ def _life_news_blocks(surface: str):
     (
         "ask one related question",
         "at most one offer",
+        "never both",
+        "its own short paragraph",
         "suggest inviting known family",
         "without a receipt",
         "memory is locked or off",
