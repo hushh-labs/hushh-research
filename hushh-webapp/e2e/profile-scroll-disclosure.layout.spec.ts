@@ -126,6 +126,22 @@ for (const width of [390, 1280]) {
         () => document.querySelector("main")!.getBoundingClientRect().height,
       );
 
+      const measurePrimaryRowHeights = () =>
+        page.evaluate(() => {
+          const group = document.querySelector('[data-testid="settings-group"]');
+          if (!group) return [];
+          return Array.from(group.querySelectorAll('[data-row-layout="settings"]')).map((row) => ({
+            text: (row.textContent || "").trim().slice(0, 40),
+            height: Math.round(row.getBoundingClientRect().height),
+          }));
+        });
+
+      const collapsedRows = await measurePrimaryRowHeights();
+      expect(collapsedRows.length).toBeGreaterThanOrEqual(4);
+      for (const row of collapsedRows) {
+        expect(row.height, `collapsed row "${row.text}" height`).toBeLessThanOrEqual(84);
+      }
+
       const proofDir = process.env.UX_CRAFT_PROOF_DIR;
       if (proofDir) {
         fs.mkdirSync(proofDir, { recursive: true });
@@ -148,6 +164,12 @@ for (const width of [390, 1280]) {
       await expect(page.getByText("Delete account", { exact: true })).toBeVisible();
       await expect(page.getByText("Old MacBook Air", { exact: true })).toBeVisible();
       await expect(page.getByText("Firefox on Linux", { exact: true })).toBeVisible();
+
+      const expandedRows = await measurePrimaryRowHeights();
+      expect(expandedRows.length).toBeGreaterThanOrEqual(7);
+      for (const row of expandedRows) {
+        expect(row.height, `expanded row "${row.text}" height`).toBeLessThanOrEqual(84);
+      }
 
       const expandedHeight = await page.evaluate(
         () => document.querySelector("main")!.getBoundingClientRect().height,

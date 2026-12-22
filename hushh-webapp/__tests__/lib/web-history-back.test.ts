@@ -308,4 +308,18 @@ describe("useWebHistoryBack", () => {
     });
     expect(requestInternalAppNavigation).not.toHaveBeenCalled();
   });
+
+  it("consumes backward traversal via decideWebHistoryBackCorrection when a Feed detail dialog is open", () => {
+    document.body.innerHTML = '<div role="dialog" data-state="open"></div>';
+    const close = vi.fn();
+    document.body.firstElementChild!.addEventListener("keydown", close);
+    const correction = decideWebHistoryBackCorrection(
+      loc("/one/feed"),
+      loc(ROUTES.ONE_HOME),
+      navigateTopShellBack,
+    );
+    expect(close).toHaveBeenCalledOnce();
+    expect(correction).toEqual({ href: "/one/feed", transitionMode: "full" });
+    document.body.innerHTML = "";
+  });
 });

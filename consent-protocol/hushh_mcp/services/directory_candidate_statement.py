@@ -161,21 +161,31 @@ def is_viewer_self_identity(
     viewer_user_id: str = "",
     viewer_email: str | None = None,
     viewer_phone: str | None = None,
+    viewer_display_name: str | None = None,
 ) -> bool:
-    """Return True if a candidate row belongs to the viewer via UID, verified email, or verified phone."""
+    """Return True if a candidate row belongs to the viewer via UID, verified email/phone, or alt same-name identity."""
     uid = str(entry.get("userId") or entry.get("user_id") or "").strip()
     if viewer_user_id and uid and uid == viewer_user_id.strip():
         return True
     v_email = normalize_identity_email(viewer_email)
-    if v_email:
-        c_email = _verified_email_of(entry)
-        if c_email and c_email == v_email:
-            return True
+    c_email = _verified_email_of(entry)
+    if v_email and c_email and c_email == v_email:
+        return True
     v_phone = normalize_identity_phone(viewer_phone)
-    if v_phone:
-        c_phone = _verified_phone_of(entry)
-        if c_phone and c_phone == v_phone:
-            return True
+    c_phone = _verified_phone_of(entry)
+    if v_phone and c_phone and c_phone == v_phone:
+        return True
+    v_name = compact_person_name(viewer_display_name)
+    c_name = compact_person_name(entry.get("displayName") or entry.get("display_name"))
+    if len(v_name) >= 5 and v_name == c_name:
+        if v_phone and c_phone and v_phone != c_phone:
+            return False
+        if v_email and c_email and v_email != c_email:
+            local_v = _NON_ALNUM_RE.sub("", v_email.split("@", 1)[0])
+            local_c = _NON_ALNUM_RE.sub("", c_email.split("@", 1)[0])
+            if local_v != local_c:
+                return False
+        return True
     return False
 
 
@@ -238,6 +248,7 @@ def dedupe_person_entries(
     viewer_user_id: str = "",
     viewer_email: str | None = None,
     viewer_phone: str | None = None,
+    viewer_display_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Exclude viewer self-identities and collapse multi-UID duplicates per person."""
     groups: list[dict[str, Any]] = []
@@ -249,6 +260,7 @@ def dedupe_person_entries(
             viewer_user_id=viewer_user_id,
             viewer_email=viewer_email,
             viewer_phone=viewer_phone,
+            viewer_display_name=viewer_display_name,
         ):
             continue
         merged = False

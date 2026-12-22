@@ -497,7 +497,8 @@ describe("DirectMessagesPage", () => {
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
     fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
-    expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(within(group).getByLabelText("Muted chat")).toBeVisible();
     expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
       idToken: "test-token", conversationId: "conversation-1", muted: true,
     }));
@@ -708,7 +709,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     expect(await screen.findByText(visibleMessage.content)).toBeVisible();
     const profileLinks = () => screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" });
-    expect(profileLinks()).toHaveLength(2);
+    expect(profileLinks()).toHaveLength(3);
     for (const link of document.querySelectorAll('a[aria-label="View Ankit Kumar Singh\'s profile"]')) {
       expect(link).toHaveAttribute("href", "/people/person-1?from=%2Fone%2Fmessages");
     }
@@ -716,6 +717,7 @@ describe("DirectMessagesPage", () => {
 
   it("keeps avatars noninteractive when no public person reference is available", async () => {
     mocks.search = "conversation=conversation-1";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, peerPersonRef: null }], unreadCount: 0 });
     mocks.getConversationMessages.mockResolvedValueOnce({
       conversation: { ...mocks.conversation, peerPersonRef: null },
       items: [visibleMessage], canSend: false,
@@ -1277,6 +1279,8 @@ describe("DirectMessagesPage", () => {
       expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
       await act(async () => finish([new File(["photo"], "selected.png", { type: "image/png" })]));
       expect(await screen.findByRole("img", { name: "Photo ready to send" })).toHaveAttribute("src", "blob:selected-photo");
+      expect(screen.getByRole("textbox", { name: "Add a caption" })).toBe(draft);
+      expect(draft).toHaveAttribute("placeholder", "Add a caption");
       expect(draft).toHaveValue("Keep my draft");
       expect(mocks.sendMessage).not.toHaveBeenCalled();
       fireEvent.click(photo);

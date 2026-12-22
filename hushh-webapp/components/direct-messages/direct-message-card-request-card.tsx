@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { WalletCardRequestReview } from "@/components/wallet/wallet-card-request-review";
+import { WalletService, type WalletCardSummary } from "@/lib/services/wallet-service";
+import type { CardShareContext } from "@/lib/services/wallet-card-share-service";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { VaultContext } from "@/lib/vault/vault-context";
@@ -51,7 +55,7 @@ function formatCardRequestStatus(status: WalletCardRequest["status"]): {
     case "declined":
       return { label: "Declined", variant: "outline" };
     case "cancelled":
-      return { label: "Cancelled", variant: "outline" };
+      return { label: "Withdrawn", variant: "outline" };
     case "expired":
       return { label: "Expired", variant: "outline" };
   }
@@ -72,6 +76,9 @@ export function DirectMessageCardRequestCard({
   senderIsViewer: boolean;
 }) {
   const { user, userId } = useAuth();
+  const userRef = useRef(user);
+  userRef.current = user;
+  const authReady = Boolean(user && userId);
   const vault = useContext(VaultContext);
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
@@ -84,12 +91,13 @@ export function DirectMessageCardRequestCard({
   );
   const [loading, setLoading] = useState(() => !readCachedCardRequest(scope, requestId));
   const [busy, setBusy] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const href = useMemo(() => walletCardRequestHref(requestId), [requestId]);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      if (!user || !userId || !vaultOwnerToken || !isVaultUnlocked) {
+      if (!authReady || !userId || !vaultOwnerToken || !isVaultUnlocked) {
         setLoading(false);
         return;
       }
@@ -100,7 +108,10 @@ export function DirectMessageCardRequestCard({
           {
             userId,
             vaultOwnerToken,
-            getIdToken: () => user.getIdToken(),
+            getIdToken: () => {
+              if (!userRef.current || scopeRef.current !== expectedScope) throw new Error("Wallet changed.");
+              return userRef.current.getIdToken();
+            },
             isCurrent,
           },
           requestId,
@@ -119,18 +130,19 @@ export function DirectMessageCardRequestCard({
         if (isCurrent()) setLoading(false);
       }
     },
-    [isVaultUnlocked, requestId, user, userId, vaultOwnerToken],
+    [authReady, isVaultUnlocked, requestId, userId, vaultOwnerToken],
   );
 
   useEffect(() => {
     const cached = readCachedCardRequest(scope, requestId);
     setRequest(cached);
-    setLoading(!cached && Boolean(user && userId && vaultOwnerToken && isVaultUnlocked));
+    setLoading(!cached && Boolean(authReady && userId && vaultOwnerToken && isVaultUnlocked));
     setError(null);
+    setReviewOpen(false);
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [isVaultUnlocked, load, requestId, scope, user, userId, vaultOwnerToken]);
+  }, [authReady, isVaultUnlocked, load, requestId, scope, userId, vaultOwnerToken]);
 
   const decide = async (action: "cancel" | "decline") => {
     if (!user || !userId || !vaultOwnerToken || !isVaultUnlocked || busy) return;
@@ -193,6 +205,8 @@ export function DirectMessageCardRequestCard({
             : "Wallet card requested"}
       </p>
 
+      <p className="text-xs text-muted-foreground">Amount not set · Any Wallet card</p>
+
       {createdLabel || expiryLabel ? (
         <p className="text-xs text-muted-foreground">
           {[
@@ -219,14 +233,13 @@ export function DirectMessageCardRequestCard({
             disabled={busy}
             onClick={() => void decide("cancel")}
           >
-            {busy ? "Cancelling…" : "Cancel request"}
+            {busy ? "Withdrawing…" : "Withdraw request"}
           </Button>
         ) : null}
         {isPending && !isRequester ? (
           <>
-            <Button asChild size="sm">
-              <Link href={href}>Choose card</Link>
-            </Button>
+            <Button type="button" size="sm" disabled={!isVaultUnlocked || !vault?.vaultKey}
+              onClick={() => setReviewOpen(true)}>Choose card</Button>
             <Button
               type="button"
               size="sm"
@@ -238,11 +251,46 @@ export function DirectMessageCardRequestCard({
             </Button>
           </>
         ) : (
-          <Link className="text-xs font-medium underline underline-offset-4" href={href}>
-            View card request
-          </Link>
+          <Button type="button" size="sm" variant="outline" disabled={!isVaultUnlocked || !vault?.vaultKey}
+            onClick={() => setReviewOpen(true)}>View card request</Button>
         )}
+        <Link className="text-xs underline underline-offset-4" href={href}>Open in Wallet</Link>
       </div>
+      {reviewOpen && user && userId && vault?.vaultKey && vaultOwnerToken && isVaultUnlocked ? (
+        <MessagesWalletRequestReview key={`${scope}:${requestId}`} requestId={requestId}
+          userId={userId} vaultKey={vault.vaultKey} vaultOwnerToken={vaultOwnerToken}
+          getIdToken={() => user.getIdToken()} isCurrent={() => scopeRef.current === scope}
+          onClose={() => { setReviewOpen(false); void load(); }} />
+      ) : null}
     </div>
   );
+}
+
+/** Reuse Wallet's guarded chooser without navigating away from the conversation. */
+function MessagesWalletRequestReview({ requestId, userId, vaultKey, vaultOwnerToken, getIdToken, isCurrent, onClose }: {
+  requestId: string; userId: string; vaultKey: string; vaultOwnerToken: string;
+  getIdToken: () => Promise<string>; isCurrent: () => boolean; onClose: () => void;
+}) {
+  const [cards, setCards] = useState<WalletCardSummary[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const callbacks = useRef({ getIdToken, isCurrent });
+  useEffect(() => {
+    callbacks.current = { getIdToken, isCurrent };
+  }, [getIdToken, isCurrent]);
+  const context = useMemo<CardShareContext>(() => {
+    const epoch = snapshotVaultSessionEpoch();
+    return { userId, vaultKey, vaultOwnerToken, getIdToken: () => callbacks.current.getIdToken(),
+      isCurrent: () => callbacks.current.isCurrent() && isVaultSessionEpochCurrent(epoch) };
+  }, [userId, vaultKey, vaultOwnerToken]);
+  const getContext = useCallback(() => context.isCurrent() ? context : null, [context]);
+  useEffect(() => {
+    let active = true; setFailed(false);
+    void WalletService.listCardSummaries(context).then(rows => {
+      if (active && context.isCurrent()) setCards(rows);
+    }).catch(() => { if (active && context.isCurrent()) setFailed(true); });
+    return () => { active = false; };
+  }, [context, revision]);
+  return <WalletCardRequestReview requestId={requestId} cards={cards ?? []} getContext={getContext} onClose={onClose}
+    cardsLoading={cards === null && !failed} cardsError={failed} onRetryCards={() => setRevision(value => value + 1)} />;
 }

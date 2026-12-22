@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getState: vi.fn(),
   approveRequest: vi.fn(),
+  revokeGrant: vi.fn(),
   captureCurrentPosition: vi.fn(),
   storeEnvelope: vi.fn(),
   encryptLocationForRecipient: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
     getState: mocks.getState,
     approveRequest: mocks.approveRequest,
+    revokeGrant: mocks.revokeGrant,
     captureCurrentPosition: mocks.captureCurrentPosition,
     storeEnvelope: mocks.storeEnvelope,
   },
@@ -124,5 +126,25 @@ describe("useOneLocationConsentActions fulfilment telemetry", () => {
     expect(mocks.onActionComplete).not.toHaveBeenCalled();
     expect(mocks.dispatchConsentStateChanged).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it("names the stopped share, so another person's live share stays listed", async () => {
+    mocks.revokeGrant.mockResolvedValue(undefined);
+    const { result } = renderHook(() =>
+      useOneLocationConsentActions({ userId: "owner-1" }),
+    );
+
+    await act(async () => {
+      await result.current.handleRevoke({
+        id: "one_location_grant:grant-1",
+        request_id: "grant-1",
+        scope: "one.location.live",
+        metadata: { request_source: "one_location_share_grant", grant_id: "grant-1" },
+      });
+    });
+
+    expect(mocks.dispatchConsentStateChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "revoke", requestId: "grant-1" }),
+    );
   });
 });

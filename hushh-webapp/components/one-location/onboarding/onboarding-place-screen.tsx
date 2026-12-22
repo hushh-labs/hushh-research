@@ -6,10 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
 import { LocationPermissionRecoveryCard } from "../location-permission-recovery-card";
-import {
-  COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
-  COMPACT_ONBOARDING_INSETS_CLASSNAME,
-} from "./save-location-sheet-layout";
+import { COMPACT_ONBOARDING_INSETS_CLASSNAME } from "./save-location-sheet-layout";
 import { cn } from "@/lib/utils";
 
 export const ONBOARDING_PLACE_TITLE = "Save your first place";
@@ -88,10 +85,7 @@ export function OnboardingPlaceScreen({
         <h1 data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)]">{ONBOARDING_PLACE_TITLE}</h1>
       </header>
       <p data-location-type-role="row-description" className="bg-[color:var(--app-grouped-background)] mb-3 mt-1.5 shrink-0 text-muted-foreground">{ONBOARDING_PLACE_SUBTITLE}</p>
-      <div className={cn(
-        "grid min-h-0 flex-1 grid-rows-[minmax(136px,1fr)_auto] gap-3 md:grid-rows-1",
-        COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
-      )}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(136px,1fr)_auto] gap-3">
         <div inert={busy && !capturing} className="relative min-h-0 overflow-hidden rounded-[20px]" data-testid="onboarding-place-map">
           {hasPoint ? (
             <>
@@ -110,7 +104,7 @@ export function OnboardingPlaceScreen({
             </div>
           )}
         </div>
-        <div className="bg-[color:var(--app-grouped-background)] flex min-h-0 flex-col justify-center gap-2" data-testid="onboarding-place-controls">
+        <div className="bg-[color:var(--app-grouped-background)] flex min-h-0 flex-col gap-2" data-testid="onboarding-place-controls">
           <button
             type="button"
             aria-label="Edit address details"
@@ -152,7 +146,7 @@ export function OnboardingPlaceScreen({
               onClick={!hasPoint ? onRequestLocation : onSave}
               disabled={busy || (!hasPoint && !onRequestLocation) || (hasPoint && !saved && !canSave)}
               aria-busy={busy || undefined}
-              className="mx-auto flex w-full max-w-[244px]"
+              className="mx-auto flex w-full max-w-[244px] rounded-[9px]"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
               {capturing ? "Finding location…" : busy ? "Saving…" : saved ? "Continue" : !hasPoint ? (error ? "Retry location capture" : "Use my location") : saveFailed ? "Try saving again" : "Save & continue"}
@@ -168,7 +162,7 @@ export function OnboardingPlaceScreen({
             type="button"
             size="prominent"
             data-location-type-role="primary-action"
-            className="mx-auto flex min-h-11 w-full max-w-[244px]"
+            className="mx-auto flex min-h-11 w-full max-w-[244px] rounded-[9px]"
             onClick={() => setEditing(false)}
           >
             Done

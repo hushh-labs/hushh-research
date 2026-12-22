@@ -63,7 +63,7 @@ export function NetworkPersonRow({ person, onOpen, onRemember, onConnect, connec
     >
       <ConnectionPersonAvatar label={name} photoUrl={person.photoUrl} size="list" className="!size-9 sm:!size-10" />
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-        <span data-connect-role="name" dir="auto" className="min-w-0 text-sm leading-snug font-medium group-hover/network-person:text-[color:var(--app-accent)] [overflow-wrap:anywhere] sm:text-base">{name}</span>
+        <span data-connect-role="name" dir="auto" className="min-w-0 text-[14px] leading-snug font-medium group-hover/network-person:text-[color:var(--app-accent)] [overflow-wrap:anywhere]">{name}</span>
         {person.suggestionReason ? <span id={suggestionId} className="basis-full text-xs leading-snug text-muted-foreground">
           Suggested · {person.suggestionReason === "verified_advisor" ? "Verified advisor" : person.suggestionReason === "name_match" ? "Name match" : "Discover someone new"}
         </span> : null}
@@ -78,7 +78,7 @@ export function NetworkPersonRow({ person, onOpen, onRemember, onConnect, connec
     {status === "none" ? <Button variant="none" effect="fade" size="compact" type="button" data-network-person={person.publicPersonRef} data-network-focus="connect" aria-label={`Connect with ${name}`} disabled={busy || connecting} data-connect-role="action" className={cn(CONNECT_ROW_ACTION_CLASSNAME, trailingClassName)} onClick={onConnect}><span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>{connecting ? "Sending…" : "Connect"}</span></Button>
       : status === "pending_incoming" ? <Button variant="none" effect="fade" size="compact" type="button" data-network-person={person.publicPersonRef} data-network-focus="request" data-connect-role="action" className={cn(CONNECT_ROW_ACTION_CLASSNAME, trailingClassName)} onClick={event => onOpen(event.currentTarget)}><span data-slot="connect-row-action-pill" className={CONNECT_ROW_ACTION_PILL_CLASSNAME}>View request</span></Button>
       : status === "connected" || status === "pending_outgoing" ? <span data-connect-role="description" className={cn("w-20 text-end text-xs leading-snug text-muted-foreground sm:w-24", trailingClassName)}>{status === "connected" ? "Connected" : "Request sent"}</span> : null}
-    {error ? <p data-connect-role="description" role="alert" className="col-span-full text-sm text-destructive">{error}</p> : null}
-    {connectionError ? <p data-connect-role="description" role="alert" className="col-span-full text-sm text-destructive">{connectionError}</p> : null}
+    {error ? <p data-connect-role="description" role="alert" className="col-span-full text-[12px] text-destructive">{error}</p> : null}
+    {connectionError ? <p data-connect-role="description" role="alert" className="col-span-full text-[12px] text-destructive">{connectionError}</p> : null}
   </li>;
 }

@@ -2,6 +2,7 @@
 
 import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
+import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -413,6 +414,19 @@ function conversationPreview(conversation: InboxConversation): string {
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
+  const requestStatus = latest.requestPresentation?.requestStatus;
+  if (requestStatus === "cancelled") {
+    return latest.senderIsViewer ? "You cancelled the request" : "Request cancelled";
+  }
+  if (requestStatus === "expired") {
+    return "Request expired";
+  }
+  if (requestStatus === "declined") {
+    return latest.senderIsViewer ? "Request declined" : "You declined the request";
+  }
+  if (requestStatus === "answered") {
+    return "Answered request";
+  }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const preview = `${prefix}${walletMessagePreview(latest.content) || (latest.attachment ? latest.attachment.kind[0]!.toUpperCase() + latest.attachment.kind.slice(1) : "")}`.replace(/\s+/g, " ").trim();
   const maxLength = 88;
@@ -1658,6 +1672,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return () => { removeLifecycle(); removeLayers(); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, [isCurrentRead, routeSelection, activeConversationId, loadingThread, messages, readRevision, thread.conversation?.unreadCount, user, userId, blockingLayer, messageSearchQuery, bottomIsUncovered, selectionGeneration, inboxFilter, filteredItems, forgetFilteredInbox]);
 
+  const acknowledging = useRef<Set<string>>(new Set());
+  const mountedDeliveryRef = useRef(true);
+  useEffect(() => {
+    mountedDeliveryRef.current = true;
+    return () => {
+      mountedDeliveryRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    acknowledging.current.clear();
+  }, [userId]);
+
   useEffect(() => {
     if (!user || !userId) return;
     // An inbox preview contains the received body too. A push hint alone never
@@ -1667,30 +1693,55 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ...(!loadingThread && activeConversationId ? messages : [])];
     const batches = new Map<string, Set<string>>();
     for (const message of received) {
-      if (message.senderIsViewer || message.deliveredAt || message.readAt || message.deletedForEveryoneAt || acknowledged.current.has(message.id)) continue;
+      if (
+        message.senderIsViewer ||
+        message.deliveredAt ||
+        message.readAt ||
+        message.deletedForEveryoneAt ||
+        acknowledged.current.has(message.id) ||
+        acknowledging.current.has(message.id)
+      ) continue;
       const batch = batches.get(message.conversationId) ?? new Set<string>();
       if (batch.size < 100) batch.add(message.id);
       batches.set(message.conversationId, batch);
     }
     if (!batches.size) return;
-    const generation = selectionGeneration.current;
-    let cancelled = false;
-    const current = () => !cancelled && generation === selectionGeneration.current && ownerRef.current === userId;
+    const owner = userId;
+    const current = () => mountedDeliveryRef.current && ownerRef.current === owner;
+    const queuedIds: string[] = [];
+    for (const batch of batches.values()) {
+      for (const id of batch) {
+        acknowledging.current.add(id);
+        queuedIds.push(id);
+      }
+    }
     void (async () => {
+      let anySucceeded = false;
       try {
         const idToken = await user.getIdToken();
         if (!current()) return;
         for (const [conversationId, batch] of batches) {
           if (!current()) return;
           const messageIds = [...batch];
-          await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
-          if (!current()) return;
-          messageIds.forEach(id => acknowledged.current.add(id));
+          try {
+            await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
+            if (!current()) return;
+            messageIds.forEach(id => acknowledged.current.add(id));
+            anySucceeded = true;
+          } catch {
+            // Isolate failures per conversation so one stale batch never blocks
+            // delivery receipts for other conversations.
+          } finally {
+            messageIds.forEach(id => acknowledging.current.delete(id));
+          }
         }
-        setDeliveryRevision(value => value + 1);
-      } catch { /* A later history refresh retries; never invent a delivered state. */ }
+        if (anySucceeded && current()) {
+          setDeliveryRevision(value => value + 1);
+        }
+      } catch {
+        queuedIds.forEach(id => acknowledging.current.delete(id));
+      }
     })();
-    return () => { cancelled = true; };
   }, [activeConversationId, loadingThread, messages, inboxItems, isFilteredInbox, filteredItems, user, userId, deliveryRevision, selectionGeneration]);
 
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
@@ -1744,6 +1795,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           [
             directMessagePlainText(message.content),
             sharedCardSearchTextRef.current.get(message.id) ?? null,
+            message.attachment?.name ?? null,
+            message.requestPresentation?.question ?? null,
             message.replyTo && !message.replyTo.deletedForEveryoneAt
               ? directMessagePlainText(message.replyTo.content) : null,
           ]
@@ -1785,6 +1838,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     errorCode: !hasRouteSelection && (isFilteredInbox ? listError : isCurrentInbox && inboxError) ? "direct_messages_read"
       : threadError ? "direct_messages_read" : null,
   } as const;
+  const galleryGeneration = operationGeneration.current;
+  const galleryEpoch = snapshotVaultSessionEpoch();
+  const galleryPrincipal = snapshotValidatedAuthSessionOwner();
+  const galleryVisitCurrent = () => Boolean(userId && galleryPrincipal && galleryPrincipal.userId === userId
+    && ownerRef.current === userId && isValidatedAuthSessionOwnerCurrent(galleryPrincipal)
+    && isVaultSessionEpochCurrent(galleryEpoch) && operationGeneration.current === galleryGeneration
+    && readAdmission.current.ownerId === userId && readAdmission.current.scope === readScope
+    && readAdmission.current.admitted && !readAdmission.current.resolvingSelection && readAdmission.current.lane === "people");
   const normalizedInboxSearch = inboxSearch.trim().toLocaleLowerCase();
   const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen && inboxFilter === "all" });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
@@ -2994,7 +3055,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
                   onPrefetch={() => prefetchConversation(conversation)}
-                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                  actions={user && userId ? closeMenu => <MessageMuteMenuItem onSaved={closeMenu} key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
                     initialFavorite={typeof conversation.favorite === "boolean" ? conversation.favorite : inboxFilter === "favorites" ? true : undefined}
@@ -3041,12 +3102,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     setChatDeleteRequest({ ownerId: userId, conversation });
                   }}
                 >
+                  <PeerProfileLink href={snapshotValidatedAuthSessionOwner()?.userId === userId && conversation.peerPersonRef ? buildPersonProfileRoute(conversation.peerPersonRef, { from: ROUTES.ONE_MESSAGES }) : null}
+                    label={conversationLabel(conversation)}>
                   <ConnectionPersonAvatar personRef={conversation.peerPersonRef}
                     label={conversationLabel(conversation)}
                     photoUrl={conversation.peerPhotoUrl}
                     size="list"
                     className={styles.conversationAvatar}
                   />
+                  </PeerProfileLink>
                   <span className={styles.conversationCopy}>
                     <span className={styles.conversationName}>
                       {conversationLabel(conversation)}
@@ -3055,7 +3119,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <span className={styles.conversationPreview}>
                       {!(active && pendingOutgoing) && conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
                         ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
-                      <span>{active && pendingOutgoing ? `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}` : conversationPreview(conversation)}</span>
+                      <span>
+                        {active && pendingOutgoing ? (
+                          `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}`
+                        ) : (
+                          <DirectMessageInboxLocationPreview
+                            content={conversation.latestMessageRemoval || conversation.latestMessage?.deletedForEveryoneAt ? "" : conversation.latestMessage?.content ?? ""}
+                            senderIsViewer={Boolean(conversation.latestMessage?.senderIsViewer)}
+                            fallback={conversationPreview(conversation)}
+                          />
+                        )}
+                      </span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -3069,6 +3143,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-label="Pinned chat"
                       />
                     ) : null}
+                    {conversation.favorite ? <Star weight="fill" className="h-3 w-3 text-muted-foreground" aria-label="Favorite chat" /> : null}
                     {conversation.muted ? (
                       <BellOff
                         className="h-3 w-3 text-muted-foreground"
@@ -3530,6 +3605,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </button>
                                     ) : null}
                                     <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      requestPresentation={message.requestPresentation}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
                                       onSearchTextChange={registerSharedCardSearchText}
@@ -3561,7 +3637,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {formatMessageTime(message.createdAt)}
                                       </time>
                                     </span>
-                                    {message.senderIsViewer ? (
+                                    {message.senderIsViewer && !message.deletedForEveryoneAt ? (
                                       <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
@@ -3897,7 +3973,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <label className="sr-only" htmlFor="direct-message-draft">
-                      {hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
+                      {attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
                     </label>
                     <textarea
                       id="direct-message-draft"
@@ -3914,7 +3990,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       }}
                       onPaste={(event) => guardMessagePaste(event, setComposerError)}
                       onBeforeInput={(event) => guardMessageTyping(event, setComposerError)}
-                      placeholder={hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
+                      placeholder={attachment && attachment.type !== "audio/wav" ? "Add a caption" : hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
                       maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                       disabled={!canCompose || recordingVoice}
                       readOnly={sending || hasUnconfirmedSend}
@@ -4161,6 +4237,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         starredMessageIds={bookmarks.starredMessageIds}
         onJumpToMessage={(messageId) => void jumpToOriginal(messageId)}
         onToggleStar={toggleStarMessage}
+        isCurrentVisit={galleryVisitCurrent}
+        loadAttachment={async (message, isCurrent) => {
+          const current = () => isCurrent() && galleryVisitCurrent() && message.conversationId === activeConversationId;
+          if (!user || !current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          const idToken = await user.getIdToken();
+          if (!current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          const blob = await DirectMessagesService.getAttachment({ idToken, conversationId: message.conversationId,
+            messageId: message.id, isEffectCurrent: current });
+          if (!current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          return blob;
+        }}
+        onForward={message => {
+          if (!galleryVisitCurrent() || !userId || !galleryPrincipal) return;
+          const latest = messagesRef.current.find(item => item.id === message.id && item.conversationId === message.conversationId);
+          if (!latest || latest.deletedForEveryoneAt || latest.content !== message.content || latest.editedAt !== message.editedAt
+            || JSON.stringify(latest.attachment ?? null) !== JSON.stringify(message.attachment ?? null)) return;
+          setMediaGalleryOpen(false);
+          setForwardRequest({ message: latest, ownerId: userId, selection: routeSelection,
+            generation: galleryGeneration, principal: galleryPrincipal });
+        }}
       />
       {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
         <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}

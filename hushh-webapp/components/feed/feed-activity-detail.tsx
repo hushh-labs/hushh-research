@@ -91,23 +91,23 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
   const paymentSelection = state.value ? feedPaymentSelection(item, selected) : null;
   const earlier = state.value?.milestones.filter(step => step.id !== selected.id) || [];
   return <SettingsDetailPanel open onOpenChange={open => { if (!open) onClose(); }}
-    mobilePresentation="sheet" title={paymentMatch ? "Receipt" : view?.label || "Activity"} description={paymentMatch ? undefined : view?.description || undefined} headerTextOverflow="wrap">
-    <div className="space-y-4 px-4 pb-5" data-testid="feed-activity-detail">
-      {!state.value && !state.failed ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : null}
-      {state.failed ? <div className="flex items-center justify-between gap-3"><p role="status" className="text-sm text-muted-foreground">Activity unavailable</p><Button variant="ghost" onClick={() => setRetry(value => value + 1)}>Try again</Button></div> : null}
+    mobilePresentation="sheet" surfaceClassName="feed-surface-sheet" title={paymentMatch ? "Receipt" : view?.label || "Activity"} description={paymentMatch ? undefined : view?.description || undefined} headerTextOverflow="wrap">
+    <div className="space-y-4 px-4 pb-5" data-testid="feed-activity-detail" data-feed-surface="true">
+      {!state.value && !state.failed ? <p role="status" className="text-xs text-muted-foreground">Loading…</p> : null}
+      {state.failed ? <div className="flex items-center justify-between gap-3"><p role="status" className="text-xs text-muted-foreground">Activity unavailable</p><Button variant="ghost" className="min-h-11 px-3" onClick={() => setRetry(value => value + 1)}>Try again</Button></div> : null}
       {state.value ? <>
-        {paymentSelection ? <FeedPaymentResult selection={paymentSelection} isCurrent={isCurrent} /> : paymentMatch ? <p role="status" className="text-sm text-muted-foreground">Receipt unavailable</p> : null}
+        {paymentSelection ? <FeedPaymentResult selection={paymentSelection} isCurrent={isCurrent} /> : paymentMatch ? <p role="status" className="text-xs text-muted-foreground">Receipt unavailable</p> : null}
         {!paymentMatch ? <time className="block text-xs text-muted-foreground" dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString()}</time> : null}
-        {target && !paymentMatch ? <Button asChild><Link onClick={()=>armFeedSearchReturn(feedResultHref(target.href))} href={feedResultHref(target.href)} prefetch={false}>{target.label}</Link></Button> : null}
-        {earlier.length ? <section aria-label="Earlier steps"><h3 className="text-xs text-muted-foreground">Earlier steps</h3>
+        {target && !paymentMatch ? <Button asChild className="min-h-11"><Link onClick={()=>armFeedSearchReturn(feedResultHref(target.href))} href={feedResultHref(target.href)} prefetch={false}>{target.label}</Link></Button> : null}
+        {earlier.length ? <section aria-label="Earlier steps"><h3 className="text-sm font-semibold text-muted-foreground">Earlier steps</h3>
           <ol className="divide-y">{earlier.map(step => {
             const copy = presentFeedMilestone(step);
-            return <li key={step.id} className="flex items-start justify-between gap-4 py-3 text-sm">
+            return <li key={step.id} className="flex items-start justify-between gap-4 py-3 text-xs">
               <span className="min-w-0 break-words">{copy.person && copy.description ? copy.description : copy.label}</span>
               <time className="shrink-0 text-xs text-muted-foreground" dateTime={step.created_at}>{new Date(step.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
             </li>;
           })}</ol>
-          {state.value.next_cursor ? <Button variant="ghost" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading…" : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
+          {state.value.next_cursor ? <Button variant="ghost" className="min-h-11 px-3" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? "Loading…" : earlierFailed ? "Try again" : "Earlier steps"}</Button> : null}
         </section> : null}
       </> : null}
     </div>

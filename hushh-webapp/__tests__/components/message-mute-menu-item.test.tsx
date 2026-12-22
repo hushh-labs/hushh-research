@@ -131,3 +131,14 @@ it("seeds known favorite state immediately without waiting for the preferences r
   </DropdownMenuContent></DropdownMenu>);
   expect(screen.getByRole("menuitem", { name: "Remove from favorites" })).toBeVisible();
 });
+
+it("notifies menu dismissal only after the preference write succeeds", async () => {
+  const saved = vi.fn();
+  api.get.mockResolvedValue({ conversationId: "chat", muted: false });
+  render(<DropdownMenu open><DropdownMenuTrigger>Options</DropdownMenuTrigger><DropdownMenuContent>
+    <MessageMuteMenuItem ownerId="alice" conversationId="chat" getIdToken={async () => "token"} onSaved={saved} />
+  </DropdownMenuContent></DropdownMenu>);
+  expect(saved).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+});

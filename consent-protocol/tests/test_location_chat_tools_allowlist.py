@@ -2,6 +2,7 @@ from hushh_mcp.agents.location.tools import (
     V2_LOCATION_TOOLS,
     list_incoming_location_shares,
     list_public_links,
+    open_map,
     propose_location_view,
     propose_public_link,
     refer_location_recipient,
@@ -9,6 +10,7 @@ from hushh_mcp.agents.location.tools import (
     request_device_location_permission,
     request_incoming_choice,
     revoke_public_link,
+    search_places,
 )
 
 
@@ -26,4 +28,6 @@ def test_location_tools_are_exactly_the_capabilities_with_no_generated_action():
         refer_location_recipient,
         request_incoming_choice,
         request_confirmation,
+        search_places,
+        open_map,
     }

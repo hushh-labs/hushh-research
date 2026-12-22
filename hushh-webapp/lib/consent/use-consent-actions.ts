@@ -16,6 +16,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
+import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import {
   buildConsentExportForScope,
   ConsentExportNoDataError,
@@ -93,6 +94,22 @@ export interface ConsentActionState {
   kind: ConsentActionKind;
   requestId?: string;
   scope?: string;
+}
+
+/**
+ * Whether `action` is stopping this grant. Two people can hold the same scope,
+ * so the scope alone decides only when either side has no request id.
+ */
+export function isStoppingGrant(
+  action: ConsentActionState,
+  scope?: string | null,
+  requestId?: string | null,
+): boolean {
+  const wantedScope = String(scope || "").trim();
+  if (action.kind !== "revoke" || !wantedScope) return false;
+  if (action.scope !== wantedScope) return false;
+  const wantedId = String(requestId || "").trim();
+  return !wantedId || !action.requestId || action.requestId === wantedId;
 }
 
 export interface ConsentMutationDetail {
@@ -177,6 +194,21 @@ function extractConsentActionError(errorText: string, fallback: string): string 
  */
 function quietConsentError(error: unknown, fallback: string): Error {
   return new OwnerFacingConsentError(ownerFacingConsentError(error, fallback), { cause: error });
+}
+
+/** Opens the access just allowed, where the owner can review or stop it. */
+function viewAccessToast(requestId: string) {
+  return {
+    duration: 6000,
+    action: {
+      label: "View",
+      onClick: () =>
+        requestInternalAppNavigation({
+          href: buildConsentCenterHref("active", { requestId }),
+          scroll: false,
+        }),
+    },
+  };
 }
 
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
@@ -327,13 +359,8 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
   );
 
   const isScopeBusy = useCallback(
-    (scope?: string | null) => {
-      const normalized = String(scope || "").trim();
-      if (!normalized) return false;
-      return activeActions.some(
-        (action) => action.kind === "revoke" && action.scope === normalized
-      );
-    },
+    (scope?: string | null, requestId?: string | null) =>
+      activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
     [activeActions]
   );
 
@@ -706,7 +733,12 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         toast.promise(promise, {
           id: toastId,
           loading: "Allowing...",
-          success: (data) => data,
+          success: (data) => ({
+            message: data,
+            ...(paidPendingPayment.current.has(consent.id)
+              ? {}
+              : viewAccessToast(consent.id)),
+          }),
           error: (err) => ownerFacingConsentError(err, APPROVE_FAILED),
           duration: 3000,
         });
@@ -875,7 +907,14 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
                   : kind === "deny"
                     ? "Declined. Nothing was shared."
                     : "Shared what you chose. The rest was declined."),
-              { id: progressKey, duration: 3000 },
+              {
+                id: progressKey,
+                duration: 3000,
+                // The allowed items come first, so this names a live access.
+                ...(kind !== "deny" && !awaitingBuyerPayment
+                  ? viewAccessToast(requestIds[0]!)
+                  : {}),
+              },
             );
           }
           return;
@@ -1006,7 +1045,12 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       // Two people can hold the same scope; the lock is per grant, not per scope.
       const actionKey = `revoke:${normalizedScope}:${normalizedRequestId ?? ""}`;
       return runWithActionLock(
-        { key: actionKey, kind: "revoke", scope: normalizedScope },
+        {
+          key: actionKey,
+          kind: "revoke",
+          scope: normalizedScope,
+          requestId: normalizedRequestId,
+        },
         async () => {
       if (!userId) return;
 
@@ -1083,7 +1127,11 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           });
         }
         
-        emitSuccessfulMutation({ action: "revoke", scope: normalizedScope });
+        emitSuccessfulMutation({
+          action: "revoke",
+          scope: normalizedScope,
+          requestId: normalizedRequestId,
+        });
       } catch (err) {
         console.error("Error revoking consent:", err);
         // Quiet callers own the reporting, so they have to be told. Without

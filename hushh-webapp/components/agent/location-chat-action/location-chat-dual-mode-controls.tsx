@@ -498,6 +498,30 @@ export function DualModeDurationPills({
   );
 }
 
+export function DualModeInlineActions({
+  host,
+  testId,
+  ariaLabel,
+  children,
+}: {
+  host?: HTMLElement | null;
+  testId?: string;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  return renderInHost(
+    <div
+      data-testid={testId}
+      role={ariaLabel ? "group" : undefined}
+      aria-label={ariaLabel}
+      className="mt-2.5 flex flex-wrap items-center gap-2"
+    >
+      {children}
+    </div>,
+    host,
+  );
+}
+
 export function DualModeChoicePills({
   host,
   targets,
@@ -506,6 +530,8 @@ export function DualModeChoicePills({
   canOfferPublicFallback = false,
   canOfferConnectionsFallback = false,
   emptyCircle,
+  primaryActions,
+  statusNotice,
   onSelectTarget,
   onChoosePublicLink,
   onChooseConnections,
@@ -518,6 +544,8 @@ export function DualModeChoicePills({
   canOfferPublicFallback?: boolean;
   canOfferConnectionsFallback?: boolean;
   emptyCircle?: { id: string; name: string };
+  primaryActions?: ReactNode;
+  statusNotice?: ReactNode;
   onSelectTarget: (target: MainLocationTarget) => void;
   onChoosePublicLink?: () => void;
   onChooseConnections?: () => void;
@@ -570,7 +598,9 @@ export function DualModeChoicePills({
     );
   }
 
-  if (!canOfferPublicFallback && !canOfferConnectionsFallback && !emptyCircle) return null;
+  if (!primaryActions && !canOfferPublicFallback && !canOfferConnectionsFallback && !emptyCircle) {
+    return null;
+  }
 
   return renderInHost(
     <div
@@ -579,6 +609,7 @@ export function DualModeChoicePills({
       role="group"
       aria-label="Alternative sharing options"
     >
+      {primaryActions}
       {emptyCircle ? (
         <Button
           asChild
@@ -628,6 +659,7 @@ export function DualModeChoicePills({
       >
         Cancel
       </Button>
+      {statusNotice}
     </div>,
     host,
   );

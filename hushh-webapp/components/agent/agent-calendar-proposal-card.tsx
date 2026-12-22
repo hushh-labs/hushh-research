@@ -329,7 +329,7 @@ export function AgentCalendarProposalCard({
           <SelectContent className={calendarPresentation.portal}>{timeOptions.map(start => <SelectItem key={start} value={start}>{formatDateTime(start, displayZone)}</SelectItem>)}</SelectContent>
         </Select> : <p className="text-sm text-muted-foreground">This window has passed. Ask One to find a new available time.</p>}
       </div> : null}
-      <div className="mt-5 space-y-2">
+      <div className="mt-5 space-y-2" data-chat-latest-controls="true">
         {onChangeTime && !isCancel ? (
           <div className="flex justify-end">
             <Button

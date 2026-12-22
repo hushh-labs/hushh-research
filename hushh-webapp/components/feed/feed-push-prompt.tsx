@@ -220,6 +220,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   if (permission === "unsupported") return null;
 
   const enable = async () => {
+    if (isRetryingPushRegistration || isRequestingPermission) return;
     setIsRequestingPermission(true);
     try {
       if (Capacitor.isNativePlatform()) {
@@ -403,7 +404,7 @@ export function FeedPushPromptView({
                 variant="none"
                 effect="fade"
                 size="sm"
-                className="h-[30px] min-h-[30px] min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+                className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
                 disabled={isBusy}
                 onClick={() => void enable()}
               >
@@ -455,7 +456,7 @@ export function FeedPushPromptView({
         <div className="min-w-0 flex-1">
           <p
             data-profile-role="description"
-            className="text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
+            className="text-[12px] font-medium leading-[16px] text-[color:var(--app-primary-label)]"
           >
             {isBusy ? "Reconnecting notifications…" : message}
           </p>
@@ -481,7 +482,7 @@ export function FeedPushPromptView({
               variant="none"
               effect="fade"
               size="sm"
-              className="h-7 min-h-7 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+              className="h-11 min-h-11 min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-semibold leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
               disabled={isBusy}
               onClick={() => void enable()}
             >
@@ -493,7 +494,7 @@ export function FeedPushPromptView({
               type="button"
               aria-label="Dismiss notification prompt"
               onClick={onDismiss}
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X aria-hidden="true" className="size-4" />
             </button>

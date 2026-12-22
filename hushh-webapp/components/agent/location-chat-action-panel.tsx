@@ -13,9 +13,11 @@ import { LocationChatSend } from "./location-chat-action/location-chat-send";
 import {
   DualModeChoicePills,
   DualModeDurationPills,
+  DualModeInlineActions,
   DualModeShareChooser,
   type DualModeShareStep,
 } from "@/components/agent/location-chat-action/location-chat-dual-mode-controls";
+import { Button } from "@/components/ui/button";
 import {
   isLocationProposalDismissed,
   markLocationProposalDismissed,
@@ -2818,6 +2820,92 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     })();
   }
 
+  const showDualChoicePills =
+    !paused && allowReview && stage === "choose" && !chosenOrSingle && Boolean(currentChoice) && !viewCanOfferAsk;
+  const pendingTier2Matches = tier2Matches.filter((match) => match.relationship === "none");
+  const hasThreeTierActions =
+    !paused &&
+    allowReview &&
+    (stage === "choose" || stage === "terms" || stage === "review" || stage === "settled") &&
+    (pendingTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
+  const embedThreeTierInChoicePills =
+    showDualChoicePills && (currentChoice?.targets.length ?? 0) === 0;
+  const threeTierActionButtons = hasThreeTierActions ? (
+    <>
+      {pendingTier2Matches.map((match) => {
+        const alreadySent = sentConnectIds.includes(match.userId);
+        return (
+          <Button
+            key={match.userId}
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={alreadySent || sendingConnectId !== null}
+            onClick={async () => {
+              if (!ownerId || alreadySent || sendingConnectId) return;
+              setSendingConnectId(match.userId);
+              setError(undefined);
+              try {
+                await sendChatConnectionRequest({
+                  ownerId,
+                  addresseeUserId: match.userId,
+                });
+                setSentConnectIds((prev) => [...prev, match.userId]);
+                setCopiedInviteNotice(
+                  `Connection request sent to ${match.displayName}. Once they accept, you can share your location with them right away.`,
+                );
+              } catch (caught) {
+                setError(
+                  caught instanceof Error
+                    ? caught.message
+                    : `Couldn’t send connection request to ${match.displayName}.`,
+                );
+              } finally {
+                setSendingConnectId(null);
+              }
+            }}
+            className="min-h-11 rounded-full px-4"
+          >
+            {alreadySent
+              ? `Request sent to ${match.displayName}`
+              : sendingConnectId === match.userId
+                ? `Sending to ${match.displayName}…`
+                : `Send connection request to ${match.displayName}`}
+          </Button>
+        );
+      })}
+      {tier3NotOnHussh.length > 0 ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            const invite = buildInviteToOneShare();
+            if (!invite) return;
+            void navigator.clipboard
+              ?.writeText(invite.url)
+              .then(() => {
+                setCopiedInviteNotice(
+                  `Invite link copied for ${tier3NotOnHussh.join(", ")} (${invite.url}).`,
+                );
+              })
+              .catch(() => shareLink(invite).catch(() => undefined));
+          }}
+          className="min-h-11 rounded-full px-4"
+        >
+          {tier3NotOnHussh.length === 1
+            ? `Copy invite link for ${tier3NotOnHussh[0]}`
+            : `Copy invite link (${tier3NotOnHussh.length} people)`}
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+  const threeTierStatusNotice = copiedInviteNotice ? (
+    <p role="status" className="w-full text-xs text-muted-foreground">
+      {copiedInviteNotice}
+    </p>
+  ) : null;
+
   if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share" && stage !== "check-in" && stage !== "self-location") return <>
     <LocationChatPermissionRecovery
       issue={permissionIssue}
@@ -2891,13 +2979,15 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         onCancel={dismiss}
       />
     ) : null}
-    {!paused && allowReview && stage === "choose" && !chosenOrSingle && currentChoice && !viewCanOfferAsk ? (
+    {showDualChoicePills && currentChoice ? (
       <DualModeChoicePills
         host={sendHost}
         targets={(currentChoice.targets ?? []).slice(choicePage.start, choicePage.end)}
         startIndex={choicePage.start}
         busy={busy}
         emptyCircle={currentChoice.emptyCircle}
+        primaryActions={embedThreeTierInChoicePills ? threeTierActionButtons : undefined}
+        statusNotice={embedThreeTierInChoicePills ? threeTierStatusNotice : undefined}
         canOfferPublicFallback={
           currentChoice.targets.length === 0 &&
           (intent.action === "share_live" || intent.action === "share_private" || intent.action === "share_options")
@@ -2956,84 +3046,15 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         onSend={() => switchViewToAsk(currentChoice.label)}
         onCancel={dismiss} />
     ) : null}
-    {!paused &&
-    allowReview &&
-    (stage === "choose" || stage === "terms" || stage === "review" || stage === "settled") &&
-    (tier2Matches.length > 0 || tier3NotOnHussh.length > 0) ? (
-      <div
-        data-testid="location-chat-three-tier-actions"
-        className="mt-2 flex flex-wrap items-center gap-2"
+    {hasThreeTierActions && !embedThreeTierInChoicePills ? (
+      <DualModeInlineActions
+        host={sendHost}
+        testId="location-chat-three-tier-actions"
+        ariaLabel="Connection and invite actions"
       >
-        {tier2Matches
-          .filter((match) => match.relationship === "none")
-          .map((match) => {
-            const alreadySent = sentConnectIds.includes(match.userId);
-            return (
-              <button
-                key={match.userId}
-                type="button"
-                disabled={alreadySent || sendingConnectId !== null}
-                onClick={async () => {
-                  if (!ownerId || alreadySent || sendingConnectId) return;
-                  setSendingConnectId(match.userId);
-                  setError(undefined);
-                  try {
-                    await sendChatConnectionRequest({
-                      ownerId,
-                      addresseeUserId: match.userId,
-                    });
-                    setSentConnectIds((prev) => [...prev, match.userId]);
-                    setCopiedInviteNotice(
-                      `Connection request sent to ${match.displayName}. Once they accept, you can share your location with them right away.`,
-                    );
-                  } catch (caught) {
-                    setError(
-                      caught instanceof Error
-                        ? caught.message
-                        : `Couldn’t send connection request to ${match.displayName}.`,
-                    );
-                  } finally {
-                    setSendingConnectId(null);
-                  }
-                }}
-                className="inline-flex min-h-10 items-center rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
-              >
-                {alreadySent
-                  ? `Request sent to ${match.displayName}`
-                  : sendingConnectId === match.userId
-                    ? `Sending to ${match.displayName}…`
-                    : `Send connection request to ${match.displayName}`}
-              </button>
-            );
-          })}
-        {tier3NotOnHussh.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => {
-              const invite = buildInviteToOneShare();
-              if (!invite) return;
-              void navigator.clipboard
-                ?.writeText(invite.url)
-                .then(() => {
-                  setCopiedInviteNotice(
-                    `Invite link copied for ${tier3NotOnHussh.join(", ")} (${invite.url}).`,
-                  );
-                })
-                .catch(() => shareLink(invite).catch(() => undefined));
-            }}
-            className="inline-flex min-h-10 items-center rounded-full border border-border/70 bg-background px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-          >
-            {tier3NotOnHussh.length === 1
-              ? `Copy invite link for ${tier3NotOnHussh[0]}`
-              : `Copy invite link (${tier3NotOnHussh.length} people)`}
-          </button>
-        ) : null}
-        {copiedInviteNotice ? (
-          <p role="status" className="w-full text-xs text-muted-foreground">
-            {copiedInviteNotice}
-          </p>
-        ) : null}
-      </div>
+        {threeTierActionButtons}
+        {threeTierStatusNotice}
+      </DualModeInlineActions>
     ) : null}
     {stage === "settled" &&
     !error &&

@@ -107,6 +107,9 @@ export const sourceListSchema = z.object({
         source,
         subject: z.string(),
         sender: z.string(),
+        /** Both absent from older pods. `thread_ref` only groups the messages of this one list. */
+        received_at: z.string().nullish(),
+        thread_ref: z.string().optional(),
       }),
     )
     .max(12),
