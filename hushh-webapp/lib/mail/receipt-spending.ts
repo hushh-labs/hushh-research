@@ -1,3 +1,4 @@
+import { groupSettlement } from "./receipt-settlement";
 import { parseReceiptDate } from "./receipt-date";
 import { formatMinor } from "./receipt-money";
 import { summarizeMonth, type MonthReceipt, type MonthSummary } from "./receipt-month-summary";
@@ -36,7 +37,7 @@ export function receiptSpending(snapshot: ReceiptSnapshot | null): Breakdown {
       status: row.status,
       attentionReason: row.attention_reason,
       eventTimeline: row.events.map(event => ({ eventKind: event.kind })),
-      paymentConfirmed: row.events.some(e => e.status === "paid"),
+      ...groupSettlement(row.events.filter(e => !unavailable.has(e.ref)), row),
       amount: null,
       amountDecimal: row.amount,
       currency: row.currency,

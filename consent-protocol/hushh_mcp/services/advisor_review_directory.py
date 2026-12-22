@@ -315,6 +315,22 @@ def rank_candidates_by_persona(
     return enriched
 
 
+def is_dummy_advisor_profile(
+    *,
+    name: Any,
+    crd: Any,
+    firm_name: Any = None,
+) -> bool:
+    """Exclude dummy/placeholder test profiles with no numeric CRD, no firm, and a single-word lowercase name."""
+    crd_text = str(crd or "").strip()
+    has_real_crd = bool(crd_text and any(ch.isdigit() for ch in crd_text))
+    has_firm = bool(firm_name and str(firm_name).strip())
+    clean_name = str(name or "").strip()
+    if has_real_crd or has_firm:
+        return False
+    return not clean_name or (len(clean_name.split()) < 2 and clean_name.islower())
+
+
 def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=None, persona=None):
     database = get_db()
     has_more = False
@@ -347,6 +363,41 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         )
         has_more = directory["hasMore"]
         ids = [person["userId"] for person in directory["items"]]
+        # Global empty-query discovery applies SUGGESTED_DIRECTORY_CAP=15 before
+        # advisor_review_directory removes dev_uat/bypassed/test/placeholder rows.
+        # Supplement with verified non-test ria_profiles IDs and gate every candidate
+        # through OneLocationAgentService.search_directory_candidates below so real
+        # advisors (e.g. CRD-backed profiles) are never starved behind test rows.
+        if not connected and service is None and not str(query or "").strip() and page == 1:
+            try:
+                with database.engine.connect() as conn:
+                    caps = _get_schema_capabilities(conn, database.engine)
+                    if caps.get("has_mp"):
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            LEFT JOIN marketplace_public_profiles mp ON mp.user_id = r.user_id
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                              AND COALESCE(to_jsonb(mp)->'metadata'->>'is_test_profile', 'false') <> 'true'
+                            LIMIT 60"""
+                    else:
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                            LIMIT 60"""
+                    verified_ids = conn.execute(text(verified_sql)).scalars().all()
+                ids = list(dict.fromkeys([*ids, *verified_ids]))
+            except Exception:  # noqa: BLE001 - preserve directory_search results on minimal test DBs
+                pass
     else:
         with database.engine.connect() as conn:
             ids = (
@@ -362,7 +413,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
     visible = OneLocationAgentService().search_directory_candidates(
         owner_user_id=viewer,
         candidate_user_ids=list(ids),
-        limit=30,
+        limit=max(30, len(ids)),
         include_recommendations=service is None,
     )
     eligible_ids = {person["userId"] for person in visible["items"]}
@@ -502,11 +553,17 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             crd_raw = str(row["crd"] or "").strip()
             crd_key = crd_raw.lower()
             name_lower = str(row["display_name"] or "").strip().lower()
+            firm_name = firm_by_rid.get(str(row["ria_profile_id"] or "").strip()) or None
             if (
                 status_val == "bypassed"
                 or status_val not in verified_statuses
                 or crd_key.startswith(("dev_uat", "dev-uat", "uat-qa"))
                 or "dev/uat" in name_lower
+                or is_dummy_advisor_profile(
+                    name=row["display_name"],
+                    crd=crd_raw,
+                    firm_name=firm_name,
+                )
             ):
                 continue
             person_ref = str(row["public_person_ref"])
@@ -514,7 +571,6 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 continue
             city_area, country_code = contacts_by_uid.get(uid, (None, None))
             locality = city_area or country_code or mp_hint_by_uid.get(uid) or None
-            firm_name = firm_by_rid.get(str(row["ria_profile_id"] or "").strip()) or None
             fee_list = [
                 str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
             ]

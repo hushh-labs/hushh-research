@@ -527,90 +527,103 @@ async def search_verified_advisors(
     aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
     cross_border_kws = ("cross-border", "international", "nri", "global", "india", "lrs", "tax")
 
-    scored: list[tuple[int, list[str], dict[str, Any]]] = []
-    for adv in raw_advisors:
-        loc_label = _advisor_locality_label(adv)
-        searchable = " ".join(
-            [
-                str(adv.get("name") or ""),
-                str(adv.get("firm") or ""),
-                str(adv.get("crd") or ""),
-                str(adv.get("secNumber") or ""),
-                str(adv.get("bio") or ""),
-                loc_label,
-                " ".join(str(s) for s in (adv.get("specialties") or [])),
-            ]
-        ).lower()
-        spec_text = " ".join(str(s) for s in (adv.get("specialties") or [])).lower()
-        if spec_lower and spec_lower not in spec_text and spec_lower not in searchable:
-            continue
-        if q_lower:
-            tokens = [tok for tok in q_lower.split() if tok]
-            if not all(tok in searchable for tok in tokens):
-                continue
-        score = 0
-        factors: list[str] = []
-        raw_crd = str(adv.get("crd") or "").strip()
-        raw_firm = str(adv.get("firm") or adv.get("firmName") or "").strip()
-        if raw_crd and any(ch.isdigit() for ch in raw_crd):
-            score += 20
-        elif not raw_firm:
-            score -= 50
-        if adv.get("connected"):
-            score += 6
-            factors.append("Existing One connection")
-        if adv.get("ready"):
-            score += 4
-        if spec_lower and spec_lower in spec_text:
-            score += 22
-            factors.append(f"Specialty match ({clean_specialty})")
-        if q_lower and q_lower in str(adv.get("name") or "").lower():
-            score += 15
-
-        # Canonical persona scoring shared with Finance Advisor discovery (R25 parity).
-        if is_cross_border:
-            hits = sum(1 for kw in cross_border_kws if kw in searchable)
-            if hits:
-                score += min(32, hits * 11)
-                factors.append("Cross-border / global fit")
-        elif inferred_persona is not None:
-            persona_pts = score_advisor_for_persona(
-                adv,
-                inferred_persona,
-                equity_pct=equity_pct,
-                largest_weight_pct=largest_weight_pct,
-                losing_count=losing_count,
-                locality=eff_locality,
-            )
-            score += persona_pts
-            if inferred_persona == "careful" and persona_pts > 0:
-                factors.append("Careful tax, estate & downside fit")
-            elif inferred_persona == "growth" and persona_pts > 0:
-                factors.append("Equity concentration & growth fit")
-            elif inferred_persona == "balanced" and persona_pts > 0:
-                factors.append("Balanced retirement & rebalancing fit")
-        elif tech_pct >= 35.0:
-            hits = sum(1 for kw in aggressive_kws if kw in searchable)
-            if hits:
-                score += min(28, hits * 9)
-                factors.append("Equity concentration & tax fit")
-
-        if eff_focus and any(
-            kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
-        ):
-            score += 4
-            factors.append(f"Holdings review fit ({eff_focus})")
-
-        if loc_lower:
-            if loc_lower in loc_label.lower():
-                if inferred_persona is None:
-                    score += 18
-                factors.append(f"Locality match ({eff_locality})")
-            elif "virtual" in loc_label.lower() or "nationwide" in loc_label.lower():
+    def _score_advisors(
+        candidates: list[dict[str, Any]], *, apply_filters: bool
+    ) -> list[tuple[int, list[str], dict[str, Any]]]:
+        items: list[tuple[int, list[str], dict[str, Any]]] = []
+        for adv in candidates:
+            loc_label = _advisor_locality_label(adv)
+            searchable = " ".join(
+                [
+                    str(adv.get("name") or ""),
+                    str(adv.get("firm") or ""),
+                    str(adv.get("crd") or ""),
+                    str(adv.get("secNumber") or ""),
+                    str(adv.get("bio") or ""),
+                    loc_label,
+                    " ".join(str(s) for s in (adv.get("specialties") or [])),
+                ]
+            ).lower()
+            spec_text = " ".join(str(s) for s in (adv.get("specialties") or [])).lower()
+            if apply_filters:
+                if spec_lower and spec_lower not in spec_text and spec_lower not in searchable:
+                    continue
+                if q_lower:
+                    tokens = [tok for tok in q_lower.split() if tok]
+                    if not all(tok in searchable for tok in tokens):
+                        continue
+            score = 0
+            factors: list[str] = []
+            raw_crd = str(adv.get("crd") or "").strip()
+            raw_firm = str(adv.get("firm") or adv.get("firmName") or "").strip()
+            if raw_crd and any(ch.isdigit() for ch in raw_crd):
+                score += 20
+            elif not raw_firm:
+                score -= 50
+            if adv.get("connected"):
                 score += 6
-                factors.append("Virtual availability")
+                factors.append("Existing One connection")
+            if adv.get("ready"):
+                score += 4
+            if spec_lower and spec_lower in spec_text:
+                score += 22
+                factors.append(f"Specialty match ({clean_specialty})")
+            if q_lower and q_lower in str(adv.get("name") or "").lower():
+                score += 15
 
-        scored.append((score, factors, adv))
+            # Canonical persona scoring shared with Finance Advisor discovery (R25 parity).
+            if is_cross_border:
+                hits = sum(1 for kw in cross_border_kws if kw in searchable)
+                if hits:
+                    score += min(32, hits * 11)
+                    factors.append("Cross-border / global fit")
+            elif inferred_persona is not None:
+                persona_pts = score_advisor_for_persona(
+                    adv,
+                    inferred_persona,
+                    equity_pct=equity_pct,
+                    largest_weight_pct=largest_weight_pct,
+                    losing_count=losing_count,
+                    locality=eff_locality,
+                )
+                score += persona_pts
+                if inferred_persona == "careful" and persona_pts > 0:
+                    factors.append("Careful tax, estate & downside fit")
+                elif inferred_persona == "growth" and persona_pts > 0:
+                    factors.append("Equity concentration & growth fit")
+                elif inferred_persona == "balanced" and persona_pts > 0:
+                    factors.append("Balanced retirement & rebalancing fit")
+            elif tech_pct >= 35.0:
+                hits = sum(1 for kw in aggressive_kws if kw in searchable)
+                if hits:
+                    score += min(28, hits * 9)
+                    factors.append("Equity concentration & tax fit")
+
+            if eff_focus and any(
+                kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
+            ):
+                score += 4
+                factors.append(f"Holdings review fit ({eff_focus})")
+
+            if loc_lower:
+                if loc_lower in loc_label.lower():
+                    if inferred_persona is None:
+                        score += 18
+                    factors.append(f"Locality match ({eff_locality})")
+                elif "virtual" in loc_label.lower() or "nationwide" in loc_label.lower():
+                    score += 6
+                    factors.append("Virtual availability")
+
+            items.append((score, factors, adv))
+        return items
+
+    scored = _score_advisors(raw_advisors, apply_filters=True)
+    filter_fallback = False
+    if not scored and raw_advisors and (q_lower or spec_lower):
+        # Never hide available directory advisors when an inferred specialty or
+        # multi-word query does not literally match an advisor's listed tags (R25).
+        scored = _score_advisors(raw_advisors, apply_filters=False)
+        filter_fallback = True
 
     if inferred_persona == "careful":
         scored.sort(
@@ -691,6 +704,17 @@ async def search_verified_advisors(
         "investor_persona": eff_persona or None,
         "locality": eff_locality or None,
         "count": len(results),
+        "filter_fallback": filter_fallback,
+        **(
+            {
+                "filter_note": (
+                    "No exact specialty or keyword tag match; returning top-ranked "
+                    "advisors from the One directory."
+                )
+            }
+            if filter_fallback
+            else {}
+        ),
         "advisors": results,
         "regulator_verify_reminder": REGULATOR_VERIFY_REMINDER,
     }
