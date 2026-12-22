@@ -84,7 +84,7 @@ export function peopleShareMessageId(ownerId: string, peerPersonRef: string, con
 
 /** Human-readable inbox preview label for People native opaque references. */
 export function peopleSharePreview(content: string): string | null {
-  if (answerRequestReference(content)) return "Scoped request";
+  if (answerRequestReference(content)) return "Document request";
   if (infoRequestReference(content)) return "Information request";
   if (locationShareReference(content)) return "Shared location";
   return null;
