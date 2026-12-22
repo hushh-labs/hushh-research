@@ -68,6 +68,8 @@ from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name, split
 
 _ROSTERS = "calendar_guest_rosters"
 _LAST_REVIEW = "calendar_last_review_turn"
+# The card waiting for each event: (action, event) to its proposal.
+_OPEN_REVIEWS = "calendar_open_reviews"
 _STATE_INTAKE = "temp:hussh:calendar_participant_intake"
 _STATE_EVIDENCE = "temp:hussh:calendar_owner_evidence"
 _MAX_PRIOR_MESSAGES = 6
@@ -206,11 +208,17 @@ def _close(context: Any, roster: GuestRoster) -> None:
     _store(context, _key(roster.action, roster.target), None)
 
 
-def close_review(context: Any, proposal_id: str) -> None:
-    """Forget the guest list whose review was carried out or withdrawn."""
+def close_review(context: Any, proposal_id: str, *, timed_out: bool = False) -> None:
+    """Forget the guest list whose review is over.
+
+    A review that only timed out was never answered, so the messages behind it may still
+    be the request a later edit belongs to. They are read again, and the list is not kept.
+    """
     roster = _reviewed_by(context, proposal_id)
     if roster is not None:
         _close(context, roster)
+    if timed_out:
+        write_private(context.state, _LAST_REVIEW, None)
 
 
 def drop_unfinished(context: Any) -> bool:
@@ -224,14 +232,52 @@ def drop_unfinished(context: Any) -> bool:
     return False
 
 
-def note_review(context: Any, action: str, proposal_id: str, target: str = "") -> None:
-    """Record the review that covers this exact roster."""
-    write_private(context.state, _LAST_REVIEW, str(getattr(context, "invocation_id", "") or ""))
+def note_review(
+    context: Any, action: str, proposal_id: str, target: str = "", *, account_id: str = "default"
+) -> None:
+    """Record the review that covers this exact roster, and which event it changes."""
+    turn = str(getattr(context, "invocation_id", "") or "")
+    write_private(context.state, _LAST_REVIEW, turn)
+    key = _key(action, target)
+    kept = {k: v for k, v in _open_reviews(context).items() if k != key}
+    kept[key] = {
+        "conversation_id": str(context.state.get("hussh:conversation_id") or ""),
+        "proposal_id": proposal_id,
+        "account_id": account_id,
+        "turn": turn,
+        "prepared_at": time.time(),
+    }
+    write_private(context.state, _OPEN_REVIEWS, dict(list(kept.items())[-_MAX_ROSTERS:]))
     roster = load_roster(context, action, target)
     if roster is not None:
         roster.proposal_id = proposal_id
         roster.revision += 1
         save_roster(context, roster)
+
+
+def _open_reviews(context: Any) -> dict[str, dict[str, Any]]:
+    held = read_private(context.state.get, _OPEN_REVIEWS)
+    conversation = str(context.state.get("hussh:conversation_id") or "")
+    return {
+        key: review
+        for key, review in (held if isinstance(held, dict) else {}).items()
+        if isinstance(review, dict) and review.get("conversation_id") == conversation
+    }
+
+
+def open_review(context: Any, action: str, target: str = "") -> dict[str, Any] | None:
+    """The last card prepared for this exact event, or for the newest meeting."""
+    return _open_reviews(context).get(_key(action, target))
+
+
+def open_review_by_id(context: Any, proposal_id: str) -> dict[str, Any] | None:
+    held = _open_reviews(context).values()
+    return next((review for review in held if review["proposal_id"] == proposal_id), None)
+
+
+def forget_open_review(context: Any, proposal_id: str) -> None:
+    kept = {k: v for k, v in _open_reviews(context).items() if v["proposal_id"] != proposal_id}
+    write_private(context.state, _OPEN_REVIEWS, kept or None)
 
 
 def confirmation_block(context: Any, proposal_id: str) -> dict[str, Any] | None:
@@ -894,6 +940,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         roster.removed, roster.proposal_id = [], ""  # That review had nobody; start clean.
 
     taken_in = roster.read == words.turn and roster.read_count >= len(words.messages)
+    draft = bool(guests or roster.unplaced)
     if intake is not None and messages and not taken_in:
 
         def leave_out(name: str) -> None:
@@ -927,13 +974,27 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         if intake.attendance != "not_said":
             roster.needs_guest = intake.attendance == "unclear"
     if action == "reschedule":
-        # The owner's words decide what happens to the current guests. A later edit that says
-        # nothing about them keeps what was already being prepared.
+        # The owner's words decide what happens to the current guests, never a list One sent.
+        # A later edit that says nothing about them keeps what was already being prepared.
         operation = roster.operation if roster.read == words.turn else "none"
-        if operation == "add" or (operation == "none" and guests and not roster.replaces):
-            roster.replaces = False
-        elif replaces_list:
-            roster.replaces = True
+        if operation in ("add", "replace"):
+            roster.replaces = operation == "replace"
+        elif not draft and not roster.unplaced and not (selected or contact_picks):
+            done(None)
+            return Review([], None)
+        if (
+            roster.replaces
+            and not (guests or roster.unplaced or names or named or bare)
+            and not (replaces_list and evidence.only_owner)
+        ):
+            return done(
+                _correction(
+                    "calendar_guest_list_needed",
+                    "The owner is changing who is on this event.",
+                    "Call again with everyone who stays in attendees. If the current guests are "
+                    "not known, open the event first.",
+                )
+            )
     replaces_list = roster.replaces
     if action == "reschedule" and not (given or guests or roster.unplaced):
         done(None)
@@ -1321,8 +1382,11 @@ __all__ = [
     "confirmation_block",
     "drop_unfinished",
     "enforced",
+    "forget_open_review",
     "load_roster",
     "note_review",
+    "open_review",
+    "open_review_by_id",
     "review_guests",
     "stored_rosters",
 ]
