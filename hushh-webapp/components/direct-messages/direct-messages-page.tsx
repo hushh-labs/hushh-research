@@ -2819,8 +2819,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <EmptyState
                 className={styles.inboxEmptyCard}
                 icon={<MessageCircle className="size-5" aria-hidden="true" />}
-                title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "No unread chats" : "No favorite chats" : "No chats yet"}
-                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? "Your other chats are in All." : "Choose a connection to start chatting."}
+                title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "You're all caught up" : "No favorites yet" : "No chats yet"}
+                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? inboxFilter === "unread" ? "No unread messages." : "Conversations you favorite will appear here." : "Choose a connection to start chatting."}
                 action={isFilteredInbox ? (
                   <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>
                     Show all chats
