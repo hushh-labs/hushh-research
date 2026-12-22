@@ -53,6 +53,7 @@ def intake(people=(), *, messages=(), **fields):
             "operation": "none",
             "removed": [],
             "chosen": [],
+            "not_guests": [],
             "other_words": list(messages),
             **fields,
             "participants": listed,
@@ -102,8 +103,12 @@ class Reader:
             attendance = self.attendance.get(text, attendance)
             if attendance is None and "just me" in text:
                 attendance = "only_owner"
+        phrases = [one.phrase for one in (*found.values(), *chosen, *removed)]
+        placed = set(re.findall(r"\w+", " ".join(phrases).casefold()))
         return intake(
             found.values(),
+            # A right answer says so when a word that matches someone known is no guest.
+            not_guests=[w for w in request.get("maybe_people", ()) if w not in placed],
             messages=[message["text"] for message in request["messages"]],
             operation=self.operation,
             chosen=chosen,

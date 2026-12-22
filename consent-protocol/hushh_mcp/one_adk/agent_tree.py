@@ -1830,8 +1830,8 @@ async def open_gmail_email_draft(
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
     active connections, never guesses an address, and reports an ambiguous or
     unknown name instead of opening the draft. When that question offers
-    choices, put the refs of the ones the owner picks in recipient_choices,
-    comma-separated, for To. Set to_self=True when the owner asks to email
+    choices, put the numbers (or refs) of the ones the owner picks in
+    recipient_choices, comma-separated. Set to_self=True when the owner asks to email
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
@@ -1860,13 +1860,10 @@ async def open_gmail_email_draft(
 
     from hushh_mcp.agents.email.chat_tools import resolve_owner_gmail_address
     from hushh_mcp.one_adk.email_draft_tool import (
-        draft_envelope,
         draft_field_refusal,
-        draft_names,
         draft_opened_result,
-        with_people,
+        resolve_draft,
     )
-    from hushh_mcp.one_adk.person_lookup import owner_said
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -1907,14 +1904,11 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await draft_envelope(user_id, fields, tool_context.state)
+    envelope = await resolve_draft(user_id, fields, tool_context)
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
-        names = draft_names(fields)
-        return await with_people(
-            user_id, envelope, names, directory_names=owner_said(tool_context, names)
-        )
+        return envelope
     payload: dict[str, Any] = {"kind": "gmail_email_draft", "instruction": instruction[:12_000]}
     file_id = str(drive_file_id or "").strip()
     if file_id:

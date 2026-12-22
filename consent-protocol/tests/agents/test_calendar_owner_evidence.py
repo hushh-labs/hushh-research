@@ -22,7 +22,7 @@ from pydantic import PrivateAttr
 from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, request_secrets
-from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
+from hushh_mcp.one_adk.chat_task_state import chat_task_instruction, record_chat_task_facts
 from tests.agents.calendar_participants import intake, use_contacts_grant
 from tests.agents.test_calendar_guest_clarification import GuestModel, agent, run_turn
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat
@@ -476,3 +476,95 @@ async def test_an_edit_after_the_card_was_cleaned_up_does_not_guess_the_guests(c
     chat.card_status = None
     result = await chat.say("Meet Giri at 6", hour=18, attendee_names=["Giri"])
     assert result["status"] == "confirmation_required" and chat.invited() == ["giri@example.com"]
+
+
+# --- Someone the owner knows never hides among the other words --------------------------
+
+_FILLER = "the launch slipped and we need to agree on the new date before friday so please"
+
+
+def _long(words):
+    """One ordinary request of exactly this many words that names three people."""
+    ask = "schedule a meet with giri, jhumma and ankit at five".split()
+    filler = (_FILLER.split() * words)[: words - len(ask)]
+    return " ".join([*filler, *ask])
+
+
+def _reading(text, people, *, hidden=()):
+    """A reading that files the rest, and anyone in ``hidden``, under other_words."""
+    rest = [w for w in text.replace(",", " ").split() if w.casefold() not in people]
+    assert set(hidden) <= {word.casefold() for word in rest}
+    return intake(people, messages=rest).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("size", [81, 94, 200])
+async def test_a_long_message_still_accounts_for_every_guest(monkeypatch, turns, size):
+    """Ankit is nobody the owner knows here, so only the word check can notice him."""
+    chat = Chat(monkeypatch, [row for row in ROWS if "Ankit" not in row["displayName"]])
+    monkeypatch.setattr(participant_intake, "_ask", REAL_ASK)
+    text = _long(size)
+    assert len(participant_intake._words(text)) == size
+    reading = _reading(text, ["giri", "jhumma"], hidden=["ankit"])
+    reading["other_words"].remove("ankit")
+    results, _model = await turns(text, {"attendee_names": ["Giri", "Jhumma"]}, reading=reading)
+    assert results[0]["reason_code"] == "calendar_request_unread"
+    chat.service.propose.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("text", "read", "hidden", "passed"),
+    [
+        ("schedule a meet with giri, jhumma at 5", ["giri"], "jhumma", ["Giri"]),
+        ("call roop about Hussh Launch tomorrow", [], "roop", []),
+        (_long(94), ["giri", "jhumma"], "ankit", ["Giri", "Jhumma"]),
+        # Too long to have every word repeated back. The people are still looked for.
+        (_long(600), ["giri", "ankit"], "jhumma", ["Giri", "Ankit"]),
+    ],
+)
+async def test_a_known_person_filed_as_an_ordinary_word_blocks_the_card(
+    chat, turns, text, read, hidden, passed
+):
+    reading = _reading(text, read, hidden=[hidden])
+    results, model = await turns(text, {"attendee_names": passed}, reading=reading)
+    assert results[0]["reason_code"] == "calendar_request_unread"
+    assert not results[0].get("directive") and model._asked == 2
+    chat.service.propose.assert_not_awaited()
+
+
+async def test_a_person_this_chat_found_earlier_is_known_too(monkeypatch):
+    """Roop is on Hussh and not a connection. A people question already found them."""
+    chat = Chat(monkeypatch, [row for row in ROWS if "Roop" not in row["displayName"]])
+    asked = "is roop on hushh?"
+    found = {"name": "Roop", "status": "discoverable_unconnected"}
+    record_chat_task_facts(
+        SimpleNamespace(name="list_my_connections"),
+        chat.context(asked),
+        {"status": "ok", "people": [found]},
+    )
+    text = "call roop about Hussh Launch tomorrow"
+    reading = participant_intake.ParticipantIntake(
+        **_reading(f"{asked} {text}", [], hidden=["roop"])
+    )
+    monkeypatch.setattr(participant_intake, "_ask", AsyncMock(return_value=reading))
+    assert no_card(chat, await chat.say(text))["reason_code"] == "calendar_request_unread"
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "known", "words"),
+    [
+        ("catch up with giri, Design Sync at 5", ["giri"], ["Giri Nath"], ["giri"]),
+        ("meet giri about R&D", ["giri"], ["Dee Rao"], []),
+        ("schedule a call with Microsoft Teams for me only", [], ["Micah Lee"], []),
+        ("meet giri, Review Budget, 5 PM", ["giri"], ["Bud Getty"], []),
+        ("will you book giri at 5", ["giri"], ["Will Hart"], ["will"]),
+        ("call roop", ["roop"], ["Roopman Lal"], ["roop"]),
+    ],
+)
+def test_only_words_that_match_a_known_person_need_an_answer(text, people, known, words):
+    assert participant_intake._known_words([text], known, []) == words
+    rest = [w for w in participant_intake._words(text) if w not in people]
+    not_guests = [w for w in words if w not in people]
+    said = intake(people, messages=rest, not_guests=not_guests)
+    assert participant_intake._problem(said, [text], [], words) == ""
+    silent = intake(people, messages=rest)
+    assert bool(participant_intake._problem(silent, [text], [], words)) == bool(not_guests)

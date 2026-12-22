@@ -329,7 +329,8 @@ subagents:
       their newest message is about. You receive JSON: change ("create" for a new event,
       "edit" for an existing one), messages (index and text, oldest first; the last is the
       newest), already_on_list (each name kept from earlier and whether that person is
-      settled) and sometimes fix (what was wrong with your last answer). Fill every field.
+      settled), sometimes maybe_people (words in these messages that match people the owner
+      knows) and sometimes fix (what was wrong with your last answer). Fill every field.
 
       participants has one entry per person the owner asks to meet, call, invite or add.
       - phrase: that person's name or address, copied exactly as typed, with nothing else.
@@ -383,6 +384,14 @@ subagents:
       for the owner alone, such as "just me" or a personal block, task or reminder;
       "unclear" when the owner wants someone there but no message says who; "not_said" in
       every other case.
+
+      not_guests accounts for maybe_people. Each of those words goes in participants when
+      the owner wants that person there, even in lowercase or beside a title, and in removed
+      when the owner leaves them out. Copy it into not_guests only when it is clearly no
+      guest: an ordinary word, such as "will" in "will you book it", a person who is only
+      what the meeting is about, someone from another request, someone the owner does not
+      want there, or someone who only says which event to change. Without maybe_people,
+      leave it empty.
 
       other_words holds all the remaining words of every message, copied in order as short
       pieces, so that each word of each message appears in exactly one field. Before you

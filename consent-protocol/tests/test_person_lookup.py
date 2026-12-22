@@ -12,8 +12,10 @@ from google.genai import types
 
 from hushh_mcp.one_adk import (
     action_tools,
+    agent_tree,
     email_draft_recipients,
     email_draft_tool,
+    email_recipient_offer,
     person_lookup,
     tool_scoping,
 )
@@ -286,3 +288,153 @@ def test_contacts_is_offered_only_where_policy_allows_it(monkeypatch, owner_clou
     assert ("contacts" in result["available"]) is owner_cloud
     assert ("contacts" in result["tools"]) is owner_cloud
     assert result["status"] == ("ok" if owner_cloud else "unavailable_here")
+
+
+# --- Taking a numbered email choice ----------------------------------------------------
+
+
+class Mail:
+    """One typed conversation with the real draft tool: owner words, then One's call."""
+
+    def __init__(self, monkeypatch):
+        from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
+
+        monkeypatch.setattr(
+            email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="unavailable")
+        )
+        self.turn = 0
+        self.state = {
+            "hussh:user_id": OWNER,
+            "hussh:conversation_id": "chat",
+            "temp:one_execution_surface": "typed_chat",
+            STATE_EMAIL_DRAFT_ENVELOPE: True,
+        }
+
+    async def say(self, text, *calls):
+        """Every call One makes in this turn. Returns the last result."""
+        self.turn += 1
+        context = SimpleNamespace(
+            state=self.state,
+            user_content=types.Content(role="user", parts=[types.Part(text=text)]),
+            invocation_id=f"turn-{self.turn}",
+            session=SimpleNamespace(id="s", events=[]),
+        )
+        for fields in calls:
+            result = await agent_tree.open_gmail_email_draft(
+                text, context, subject="Hi", body="Hello", **fields
+            )
+            if result["status"] != "draft_opened":
+                assert "@" not in json.dumps(result)
+                assert "email address" not in result["message"]
+        return result
+
+
+@pytest.fixture
+def mail(monkeypatch, world):
+    return Mail(monkeypatch)
+
+
+BO = {"recipient_names": "Bo"}
+HOME, WORK = "bo.home@example.com", "bo@work.example"
+
+
+async def test_an_ambiguous_email_offers_numbers_and_the_owner_takes_one(mail):
+    asked = await mail.say("Email Bo", BO)
+    [bo] = asked["people"]
+    assert [choice["number"] for choice in bo["choices"]] == [1, 2]
+    assert len({choice["mailbox_hint"] for choice in bo["choices"]}) == 2
+    done = await mail.say("2", {**BO, "recipient_choices": "2"})
+    assert (done["status"], done["envelope"]["to"]) == ("draft_opened", WORK)
+
+
+@pytest.mark.parametrize(
+    ("answer", "fields", "to"),
+    [
+        ("1", {"recipient_choices": "1"}, HOME),
+        ("2", {**BO, "recipient_choices": "2"}, WORK),
+        # One may leave the number out, or pass the full name it was shown.
+        ("2", BO, WORK),
+        ("1", {"recipient_names": "Bo Reed"}, HOME),
+        ("option 2 please", {**BO, "recipient_choices": "#2"}, WORK),
+        ("the second one", {**BO, "recipient_choices": "2"}, WORK),
+        ("the work one", {**BO, "recipient_choices": "2"}, WORK),
+        ("not 2, use 1", {**BO, "recipient_choices": "1"}, HOME),
+        ("both", {**BO, "recipient_choices": "1, 2"}, f"{HOME}, {WORK}"),
+    ],
+)
+async def test_every_casual_answer_opens_the_draft_first_time(mail, answer, fields, to):
+    await mail.say("Email Bo", BO)
+    done = await mail.say(answer, fields)
+    assert (done["status"], done["envelope"]["to"]) == ("draft_opened", to)
+
+
+async def test_an_offered_ref_works_like_its_number(mail):
+    await mail.say("Email Bo", BO)
+    [_first, second] = email_recipient_offer._entries(SimpleNamespace(state=mail.state), OWNER)
+    done = await mail.say("2", {**BO, "recipient_choices": second["ref"]})
+    assert done["envelope"]["to"] == WORK
+
+
+@pytest.mark.parametrize("choice", ["1", "2"])
+async def test_one_cannot_take_a_choice_for_the_owner(mail, choice):
+    """Not in the turn that asked, and not when the owner answered something else."""
+    guess = {**BO, "recipient_choices": choice}
+    asked = await mail.say("Email Bo", BO, guess, {"recipient_choices": choice})
+    assert asked["status"] == "recipient_choice_needed"
+    again = await mail.say("make it shorter", guess, {"recipient_choices": choice})
+    assert again["status"] == "recipient_choice_needed"
+    assert [c["number"] for c in again["people"][0]["choices"]] == [1, 2]
+    done = await mail.say(choice, guess)
+    assert done["envelope"]["to"] == (HOME if choice == "1" else WORK)
+
+
+async def test_a_wrong_number_from_one_never_beats_the_owners(mail):
+    await mail.say("Email Bo", BO)
+    done = await mail.say("2", {**BO, "recipient_choices": "1"})
+    assert done["envelope"]["to"] == WORK
+
+
+async def test_two_open_people_keep_their_numbers_and_settle_one_at_a_time(monkeypatch, mail):
+    rows = [
+        *ROSTER,
+        {"displayName": "Raj Rao", "email": "raj@one.example", "publicPersonRef": "raj1"},
+        {"displayName": "Raj Rao", "email": "raj@two.example", "publicPersonRef": "raj2"},
+    ]
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: rows)
+    both = {"recipient_names": "Bo", "cc_names": "Raj"}
+    asked = await mail.say("Email Bo and copy Raj", both)
+    numbers = [[c["number"] for c in person["choices"]] for person in asked["people"]]
+    assert numbers == [[1, 2], [3, 4]]
+    half = await mail.say("1", {**both, "recipient_choices": "1"})
+    assert half["status"] == "recipient_choice_needed"
+    [raj, bo] = half["people"]
+    assert [c["number"] for c in raj["choices"]] == [3, 4] and bo["status"] == "settled"
+    done = await mail.say("4", {**both, "recipient_choices": "4"})
+    # The copy stays a copy, and Bo is not asked about twice.
+    assert (done["envelope"]["to"], done["envelope"]["cc"]) == (HOME, "raj@two.example")
+
+
+async def test_a_choice_belongs_to_its_own_request_and_connection(monkeypatch, mail):
+    await mail.say("Email Bo", BO)
+    await mail.say("1", {**BO, "recipient_choices": "1"})
+    # That draft opened, so the next email to Bo asks again.
+    fresh = await mail.say("Email Bo about the 2 invoices", BO, {**BO, "recipient_choices": "2"})
+    assert fresh["status"] == "recipient_choice_needed"
+    # Someone who is no longer a connection can't be taken.
+    left = [row for row in ROSTER if row["email"] != WORK]
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: left)
+    gone = await mail.say("2", {"recipient_choices": "2"})
+    assert gone["status"] == "invalid_recipient" and "envelope" not in gone
+
+
+def test_two_mailboxes_that_look_alike_get_different_hints():
+    person = person_lookup.PersonLookup(
+        "Bo",
+        "ambiguous",
+        choices=(
+            {"name": "Bo Reed", "email": "bo.reed11@example.com"},
+            {"name": "Bo Reed", "email": "bo.reed24@example.com"},
+        ),
+    )
+    shown = email_recipient_offer.without_addresses(person)["choices"]
+    assert [c["mailbox_hint"] for c in shown] == ["b…11 (example.com)", "b…24 (example.com)"]

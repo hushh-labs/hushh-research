@@ -54,7 +54,7 @@ from hushh_mcp.one_adk.contacts_tool import (
     mailbox_hint,
     open_contact_guests,
 )
-from hushh_mcp.one_adk.email_draft_recipients import _usable_address
+from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
 from hushh_mcp.one_adk.person_lookup import (
     PersonLookup,
     active_connections,
@@ -540,8 +540,24 @@ def _exact_answer(context: Any, messages: list[str], held: list[Guest]) -> Parti
     return None
 
 
+def _known_names(context: Any, rows: list[dict[str, Any]] | None) -> list[str]:
+    """People the owner knows: their connections, and everyone this chat has been about."""
+    from hushh_mcp.one_adk.chat_task_state import known_people
+
+    names = [
+        *(str(r.get("displayName") or "") for r in rows or ()),
+        *known_people(context.state.get),
+    ]
+    return [name for name in names if name and not _holds_address(name)]
+
+
 async def _read_request(
-    context: Any, action: Action, messages: list[str], held: list[Guest], unplaced: list[str]
+    context: Any,
+    action: Action,
+    messages: list[str],
+    held: list[Guest],
+    unplaced: list[str],
+    known: list[str],
 ) -> ParticipantIntake | None:
     """The intake for these messages, read once however many calls this turn makes."""
     if not messages:
@@ -561,6 +577,7 @@ async def _read_request(
         change="create" if action == "create" else "edit",
         messages=messages,
         on_list=on_list,
+        known=known,
     )
     if intake is not None:
         context.state[_STATE_INTAKE] = {"key": key, "intake": intake.model_dump(mode="json")}
@@ -807,10 +824,17 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     basis = None if new_meeting else before
     held = basis.guests if basis else []
     messages = words.unread(basis, already_read)
-    rows, (opened, held_binding), intake = await asyncio.gather(
+    rows, (opened, held_binding) = await asyncio.gather(
         active_connections(user_id),
         open_contact_guests(context, [guest.contact_ref for guest in held if guest.contact_ref]),
-        _read_request(context, action, messages, held, basis.unplaced if basis else []),
+    )
+    intake = await _read_request(
+        context,
+        action,
+        messages,
+        held,
+        basis.unplaced if basis else [],
+        _known_names(context, rows),
     )
     if intake is None and not capture_only:
         return Review(

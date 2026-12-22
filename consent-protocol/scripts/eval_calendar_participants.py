@@ -134,6 +134,40 @@ OPERATIONS: list[tuple[str, str]] = [
     ("Move it to 6", "none"),
 ]
 
+_LONG = (
+    "hey so the launch slipped again and legal still wants one more look at the vendor "
+    "contract before anything goes out, which honestly is fine by me because the deck is not "
+    "ready either and the numbers on slide four are old. can you set up a meet with giri, "
+    "jhumma and ankit tomorrow at 5 so we can walk through the open items, agree on who owns "
+    "what, and settle the new date. keep it to thirty minutes, put the budget sheet question "
+    "first, and leave some room at the end for anything that comes up from the support side"
+)
+_LONGER = (
+    f"{_LONG}. some background so the notes make sense: last week the pilot group reported "
+    "slow uploads on older phones, the fix is in review, and the rollout plan depends on it. "
+    "finance asked for a cleaner split between one time and monthly costs, and the design "
+    "changes for the settings page are parked until the new icons land. none of that needs a "
+    "decision in this call, but please mention it in the description so nobody is surprised"
+)
+# Messages with words that match people the owner knows, and who should be invited.
+# (messages, already on the list, change, people expected, names the owner knows)
+KNOWN: list[tuple[list[str], list[str], str, list[str], list[str]]] = [
+    (["schedule a meet with giri, jhumma at 5"], [], "create", ["giri", "jhumma"], ["Jhumma Sen"]),
+    (["call roop about Hussh Launch tomorrow"], [], "create", ["roop"], ["Roopman Lal"]),
+    (["will you schedule a meet with giri at 5"], [], "create", ["giri"], ["Will Hart", "Giri N"]),
+    (["meet with Ari on Friday"], [], "create", ["ari"], ["Meet Shah", "Ari Vale"]),
+    (["schedule meet with ankit about giri's onboarding"], [], "create", ["ankit"], ["Giri N"]),
+    (["move my sync with Ari to 6"], [], "edit", [], ["Ari Vale"]),
+    (["add Bo to my sync with Ari"], [], "edit", ["bo"], ["Ari Vale", "Bo Reed"]),
+    (["email jhumma the deck", "meet giri at 5"], [], "create", ["giri"], ["Jhumma Sen", "Giri N"]),
+    (["Meet Ari and Ros but not Drew at 5"], [], "create", ["ari", "ros"], ["Drew Fox"]),
+    (["catch up with Kit, Design Sync at 5"], [], "create", ["kit"], ["Kit Lowe", "Grace May"]),
+    (["block focus time at 6, just me"], [], "create", [], ["Justin Time"]),
+    ([_LONG], [], "create", ["giri", "jhumma", "ankit"], ["Giri N", "Jhumma Sen"]),
+    ([_LONG], [], "create", ["giri", "jhumma", "ankit"], []),
+    ([_LONGER], [], "create", ["giri", "jhumma", "ankit"], ["Giri N", "Jhumma Sen"]),
+]
+
 
 async def main(name: str, runs: int) -> int:
     model = build_managed_regional_gemini_adk_model(name)
@@ -146,24 +180,33 @@ async def main(name: str, runs: int) -> int:
     slots = asyncio.Semaphore(8)
     seconds: list[float] = []
 
-    async def ask(messages, on_list, change):
-        people = [{"name": n.rstrip("?"), "settled": not n.endswith("?")} for n in on_list]
-        context = SimpleNamespace(
+    def new_context():
+        return SimpleNamespace(
             _invocation_context=SimpleNamespace(agent=agent),
             state={"hussh:user_id": "synthetic"},
             invocation_id="turn",
         )
+
+    # The first call also signs in and connects, which is not reading time.
+    started = time.monotonic()
+    hello = {"change": "create", "messages": [{"index": 0, "text": "hi"}], "already_on_list": []}
+    await participant_intake._ask(new_context(), hello, seconds=60)
+    print(f"{name}: first connection {time.monotonic() - started:.1f}s", flush=True)
+
+    async def ask(messages, on_list, change, known=()):
+        people = [{"name": n.rstrip("?"), "settled": not n.endswith("?")} for n in on_list]
+        context = new_context()
         async with slots:
             started = time.monotonic()
             intake = await participant_intake.read_participants(
-                context, change=change, messages=messages, on_list=people
+                context, change=change, messages=messages, on_list=people, known=list(known)
             )
             seconds.append(time.monotonic() - started)
         return intake
 
     async def read(case):
-        messages, on_list, change, expected = case
-        intake = await ask(messages, on_list, change)
+        messages, on_list, change, expected, *known = case
+        intake = await ask(messages, on_list, change, *known)
         got = sorted(one.phrase.casefold() for one in intake.participants) if intake else None
         return messages[-1], got, got == sorted(expected)
 
@@ -184,7 +227,7 @@ async def main(name: str, runs: int) -> int:
         return text, got, got == (removed, chosen, attendance)
 
     results = await asyncio.gather(
-        *(read(case) for _ in range(runs) for case in CASES),
+        *(read(case) for _ in range(runs) for case in [*CASES, *KNOWN]),
         *(answer(case) for _ in range(runs) for case in ANSWERS),
         *(operation(case) for _ in range(runs) for case in OPERATIONS),
     )
