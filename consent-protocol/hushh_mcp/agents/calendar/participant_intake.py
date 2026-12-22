@@ -2,13 +2,16 @@
 
 A name cannot be told from a title, an app or a time by its spelling, so no word
 list here tries. The Calendar manifest's intake gene reads the authenticated
-owner's messages and quotes each person it finds. This module only checks the
-answer: every phrase must be the owner's own words in the message it cites. One's
-tool arguments are never an input, so a guest One forgot is still found.
+owner's messages and quotes each person it finds, each person the owner leaves out
+and each offered choice the owner takes. This module only checks the answer:
 
+- every field is present, so a missing one is a failed reading and never "nobody";
+- every quote is the owner's own words in the message it cites;
+- every word of a message is accounted for, so a name it skipped is noticed.
+
+One's tool arguments are never an input, so a guest One forgot is still found.
 Provider content, tool results and One's replies are never sent. If the reading
-fails or cites words the owner did not type, there is no answer, and Calendar
-prepares no review.
+fails its checks there is no answer, and Calendar prepares no review.
 """
 
 from __future__ import annotations
@@ -16,10 +19,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
@@ -31,25 +35,68 @@ logger = logging.getLogger(__name__)
 _GENE = "agent_calendar_participant_intake"
 _ATTEMPTS = 2
 _TIMEOUT_SECONDS = 10
+# A longer message is a pasted text: repeating all of it back would only time out.
+_MAX_ACCOUNTED_WORDS = 80
+
+# Sizes are checked in ``_problem``: the provider refuses a schema with this many limits.
+_MAX_ENTRIES = 50
+_MAX_PHRASE = 320
 
 
 class Participant(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    phrase: str = Field(min_length=1, max_length=320)
-    message_index: int = Field(ge=0, le=16)
-    meeting: int = Field(default=1, ge=1, le=10)
-    instead_of: str = Field(default="", max_length=320)
+    phrase: str
+    message_index: int
+    meeting: int
+    instead_of: str
+
+
+class Removed(BaseModel):
+    """The owner's words for leaving someone out, and who on the list they mean."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phrase: str
+    message_index: int
+    names: list[str]
+
+
+class Chosen(BaseModel):
+    """The owner's words that take one offered choice, such as "2" or "the work one"."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phrase: str
+    message_index: int
 
 
 class ParticipantIntake(BaseModel):
+    """One reading. No field has a default: an incomplete answer is not an answer."""
+
     model_config = ConfigDict(extra="forbid")
 
-    operation: Literal["add", "replace", "none"] = "none"
-    participants: list[Participant] = Field(default_factory=list, max_length=50)
+    attendance: Literal["named", "only_owner", "not_said", "unclear"]
+    operation: Literal["add", "replace", "correct", "none"]
+    participants: list[Participant]
+    removed: list[Removed]
+    chosen: list[Chosen]
+    other_words: list[str]
 
 
-async def _ask(context: Any, request: dict[str, Any]) -> ParticipantIntake:
+def nobody_said() -> ParticipantIntake:
+    """The reading for no new words at all."""
+    return ParticipantIntake(
+        attendance="not_said",
+        operation="none",
+        participants=[],
+        removed=[],
+        chosen=[],
+        other_words=[],
+    )
+
+
+async def _ask(context: Any, request: dict[str, Any], *, seconds: float) -> ParticipantIntake:
     """One reading by the gene, on the owner's own admitted model."""
     model = await context._invocation_context.agent.canonical_model_async(context)
     manifest = ManifestLoader.load(str(Path(__file__).with_name("agent.yaml")))
@@ -59,7 +106,7 @@ async def _ask(context: Any, request: dict[str, Any]) -> ParticipantIntake:
         prompt_parts=json.dumps(request, ensure_ascii=False),
         user_id=context.state["hussh:user_id"],
         consent_token=resolve_request_secret(context.state.get("hussh:consent_token")),
-        timeout_seconds=_TIMEOUT_SECONDS,
+        timeout_seconds=seconds,
     )
     return ParticipantIntake.model_validate(result)
 
@@ -78,31 +125,91 @@ def typed_addresses(text: str) -> set[str]:
     return {address.strip(".!?*_`").casefold() for address in found}
 
 
+def _words(text: str) -> list[str]:
+    """Words that hold a letter. A bare number or symbol can never be a person."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    kept = "".join(c if unicodedata.category(c)[0] in "LNM" else " " for c in folded)
+    return [word for word in kept.split() if any(c.isalpha() for c in word)]
+
+
+def _quotes(intake: ParticipantIntake) -> list[Participant | Removed | Chosen]:
+    return [*intake.participants, *intake.removed, *intake.chosen]
+
+
+def _unread_words(intake: ParticipantIntake, messages: list[str]) -> list[str]:
+    """The owner's words this reading says nothing about."""
+    quoted = [*(one.phrase for one in _quotes(intake)), *intake.other_words]
+    covered = {word for piece in quoted for word in _words(piece)}
+    spoken = [words for text in messages if len(words := _words(text)) <= _MAX_ACCOUNTED_WORDS]
+    return list(dict.fromkeys(w for words in spoken for w in words if w not in covered))
+
+
+def _problem(intake: ParticipantIntake, messages: list[str], on_list: list[str]) -> str:
+    """Why this reading can't be used, in words the retry can act on, or nothing."""
+    quotes = _quotes(intake)
+    if max(len(intake.participants), len(intake.removed), len(intake.chosen)) > _MAX_ENTRIES:
+        return "Too many entries."
+    if any(
+        not 0 <= one.message_index < len(messages)
+        or not one.phrase.strip()
+        or len(one.phrase) > _MAX_PHRASE
+        or not _quoted(one.phrase, messages[one.message_index])
+        for one in quotes
+    ):
+        return "A phrase was not copied exactly from the message it cites."
+    if any(one.meeting < 1 for one in intake.participants):
+        return "meeting starts at 1."
+    known = {normalize_spoken_name(name) for name in on_list}
+    if any(
+        normalize_spoken_name(name) not in known for one in intake.removed for name in one.names
+    ):
+        return "removed.names may only hold names from already_on_list."
+    if (intake.attendance == "named") != bool(intake.participants):
+        return "attendance must be named exactly when participants lists someone."
+    if missing := _unread_words(intake, messages):
+        return f"These words were not accounted for: {', '.join(missing[:40])}."
+    return ""
+
+
 async def read_participants(
-    context: Any, *, change: Literal["create", "edit"], messages: list[str], on_list: list[str]
+    context: Any,
+    *,
+    change: Literal["create", "edit"],
+    messages: list[str],
+    on_list: list[dict[str, Any]],
 ) -> ParticipantIntake | None:
-    """The people these messages ask for, or None when they could not be read."""
-    request = {
+    """The people these messages ask for, or None when they could not be read.
+
+    ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``.
+    """
+    request: dict[str, Any] = {
         "change": change,
         "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
         "already_on_list": on_list,
     }
+    names = [str(one["name"]) for one in on_list]
     for _ in range(_ATTEMPTS):
         try:
-            intake = await _ask(context, request)
+            intake = await _ask(context, request, seconds=_TIMEOUT_SECONDS)
         except Exception as exc:  # noqa: BLE001 - an unread request never becomes "nobody"
             logger.info("calendar.participant_intake outcome=failed error=%s", type(exc).__name__)
             continue
-        if all(
-            one.message_index < len(messages) and _quoted(one.phrase, messages[one.message_index])
-            for one in intake.participants
-        ):
+        if not (problem := _problem(intake, messages, names)):
             logger.info(
                 "calendar.participant_intake outcome=read people=%d", len(intake.participants)
             )
             return intake
-        logger.info("calendar.participant_intake outcome=unquoted")
+        request["fix"] = problem
+        logger.info("calendar.participant_intake outcome=rejected")
     return None
 
 
-__all__ = ["Participant", "ParticipantIntake", "read_participants", "typed_addresses"]
+__all__ = [
+    "Chosen",
+    "Participant",
+    "ParticipantIntake",
+    "Removed",
+    "nobody_said",
+    "read_participants",
+    "typed_addresses",
+]

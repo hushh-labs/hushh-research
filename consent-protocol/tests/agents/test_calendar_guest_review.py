@@ -130,6 +130,7 @@ async def test_time_only_follow_up_keeps_everyone_and_shows_no_card(chat):
 
 async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     await chat.say("meet Ari, Bo and Drew", attendee_names=["Ari", "Bo", "Drew"])
+    chat.reader.chosen["the studio one for Bo"] = ["the studio one for Bo"]
     waiting = await chat.say("the studio one for Bo", attendees=["bo@studio.example"])
     assert [p["name"] for p in waiting["people"] if p["status"] != "matched_unique"] == ["Drew"]
     done = await chat.say(
@@ -191,6 +192,7 @@ async def test_a_word_of_the_name_does_not_pick_a_mailbox(monkeypatch):
     await chat.say("meet Juno", attendee_names=["Juno"])
     result = await chat.say("Juno at 6", hour=18, attendees=["juno@studio.example"])
     assert result["reason_code"] == "calendar_guest_address_unconfirmed"
+    chat.reader.chosen["use the 1101 one"] = ["the 1101 one"]
     done = await chat.say("use the 1101 one", attendees=["juno1101@example.com"])
     assert done["status"] == "confirmation_required"
 

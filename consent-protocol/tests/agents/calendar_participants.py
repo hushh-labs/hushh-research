@@ -4,38 +4,99 @@ from __future__ import annotations
 
 import re
 
-from hushh_mcp.agents.calendar.participant_intake import Participant, ParticipantIntake
+from hushh_mcp.agents.calendar.participant_intake import (
+    Chosen,
+    Participant,
+    ParticipantIntake,
+    Removed,
+    typed_addresses,
+)
 
 # Every synthetic person who may be asked for in these chats.
-CAST = "Ari Bo Cy Drew Ros Kit Dev Cleo Juno Quinn Mark Nali Robin Alex Taylor ankit giri".split()
+CAST = (
+    "Ari Bo Cy Drew Ros Kit Dev Cleo Juno Quinn Mark Nali Robin Alex Taylor Jhumma Giri Kushal"
+).split()
+
+
+def intake(people=(), *, messages=(), **fields):
+    """One complete reading. Only a test about an incomplete one leaves a field out."""
+    listed = [
+        one
+        if isinstance(one, Participant)
+        else Participant(
+            **{
+                "message_index": 0,
+                "meeting": 1,
+                "instead_of": "",
+                **(one if isinstance(one, dict) else {"phrase": one}),
+            }
+        )
+        for one in people
+    ]
+    return ParticipantIntake(
+        **{
+            "attendance": "named" if listed else "not_said",
+            "operation": "none",
+            "removed": [],
+            "chosen": [],
+            "other_words": list(messages),
+            **fields,
+            "participants": listed,
+        }
+    )
 
 
 class Reader:
     """Stands in for the intake model: finds the test's own cast in the owner's messages.
 
     ``scripts/eval_calendar_participants.py`` runs the real gene on both models. Here a
-    message's people can also be given exactly, for wording this stand-in can't judge.
+    message's reading can also be given exactly, for wording this stand-in can't judge.
     """
 
     def __init__(self):
         self.people: dict[str, list] = {}
+        # What a message takes, leaves out (phrase to names) or says about who comes.
+        self.chosen: dict[str, list[str]] = {}
+        self.removed: dict[str, dict[str, list[str]]] = {}
+        self.attendance: dict[str, str] = {}
         self.operation = "none"
         self.requests: list[dict] = []
 
-    async def __call__(self, _context, request):
+    async def __call__(self, _context, request, *, seconds=0):
         self.requests.append(request)
-        found = {}
+        found, chosen, removed, attendance = {}, [], [], None
+        known = [one["name"] for one in request["already_on_list"]]
         for message in request["messages"]:
-            text = message["text"]
-            words = re.findall(r"\w+", text.casefold())
+            text, index = message["text"], message["index"]
+            words = re.findall(r"\w+", re.sub(r"\S+@\S+", " ", text.casefold()))
+            out = self.removed.get(text, {})
             asked = self.people.get(text)
             if asked is None:
                 asked = [name for name in CAST if name.casefold() in words]
                 asked.sort(key=lambda name: words.index(name.casefold()))
-                asked = [name for name in asked if name not in request["already_on_list"]]
+                asked = [name for name in asked if name not in known and name not in out]
+                if not known:
+                    asked += sorted(typed_addresses(text))
             for one in asked:
-                one = one if isinstance(one, dict) else {"phrase": one}
-                found.setdefault(
-                    one["phrase"].casefold(), Participant(message_index=message["index"], **one)
-                )
-        return ParticipantIntake(operation=self.operation, participants=list(found.values()))
+                one = {"meeting": 1, "instead_of": "", **self._entry(one)}
+                found.setdefault(one["phrase"].casefold(), Participant(message_index=index, **one))
+            chosen += [Chosen(phrase=p, message_index=index) for p in self.chosen.get(text, ())]
+            removed += [
+                Removed(phrase=phrase, message_index=index, names=names)
+                for phrase, names in out.items()
+            ]
+            attendance = self.attendance.get(text, attendance)
+            if attendance is None and "just me" in text:
+                attendance = "only_owner"
+        return intake(
+            found.values(),
+            messages=[message["text"] for message in request["messages"]],
+            operation=self.operation,
+            chosen=chosen,
+            removed=removed,
+            attendance="named" if found else attendance or "not_said",
+        )
+
+    @staticmethod
+    def _entry(one):
+        return one if isinstance(one, dict) else {"phrase": one}

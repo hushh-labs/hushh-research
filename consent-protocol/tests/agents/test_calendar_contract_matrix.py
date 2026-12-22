@@ -28,7 +28,12 @@ ACTIONS = [
     (
         "create",
         "propose_calendar_event",
-        {"title": "Planning", "start_at": "2030-11-06T09:00:00Z", "end_at": "2030-11-06T09:30:00Z"},
+        {
+            "title": "Planning",
+            "start_at": "2030-11-06T09:00:00Z",
+            "end_at": "2030-11-06T09:30:00Z",
+            "attendees": ["guest@example.test"],
+        },
     ),
     (
         "reschedule",

@@ -2146,19 +2146,6 @@ async def withdraw_rejected_review(callback_context: Any) -> None:
     logger.info("calendar.review_withdraw outcome=%s", state[STATE_REVIEW_WITHDRAWN])
 
 
-def _contact_guests(selection: Any) -> list[tuple[str, str]]:
-    """Each verified Contacts choice with the guest name it was searched for."""
-    if selection is None:
-        return []
-    from hushh_mcp.one_adk.contacts_tool import mailbox_hint
-
-    # A guest's name is shown to the model later, so it never carries the address.
-    return [
-        (name if name and "@" not in name else mailbox_hint(email), email)
-        for name, email in zip(selection.names, selection.emails, strict=True)
-    ]
-
-
 async def _contact_selection(
     tool_context: ToolContext, ordinals: list[int] | None
 ) -> tuple[Any, dict[str, Any] | None]:
@@ -2273,8 +2260,7 @@ async def _checked_guests(
         target=target or "",
         attendees=attendees,
         attendee_names=attendee_names,
-        contact_guests=_contact_guests(chosen),
-        contact_binding=chosen.binding if chosen else (),
+        contacts=chosen,
         **review,
     )
     return _GuestCheck(*checked)
