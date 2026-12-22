@@ -61,6 +61,29 @@ describe("computeChatTimeSeparators", () => {
     ).toBe("7:18 PM");
   });
 
+  it("deduplicates repeated item ids so out-of-order replays never emit phantom day dividers", () => {
+    const dec18 = at(2026, 9, 25, 14, 52);
+    const today = at(2026, 9, 29, 16, 36);
+    const separators = computeChatTimeSeparators(
+      [
+        { id: "old-1", atMs: dec18 },
+        { id: "old-2", atMs: dec18 },
+        { id: "today-1", atMs: today },
+        { id: "today-2", atMs: today + 60_000 },
+        // Duplicate historical ids re-appended at the end must be ignored without resetting previousMs.
+        { id: "old-1", atMs: dec18 },
+        { id: "old-2", atMs: dec18 },
+        { id: "today-3", atMs: today + 120_000 },
+      ],
+      NOW,
+      "en-GB",
+    );
+    expect([...separators.keys()]).toEqual(["old-1", "today-1"]);
+    expect(separators.get("old-1")?.text).toBe("25 Sept, 14:52");
+    expect(separators.get("today-1")?.text).toBe("Today, 16:36");
+    expect(separators.has("today-3")).toBe(false);
+  });
+
   it("bounds formatter construction on populated tab returns without retaining locale between batches", () => {
     const items = Array.from({ length: 32 }, (_, index) => ({
       id: `message-${index}`,
