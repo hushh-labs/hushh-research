@@ -82,3 +82,37 @@ async def test_messages_circle_tools_log_exception_type_on_feed_failure(
     assert any(
         "list_recent_messages_failed error=RuntimeError" in rec.message for rec in caplog.records
     )
+
+
+@pytest.mark.asyncio
+async def test_message_times_are_on_the_owners_clock() -> None:
+    """A 04:49 message in Kolkata is stored as 23:19 UTC the previous day."""
+    sent = "2026-12-21T23:19:00+00:00"
+    local = "2026-12-22T04:49:00+05:30"
+    message = {"content": "See you", "createdAt": sent, "editedAt": None}
+    ctx = _ctx()
+    ctx.state["hussh:timezone"] = "Asia/Kolkata"
+    messages_port = _FakeMessagesPort(
+        {
+            "conversations": [
+                {
+                    "conversationId": "c-1",
+                    "peerDisplayName": "Priya Nair",
+                    "lastMessageAt": sent,
+                    "latestMessage": message,
+                    "recentMessages": [message],
+                }
+            ]
+        }
+    )
+    circle_port = _FakeCirclePort({"circles": [{"name": "Team", "recentMessages": [message]}]})
+    with mct.pod_messages_circle_scope(messages_port=messages_port, circle_chat_port=circle_port):
+        inbox = await mct.list_recent_messages(ctx)
+        thread = await mct.read_message_thread("Priya Nair", ctx)
+        circle = await mct.list_circle_messages(ctx, "Team")
+        circles = await mct.list_circle_messages(ctx)
+    assert inbox["threads"][0]["last_message_at"] == local
+    assert inbox["threads"][0]["latest_message"]["createdAt"] == local
+    assert thread["messages"][0]["createdAt"] == local
+    assert circle["messages"][0]["createdAt"] == local
+    assert circles["circles"][0]["recent_messages"][0]["createdAt"] == local
