@@ -755,13 +755,14 @@ def _life_news_blocks(surface: str):
     "phrase",
     (
         "ask one related question",
-        "at most one offer",
-        "never both",
+        "who lives there, rent or own",
+        "current level and shoe size",
+        "save it (a relative as family) and set one fitting reminder",
         "its own short paragraph",
         "suggest inviting known family",
         "without a receipt",
         "memory is locked or off",
-        "one question per message, never a numbered list",
+        "exactly one question about one thing per message, never a numbered list",
         "repeats only what the owner said",
     ),
 )
