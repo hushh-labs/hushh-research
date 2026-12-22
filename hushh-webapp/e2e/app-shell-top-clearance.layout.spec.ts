@@ -744,9 +744,6 @@ test.describe("chat header pill width", () => {
     { text: "Finishing…", working: false },
     { text: "Done", working: false },
   ];
-  const HEADER = "agent-chat-header relative flex items-center justify-between gap-3 px-4";
-  const IDENTITY = "flex min-w-0 flex-1 items-center gap-3 overflow-x-clip";
-  const LABEL = "truncate text-base font-semibold leading-5";
   // Read from ChatAgentSubtitle, so a layout change there is measured here.
   const BUBBLE = "components/agent/workspace/agent-bubble.tsx";
   const subtitle = read(BUBBLE).split("export function ChatAgentSubtitle")[1]!.split("\n}\n")[0]!;
@@ -759,35 +756,31 @@ test.describe("chat header pill width", () => {
   for (const layout of ["portrait", "compact"] as const) {
     for (const width of [390, 1280]) {
       test(`holds one width and centers its words through a reply (${layout}, ${width}px)`, async ({ page }) => {
-        const css = await buildStylesheet(
-          [HEADER, IDENTITY, LABEL, LINE, STATUS, MARK, WORDS, "min-w-0 h-11 w-11 size-3 shrink-0"].join(" ").split(/\s+/),
-        );
-        await page.setViewportSize({ width, height: 844 });
-        await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style><style>${productFontStyle()}</style></head><body>
-          ${STATUSES.map(
-            ({ text, working }) => `<div class="${HEADER}" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
-              <div data-agent-chat-header-region="identity" class="${IDENTITY}">
+        const headers = STATUSES.map(
+          ({ text, working }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
+              <div data-agent-chat-header-region="identity" class="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
                 <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
                 <div data-agent-chat-identity-pill="true" class="min-w-0">
-                  <div class="${LABEL}">One</div>
+                  <div class="truncate text-base font-semibold leading-5">One</div>
                   <p class="${STATUS}"><span class="${LINE}">${working ? `<span class="${MARK}"><svg class="size-3 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
                 </div>
               </div>
             </div>`,
-          ).join("")}
-        </body></html>`);
+        ).join("");
+        const css = await buildStylesheet(headers.split(/[\s"]+/));
+        await page.setViewportSize({ width, height: 844 });
+        await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style><style>${productFontStyle()}</style></head><body>${headers}</body></html>`);
         await awaitProductFont(page);
-        const widths = await page
-          .locator("[data-agent-chat-identity-pill]")
-          .evaluateAll((pills) => pills.map((pill) => pill.getBoundingClientRect().width));
-        expect(widths).toHaveLength(STATUSES.length);
+        const pills = await page.locator("[data-agent-chat-identity-pill]").evaluateAll((all) => all.map((pill) => {
+          const box = pill.getBoundingClientRect();
+          const words = pill.querySelector("[data-words]")!.getBoundingClientRect();
+          return { width: box.width, offset: Math.abs(words.left + words.width / 2 - (box.left + box.width / 2)) };
+        }));
+        expect(pills).toHaveLength(STATUSES.length);
+        const widths = pills.map((pill) => pill.width);
         expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
         // The words sit under the middle of the pill, spinner or not.
-        const offsets = await page.locator("[data-words]").evaluateAll((words) => words.map((word) => {
-          const text = word.getBoundingClientRect();
-          const pill = word.closest("[data-agent-chat-identity-pill]")!.getBoundingClientRect();
-          return Math.abs(text.left + text.width / 2 - (pill.left + pill.width / 2));
-        }));
+        const offsets = pills.map((pill) => pill.offset);
         expect(Math.max(...offsets), offsets.join(", ")).toBeLessThan(1);
       });
     }
