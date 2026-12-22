@@ -1715,14 +1715,41 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ? mergeMessages(messages, [latestPreview]) : messages
     : [];
   // Search navigates the transcript rather than removing the surrounding context.
-  // Only live human text is searchable; opaque shares retain their own authorization owner.
+  // Live human text and already-authorized visible request copy are searchable;
+  // opaque share envelopes themselves remain unsearchable.
+  const sharedCardSearchTextRef = useRef<Map<string, string>>(new Map());
+  const [sharedCardSearchVersion, setSharedCardSearchVersion] = useState(0);
+  const registerSharedCardSearchText = useCallback((messageId: string, text: string | null) => {
+    const normalized = text?.trim() || null;
+    const current = sharedCardSearchTextRef.current.get(messageId) ?? null;
+    if (current === normalized) return;
+    if (normalized === null) sharedCardSearchTextRef.current.delete(messageId);
+    else sharedCardSearchTextRef.current.set(messageId, normalized);
+    setSharedCardSearchVersion((version) => version + 1);
+  }, []);
+  useEffect(() => {
+    if (sharedCardSearchTextRef.current.size === 0) return;
+    sharedCardSearchTextRef.current.clear();
+    setSharedCardSearchVersion((version) => version + 1);
+  }, [ownerId, selectedRouteKey]);
+
   const visibleMessages = displayMessages;
-  const messageSearchMatches = normalizedMessageSearch
-    ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
-      [directMessagePlainText(message.content), message.replyTo && !message.replyTo.deletedForEveryoneAt
-        ? directMessagePlainText(message.replyTo.content) : null]
-        .some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
-    : [];
+  const messageSearchMatches = useMemo(
+    () =>
+      normalizedMessageSearch
+        ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
+          [
+            directMessagePlainText(message.content),
+            sharedCardSearchTextRef.current.get(message.id) ?? null,
+            message.replyTo && !message.replyTo.deletedForEveryoneAt
+              ? directMessagePlainText(message.replyTo.content) : null,
+          ]
+            .some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
+        : [],
+    // sharedCardSearchVersion invalidates memo when mounted request cards resolve text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [admittedMessages, normalizedMessageSearch, sharedCardSearchVersion],
+  );
   const messageSearchIndex = Math.max(0, messageSearchMatches.findIndex(message => message.id === messageSearchTarget));
   const activeSearchMessageId = messageSearchMatches[messageSearchIndex]?.id ?? null;
   const messageSearchSummary = normalizedMessageSearch
@@ -1777,12 +1804,90 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   );
   const archivedChatCount = organizedInbox.archivedCount;
   const activeInboxSource = isFilteredInbox ? listItems : organizedInbox.visible;
+  const [remoteInboxSearchMatches, setRemoteInboxSearchMatches] = useState<{
+    ownerId: string;
+    query: string;
+    conversationIds: Set<string>;
+  } | null>(null);
+  useEffect(() => {
+    if (!normalizedInboxSearch || lane !== "people" || !user || !userId || typeof DirectMessagesService.searchConversations !== "function") {
+      setRemoteInboxSearchMatches(null);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const idToken = await user.getIdToken();
+          if (cancelled || ownerRef.current !== userId) return;
+          const result = await DirectMessagesService.searchConversations({
+            idToken,
+            query: normalizedInboxSearch,
+            signal: controller.signal,
+            isCurrent: () => !cancelled && ownerRef.current === userId,
+          });
+          if (cancelled || ownerRef.current !== userId) return;
+          setRemoteInboxSearchMatches({
+            ownerId: userId,
+            query: normalizedInboxSearch,
+            conversationIds: new Set(result.conversationIds),
+          });
+        } catch {
+          // Keep instant local matches if remote content search fails or aborts.
+        }
+      })();
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [lane, normalizedInboxSearch, user, userId]);
+
+  const localContentMatchedConversationIds = useMemo(() => {
+    if (!normalizedInboxSearch) return null;
+    const matched = new Set<string>();
+    const matchesMessage = (message: DirectMessage, includeCardText: boolean) => {
+      if (message.deletedForEveryoneAt) return false;
+      const plain = directMessagePlainText(message.content);
+      if (plain !== null && plain.toLocaleLowerCase().includes(normalizedInboxSearch)) return true;
+      if (includeCardText) {
+        const cardText = sharedCardSearchTextRef.current.get(message.id);
+        if (cardText && cardText.toLocaleLowerCase().includes(normalizedInboxSearch)) return true;
+      }
+      return false;
+    };
+    if (activeConversationId && admittedMessages.some((msg) => matchesMessage(msg, true))) {
+      matched.add(activeConversationId);
+    }
+    if (userId) {
+      for (const snapshot of DirectMessagesResourceService.readAllThreads(userId)) {
+        const convId = snapshot.thread.conversation?.id;
+        if (convId && !matched.has(convId) && snapshot.messages.some((msg) => matchesMessage(msg, false))) {
+          matched.add(convId);
+        }
+      }
+    }
+    return matched;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeConversationId, admittedMessages, normalizedInboxSearch, userId, sharedCardSearchVersion]);
+
+  const remoteMatchedIds =
+    remoteInboxSearchMatches &&
+    remoteInboxSearchMatches.ownerId === userId &&
+    remoteInboxSearchMatches.query === normalizedInboxSearch
+      ? remoteInboxSearchMatches.conversationIds
+      : null;
+
   const visibleConversations = normalizedInboxSearch
     ? activeInboxSource.filter((conversation) =>
         [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
           .join(" ")
           .toLocaleLowerCase()
-          .includes(normalizedInboxSearch),
+          .includes(normalizedInboxSearch)
+        || Boolean(localContentMatchedConversationIds?.has(conversation.id))
+        || Boolean(remoteMatchedIds?.has(conversation.id)),
       )
     : activeInboxSource;
 
@@ -3380,9 +3485,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                    <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
+                                      onSearchTextChange={registerSharedCardSearchText}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                     {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
