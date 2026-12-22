@@ -129,7 +129,7 @@ from hushh_mcp.services.person_profile_service import (
 from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
 from hushh_mcp.services.phonetic_person_matcher import (
     TIER_FUZZY,
-    TIER_PREFIX,
+    is_definite_name_match,
     rank_candidates,
 )
 from hushh_mcp.services.requester_identity import looks_technical_label
@@ -2794,14 +2794,26 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
     return people
 
 
+def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
+    """Exact email, exact name, whole-word, or start-of-word prefix match only."""
+    clean = spoken.strip()
+    if not clean:
+        return False
+    if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
+        return True
+    display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
+    return is_definite_name_match(clean, display_name)
+
+
 def _filter_connections_with_near_matches(
     connections: list[dict[str, Any]], query: str
 ) -> dict[str, Any]:
     """Match queried person name(s) against active connections and surface close near-matches.
 
-    Exact and prefix matches go in ``matched``; spelling or phonetic near-matches for any
-    name without an exact/prefix hit go in ``near_matches`` so One asks "Did you mean ...?"
-    instead of guessing or claiming the person is missing.
+    Only exact, whole-word, and start-of-word prefix matches go in ``connections``.
+    Inner-substring hits (such as "Ian" inside "Brian Lee" or "Sam" inside "Osama Khan")
+    and spelling/phonetic near-matches route to ``near_matches`` so One asks
+    "Did you mean ...?" instead of guessing or claiming the person is missing.
     """
     names = split_spoken_names(query) or [query.strip()]
     matched: list[dict[str, Any]] = []
@@ -2810,40 +2822,49 @@ def _filter_connections_with_near_matches(
     unmatched: list[str] = []
     prompt_parts: list[str] = []
 
+    def _row_key(row: dict[str, Any]) -> tuple[str, str, str]:
+        return (
+            str(row.get("connectionId") or ""),
+            str(row.get("userId") or ""),
+            str(row.get("email") or "").casefold(),
+        )
+
     for spoken in names:
         clean_name = spoken.strip()
         if not clean_name:
             continue
-        ranked = rank_candidates(clean_name, connections, limit=5)
-        exact_or_prefix = [item for item in ranked if item.tier <= TIER_PREFIX]
-        if exact_or_prefix:
-            for item in exact_or_prefix:
-                row = item.candidate
-                key = (
-                    str(row.get("connectionId") or ""),
-                    str(row.get("userId") or ""),
-                    str(row.get("email") or "").casefold(),
-                )
-                if key not in seen_matched:
-                    seen_matched.add(key)
-                    matched.append(row)
-            continue
-        if ranked:
+        definite_rows = [
+            row for row in connections if _is_definite_connection_match(clean_name, row)
+        ]
+        definite_keys = {_row_key(row) for row in definite_rows}
+        for row in definite_rows:
+            key = _row_key(row)
+            if key not in seen_matched:
+                seen_matched.add(key)
+                matched.append(row)
+
+        ranked = rank_candidates(clean_name, connections, limit=max(len(connections), 5))
+        near_items = [item for item in ranked if _row_key(item.candidate) not in definite_keys][:5]
+        if near_items:
             suggestions = [
                 {
                     "displayName": item.display_name,
                     **({"email": item.candidate["email"]} if item.candidate.get("email") else {}),
                     "match_kind": "fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
                 }
-                for item in ranked
+                for item in near_items
                 if item.display_name
             ]
             if suggestions:
                 near_matches.append({"query": clean_name, "suggestions": suggestions})
                 spoken_list = join_names_for_speech([s["displayName"] for s in suggestions])
-                prompt_parts.append(f"Did you mean {spoken_list} instead of {clean_name}?")
+                if definite_rows:
+                    prompt_parts.append(f"Did you also mean {spoken_list} for {clean_name}?")
+                else:
+                    prompt_parts.append(f"Did you mean {spoken_list} instead of {clean_name}?")
                 continue
-        unmatched.append(clean_name)
+        if not definite_rows:
+            unmatched.append(clean_name)
 
     payload: dict[str, Any] = {
         "connections": matched,
@@ -2853,8 +2874,9 @@ def _filter_connections_with_near_matches(
     }
     if near_matches:
         payload["near_matches"] = near_matches
+        prefix = "No exact connection matched. " if not matched else ""
         payload["suggestion_message"] = (
-            "No exact connection matched. "
+            prefix
             + " ".join(prompt_parts)
             + " Ask the owner to confirm before assuming who they meant."
         )
