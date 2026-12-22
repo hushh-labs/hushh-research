@@ -376,6 +376,7 @@ POST /api/one/messages
 POST /api/one/messages/route-token
 DELETE,POST /api/one/messages/blocks
 GET /api/one/messages/conversations
+GET /api/one/messages/conversations/search
 GET /api/one/messages/conversations/{conversation_id}/messages
 GET,PATCH /api/one/messages/conversations/{conversation_id}/preferences
 POST /api/one/messages/conversations/{conversation_id}/delivered
