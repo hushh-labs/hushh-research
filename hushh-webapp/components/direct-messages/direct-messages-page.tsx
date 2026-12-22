@@ -3407,7 +3407,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
