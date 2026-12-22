@@ -114,12 +114,12 @@ describe("restoring a turn from history", () => {
   it("keeps the current-action icon and label together during rapid tool changes", () => {
     vi.useFakeTimers();
     try {
-      const { rerender, container, unmount } = render(<ChatAgentSubtitle text="Checking Gmail…" brand="gmail" />);
-      rerender(<ChatAgentSubtitle text="Reading Drive…" brand="drive" />);
+      const { rerender, container, unmount } = render(<ChatAgentSubtitle text="Checking Gmail…" working brand="gmail" />);
+      rerender(<ChatAgentSubtitle text="Reading Drive…" working brand="drive" />);
       expect(screen.getByText("Checking Gmail…")).toBeInTheDocument();
       expect(container.querySelector('[data-connector-brand="gmail"]')).toBeInTheDocument();
       expect(container.querySelector('[data-connector-brand="drive"]')).not.toBeInTheDocument();
-      rerender(<ChatAgentSubtitle text="Reading memory…" icon="memory" />);
+      rerender(<ChatAgentSubtitle text="Reading memory…" working icon="memory" />);
       act(() => vi.advanceTimersByTime(90));
       expect(screen.getByText("Reading memory…")).toBeInTheDocument();
       expect(container.querySelector('[data-agent-activity-icon="memory"]')).toBeInTheDocument();
@@ -128,13 +128,6 @@ describe("restoring a turn from history", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("names an ordinary status in words alone, with no spinner to pull it off center", () => {
-    render(<ChatAgentSubtitle text="Thinking…" />);
-    const status = screen.getByTestId("agent-chat-header-status");
-    expect(status).toHaveTextContent("Thinking…");
-    expect(status.querySelector("svg")).toBeNull();
   });
 
   it("rehydrates the Activity rows and the connect card with the answer", () => {
@@ -541,7 +534,10 @@ describe("a turn whose stream was lost", () => {
     expect(settled).toBe("");
 
     render(
-      <ChatAgentSubtitle text={settled} />,
+      <ChatAgentSubtitle
+        text={settled}
+        working={false}
+      />,
     );
     expect(screen.queryByTestId("agent-chat-header-status")).not.toBeInTheDocument();
   });

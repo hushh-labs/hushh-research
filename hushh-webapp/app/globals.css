@@ -12700,8 +12700,8 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-identity-pill] > p {
   justify-content: center;
 }
-/* Room for the statuses of an ordinary reply ("Ready" to "Finishing…"), so the
-   pill holds one size. 232px is the compact row's portrait, buttons and gutters.
+/* Room for every turn status ("Ready" to "Starting up…"), so the pill holds one
+   size through a reply. 232px is the compact row's portrait, buttons and gutters.
    Puppy One shows no status line and keeps its own width. */
 .agent-chat-header [data-agent-chat-identity-pill]:has(> p) {
   min-width: min(100vw - 232px, 8.75rem);
