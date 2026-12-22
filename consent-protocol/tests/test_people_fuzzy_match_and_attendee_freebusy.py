@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -104,26 +103,126 @@ async def test_list_my_connections_surfaces_close_match_for_typo_without_guessin
     assert "near_matches" not in res_all
 
 
-def test_connections_chat_service_list_my_connections_suggests_close_matches() -> None:
-    all_items = [
-        {"connectionId": "c1", "userId": "u1", "displayName": "Manish Sainani"},
-        {"connectionId": "c2", "userId": "u2", "displayName": "Chris Park"},
+@pytest.mark.asyncio
+async def test_list_my_connections_routes_inner_substrings_to_near_matches_not_definite(
+    monkeypatch,
+) -> None:
+    fake_service = MagicMock()
+    monkeypatch.setattr(action_tools, "ConnectionsService", lambda: fake_service)
+    monkeypatch.setattr(
+        action_tools, "_information_read_user_id", AsyncMock(return_value=("owner-1", None))
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+        lambda _uid: None,
+    )
+
+    # "Ian" is an inner substring of "Brian Lee": NEVER a definite connection.
+    fake_service.list_connections.return_value = [
+        {
+            "connectionId": "conn-brian",
+            "userId": "u-brian",
+            "displayName": "Brian Lee",
+            "email": "brian@example.com",
+        },
     ]
-    svc = MagicMock()
+    res_ian = await action_tools.list_my_connections(_ctx(), query="Ian")
+    assert res_ian["status"] == "ok"
+    assert res_ian["connections"] == []
+    assert res_ian["count"] == 0
+    assert res_ian["near_matches"][0]["query"] == "Ian"
+    assert [s["displayName"] for s in res_ian["near_matches"][0]["suggestions"]] == ["Brian Lee"]
+    assert "Did you mean Brian Lee instead of Ian?" in res_ian["suggestion_message"]
 
-    def _page(user_id, *, query="", page=1, limit=25):
-        if query == "Chrish":
-            return {"items": [], "page": page, "limit": limit, "total": 0}
-        return {"items": all_items, "page": page, "limit": limit, "total": len(all_items)}
+    # "Ana" is an inner substring of "Diana Paul": NEVER a definite connection.
+    fake_service.list_connections.return_value = [
+        {
+            "connectionId": "conn-diana",
+            "userId": "u-diana",
+            "displayName": "Diana Paul",
+            "email": "diana@example.com",
+        },
+    ]
+    res_ana = await action_tools.list_my_connections(_ctx(), query="Ana")
+    assert res_ana["status"] == "ok"
+    assert res_ana["connections"] == []
+    assert res_ana["count"] == 0
+    assert res_ana["near_matches"][0]["query"] == "Ana"
+    assert [s["displayName"] for s in res_ana["near_matches"][0]["suggestions"]] == ["Diana Paul"]
+    assert "Did you mean Diana Paul instead of Ana?" in res_ana["suggestion_message"]
 
-    svc.list_connections_page.side_effect = _page
-    tools = ConnectionsChatService(service=svc)._build_tools("owner-1")
-    result = tools["list_my_connections"](query="Chrish")
+    # "Sam": word-boundary prefix "Samantha Ray" -> definite connections;
+    # inner substring "Osama Khan" -> near_matches only!
+    fake_service.list_connections.return_value = [
+        {
+            "connectionId": "conn-sam",
+            "userId": "u-sam",
+            "displayName": "Samantha Ray",
+            "email": "samantha@example.com",
+        },
+        {
+            "connectionId": "conn-osama",
+            "userId": "u-osama",
+            "displayName": "Osama Khan",
+            "email": "osama@example.com",
+        },
+    ]
+    res_sam = await action_tools.list_my_connections(_ctx(), query="Sam")
+    assert res_sam["status"] == "ok"
+    assert [c["displayName"] for c in res_sam["connections"]] == ["Samantha Ray"]
+    assert res_sam["count"] == 1
+    assert res_sam["near_matches"][0]["query"] == "Sam"
+    assert [s["displayName"] for s in res_sam["near_matches"][0]["suggestions"]] == ["Osama Khan"]
 
-    assert result["items"] == []
-    assert result["near_matches"][0]["query"] == "Chrish"
-    assert result["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
-    assert "Did you mean Chris Park instead of Chrish?" in result["suggestion_message"]
+
+def test_connections_chat_service_list_my_connections_suggests_close_matches() -> None:
+    def _build_tool(pool: list[dict[str, str]]):
+        svc = MagicMock()
+
+        def _page(user_id, *, query="", page=1, limit=25):
+            if not query:
+                return {"items": pool, "page": page, "limit": limit, "total": len(pool)}
+            # Mirror SQL POSITION(:query IN normalized_name) > 0 substring behavior.
+            needle = query.strip().lower()
+            hits = [row for row in pool if needle in row["displayName"].lower()]
+            return {"items": hits, "page": page, "limit": limit, "total": len(hits)}
+
+        svc.list_connections_page.side_effect = _page
+        return ConnectionsChatService(service=svc)._build_tools("owner-1")["list_my_connections"]
+
+    typo_tool = _build_tool(
+        [
+            {"connectionId": "c1", "userId": "u1", "displayName": "Manish Sainani"},
+            {"connectionId": "c2", "userId": "u2", "displayName": "Chris Park"},
+        ]
+    )
+    res_typo = typo_tool(query="Chrish")
+    assert res_typo["items"] == []
+    assert res_typo["near_matches"][0]["query"] == "Chrish"
+    assert res_typo["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
+    assert "Did you mean Chris Park instead of Chrish?" in res_typo["suggestion_message"]
+
+    # Inner-substring SQL hits must be demoted out of items into near_matches.
+    res_ian = _build_tool([{"connectionId": "c3", "userId": "u3", "displayName": "Brian Lee"}])(
+        query="Ian"
+    )
+    assert res_ian["items"] == []
+    assert [s["displayName"] for s in res_ian["near_matches"][0]["suggestions"]] == ["Brian Lee"]
+
+    res_ana = _build_tool([{"connectionId": "c4", "userId": "u4", "displayName": "Diana Paul"}])(
+        query="Ana"
+    )
+    assert res_ana["items"] == []
+    assert [s["displayName"] for s in res_ana["near_matches"][0]["suggestions"]] == ["Diana Paul"]
+
+    res_sam = _build_tool(
+        [
+            {"connectionId": "c5", "userId": "u5", "displayName": "Samantha Ray"},
+            {"connectionId": "c6", "userId": "u6", "displayName": "Osama Khan"},
+        ]
+    )(query="Sam")
+    assert [row["displayName"] for row in res_sam["items"]] == ["Samantha Ray"]
+    assert [s["displayName"] for s in res_sam["near_matches"][0]["suggestions"]] == ["Osama Khan"]
 
 
 @pytest.mark.asyncio
@@ -252,13 +351,15 @@ async def test_calendar_availability_checks_attendee_freebusy_and_isolates_priva
     )
 
     assert result["status"] == "ok"
-    assert result["checked_attendees"] == ["manish@hushh.ai"]
-    assert result["unavailable_attendees"] == ["private@gmail.com"]
+    assert result["readable_attendees"] == ["manish@hushh.ai"]
+    assert result["private_attendees"] == ["private@gmail.com"]
+    assert "checked_attendees" not in result
+    assert "unavailable_attendees" not in result
     assert "private@gmail.com" in result["attendee_visibility_note"]
     by_email = {item["email"]: item for item in result["attendee_availability"]}
-    assert by_email["manish@hushh.ai"]["status"] == "available"
+    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
     assert by_email["manish@hushh.ai"]["busy"][0]["local_start"] == "2030-12-11T10:00:00-08:00"
-    assert by_email["private@gmail.com"]["status"] == "unavailable_or_private"
+    assert by_email["private@gmail.com"]["status"] == "calendar_private"
     assert by_email["private@gmail.com"]["reason"] == "not_shared"
     assert len(requests) == 2
     assert requests[1]["json"]["items"] == [
@@ -277,29 +378,36 @@ async def test_calendar_free_slots_intersects_visible_attendees_and_discloses_pr
     start = "2030-12-11T17:00:00Z"  # 09:00 PST
     end = "2030-12-11T21:00:00Z"  # 13:00 PST
 
-    responses = iter(
-        [
-            # list_calendars for board coverage
-            _provider_response(
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        url = str(request.url)
+        if "/users/me/calendarList" in url:
+            return _provider_response(
                 200,
                 {"items": [{"id": "primary", "primary": True, "accessRole": "owner"}]},
-            ),
-            # owner's primary freebusy: busy 09:00-10:00 PST
-            _provider_response(
-                200,
-                {
-                    "timeZone": "America/Los_Angeles",
-                    "calendars": {
-                        "primary": {
-                            "busy": [
-                                {"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}
-                            ]
-                        }
+            )
+        if "/freeBusy" in url:
+            body = _json.loads(request.content.decode())
+            item_ids = [item["id"] for item in body["items"]]
+            if item_ids == ["primary"]:
+                return _provider_response(
+                    200,
+                    {
+                        "timeZone": "America/Los_Angeles",
+                        "calendars": {
+                            "primary": {
+                                "busy": [
+                                    {
+                                        "start": "2030-12-11T17:00:00Z",
+                                        "end": "2030-12-11T18:00:00Z",
+                                    }
+                                ]
+                            }
+                        },
                     },
-                },
-            ),
-            # attendees' freebusy: Manish busy 10:00-11:00 PST, Chris private (notFound)
-            _provider_response(
+                )
+            return _provider_response(
                 200,
                 {
                     "calendars": {
@@ -314,14 +422,11 @@ async def test_calendar_free_slots_intersects_visible_attendees_and_discloses_pr
                         },
                     }
                 },
-            ),
-            # list_events for blocking_events context
-            _provider_response(200, {"items": []}),
-        ]
-    )
+            )
+        return _provider_response(200, {"items": []})
 
     real_async_client = httpx.AsyncClient
-    transport = httpx.MockTransport(lambda _request: next(responses))
+    transport = httpx.MockTransport(_handler)
     monkeypatch.setattr(
         "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
         lambda *a, **k: real_async_client(transport=transport),
@@ -338,13 +443,162 @@ async def test_calendar_free_slots_intersects_visible_attendees_and_discloses_pr
     )
 
     assert result["status"] == "ok"
-    assert result["checked_attendees"] == ["manish@hushh.ai"]
-    assert result["unavailable_attendees"] == ["chris@gmail.com"]
+    assert result["readable_attendees"] == ["manish@hushh.ai"]
+    assert result["private_attendees"] == ["chris@gmail.com"]
+    assert "checked_attendees" not in result
+    assert "unavailable_attendees" not in result
     assert "chris@gmail.com" in result["attendee_visibility_note"]
+    by_email = {item["email"]: item for item in result["attendee_availability"]}
+    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
+    assert by_email["chris@gmail.com"]["status"] == "calendar_private"
     # Owner is busy 17:00-18:00Z and Manish is busy 18:00-19:00Z -> first mutual opening is 19:00Z (11:00 PST)!
     assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
     assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
     assert result["openings"][0]["local_start_at"] == "2030-12-11T11:00:00-08:00"
+
+
+@pytest.mark.asyncio
+async def test_calendar_free_slots_batches_over_20_owner_calendars_with_attendees(
+    monkeypatch,
+) -> None:
+    """Blockers 3 & 4: owners with > 20 calendars + guest attendee must batch via _busy_intervals."""
+    conns = _Connections()
+    conns.list_scope = True
+    service = GoogleCalendarService(db=_Db(), connections=conns)
+    start = "2030-12-11T17:00:00Z"  # 09:00 PST
+    end = "2030-12-11T21:00:00Z"  # 13:00 PST
+
+    calendar_items = [{"id": "primary", "primary": True, "accessRole": "owner"}] + [
+        {"id": f"cal-{i}@group.calendar.google.com", "accessRole": "reader"} for i in range(1, 25)
+    ]
+    owner_freebusy_batch_sizes: list[int] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        url = str(request.url)
+        if "/users/me/calendarList" in url:
+            return _provider_response(200, {"items": calendar_items})
+        if "/freeBusy" in url:
+            body = _json.loads(request.content.decode())
+            item_ids = [item["id"] for item in body["items"]]
+            assert len(item_ids) <= 20, f"Exceeded Google 20-calendar freeBusy cap: {len(item_ids)}"
+            if item_ids == ["manish@hushh.ai"]:
+                return _provider_response(
+                    200,
+                    {
+                        "calendars": {
+                            "manish@hushh.ai": {
+                                "busy": [
+                                    {
+                                        "start": "2030-12-11T18:00:00Z",
+                                        "end": "2030-12-11T19:00:00Z",
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                )
+            owner_freebusy_batch_sizes.append(len(item_ids))
+            calendars_payload: dict[str, dict] = {cid: {"busy": []} for cid in item_ids}
+            # Put an owner busy block on calendar #24 (second batch!) for 17:00-18:00Z.
+            if "cal-24@group.calendar.google.com" in calendars_payload:
+                calendars_payload["cal-24@group.calendar.google.com"] = {
+                    "busy": [{"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}]
+                }
+            return _provider_response(
+                200, {"timeZone": "America/Los_Angeles", "calendars": calendars_payload}
+            )
+        return _provider_response(200, {"items": []})
+
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(_handler)
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=transport),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    result = await calendar_tools.calendar_free_slots(
+        _ctx(),
+        start_at=start,
+        end_at=end,
+        duration_minutes=30,
+        limit=2,
+        attendee_emails=["manish@hushh.ai"],
+    )
+
+    assert result["status"] == "ok"
+    assert sorted(owner_freebusy_batch_sizes) == [5, 20]
+    assert result["readable_attendees"] == ["manish@hushh.ai"]
+    assert result["private_attendees"] == []
+    # Calendar #24 (17:00-18:00Z) + Manish (18:00-19:00Z) -> first mutual opening is 19:00Z.
+    assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
+    assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
+
+
+@pytest.mark.asyncio
+async def test_calendar_free_slots_internal_schedule_failure_parity_with_and_without_attendees(
+    monkeypatch,
+) -> None:
+    """Blocker 4: internal_schedule errors must behave identically with or without attendee_emails."""
+    conns = _Connections()
+    conns.list_scope = True
+    service = GoogleCalendarService(db=_Db(), connections=conns)
+    start = "2030-12-11T17:00:00Z"
+    end = "2030-12-11T21:00:00Z"
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        url = str(request.url)
+        if "/users/me/calendarList" in url:
+            return _provider_response(
+                200, {"items": [{"id": "primary", "primary": True, "accessRole": "owner"}]}
+            )
+        if "/freeBusy" in url:
+            body = _json.loads(request.content.decode())
+            return _provider_response(
+                200,
+                {
+                    "timeZone": "America/Los_Angeles",
+                    "calendars": {item["id"]: {"busy": []} for item in body["items"]},
+                },
+            )
+        return _provider_response(200, {"items": []})
+
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(_handler)
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=transport),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+    monkeypatch.setattr(
+        "hushh_mcp.services.calendar_booking_store.internal_schedule",
+        AsyncMock(side_effect=RuntimeError("working hours store unavailable")),
+    )
+
+    without_attendees = await calendar_tools.calendar_free_slots(
+        _ctx(),
+        start_at=start,
+        end_at=end,
+        duration_minutes=30,
+        limit=2,
+    )
+    with_attendees = await calendar_tools.calendar_free_slots(
+        _ctx(),
+        start_at=start,
+        end_at=end,
+        duration_minutes=30,
+        limit=2,
+        attendee_emails=["manish@hushh.ai"],
+    )
+
+    assert without_attendees["status"] == "failed"
+    assert with_attendees["status"] == without_attendees["status"]
+    assert with_attendees["reason_code"] == without_attendees["reason_code"]
+    assert "coverage_complete" not in with_attendees
 
 
 @pytest.mark.asyncio
@@ -378,40 +632,48 @@ async def test_pod_data_door_passes_attendee_emails_and_computes_mutual_openings
     start = "2030-12-11T17:00:00Z"
     end = "2030-12-11T21:00:00Z"
 
-    service = SimpleNamespace(
-        freebusy=AsyncMock(
-            return_value={
-                "time_min": start,
-                "time_max": end,
-                "time_zone": "UTC",
+    service = GoogleCalendarService(db=_Db(), connections=_Connections())
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        body = _json.loads(request.content.decode())
+        item_ids = [item["id"] for item in body["items"]]
+        if item_ids == ["primary"]:
+            return _provider_response(
+                200,
+                {
+                    "timeZone": "UTC",
+                    "calendars": {
+                        "primary": {
+                            "busy": [
+                                {"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}
+                            ]
+                        }
+                    },
+                    "secret": "drop-me",
+                },
+            )
+        return _provider_response(
+            200,
+            {
                 "calendars": {
-                    "primary": {
-                        "busy": [{"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}]
-                    }
-                },
-                "secret": "drop-me",
-            }
-        ),
-        attendee_freebusy=AsyncMock(
-            return_value={
-                "manish@hushh.ai": {
-                    "status": "known",
-                    "reason": None,
-                    "busy": [
-                        (
-                            datetime(2030, 12, 11, 18, 0, tzinfo=UTC),
-                            datetime(2030, 12, 11, 19, 0, tzinfo=UTC),
-                        )
-                    ],
-                },
-                "private@gmail.com": {
-                    "status": "unknown",
-                    "reason": "not_shared",
-                    "busy": [],
-                },
-            }
-        ),
-        find_openings=AsyncMock(),
+                    "manish@hushh.ai": {
+                        "busy": [{"start": "2030-12-11T18:00:00Z", "end": "2030-12-11T19:00:00Z"}]
+                    },
+                    "private@gmail.com": {
+                        "errors": [{"domain": "global", "reason": "notFound"}],
+                        "busy": [],
+                    },
+                }
+            },
+        )
+
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(_handler)
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=transport),
     )
     monkeypatch.setattr(google_calendar_service, "get_google_calendar_service", lambda: service)
 
@@ -441,8 +703,13 @@ async def test_pod_data_door_passes_attendee_emails_and_computes_mutual_openings
     assert result["status"] == "ok"
     assert result["source"] == "data_door"
     assert "secret" not in result
-    assert result["checked_attendees"] == ["manish@hushh.ai"]
-    assert result["unavailable_attendees"] == ["private@gmail.com"]
+    assert result["readable_attendees"] == ["manish@hushh.ai"]
+    assert result["private_attendees"] == ["private@gmail.com"]
+    assert "checked_attendees" not in result
+    assert "unavailable_attendees" not in result
+    by_email = {item["email"]: item for item in result["attendee_availability"]}
+    assert by_email["manish@hushh.ai"]["status"] == "calendar_visible"
+    assert by_email["private@gmail.com"]["status"] == "calendar_private"
     assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
     assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
     assert "private@gmail.com" in result["attendee_visibility_note"]
@@ -487,7 +754,7 @@ def test_attendee_freebusy_provider_failure_degrades_gracefully(monkeypatch) -> 
     assert entries == [
         {
             "email": "manish@hushh.ai",
-            "status": "unavailable_or_private",
+            "status": "calendar_private",
             "reason": "unavailable",
             "busy": [],
         }

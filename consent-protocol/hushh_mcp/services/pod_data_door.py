@@ -112,23 +112,6 @@ def _iso_utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def merge_busy_intervals(
-    intervals: list[tuple[datetime, datetime]],
-) -> list[tuple[datetime, datetime]]:
-    """Sort and coalesce overlapping or touching busy intervals."""
-    if not intervals:
-        return []
-    ordered = sorted(intervals, key=lambda item: (item[0], item[1]))
-    merged: list[tuple[datetime, datetime]] = [ordered[0]]
-    for left, right in ordered[1:]:
-        prev_left, prev_right = merged[-1]
-        if left <= prev_right:
-            merged[-1] = (prev_left, max(prev_right, right))
-        else:
-            merged.append((left, right))
-    return merged
-
-
 async def read_attendee_freebusy(
     service: Any,
     *,
@@ -219,7 +202,7 @@ async def read_attendee_freebusy(
             entries.append(
                 {
                     "email": email,
-                    "status": "available",
+                    "status": "calendar_visible",
                     "reason": None,
                     "busy": [
                         {"start": _iso_utc(left), "end": _iso_utc(right)}
@@ -231,7 +214,7 @@ async def read_attendee_freebusy(
             entries.append(
                 {
                     "email": email,
-                    "status": "unavailable_or_private",
+                    "status": "calendar_private",
                     "reason": str(answer.get("reason") or "not_shared"),
                     "busy": [],
                 }
@@ -629,14 +612,16 @@ def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> 
                 if canonical is None:
                     continue
                 raw_status = entry.get("status")
-                status = "available" if raw_status == "available" else "unavailable_or_private"
+                status = (
+                    "calendar_visible" if raw_status == "calendar_visible" else "calendar_private"
+                )
                 raw_reason = entry.get("reason")
                 reason = (
                     raw_reason
                     if raw_reason in {"not_shared", "unavailable"}
-                    else (None if status == "available" else "unavailable")
+                    else (None if status == "calendar_visible" else "unavailable")
                 )
-                raw_busy = entry.get("busy") if status == "available" else []
+                raw_busy = entry.get("busy") if status == "calendar_visible" else []
                 projected_busy = (
                     [
                         {"start": item["start"], "end": item["end"]}
@@ -659,7 +644,7 @@ def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> 
                 email.casefold(),
                 {
                     "email": email,
-                    "status": "unavailable_or_private",
+                    "status": "calendar_private",
                     "reason": "unavailable",
                     "busy": [],
                 },
@@ -667,11 +652,11 @@ def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> 
             for email in options.attendee_emails
         ]
         result["attendee_availability"] = projected_attendees
-        result["checked_attendees"] = [
-            item["email"] for item in projected_attendees if item["status"] == "available"
+        result["readable_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] == "calendar_visible"
         ]
-        result["unavailable_attendees"] = [
-            item["email"] for item in projected_attendees if item["status"] != "available"
+        result["private_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] != "calendar_visible"
         ]
     return result
 
@@ -2040,50 +2025,26 @@ async def _read_calendar(
                 )
                 listed = {**listed, "attendee_availability": attendee_entries}
         elif options and options.operation == "openings":
+            attendee_entries: list[dict[str, Any]] = []
+            extra_busy: list[tuple[datetime, datetime]] = []
             if options.attendee_emails:
-                from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
-                from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
-                from hushh_mcp.services.google_calendar_service import GoogleCalendarService
-
-                owner_fb = await service.freebusy(
-                    user_id=owner_id, start_at=start_at, end_at=end_at
-                )
-                range_start = datetime.fromisoformat(owner_fb["time_min"].replace("Z", "+00:00"))
-                range_end = datetime.fromisoformat(owner_fb["time_max"].replace("Z", "+00:00"))
-                owner_busy = GoogleCalendarService._merged_busy_intervals(
-                    calendars=owner_fb.get("calendars"),
-                    range_start=range_start,
-                    range_end=range_end,
-                )
-                attendee_entries, attendee_busy = await read_attendee_freebusy(
+                attendee_entries, extra_busy = await read_attendee_freebusy(
                     service,
                     user_id=owner_id,
                     start_at=start_at,
                     end_at=end_at,
                     emails=list(options.attendee_emails),
                 )
-                merged_busy = merge_busy_intervals([*owner_busy, *attendee_busy])
-                duration = int(options.duration_minutes or 0)
-                gaps = CalendarScheduleService._free_gaps(range_start, range_end, merged_busy)
-                listed = {
-                    "time_min": owner_fb["time_min"],
-                    "time_max": owner_fb["time_max"],
-                    "time_zone": owner_fb.get("time_zone"),
-                    "duration_minutes": duration,
-                    "coverage_complete": True,
-                    **upcoming_opening_options(
-                        gaps, duration, options.limit, window_start=range_start
-                    ),
-                    "attendee_availability": attendee_entries,
-                }
-            else:
-                listed = await service.find_openings(
-                    user_id=owner_id,
-                    start_at=start_at,
-                    end_at=end_at,
-                    duration_minutes=int(options.duration_minutes or 0),
-                    limit=options.limit,
-                )
+            listed = await service.find_openings(
+                user_id=owner_id,
+                start_at=start_at,
+                end_at=end_at,
+                duration_minutes=int(options.duration_minutes or 0),
+                limit=options.limit,
+                **({"extra_busy_intervals": extra_busy} if extra_busy else {}),
+            )
+            if attendee_entries:
+                listed = {**listed, "attendee_availability": attendee_entries}
         else:
             listed = await service.list_events(
                 user_id=owner_id,
