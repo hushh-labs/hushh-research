@@ -1583,7 +1583,7 @@ describe("supported connector catalog", () => {
     const connected = within(await screen.findByRole("region", { name: "Connected" }));
     fireEvent.click(await connected.findByRole("button", { name: "Disconnect Gmail" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Disconnect Mail?" });
-    expect(within(dialog).getByText("Drive stays connected.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Other connections stay active.")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     // The question floated over the list; the person never left it.

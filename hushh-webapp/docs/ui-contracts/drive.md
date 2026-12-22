@@ -249,7 +249,7 @@ the exact effect and recovery owner.
 
 | Control/state | Exact copy and semantics | Source |
 |---|---|---|
-| Drive question | Title `Disconnect Google Drive?`; body `This removes its selected files from One. Existing Google sharing stays active until you revoke it. Mail stays connected.`; destructive `Disconnect`; `Cancel`. No extra request on Cancel. | [components/agent/connector-confirm.tsx:41](../../components/agent/connector-confirm.tsx#L41) |
+| Drive question | Title `Disconnect Google Drive?`; body `This removes its selected files from One. Existing Google sharing stays active until you revoke it.`; destructive `Disconnect`; `Cancel`. No extra request on Cancel. | [components/agent/connector-confirm.tsx:41](../../components/agent/connector-confirm.tsx#L41) |
 | File question | `Remove this file from One?`; `The original in Google Drive is unchanged.`; `Remove`; `Cancel`. | connector-confirm.tsx:66 |
 | Browser/native default | Web AlertDialog, native bottom sheet. Native adopted scene instead projects same copy into `connector-confirm` page. Confirm disabled while owning feature busy; web/native React Cancel available even when busy, adopted native Cancel disabled busy. | connector-confirm.tsx:79, :119; [use-native-connectors.tsx:210](../../components/profile/use-native-connectors.tsx#L210) |
 | Confirm start | Closes question immediately, synchronous per-target guard; Drive disconnect uses runDrive lock, marks row Disconnecting. No duplicate request on double tap. | [connectors-panel.tsx:1880](../../components/agent/connectors-panel.tsx#L1880); :2030 |
