@@ -1,6 +1,7 @@
 """Regression tests for Location KPI 1 fixes (LOC-001, LOC-002, LOC-003, LOC-016)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from hushh_mcp.agents.location.tools import V2_LOCATION_TOOLS, open_map, search_places
