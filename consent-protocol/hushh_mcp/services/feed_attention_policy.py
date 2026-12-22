@@ -395,6 +395,71 @@ def _is_time_sensitive(case: AttentionCase, now: datetime) -> bool:
     return bool(deadlines) and min(deadlines) - now <= timedelta(days=1)
 
 
+_CONTEXT_WINDOWS: tuple[tuple[int, int, frozenset[str]], ...] = (
+    (6, 12, frozenset({"calendar", "email", "mail"})),
+    (12, 18, frozenset({"location", "wallet"})),
+    (18, 24, frozenset({"goals", "finance"})),
+)
+
+
+def context_rank(subagent: str, now: datetime) -> int:
+    """Smart-Stack time-of-day context relevance (0 = in-window boost, 1 = neutral)."""
+    hour = now.hour
+    for start, end, agents in _CONTEXT_WINDOWS:
+        if start <= hour < end and subagent in agents:
+            return 0
+    return 1
+
+
+def taste_penalty(case: AttentionCase, feedback: list[AttentionFeedback]) -> int:
+    """Bounded deterministic affinity penalty from negative feedback, never hiding safety."""
+    if case.protected or case.tier == 0:
+        return 0
+    category = case.latest.category
+    intent = case.latest.intent
+    penalties = 0
+    for item in feedback:
+        if item.kind in {"dismiss", "snooze"} and item.key == case.id:
+            penalties += 1
+        elif item.kind == "not_interested" and item.key == intent:
+            penalties += 2
+        elif item.kind == "mute_category" and item.key == category:
+            penalties += 2
+    return min(penalties, 3)
+
+
+def build_seller_digest(
+    events: list[AttentionEvent], now: datetime, *, window_days: int = 7
+) -> dict | None:
+    """Quiet weekly seller earnings digest. Zero-state never produces a card."""
+    cutoff = now - timedelta(days=window_days)
+    subscribers: set[str] = set()
+    scopes: set[str] = set()
+    earned_cents = 0
+    seen_receipts: set[str] = set()
+    for event in events:
+        if not event.verified or not event.current or event.occurred_at < cutoff:
+            continue
+        if event.receipt_id in seen_receipts:
+            continue
+        earning = event.proof.get("owner_earning_cents") if isinstance(event.proof, dict) else None
+        if type(earning) is int and earning > 0 and event.state == "paid":
+            seen_receipts.add(event.receipt_id)
+            earned_cents += earning
+            if event.person_key:
+                subscribers.add(event.person_key)
+            if event.category:
+                scopes.add(event.category)
+    if earned_cents <= 0 and not subscribers:
+        return None
+    return {
+        "subscriber_count": max(1, len(subscribers)),
+        "earned_cents": earned_cents,
+        "scopes": sorted(scopes),
+        "window_days": window_days,
+    }
+
+
 def select_attention(
     events: list[AttentionEvent],
     feedback: list[AttentionFeedback],
@@ -440,10 +505,14 @@ def select_attention(
     def order(case: AttentionCase) -> tuple:
         deadlines = [row.urgency_deadline for row in case.events if row.urgency_deadline]
         fav_rank = 0 if _is_favourite(case, prefs) else 1
+        ctx_rank = context_rank(case.latest.subagent, now)
+        penalty = taste_penalty(case, feedback)
         return (
             case.tier,
             min(deadlines).timestamp() if deadlines else float("inf"),
             fav_rank,
+            penalty,
+            ctx_rank,
             -case.latest.occurred_at.timestamp(),
             case.id,
         )
