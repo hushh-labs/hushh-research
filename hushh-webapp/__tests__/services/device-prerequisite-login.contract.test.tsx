@@ -1,14 +1,9 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { ROUTES } from "@/lib/navigation/routes";
-import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
-import { PreVaultOnboardingService } from "@/lib/services/pre-vault-onboarding-service";
-import {
-  type PreVaultUserState,
-  PreVaultUserStateService,
-} from "@/lib/services/pre-vault-user-state-service";
+import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
   DEVICE_PREREQUISITE_STEPS,
   useDeviceAuthorizationReadiness,
@@ -25,24 +20,12 @@ const ACCOUNTS = [true, false].flatMap((hasVault) =>
   ),
 );
 
-beforeEach(() => {
-  vi.spyOn(PreVaultOnboardingService, "load").mockResolvedValue(null);
-  vi.spyOn(AccountIdentityService, "peekCachedIdentity").mockReturnValue(null);
-});
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 it.each(ACCOUNTS)("agrees with login about the missing step: %j", async (account) => {
-  vi.spyOn(PreVaultUserStateService, "bootstrapState").mockResolvedValue({
-    userId: "owner",
-    setupSkipped: null,
-    setupCompletedAt: null,
-    onboardingJourneyVersion: null,
-    onboardingPhase: null,
-    ...account,
-  } as PreVaultUserState);
+  vi.spyOn(PreVaultUserStateService, "bootstrapState").mockResolvedValue(
+    { userId: "owner", ...account } as never,
+  );
   const hook = renderHook(() => useDeviceAuthorizationReadiness("owner", false));
   await waitFor(() => expect(hook.result.current).not.toBe("checking"));
   const login = await PostAuthRouteService.resolveAfterLogin({
