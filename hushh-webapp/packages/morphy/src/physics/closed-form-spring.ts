@@ -168,6 +168,12 @@ export const SPRING_PRESETS = {
    * pagers or anything that travels.
    */
   press: { visualDuration: 0.24, bounce: 0.06 },
+  /** Native route push (drill-in): critically damped, 0.22 s perceptual duration, zero overshoot. */
+  routePush: { visualDuration: 0.22, bounce: 0 },
+  /** Native route pop (back) & subtle peer-tab glide: critically damped, 0.19 s perceptual duration, zero overshoot. */
+  routePop: { visualDuration: 0.19, bounce: 0 },
+  /** Native fullscreen modal route rise/dismiss: critically damped, 0.22 s perceptual duration, zero overshoot. */
+  routeModal: { visualDuration: 0.22, bounce: 0 },
 } as const satisfies Record<string, ClosedFormSpringOptions>;
 
 export type SpringPresetName = keyof typeof SPRING_PRESETS;
