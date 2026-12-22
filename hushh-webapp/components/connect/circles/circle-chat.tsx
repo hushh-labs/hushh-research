@@ -119,6 +119,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
           if (!active || abort.signal.aborted || !paneActiveRef.current || !foreground()) break;
           if (next.latestSequence !== cursor || next.changed) {
             dispatchCircleChatChanged(session.userId, session.circleId, {
+              messagesChanged: next.latestSequence !== cursor || Boolean(next.readChanged) || (!next.reactionsChanged && !next.membershipChanged && !next.photoChanged && !next.receiptsChanged),
               reactionsChanged: next.reactionsChanged,
               membershipChanged: next.membershipChanged,
             });
@@ -778,7 +779,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     }
     append(await decrypt(items));
     await cacheTargets(items);
-    dispatchCircleChatChanged(session.userId, session.circleId);
+    dispatchCircleChatChanged(session.userId, session.circleId, { messagesChanged: true });
   };
 
   const chooseAttachment = async (event: ChangeEvent<HTMLInputElement>) => {
