@@ -898,7 +898,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   [PORTFOLIO_CONTEXT_TOOL]: {
     label: "Portfolio",
     message: "Reading saved portfolio details.",
-    activity: "Reading portfolio",
+    activity: "Finance is reading your portfolio",
   },
   show_portfolio_upload: {
     label: "Portfolio upload",
@@ -913,32 +913,32 @@ const SERVER_TOOL_PRESENTATION: Record<
   get_market_quotes: {
     label: "Market quotes",
     message: "Checking live market prices.",
-    activity: "Checking market prices",
+    activity: "Finance is checking market prices",
   },
   get_market_movers: {
     label: "Market movers",
     message: "Checking today's top market gainers and losers.",
-    activity: "Checking market movers",
+    activity: "Finance is checking market movers",
   },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
-    activity: "Reading stock headlines",
+    activity: "Finance is reading stock headlines",
   },
   get_cached_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's price, value and outlook.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   get_stock_verdict: {
     label: "Stock view",
     message: "Checking the stock's quality and today's price.",
-    activity: "Checking the stock",
+    activity: "Finance is checking the stock",
   },
   read_portfolio_snapshot: {
     label: "Your portfolio",
     message: "Reading your saved portfolio.",
-    activity: "Reading your portfolio",
+    activity: "Finance is reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",

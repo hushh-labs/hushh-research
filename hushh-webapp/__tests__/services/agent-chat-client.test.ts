@@ -1768,6 +1768,25 @@ describe("AG-UI Agent One client", () => {
     expect(isRetryableReceiptStatus(null)).toBe(true);
     expect(isRetryableReceiptStatus(403)).toBe(false);
   });
+  it.each([
+    ["get_market_quotes", "Finance is checking market prices"],
+    ["get_market_movers", "Finance is checking market movers"],
+    ["get_ticker_news", "Finance is reading stock headlines"],
+    ["get_cached_stock_verdict", "Finance is checking the stock"],
+    ["get_stock_verdict", "Finance is checking the stock"],
+    ["read_portfolio_snapshot", "Finance is reading your portfolio"],
+    ["read_portfolio_context", "Finance is reading your portfolio"],
+  ])("names Finance while %s runs", async (toolCallName, activity) => {
+    const onToolStart = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "finance-call", toolCallName } });
+    };
+
+    await streamAgentChat({ vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Should I hold it?",
+      vaultOwnerToken: "fixture", handlers: { onToolStart } });
+
+    expect(onToolStart.mock.calls[0][0]).toMatchObject({ activity });
+  });
   it("shows Drive search progress without exposing the private tool request", async () => {
     const onToolStart = vi.fn();
     const onToolWaiting = vi.fn();
