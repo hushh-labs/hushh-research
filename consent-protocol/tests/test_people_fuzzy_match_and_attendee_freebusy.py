@@ -151,8 +151,8 @@ async def test_list_my_connections_routes_inner_substrings_to_near_matches_not_d
     assert [s["displayName"] for s in res_ana["near_matches"][0]["suggestions"]] == ["Diana Paul"]
     assert "Did you mean Diana Paul instead of Ana?" in res_ana["suggestion_message"]
 
-    # "Sam": word-boundary prefix "Samantha Ray" -> definite connections;
-    # inner substring "Osama Khan" -> near_matches only!
+    # "Sam": word-boundary prefix "Samantha Ray" is a definite match, so inner
+    # substring "Osama Khan" is excluded cleanly without a needless follow-up question.
     fake_service.list_connections.return_value = [
         {
             "connectionId": "conn-sam",
@@ -171,8 +171,57 @@ async def test_list_my_connections_routes_inner_substrings_to_near_matches_not_d
     assert res_sam["status"] == "ok"
     assert [c["displayName"] for c in res_sam["connections"]] == ["Samantha Ray"]
     assert res_sam["count"] == 1
-    assert res_sam["near_matches"][0]["query"] == "Sam"
-    assert [s["displayName"] for s in res_sam["near_matches"][0]["suggestions"]] == ["Osama Khan"]
+    assert "near_matches" not in res_sam
+    assert "suggestion_message" not in res_sam
+
+    # Correctly spelled names with definite matches must never trigger "Did you also mean" noise.
+    fake_service.list_connections.return_value = [
+        {
+            "connectionId": "conn-john",
+            "userId": "u-john",
+            "displayName": "John Smith",
+            "email": "john@example.com",
+        },
+        {
+            "connectionId": "conn-jon",
+            "userId": "u-jon",
+            "displayName": "Jon Smyth",
+            "email": "jon@example.com",
+        },
+        {
+            "connectionId": "conn-ian",
+            "userId": "u-ian",
+            "displayName": "Ian Holt",
+            "email": "ian@example.com",
+        },
+        {
+            "connectionId": "conn-brian",
+            "userId": "u-brian",
+            "displayName": "Brian Lee",
+            "email": "brian@example.com",
+        },
+        {
+            "connectionId": "conn-priya",
+            "userId": "u-priya",
+            "displayName": "Priya Shah",
+            "email": "priya@example.com",
+        },
+        {
+            "connectionId": "conn-pria",
+            "userId": "u-pria",
+            "displayName": "Pria Nair",
+            "email": "pria@example.com",
+        },
+    ]
+    for q, expected_name in (
+        ("John", "John Smith"),
+        ("Ian", "Ian Holt"),
+        ("Priya", "Priya Shah"),
+    ):
+        res_clean = await action_tools.list_my_connections(_ctx(), query=q)
+        assert [c["displayName"] for c in res_clean["connections"]] == [expected_name]
+        assert "near_matches" not in res_clean
+        assert "suggestion_message" not in res_clean
 
 
 def test_connections_chat_service_list_my_connections_suggests_close_matches() -> None:
@@ -222,7 +271,18 @@ def test_connections_chat_service_list_my_connections_suggests_close_matches() -
         ]
     )(query="Sam")
     assert [row["displayName"] for row in res_sam["items"]] == ["Samantha Ray"]
-    assert [s["displayName"] for s in res_sam["near_matches"][0]["suggestions"]] == ["Osama Khan"]
+    assert "near_matches" not in res_sam
+    assert "suggestion_message" not in res_sam
+
+    res_ian_definite = _build_tool(
+        [
+            {"connectionId": "c7", "userId": "u7", "displayName": "Ian Holt"},
+            {"connectionId": "c8", "userId": "u8", "displayName": "Brian Lee"},
+        ]
+    )(query="Ian")
+    assert [row["displayName"] for row in res_ian_definite["items"]] == ["Ian Holt"]
+    assert "near_matches" not in res_ian_definite
+    assert "suggestion_message" not in res_ian_definite
 
 
 @pytest.mark.asyncio
