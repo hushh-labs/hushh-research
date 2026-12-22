@@ -2276,42 +2276,108 @@ describe("ConsentCenterPage requestId deep links", () => {
   // Regression (localhost run 3, 2026-09-28): after Stop sharing the Active
   // tab still listed the access, because each re-read returned the pre-stop
   // list. The server list below keeps returning it throughout.
-  async function stopSharingFoodAccess(stop: Promise<void>) {
-    mocks.search = "tab=active&requestId=req_active_food";
-    mocks.handleRevoke.mockReturnValue(stop);
+  async function renderActiveFoodAccess(...names: string[]) {
     mocks.getSummary.mockResolvedValue({
       ...summaryResponse(),
-      counts: { pending: 0, active: 1, previous: 0 },
+      counts: { pending: 0, active: names.length, previous: 0 },
     });
     mocks.listEntries.mockResolvedValue({
       ...emptyListResponse(),
       surface: "active",
-      total: 1,
-      items: [
-        {
-          id: "grant_active_food",
-          request_id: "req_active_food",
-          kind: "active_grant",
-          status: "active",
-          action: "CONSENT_GRANTED",
-          counterpart_type: "person",
-          counterpart_id: "user-requester",
-          counterpart_label: "Requester Person",
-          scope: "attr.food.preferences.*",
-          scope_description: "Food preferences",
-          issued_at: "2026-09-28T23:20:00.000Z",
-          expires_at: "2027-10-05T23:20:00.000Z",
-        },
-      ],
+      total: names.length,
+      items: names.map((name) => ({
+        id: `grant_${name}`,
+        request_id: `req_${name}`,
+        kind: "active_grant",
+        status: "active",
+        action: "CONSENT_GRANTED",
+        counterpart_type: "person",
+        counterpart_id: `user-${name}`,
+        counterpart_label: `${name} Person`,
+        scope: "attr.food.preferences.*",
+        scope_description: "Food preferences",
+        issued_at: "2026-09-28T23:20:00.000Z",
+        expires_at: "2027-10-05T23:20:00.000Z",
+      })),
     });
     render(<ConsentCenterPage />);
     const list = screen.getByTestId("consent-manager-list");
-    await waitFor(() => expect(list).toHaveTextContent("Requester Person"));
-    fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
-    const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
+    await waitFor(() => expect(list).toHaveTextContent(`${names.at(-1)} Person`));
     return list;
   }
+
+  async function confirmStop(stopButton: HTMLElement) {
+    fireEvent.click(stopButton);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
+  }
+
+  async function stopSharingFoodAccess(stop: Promise<void>) {
+    mocks.search = "tab=active&requestId=req_Requester";
+    mocks.handleRevoke.mockReturnValue(stop);
+    const list = await renderActiveFoodAccess("Requester");
+    await confirmStop(await screen.findByRole("button", { name: "Stop sharing" }));
+    return list;
+  }
+
+  it("keeps the other person in Active when one of two holders is stopped", async () => {
+    mocks.search = "tab=active";
+    mocks.handleRevoke.mockResolvedValue(undefined);
+    const list = await renderActiveFoodAccess("Alice", "Bob");
+    await confirmStop(screen.getByTitle("Stop sharing with Alice Person"));
+
+    await waitFor(() => expect(list).not.toHaveTextContent("Alice Person"));
+    expect(list).toHaveTextContent("Bob Person");
+    expect(mocks.handleRevoke.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      ["attr.food.preferences.*", "req_Alice"],
+    ]);
+  });
+
+  it("keeps other people listed when the stopped access has no request id", async () => {
+    mocks.search = "tab=active";
+    const list = await renderActiveFoodAccess("Alice", "Bob");
+    const detail = { action: "revoke", scope: "attr.food.preferences.*" } as const;
+
+    act(() => {
+      mocks.consentActionOptions?.onActionComplete?.(detail);
+      window.dispatchEvent(new CustomEvent("consent-state-changed", { detail }));
+    });
+
+    // Which grant ended is unknown, so the server's next answer decides.
+    await waitFor(() => expect(list).toHaveTextContent("Bob Person"));
+  });
+
+  it.each([
+    ["the exact access named by a history entry", ["req_profile"]],
+    // Newest first, so the last Stop belongs to the older access.
+    ["the tapped one of two accesses to the same information", ["req_profile", "req_older"]],
+  ])("stops %s", async (_name, requestIds) => {
+    mocks.search = "tab=history&requestId=identifier:macy";
+    mocks.handleRevoke.mockResolvedValue(undefined);
+    const history = groupedHistoryListResponse();
+    const [first, ...rest] = history.items[0]!.consent_trails;
+    history.items[0]!.consent_trails = [
+      ...requestIds.map((id, index) => ({
+        ...first!,
+        id: `trail_${id}`,
+        issued_at: `2026-06-${18 - index}T17:30:00.000Z`,
+        latest_request_id: id,
+        events: first!.events.map((event) => ({ ...event, request_id: id })),
+      })),
+      ...rest,
+    ];
+    mocks.listEntries.mockResolvedValue(history);
+    render(<ConsentCenterPage />);
+
+    const stops = await screen.findAllByRole("button", { name: "Stop sharing" });
+    expect(stops).toHaveLength(requestIds.length);
+    await confirmStop(stops.at(-1)!);
+
+    expect(mocks.handleRevoke.mock.calls[0]!.slice(0, 2)).toEqual([
+      "attr.shopping.profile.*",
+      requestIds.at(-1),
+    ]);
+  });
 
   it("takes the access out of Active on the confirming tap, before the server agrees", async () => {
     let finishStop: () => void = () => undefined;
