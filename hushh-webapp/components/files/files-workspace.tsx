@@ -959,7 +959,7 @@ export function FilesWorkspace({
                 <div
                   role="status"
                   data-testid="files-upload-dock"
-                  className="fixed bottom-[calc(var(--app-bottom-content-clearance,8rem)+0.5rem)] right-4 z-30 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:shadow-[0_14px_36px_-8px_rgba(0,0,0,0.6)]"
+                  className="fixed inset-x-4 top-[calc(var(--top-inset,0px)+0.75rem)] z-[calc(var(--z-chrome)+2)] mx-auto max-w-[22rem] rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-3.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:border-white/[0.12] dark:shadow-[0_14px_36px_-8px_rgba(0,0,0,0.6)]"
                 >
                   <div className="flex items-start gap-2.5">
                     <span className="mt-0.5 shrink-0">

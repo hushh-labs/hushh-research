@@ -15004,3 +15004,8 @@ input[type="password"]::-ms-clear,
     }
   }
 }
+
+/* Reset only appears in destructive rows, so its arrowhead takes the row's red. */
+[data-profile-motion="reset"] {
+  --account-accent: currentColor;
+}
