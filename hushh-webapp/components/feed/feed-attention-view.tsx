@@ -418,6 +418,9 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     </div> : null}
     {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
       <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
+    {(view === "for_you" || view === "digest") && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
+      {page.seller_digest.subscriber_count === 1 ? "1 person" : `${page.seller_digest.subscriber_count} people`} accessed {page.seller_digest.scopes.map(feedScopeLabel).join(", ") || "your shared info"} this week · <span className="font-medium text-foreground">{formatUsd(page.seller_digest.earned_cents)} earned</span>
+    </div> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
     {view === "for_you" && Boolean(page?.overflow_count) ? <Button variant="ghost" data-voice-control-id="feed.attention.digest" onClick={() => setView("digest")}>+{page!.overflow_count} in digest</Button> : null}
