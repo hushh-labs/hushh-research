@@ -2,7 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
+import {
+  prefetchInternalRoute,
+  requestInternalAppNavigation,
+} from "@/lib/utils/browser-navigation";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import {
   appInteractionCoordinator,
@@ -11,80 +14,100 @@ import {
 } from "@/lib/interaction/interaction-intent-coordinator";
 
 /**
- * App-wide route transition driver.
+ * App-wide route transition driver (Unified 4-Class Native Architecture).
  *
- * Owns full-route motion and instant contextual selections. Feature content
- * must not replay its entrance when restoring an already visible workspace.
- * All navigation surfaces share this boundary:
+ * Owns full-route motion and instant contextual selections across Web, iOS
+ * WKWebView, and Android WebView:
  *
- *   1. Same-origin link clicks are intercepted directly (earliest possible
- *      exit start, before React re-renders).
- *   2. Programmatic navigation that has not yet migrated to the interaction
- *      coordinator is observed through the History API. Next.js requires its
- *      `pushState` / `replaceState` writes to complete synchronously, so this
- *      observer may start the visual envelope but MUST NOT defer, replay, or
- *      become the authority for the history mutation. Deferring those writes
- *      makes the App Router retry them and trips WebKit's 100-writes-per-10s
- *      safety limit during native authentication.
- *   3. Browser back/forward (`popstate`) plays the ENTER beat once the route
- *      resolves (the outgoing frame is already gone on a real history pop).
+ *   Class 1 — `tab-swap`: Peer bottom tabs (`One` <-> `Dashboard` <-> `Connect`
+ *     <-> `Feed`) swap on Frame 0 with an ultra-crisp 140ms directional
+ *     compositor glide (`10px -> 0`, `opacity: 0.94 -> 1`) on
+ *     `--morphy-spring-route-pop`. Link clicks targeting a retained primary tab
+ *     route through `requestInternalAppNavigation` so `<Link>` and `Navbar`
+ *     share the exact same Frame-0 fast path.
+ *   Class 2 — `stack-push` / `stack-pop`: Drill-in routes slide right-to-left
+ *     on `--morphy-spring-route-push`; ALL back triggers (TopAppBar Back arrow,
+ *     Breadcrumbs, iOS edge-back, Android hardware back, `popstate`) play the
+ *     exact inverse `pop` on `--morphy-spring-route-pop`.
+ *   Class 3 — `contextual-glide`: Query and sub-tab updates commit in place at
+ *     0ms with zero outer route transition.
+ *   Class 4 — `modal-present` / `modal-dismiss`: Fullscreen setup, auth, and
+ *     immersive map routes rise/settle vertically on
+ *     `--morphy-spring-route-modal`.
  *
- * It drives a single `data-route-transition` attribute on <html> with three
- * states that CSS keys off of (see globals.css → "UNIFORM ROUTE TRANSITION"):
- *
- *   idle      → no animation in flight
- *   pending   → outgoing page fades out (exit)
- *   entering  → incoming page fades in (enter)
- *
- * Timing/easing come from the shared motion tokens so the whole app shares one
- * frame. Reduced-motion users skip straight to navigation (CSS no-ops).
+ * Every navigation commits synchronously on Frame 0 (`0ms`, zero
+ * `setTimeout(..., 0)` macrotask lag, zero `opacity: 0` pending blanking, and
+ * zero OLD->OLD synchronous `startViewTransition` ghost captures). The spring
+ * enter begins synchronously inside `useLayoutEffect([pathname])` on the exact
+ * frame React commits the incoming screen.
  */
 
-// Kept in sync with the route-transition motion tokens in globals.css.
-// Navigation commits synchronously on Frame 1 (EXIT_MS = 0) with zero pre-push
-// delay and zero unresolved View-Transition promise hold, so screen painting
-// never freezes while waiting on async RSC chunks.
-const EXIT_MS = 0;
-const ENTER_MS = 160;
+const ENTER_DURATION_MS = {
+  "tab-forward": 150,
+  "tab-back": 150,
+  push: 320,
+  pop: 280,
+  "modal-present": 320,
+  "modal-dismiss": 280,
+  crossfade: 200,
+} as const;
+
 const MAX_PENDING_MS = 9_000;
 const CONTEXTUAL_SETTLE_TIMEOUT_MS = 2_500;
 const prefetchedInternalHrefs = new Set<string>();
 
 type RouteTransitionState = "idle" | "pending" | "entering";
+
+export type RouteTransitionClass =
+  | "tab-swap"
+  | "stack-push"
+  | "stack-pop"
+  | "contextual-glide"
+  | "modal-present"
+  | "modal-dismiss";
+
 export type RouteTransitionDirection =
   | "tab-forward"
   | "tab-back"
   | "push"
   | "pop"
+  | "modal-present"
+  | "modal-dismiss"
   | "crossfade";
 
-type ViewTransitionHandle = {
-  finished: Promise<void>;
-  ready: Promise<void>;
-  skipTransition: () => void;
+export type RouteTransitionPlan = {
+  routeClass: RouteTransitionClass;
+  direction: RouteTransitionDirection;
 };
 
-type DocumentWithViewTransition = Document & {
-  startViewTransition?: (
-    update: () => void | Promise<void>,
-  ) => ViewTransitionHandle;
-};
+/**
+ * Canonical peer bottom-tab order (`One`, `Dashboard`, `Connect`, `Feed`).
+ * Both `/one/connect` (canonical `ROUTES.CONNECT`) and legacy `/connect` map to
+ * slot index 2 so Connect is always classified as a peer tab.
+ */
+export const PEER_TAB_ORDER = [
+  "/",
+  "/one",
+  "/one/connect",
+  "/one/feed",
+] as const;
 
-const PEER_TAB_ORDER = ["/", "/one", "/one/connect", "/one/feed"] as const;
+const PEER_TAB_INDICES: Readonly<Record<string, number>> = {
+  "/": 0,
+  "/one": 1,
+  "/one/connect": 2,
+  "/connect": 2,
+  "/one/feed": 3,
+};
 
 // Module-scoped timers so the transition envelope is shared by BOTH the click
 // interceptor and programmatic navigations (router.push from buttons, the
 // bottom nav, internal-navigation events).
 let clearTimer: number | null = null;
 let maxPendingTimer: number | null = null;
-let commitTimer: number | null = null;
 let contextualSettleTimer: number | null = null;
-let enterFrame: number | null = null;
 let activeRouteIntentId: string | null = null;
 let lastCommittedRouteKey: string | null = null;
-let activeViewTransition: ViewTransitionHandle | null = null;
-let pendingViewTransitionResolve: (() => void) | null = null;
-let viewTransitionTimeout: number | null = null;
 
 // True while an explicitly coordinated navigation is committing. The History
 // observer recognises the router's resulting write and passes it through
@@ -93,7 +116,22 @@ let transitionInFlight = false;
 
 function peerTabIndex(pathname: string): number {
   const clean = routePathname(pathname);
-  return PEER_TAB_ORDER.indexOf(clean as (typeof PEER_TAB_ORDER)[number]);
+  return PEER_TAB_INDICES[clean] ?? -1;
+}
+
+export function isPeerTabPathname(pathname: string): boolean {
+  return peerTabIndex(pathname) !== -1;
+}
+
+export function isModalRoutePathname(pathname: string): boolean {
+  const clean = routePathname(pathname);
+  return (
+    clean === "/login" ||
+    clean === "/register-phone" ||
+    clean === "/one/setup" ||
+    clean.startsWith("/one/setup/") ||
+    clean === "/one/location/map"
+  );
 }
 
 function pathDepth(pathname: string): number {
@@ -102,47 +140,96 @@ function pathDepth(pathname: string): number {
   return clean.split("/").filter(Boolean).length;
 }
 
+function isExplicitBackSource(
+  source: InteractionIntentSource | "popstate",
+): boolean {
+  return source === "back" || source === "native_back" || source === "popstate";
+}
+
 /**
- * Resolve the spatial transition grammar between two app pathnames:
- * - Peer bottom tabs (`Chat` <-> `One` <-> `Connect` <-> `Feed`) glide laterally
- *   following tab order (`tab-forward` / `tab-back`).
- * - Back navigation (`native_back` / `popstate`) or returning to a shallower
- *   screen plays the exact inverse `pop` glide.
- * - Deeper drill-downs from a tab or parent screen play `push`.
- * - Same-depth sibling switches default to a smooth simultaneous `crossfade`.
+ * Resolve the 4-class native transition grammar between two app pathnames:
+ * - Class 1 (`tab-swap`): Peer bottom tabs (`One` <-> `Dashboard` <-> `Connect`
+ *   <-> `Feed`) glide laterally (`tab-forward` / `tab-back`).
+ * - Class 2 (`stack-push` / `stack-pop`): Drill-downs push right-to-left; ALL
+ *   back sources (`back`, `native_back`, `popstate`) or returns to a shallower
+ *   screen play the exact inverse `pop`, even on equal-depth or deeper-origin
+ *   returns.
+ * - Class 3 (`contextual-glide`): Same-pathname query/sub-tab updates commit in
+ *   place at 0ms.
+ * - Class 4 (`modal-present` / `modal-dismiss`): Fullscreen setup/auth/map
+ *   routes rise vertically on entry and dismiss cleanly on exit.
  */
+export function resolveRouteTransitionPlan(
+  fromPathname: string,
+  toPathname: string,
+  source: InteractionIntentSource | "popstate" = "programmatic",
+  transitionMode: NavigationTransitionMode = "full",
+): RouteTransitionPlan {
+  const from = routePathname(fromPathname);
+  const to = routePathname(toPathname);
+  if (from === to) {
+    return { routeClass: "contextual-glide", direction: "crossfade" };
+  }
+
+  const explicitBack = isExplicitBackSource(source);
+  const fromTab = peerTabIndex(from);
+  const toTab = peerTabIndex(to);
+  const fromModal = isModalRoutePathname(from);
+  const toModal = isModalRoutePathname(to);
+
+  if (fromTab !== -1 && toTab !== -1) {
+    if (explicitBack) {
+      return { routeClass: "stack-pop", direction: "pop" };
+    }
+    return {
+      routeClass: "tab-swap",
+      direction: toTab > fromTab ? "tab-forward" : "tab-back",
+    };
+  }
+
+  if (!fromModal && toModal) {
+    return explicitBack
+      ? { routeClass: "stack-pop", direction: "pop" }
+      : { routeClass: "modal-present", direction: "modal-present" };
+  }
+  if (fromModal && !toModal) {
+    return { routeClass: "modal-dismiss", direction: "modal-dismiss" };
+  }
+
+  if (transitionMode === "contextual") {
+    return { routeClass: "contextual-glide", direction: "crossfade" };
+  }
+
+  if (explicitBack) {
+    return { routeClass: "stack-pop", direction: "pop" };
+  }
+
+  if (toTab !== -1 && fromTab === -1) {
+    return { routeClass: "stack-pop", direction: "pop" };
+  }
+
+  if (fromTab !== -1 && toTab === -1) {
+    return { routeClass: "stack-push", direction: "push" };
+  }
+
+  const fromDepth = pathDepth(from);
+  const toDepth = pathDepth(to);
+  if (toDepth > fromDepth) {
+    return { routeClass: "stack-push", direction: "push" };
+  }
+  if (toDepth < fromDepth) {
+    return { routeClass: "stack-pop", direction: "pop" };
+  }
+  return { routeClass: "stack-push", direction: "crossfade" };
+}
+
 export function resolveRouteTransitionDirection(
   fromPathname: string,
   toPathname: string,
   source: InteractionIntentSource | "popstate" = "programmatic",
 ): RouteTransitionDirection {
-  const from = routePathname(fromPathname);
-  const to = routePathname(toPathname);
-  if (from === to) return "crossfade";
-
-  const fromTab = peerTabIndex(from);
-  const toTab = peerTabIndex(to);
-  if (fromTab !== -1 && toTab !== -1) {
-    return toTab > fromTab ? "tab-forward" : "tab-back";
-  }
-
-  if (source === "native_back" || source === "popstate") {
-    return "pop";
-  }
-
-  if (toTab !== -1 && fromTab === -1) {
-    return "pop";
-  }
-
-  if (fromTab !== -1 && toTab === -1) {
-    return "push";
-  }
-
-  const fromDepth = pathDepth(from);
-  const toDepth = pathDepth(to);
-  if (toDepth > fromDepth) return "push";
-  if (toDepth < fromDepth) return "pop";
-  return "crossfade";
+  return resolveRouteTransitionPlan(fromPathname, toPathname, source, "full")
+    .direction;
 }
 
 function resolveTargetPathname(href: string): string {
@@ -154,48 +241,11 @@ function resolveTargetPathname(href: string): string {
   }
 }
 
-function setRouteDirection(direction: RouteTransitionDirection) {
+function setRouteMotion(plan: RouteTransitionPlan) {
   if (typeof document === "undefined") return;
-  document.documentElement.dataset.routeDirection = direction;
-}
-
-function supportsNativeViewTransitions(): boolean {
-  if (typeof document === "undefined") return false;
-  const doc = document as DocumentWithViewTransition;
-  return typeof doc.startViewTransition === "function";
-}
-
-function hasSingleRouteContentForViewTransition(): boolean {
-  if (typeof document === "undefined") return false;
-  return (
-    document.querySelectorAll('[data-app-shell-content="true"]').length === 1
-  );
-}
-
-function completePendingViewTransition() {
-  if (viewTransitionTimeout) {
-    window.clearTimeout(viewTransitionTimeout);
-    viewTransitionTimeout = null;
-  }
-  const resolve = pendingViewTransitionResolve;
-  pendingViewTransitionResolve = null;
-  resolve?.();
-}
-
-function cancelActiveViewTransition() {
-  completePendingViewTransition();
-  const handle = activeViewTransition;
-  activeViewTransition = null;
-  if (handle) {
-    try {
-      handle.skipTransition();
-    } catch {
-      // Already settled or aborted by browser.
-    }
-  }
-  if (typeof document !== "undefined") {
-    delete document.documentElement.dataset.viewTransitionActive;
-  }
+  const root = document.documentElement;
+  root.dataset.routeDirection = plan.direction;
+  root.dataset.routeClass = plan.routeClass;
 }
 
 function reducedMotion(): boolean {
@@ -225,36 +275,33 @@ function resolveTargetRouteKey(href: string): string {
 function clearRouteTimers() {
   if (clearTimer) window.clearTimeout(clearTimer);
   if (maxPendingTimer) window.clearTimeout(maxPendingTimer);
-  if (commitTimer) window.clearTimeout(commitTimer);
   if (contextualSettleTimer) window.clearTimeout(contextualSettleTimer);
-  if (viewTransitionTimeout) window.clearTimeout(viewTransitionTimeout);
-  if (enterFrame !== null) window.cancelAnimationFrame(enterFrame);
   clearTimer = null;
   maxPendingTimer = null;
-  commitTimer = null;
   contextualSettleTimer = null;
-  viewTransitionTimeout = null;
-  enterFrame = null;
 }
 
-function playEnter() {
+function playEnter(direction?: RouteTransitionDirection) {
   if (maxPendingTimer) window.clearTimeout(maxPendingTimer);
   if (clearTimer) window.clearTimeout(clearTimer);
-  if (enterFrame !== null) window.cancelAnimationFrame(enterFrame);
-  enterFrame = null;
   maxPendingTimer = null;
+  const resolvedDirection =
+    direction ??
+    (document.documentElement.dataset.routeDirection as
+      | RouteTransitionDirection
+      | undefined) ??
+    "crossfade";
+  const durationMs = ENTER_DURATION_MS[resolvedDirection] ?? 220;
   setRouteState("entering");
-  clearTimer = window.setTimeout(() => setRouteState("idle"), ENTER_MS);
+  clearTimer = window.setTimeout(() => setRouteState("idle"), durationMs);
 }
 
 /**
- * Run the EXIT half of the route-transition envelope, then hand control to the
- * supplied `navigate` callback (router.push/replace). The incoming page's ENTER
- * beat is owned by the pathname effect once the new route resolves. Exported so
- * programmatic navigations share the exact same frame as link clicks.
+ * Commit a route navigation synchronously on Frame 0 (`0ms`) and arm the
+ * commit-synced compositor spring enter for `useLayoutEffect([pathname])`.
  *
- * `targetHref` is accepted for call-site clarity/back-compat; the enter timing
- * is now driven by the resolved pathname, not this value.
+ * Outgoing pixels are never blanked to `opacity: 0`, and no synchronous
+ * `startViewTransition` OLD->OLD ghost capture is ever invoked.
  */
 export function beginRouteTransition(
   targetHref: string,
@@ -273,30 +320,35 @@ export function beginRouteTransition(
     transitionMode,
     start: (intent) => {
       const commit = () => {
-        if (feedback && (source === "tap" || source === "native_back" || source === "search") &&
-            new URL(targetHref, window.location.href).href !== window.location.href) appHaptic(feedback, intent.id);
+        if (
+          feedback &&
+          (source === "tap" ||
+            source === "back" ||
+            source === "native_back" ||
+            source === "search") &&
+          new URL(targetHref, window.location.href).href !== window.location.href
+        ) {
+          appHaptic(feedback, intent.id);
+        }
         navigate();
       };
       activeRouteIntentId = intent.id;
       clearRouteTimers();
-      cancelActiveViewTransition();
       setRouteState("idle");
-      // A target on the current pathname (the active bottom-nav tab tapped
-      // again, a query-only rewrite) is not a route switch: the pathname
-      // effect that owns the enter beat never fires, so a `pending` exit
-      // would hold the shell at opacity 0 until the 9s safety net. The
-      // History-API path already treats same-pathname writes as shallow
-      // (transitionTargetForHistory); this is the same rule for
-      // programmatic navigation.
+
+      // A contextual selection, reduced-motion session, or same-pathname target
+      // commits instantaneously in place with zero outer route transition.
       if (
         transitionMode === "contextual" ||
         reducedMotion() ||
         isCurrentPathname(targetHref)
       ) {
-        // clearRouteTimers() above has just removed whatever would have
-        // restored a `pending` exit left latched by an interrupted full
-        // navigation. A contextual commit is instantaneous, so nothing may
-        // stay faded out — `pending` holds the entire app shell at opacity 0.
+        if (isCurrentPathname(targetHref)) {
+          setRouteMotion({
+            routeClass: "contextual-glide",
+            direction: "crossfade",
+          });
+        }
         appInteractionCoordinator.markNavigationCommitting(intent.id);
         transitionInFlight = true;
         try {
@@ -338,86 +390,36 @@ export function beginRouteTransition(
         };
       }
 
-      const direction = resolveRouteTransitionDirection(
+      const plan = resolveRouteTransitionPlan(
         window.location.pathname,
         resolveTargetPathname(targetHref),
         source,
+        transitionMode,
       );
-      setRouteDirection(direction);
-
-      // Capture route content only, and never return an unresolved Promise that
-      // freezes viewport painting while async RSC chunks load.
-      if (supportsNativeViewTransitions() && hasSingleRouteContentForViewTransition()) {
-        const doc = document as DocumentWithViewTransition;
-        const root = document.documentElement;
-        root.dataset.viewTransitionActive = "true";
-        try {
-          const transition = doc.startViewTransition!(() => {
-            if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) {
-              return;
-            }
-            appInteractionCoordinator.markNavigationCommitting(intent.id);
-            transitionInFlight = true;
-            try {
-              commit();
-            } finally {
-              Promise.resolve().then(() => {
-                transitionInFlight = false;
-              });
-            }
-          });
-          activeViewTransition = transition;
-          // Skipping a visual transition rejects ready even when navigation
-          // succeeds. Retire only this capture; leave the route intent alive.
-          void transition.ready.catch(() => {
-            if (activeViewTransition === transition) {
-              cancelActiveViewTransition();
-            }
-          });
-          void transition.finished.catch(() => undefined).finally(() => {
-            if (activeViewTransition === transition) {
-              activeViewTransition = null;
-              delete root.dataset.viewTransitionActive;
-            }
-          });
-          return () => {
-            if (activeRouteIntentId !== intent.id) return;
-            clearRouteTimers();
-            cancelActiveViewTransition();
-            activeRouteIntentId = null;
-            setRouteState("idle");
-          };
-        } catch {
-          cancelActiveViewTransition();
-        }
-      }
-
+      setRouteMotion(plan);
       setRouteState("pending");
-      // Safety net only: if the new route never resolves (the pathname effect
-      // owns the enter beat), force the visual layer back to idle.
-      maxPendingTimer = window.setTimeout(
-        () => {
-          if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
-            setRouteState("idle");
-            appInteractionCoordinator.cancelNavigation(intent.id, "route_settlement_timeout");
-          }
-        },
-        MAX_PENDING_MS,
-      );
-      // Commit router.push on Frame 1 (EXIT_MS = 0) with zero 60ms exit hold
-      // while preserving same-tick double-tap coalescing in the coordinator.
-      commitTimer = window.setTimeout(() => {
-        if (!appInteractionCoordinator.isCurrentNavigation(intent.id)) return;
-        appInteractionCoordinator.markNavigationCommitting(intent.id);
-        transitionInFlight = true;
-        try {
-          commit();
-        } finally {
-          Promise.resolve().then(() => {
-            transitionInFlight = false;
-          });
+      // Safety net only: if the new route never resolves, restore idle state
+      // without ever blanking the visible shell.
+      maxPendingTimer = window.setTimeout(() => {
+        if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+          setRouteState("idle");
+          appInteractionCoordinator.cancelNavigation(
+            intent.id,
+            "route_settlement_timeout",
+          );
         }
-      }, EXIT_MS);
+      }, MAX_PENDING_MS);
+
+      // Commit synchronously on Frame 0 (0ms, zero macrotask lag).
+      appInteractionCoordinator.markNavigationCommitting(intent.id);
+      transitionInFlight = true;
+      try {
+        commit();
+      } finally {
+        Promise.resolve().then(() => {
+          transitionInFlight = false;
+        });
+      }
 
       return (reason) => {
         if (activeRouteIntentId !== intent.id) return;
@@ -444,23 +446,9 @@ let originalPushState: History["pushState"] | null = null;
 let originalReplaceState: History["replaceState"] | null = null;
 
 /**
- * Normalised same-origin href for a history url arg, or null to skip.
- *
- * The crossfade is reserved for REAL screen-to-screen switches — i.e. the
- * `pathname` actually changes. Same-pathname writes (shallow query-string state
- * like `?panel=`, `?focus=`, `?tab=`, consent-sheet open/close, scroll-position
- * sync, and Next.js' own internal `replaceState` housekeeping) must NOT fade;
- * they are in-place updates and animating them looks abnormal/janky. Those pass
- * straight through to the original history method.
- */
-/**
  * A route pathname with the trailing slash dropped. The native export is
  * built with `trailingSlash: true`, so on the phone the page's pathname is
- * `/one/connect/` while every href in the app is `/one/connect`; compared
- * byte for byte, the active tab tapped again read as a route switch, the
- * shell went to its exit state, the destination never changed, the enter
- * beat never fired, and the screen stayed blank until the 9 s safety net
- * (bug log B51, the white screen on re-tapping Connect).
+ * `/one/connect/` while every href in the app is `/one/connect`.
  */
 function routePathname(pathname: string): string {
   const trimmed = pathname.replace(/\/+$/, "");
@@ -494,10 +482,9 @@ function transitionTargetForHistory(
   }
   if (resolved.origin !== window.location.origin) return null;
 
-  // Only a pathname change is a route switch. Query-only / hash-only / no-op
-  // writes stay shallow and instant (trailing slash ignored: the native
-  // export carries one, the app's hrefs do not).
-  if (routePathname(resolved.pathname) === routePathname(window.location.pathname)) {
+  if (
+    routePathname(resolved.pathname) === routePathname(window.location.pathname)
+  ) {
     return null;
   }
 
@@ -519,18 +506,11 @@ function patchHistory(): () => void {
       unused: string,
       url?: string | URL | null,
     ) {
-      // Already inside an explicitly coordinated navigation (including an
-      // in-flight native View Transition whose Next.js pushState arrives
-      // asynchronously after router.push), motion is disabled, or this is a
-      // same-page write — perform it immediately without blanking the shell.
-      const target =
-        transitionInFlight ||
-        pendingViewTransitionResolve !== null ||
-        activeViewTransition !== null
+      const target = transitionInFlight
+        ? null
+        : reducedMotion()
           ? null
-          : reducedMotion()
-            ? null
-            : transitionTargetForHistory(url);
+          : transitionTargetForHistory(url);
 
       if (!target) {
         return original(data, unused, url ?? "");
@@ -539,9 +519,9 @@ function patchHistory(): () => void {
       // Next writes history during React's commit, which can follow the
       // router.push microtask. The current intent owns that delayed write
       // until the route settles; a different destination keeps its own motion.
-      const intent = appInteractionCoordinator.getSnapshot().find(
-        (entry) => entry.id === activeRouteIntentId,
-      );
+      const intent = appInteractionCoordinator
+        .getSnapshot()
+        .find((entry) => entry.id === activeRouteIntentId);
       if (
         intent?.status === "committing" &&
         intent.target &&
@@ -553,17 +533,16 @@ function patchHistory(): () => void {
       }
 
       // Compatibility callers did not open a coordinator intent before Next
-      // reached the History API. Start only the visual exit here and preserve
-      // the native synchronous mutation contract. The route-key effect owns
-      // the enter after Next has committed the new surface; replaying the
-      // outgoing page from a timer flashes stale content on slow renders.
-      setRouteDirection(
-        resolveRouteTransitionDirection(
-          window.location.pathname,
-          resolveTargetPathname(target),
-          "programmatic",
-        ),
+      // reached the History API. Classify through the exact same 4-class
+      // resolver without blanking the shell, and preserve Next's synchronous
+      // history write contract.
+      const plan = resolveRouteTransitionPlan(
+        window.location.pathname,
+        resolveTargetPathname(target),
+        "programmatic",
+        "full",
       );
+      setRouteMotion(plan);
       clearRouteTimers();
       setRouteState("pending");
       maxPendingTimer = window.setTimeout(
@@ -599,14 +578,30 @@ function internalHref(anchor: HTMLAnchorElement): string | null {
   const lastSegment = url.pathname.split("/").pop() ?? "";
   if (/\.[a-z0-9]+$/i.test(lastSegment)) return null;
 
-  // Reserve the crossfade for real route switches (pathname changes). Links that
-  // only flip the query string or hash stay shallow/instant — same select check
-  // as the History patch, so every entry point behaves identically.
-  if (url.pathname === window.location.pathname) {
+  if (routePathname(url.pathname) === routePathname(window.location.pathname)) {
     return null;
   }
 
   return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function canUseRetainedPeerTabFastPath(href: string): boolean {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return false;
+  }
+  if (!document.querySelector("[data-retained-tab-pane]")) {
+    return false;
+  }
+  try {
+    const targetUrl = new URL(href, window.location.href);
+    const targetPath = routePathname(targetUrl.pathname);
+    if (!isPeerTabPathname(targetPath)) return false;
+    if (targetUrl.searchParams.has("redirect")) return false;
+    if (targetUrl.searchParams.get("invite") === "one") return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function setRouteState(state: RouteTransitionState) {
@@ -624,7 +619,6 @@ export function useRouteTransition() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const mounted = useRef(false);
-  const previousPathname = useRef(pathname);
   const previousLayoutPathname = useRef(pathname);
   const routeKey = searchParams.size
     ? `${pathname}?${searchParams.toString()}`
@@ -654,8 +648,6 @@ export function useRouteTransition() {
     }
 
     function onClick(event: MouseEvent) {
-      // A new control interaction owns the screen, including non-link menus.
-      if (activeViewTransition) cancelActiveViewTransition();
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
@@ -670,21 +662,37 @@ export function useRouteTransition() {
       if (!href) return;
 
       event.preventDefault();
+      // Route `<Link>` clicks targeting a retained primary tab through the
+      // shared internal navigation bus so `<Link>` and `Navbar` share the exact
+      // same Frame-0 retained-tab fast path.
+      if (canUseRetainedPeerTabFastPath(href)) {
+        requestInternalAppNavigation({
+          href,
+          scroll: false,
+          source: "tap",
+          transitionMode: "contextual",
+        });
+        return;
+      }
       beginRouteTransition(href, () => router.push(href), "tap");
     }
 
     function onPageShow() {
-      cancelActiveViewTransition();
+      clearRouteTimers();
       setRouteState("idle");
     }
 
     function onPopState() {
-      setRouteDirection("pop");
+      const plan = resolveRouteTransitionPlan(
+        previousLayoutPathname.current,
+        window.location.pathname,
+        "popstate",
+        "full",
+      );
+      setRouteMotion(plan);
     }
 
     setRouteState("idle");
-    // Observe history ONCE so compatibility router.push/replace callers receive
-    // the visual envelope without delaying or replaying Next.js's mutation.
     const restoreHistory = patchHistory();
     document.addEventListener("pointerdown", onPointerIntent, {
       capture: true,
@@ -707,7 +715,6 @@ export function useRouteTransition() {
       } else {
         clearRouteTimers();
       }
-      cancelActiveViewTransition();
       document.removeEventListener("pointerdown", onPointerIntent, true);
       document.removeEventListener("pointerover", onPointerIntent);
       document.removeEventListener("click", onClick, true);
@@ -716,7 +723,7 @@ export function useRouteTransition() {
       restoreHistory();
       delete document.documentElement.dataset.routeTransition;
       delete document.documentElement.dataset.routeDirection;
-      delete document.documentElement.dataset.viewTransitionActive;
+      delete document.documentElement.dataset.routeClass;
       document.documentElement.removeAttribute("aria-busy");
       lastCommittedRouteKey = null;
     };
@@ -756,29 +763,51 @@ export function useRouteTransition() {
     return () => window.clearTimeout(timer);
   }, [pathname, router]);
 
-  // Release any active View Transition synchronously as soon as React mutates
-  // the incoming route's DOM. NEVER schedule this inside requestAnimationFrame:
-  // browsers suppress rendering (and pause rAF) until startViewTransition's
-  // updateCallback promise resolves.
+  // Commit-Synced Compositor Spring: start the spring enter synchronously in
+  // useLayoutEffect([pathname]) BEFORE browser paint so Frame 1 of the new
+  // screen enters smoothly with zero 1-frame un-animated flash.
   useLayoutEffect(() => {
-    const pathnameChanged = previousLayoutPathname.current !== pathname;
+    const previousPath = previousLayoutPathname.current;
+    const pathnameChanged = previousPath !== pathname;
     previousLayoutPathname.current = pathname;
-    if (!pathnameChanged || !pendingViewTransitionResolve) return;
-    completePendingViewTransition();
-    setRouteState("idle");
+    if (!pathnameChanged) return;
+
+    const activeIntent = appInteractionCoordinator
+      .getSnapshot()
+      .find((intent) => intent.id === activeRouteIntentId);
+    if (activeIntent?.transitionMode === "contextual") {
+      if (document.documentElement.dataset.routeTransition === "pending") {
+        clearRouteTimers();
+        setRouteState("idle");
+      }
+      return;
+    }
+
+    if (reducedMotion()) {
+      clearRouteTimers();
+      setRouteState("idle");
+      return;
+    }
+
+    const existingDirection = document.documentElement.dataset
+      .routeDirection as RouteTransitionDirection | undefined;
+    if (!existingDirection) {
+      const fallbackPlan = resolveRouteTransitionPlan(
+        previousPath,
+        pathname,
+        "programmatic",
+        "full",
+      );
+      setRouteMotion(fallbackPlan);
+      playEnter(fallbackPlan.direction);
+      return;
+    }
+
+    playEnter(existingDirection);
   }, [pathname]);
 
-  // The resolved route key is the single, authoritative signal that the
-  // NEW route has mounted — so this effect OWNS the enter beat for every
-  // navigation path:
-  //   • full envelope (link/programmatic): exit set "pending"; we now flip it to
-  //     "entering" exactly when the route is ready. A fixed enter fallback
-  //     would replay stale outgoing content before a slow route has mounted.
-  //   • browser back/forward + reduced-motion-skipped nav: state is "idle"; we
-  //     still reveal the incoming frame.
+  // Authoritative intent settlement whenever React commits a new route key.
   useEffect(() => {
-    const pathnameChanged = previousPathname.current !== pathname;
-    previousPathname.current = pathname;
     if (!mounted.current) {
       mounted.current = true;
       return;
@@ -788,22 +817,6 @@ export function useRouteTransition() {
       .find((intent) => intent.id === activeRouteIntentId);
     const isContextualIntent = activeIntent?.transitionMode === "contextual";
 
-    /**
-     * Settle the navigation that has already handed its href to the router.
-     *
-     * A resolved route key reaching this effect IS the app reporting that it
-     * moved, and that is the only authority worth trusting. Settlement used to
-     * require the route key to string-match the intent's target, which it
-     * routinely does not: a target is hand-built ("/one/location?view=links")
-     * while the key is re-serialised from Next's parsed params, and Location's
-     * own effects rewrite the query as the hub mounts. Every mismatch left the
-     * navigation active forever, and an active navigation swallows the next
-     * tap to the same place.
-     *
-     * Only a committed navigation settles. One still waiting out its exit beat
-     * has a commit timer pending that checks it is still current, so retiring
-     * it here would drop the navigation entirely.
-     */
     const settleCommittedIntent = (reason: string) => {
       if (!activeRouteIntentId) return;
       if (activeIntent?.status !== "committing") return;
@@ -817,9 +830,6 @@ export function useRouteTransition() {
 
     if (isContextualIntent) {
       settleCommittedIntent("contextual_route_key_settled");
-      // A contextual commit plays no enter beat, but it must never inherit a
-      // `pending` exit from an interrupted full navigation and leave the shell
-      // invisible.
       if (document.documentElement.dataset.routeTransition === "pending") {
         clearRouteTimers();
         setRouteState("idle");
@@ -828,21 +838,11 @@ export function useRouteTransition() {
     }
 
     if (reducedMotion()) {
-      cancelActiveViewTransition();
       settleCommittedIntent("route_key_settled");
       setRouteState("idle");
       return;
     }
-    if (pathnameChanged) {
-      if (pendingViewTransitionResolve) {
-        completePendingViewTransition();
-        setRouteState("idle");
-      } else if (activeViewTransition) {
-        setRouteState("idle");
-      } else {
-        playEnter();
-      }
-    }
+
     settleCommittedIntent("route_key_settled");
   }, [pathname, routeKey]);
 }
