@@ -1643,3 +1643,179 @@ test("Try again after a partly delivered share reviews only the person who did n
   expect(prepareMainLocationPlan).toHaveBeenCalledTimes(3);
   expect(prepareMainLocationPlan).toHaveBeenLastCalledWith("token", expect.anything(), expect.objectContaining({ personUserId: "noor" }));
 });
+
+test("Wave 11.2 Rows 48 & 60: cross-recipient compound share + ask names and executes request against explicit ask target", async () => {
+  vi.clearAllMocks();
+  const ownerId = "w112-compound-owner";
+  forgetOneLocationControlPreference(ownerId);
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const neelesh = { label: "Neelesh Hushh - 1", personUserId: "user-neelesh" };
+  const roopmann = { label: "ROOPMANN V", personUserId: "user-roopmann" };
+  const sharePlan = {
+    planId: "plan-share-neelesh",
+    action: "share_live" as const,
+    status: "pending" as const,
+    personUserId: neelesh.personUserId,
+    personDisplayLabel: neelesh.label,
+    durationHours: 1,
+    durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    recipientKey: { keyId: "neelesh-key", publicKeyJwk },
+  };
+  const askPlan = {
+    planId: "plan-ask-roopmann",
+    action: "ask" as const,
+    status: "pending" as const,
+    personUserId: roopmann.personUserId,
+    personDisplayLabel: roopmann.label,
+    durationHours: 1,
+    durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  };
+
+  vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({ state: "granted", precise: true } as Awaited<ReturnType<typeof OneLocationService.getPermissionState>>);
+  vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({ latitude: 18.52, longitude: 73.85, capturedAt: new Date().toISOString(), sourcePlatform: "web" });
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockImplementation(async ({ proposal }) => {
+    if (proposal.action === "ask") {
+      return [{ label: "ROOPMANN V", targets: [roopmann] }];
+    }
+    return [{ label: "Neelesh Hushh - 1", targets: [neelesh] }];
+  });
+  vi.mocked(prepareMainLocationPlan).mockImplementation(async (_token, draft) => {
+    if (draft.action === "ask") return askPlan;
+    return sharePlan;
+  });
+  vi.mocked(executeMainLocationPlan).mockImplementation(async (_token, planId) => {
+    if (planId === askPlan.planId) {
+      return { ...askPlan, status: "executed", receipt: { requestId: "req-roopmann-1" } };
+    }
+    return { ...sharePlan, status: "executed", receipt: { grantId: "grant-neelesh-1" } };
+  });
+
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "w112-share", action: "share_live", people: ["Neelesh Hushh - 1"], durationHours: 1 }}
+      companionProposals={[{ id: "w112-ask", action: "ask", people: ["ROOPMANN V"], durationHours: 1 }]}
+      ownerId={ownerId}
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+      onConversationReply={() => {}}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(text.mock.lastCall?.[1]).toContain("ROOPMANN V’s location");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Share & request" }));
+  await waitFor(() => {
+    expect(prepareMainLocationPlan).toHaveBeenCalledWith(
+      "token",
+      expect.objectContaining({ action: "ask" }),
+      expect.objectContaining({ personUserId: "user-roopmann" }),
+    );
+  });
+  expect(prepareMainLocationPlan).not.toHaveBeenCalledWith(
+    "token",
+    expect.objectContaining({ action: "ask" }),
+    expect.objectContaining({ personUserId: "user-neelesh" }),
+  );
+  await waitFor(() => {
+    expect(text.mock.lastCall?.[1]).toContain("Also sent a location request to ROOPMANN V");
+  });
+});
+
+test("Wave 11.2 Row 57: cold single-name lookup pre-resolves Find People match before first paint", async () => {
+  vi.clearAllMocks();
+  const ownerId = "w112-row57-owner";
+  forgetOneLocationControlPreference(ownerId);
+  window.sessionStorage.clear();
+  const { ApiService } = await import("@/lib/services/api-service");
+  const { ConnectionsService } = await import("@/lib/services/connections-service");
+  const idTokenSpy = vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("firebase-tok");
+  const dirSpy = vi.spyOn(ConnectionsService, "searchDirectory").mockResolvedValue({
+    items: [
+      {
+        userId: "user-girisangar",
+        displayName: "Girisangar J",
+        photoUrl: null,
+        relationship: "none",
+      },
+    ],
+    page: 1,
+    hasMore: false,
+    totalCount: 1,
+  });
+  try {
+    vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+    vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Girisangar", targets: [] }]);
+
+    const text = vi.fn();
+    render(
+      <LocationChatActionPanel
+        proposal={{ id: "w112-row57", action: "share_live", people: ["Girisangar"], durationHours: 1 }}
+        ownerId={ownerId}
+        token="token"
+        allowReview
+        onUnlock={() => {}}
+        onConversationText={text}
+        onConversationReply={() => {}}
+      />,
+    );
+
+    const connectBtn = await screen.findByRole("button", { name: "Send connection request to Girisangar J" });
+    expect(connectBtn).not.toBeDisabled();
+    await waitFor(() => {
+      expect(text.mock.lastCall?.[1]).toContain("Girisangar J is on Hussh (not connected yet)");
+    });
+  } finally {
+    idTokenSpy.mockRestore();
+    dirSpy.mockRestore();
+  }
+});
+
+test("Wave 11.2 B5b: mixed-entity prompt renders Copy invite link alongside duration chips at terms stage", async () => {
+  vi.clearAllMocks();
+  const ownerId = "w112-b5b-owner";
+  forgetOneLocationControlPreference(ownerId);
+  window.sessionStorage.clear();
+  const { ApiService } = await import("@/lib/services/api-service");
+  const { ConnectionsService } = await import("@/lib/services/connections-service");
+  const idTokenSpy = vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("firebase-tok");
+  const dirSpy = vi.spyOn(ConnectionsService, "searchDirectory").mockResolvedValue({
+    items: [],
+    page: 1,
+    hasMore: false,
+    totalCount: 0,
+  });
+  try {
+    vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+    vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+      { label: "Neelesh Hushh - 1", targets: [{ label: "Neelesh Hushh - 1", personUserId: "user-neelesh" }] },
+      { label: "Vyomesh", targets: [] },
+    ]);
+
+    render(
+      <LocationChatActionPanel
+        proposal={{ id: "w112-b5b", action: "share_live", people: ["Neelesh Hushh - 1", "Vyomesh"] }}
+        ownerId={ownerId}
+        token="token"
+        allowReview
+        onUnlock={() => {}}
+        onConversationText={() => {}}
+        onConversationReply={() => {}}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "1 hour" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Copy invite link for Vyomesh" })).toBeTruthy();
+  } finally {
+    idTokenSpy.mockRestore();
+    dirSpy.mockRestore();
+  }
+});
