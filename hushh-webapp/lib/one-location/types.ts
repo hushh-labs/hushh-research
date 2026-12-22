@@ -494,6 +494,8 @@ export type OneLocationCircleEligibleConnection = {
   connectionId: string;
   userId: string;
   displayName: string;
+  email?: string | null;
+  maskedEmail?: string | null;
   photoUrl?: string | null;
   connectedAt?: string | null;
   connectedFromContacts?: boolean;

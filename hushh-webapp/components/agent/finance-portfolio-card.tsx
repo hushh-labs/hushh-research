@@ -19,7 +19,7 @@ import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
 import {
   repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
+  usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
 import { Button } from "@hushh/morphy/ui/button";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
@@ -336,10 +336,11 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       // A card can render when the device cannot capture a safe reference.
     });
   }, [conversationId, data, section]);
-  const portfolioLiveQuotes = usePortfolioLiveQuotes(
-    data?.activePortfolio?.holdings,
-    Boolean(data?.activePortfolio?.holdings?.length),
-  );
+  const { quotes: portfolioLiveQuotes, isSettling: isLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      data?.activePortfolio?.holdings,
+      Boolean(data?.activePortfolio?.holdings?.length) && section !== "sources",
+    );
   const liveData = useMemo<KaiFinancialResource | null | undefined>(() => {
     if (!data || !data.activePortfolio) return data;
     const repriced = repricePortfolioWithLiveQuotes(data.activePortfolio, portfolioLiveQuotes);
@@ -349,6 +350,9 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       activePortfolio: repriced.portfolio,
     };
   }, [data, portfolioLiveQuotes]);
+  const hasLivePricing = Boolean(
+    liveData?.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
+  );
   const dashboardModel = useMemo(
     () => (section === "performance" && healthOpen && liveData?.activePortfolio
       ? mapPortfolioToDashboardViewModel(liveData.activePortfolio)
@@ -365,7 +369,9 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
     [liveData],
   );
 
-  if (liveData === undefined) return <p role="status">Loading portfolio…</p>;
+  if (liveData === undefined || (section !== "sources" && isLiveQuotesSettling && !hasLivePricing)) {
+    return <p role="status">Loading portfolio…</p>;
+  }
   if (!liveData) return <p role="status">Portfolio information is unavailable.</p>;
   if (section === "sources") {
     if (liveData.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
@@ -380,9 +386,6 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
   if (!view) return <p>No portfolio is available yet.</p>;
   const { as_of: asOf, currency, performance, allocation, gain } = view;
   const source = liveData.activeSource === "plaid" ? "Linked accounts" : "Statement";
-  const hasLivePricing = Boolean(
-    liveData.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
-  );
   const asOfLabel = asOf ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
     .format(new Date(asOf)) : null;
   const period = hasLivePricing

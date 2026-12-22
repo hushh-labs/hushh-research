@@ -202,10 +202,10 @@ export async function captureChatLocation() {
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
   // The bus prompts if the host allows it and only accepts a measured fix.
-  // Reuse a fresh same-session reading taken within 30s (well inside the 55s/60s
+  // Reuse a fresh same-session reading taken within 45s (safely inside the 55s/60s
   // freshness limit) so switching from /one/location or tapping right after the
   // pre-tap pin preview does not fail on a redundant GPS acquisition.
-  const read = () => OneLocationService.captureCurrentPosition({ maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
+  const read = () => OneLocationService.captureCurrentPosition({ maxAgeMs: 45_000, requireMeasurement: true, fastNetworkFallback: true });
   try {
     return { point: await read(), reducedAccuracy: permission?.precise === false };
   } catch (error) {
@@ -213,6 +213,28 @@ export async function captureChatLocation() {
     // prompt counts against the reading's deadline, so the first reading can
     // run out even though the person said yes. Read once more, at once, so
     // they never have to tap again (UAT-22). A refusal is never retried.
+    if (permission?.state === "granted" || isLocationPermissionDeniedError(error)) throw error;
+    const answered = await OneLocationService.getPermissionState().catch(() => null);
+    if (locationBlockReason(answered) || answered?.state === "denied") throw error;
+    return { point: await read(), reducedAccuracy: answered?.precise === false };
+  }
+}
+
+/**
+ * Capture a position for a public location link in One Chat, matching
+ * `/one/location`'s `handleCreatePublicInvite` readiness contract (2-minute
+ * in-session reuse and graceful same-session fallback on transient OS provider
+ * timeouts, while still strictly honoring denied/blocked permissions).
+ */
+export async function captureChatPublicLinkLocation() {
+  const permission = await OneLocationService.getPermissionState().catch(() => null);
+  const blocked = locationBlockReason(permission);
+  if (blocked) throw new ChatLocationBlocked(blocked);
+  if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
+  const read = () => OneLocationService.captureCurrentPosition({ maxAgeMs: 2 * 60_000, fastNetworkFallback: true });
+  try {
+    return { point: await read(), reducedAccuracy: permission?.precise === false };
+  } catch (error) {
     if (permission?.state === "granted" || isLocationPermissionDeniedError(error)) throw error;
     const answered = await OneLocationService.getPermissionState().catch(() => null);
     if (locationBlockReason(answered) || answered?.state === "denied") throw error;

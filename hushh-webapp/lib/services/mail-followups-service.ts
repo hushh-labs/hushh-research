@@ -679,9 +679,16 @@ function mailFollowupsClient() {
       const result = await read("account", { ...selection(box), folder_counts: true }, z.object({
         account: z.literal(box.account),
         connection: z.literal(box.connection),
-        counts: z.object({ inbox: count, drafts: count }),
+        counts: z.object({
+          inbox: count.nullable(),
+          drafts: count,
+          inbox_after: count.positive().optional(),
+          inbox_days: count.positive().nullish(),
+        }),
       }), signal);
-      return result.counts;
+      // Older pods returned lifetime unread totals without a range. Keep only their drafts.
+      const counts = result.counts;
+      return counts.inbox_after ? counts : { ...counts, inbox: null };
     },
     account: (account: string, connection: string, signal: AbortSignal) =>
       read("account", { account, connection }, mailboxSchema, signal),

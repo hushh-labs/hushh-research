@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
+
 const feedback = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/capacitor/app-haptics", () => ({ appHaptic: feedback }));
 
@@ -10,48 +11,60 @@ describe("route transition intent ownership", () => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
     delete document.documentElement.dataset.routeTransition;
+    delete document.documentElement.dataset.routeDirection;
+    delete document.documentElement.dataset.routeClass;
   });
 
-  it("emits one authored cue on Frame 1 for an accepted commit, not for cancelled, repeated or programmatic changes", () => {
+  it("commits synchronously on Frame 0 (0ms) and emits authored haptic cues for user-triggered intents only", () => {
     vi.useFakeTimers();
     const previousHref = window.location.href;
     window.history.replaceState(null, "", "/one");
-    const discarded = vi.fn();
+
     const accepted = vi.fn();
-    beginRouteTransition("/one/memory", discarded, "tap", "full", "selection");
     beginRouteTransition("/one/profile", accepted, "tap", "full", "light");
+    // Coalesced same-frame double-tap to the identical destination does not fire twice.
     beginRouteTransition("/one/profile", accepted, "tap", "full", "light");
-    vi.advanceTimersByTime(0);
-    expect(discarded).not.toHaveBeenCalled();
+
+    // Committed synchronously on Frame 0 without needing any setTimeout advance.
     expect(accepted).toHaveBeenCalledOnce();
     expect(feedback).toHaveBeenCalledExactlyOnceWith("light", expect.any(String));
+
+    // TopAppBar Back (`source: "back"`) emits light haptic and classifies as stack-pop.
+    const backNavigate = vi.fn();
+    beginRouteTransition("/one/finance", backNavigate, "back", "full", "light");
+    expect(backNavigate).toHaveBeenCalledOnce();
+    expect(document.documentElement.dataset.routeDirection).toBe("pop");
+    expect(document.documentElement.dataset.routeClass).toBe("stack-pop");
+    expect(feedback).toHaveBeenCalledTimes(2);
+
+    // Same-URL and programmatic contextual navigations emit zero haptics.
     beginRouteTransition("/one", () => undefined, "tap", "contextual", "selection");
     beginRouteTransition("/one/mail", () => undefined, "programmatic", "contextual", "selection");
-    expect(feedback).toHaveBeenCalledOnce();
-    beginRouteTransition("/one?search=1", () => undefined, "search", "contextual", "selection");
     expect(feedback).toHaveBeenCalledTimes(2);
+
+    beginRouteTransition("/one?search=1", () => undefined, "search", "contextual", "selection");
+    expect(feedback).toHaveBeenCalledTimes(3);
     expect(feedback).toHaveBeenLastCalledWith("selection", expect.any(String));
+
     window.history.replaceState(null, "", previousHref);
   });
 
-  it("commits on Frame 1 at 0ms without a 60ms exit delay while superseding same-tick intermediate taps", () => {
+  it("commits on Frame 0 without a macrotask timer and sets direction/class immediately", () => {
     vi.useFakeTimers();
-    const first = vi.fn();
-    const second = vi.fn();
-    const third = vi.fn();
+    window.history.replaceState(null, "", "/one");
+    const navigate = vi.fn();
 
-    beginRouteTransition("/one", first, "tap");
-    beginRouteTransition("/one/kai", second, "tap");
-    beginRouteTransition("/one/profile", third, "tap");
+    beginRouteTransition("/one/files", navigate, "tap");
 
-    vi.advanceTimersByTime(0);
-    expect(first).not.toHaveBeenCalled();
-    expect(second).not.toHaveBeenCalled();
-    expect(third).toHaveBeenCalledTimes(1);
+    // Zero macrotask lag: router.push callback ran synchronously on Frame 0.
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.dataset.routeDirection).toBe("push");
+    expect(document.documentElement.dataset.routeClass).toBe("stack-push");
   });
 
-  it("coalesces duplicate target requests instead of scheduling a second commit", () => {
+  it("coalesces duplicate target requests within the same frame instead of committing twice", () => {
     vi.useFakeTimers();
+    window.history.replaceState(null, "", "/one");
     const navigate = vi.fn();
 
     beginRouteTransition("/one/kai", navigate, "tap");
@@ -61,22 +74,21 @@ describe("route transition intent ownership", () => {
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the outgoing surface hidden until the new route has settled", () => {
+  it("keeps the transition state pending until the new route commits without replaying a stale enter on a timer", () => {
     vi.useFakeTimers();
+    window.history.replaceState(null, "", "/one");
     const navigate = vi.fn();
 
     beginRouteTransition("/one/kai", navigate, "tap");
-    vi.advanceTimersByTime(90);
     expect(navigate).toHaveBeenCalledTimes(1);
 
-    // A route may take longer than the exit beat to resolve. The old surface
-    // must not be replayed by a fixed timer while React/Next mounts the new
-    // one; the route-key effect is the sole owner of the enter state.
+    // A route may take longer to resolve. The old surface must stay crisp and
+    // never replay an early enter from a fixed timer while React mounts the new one.
     vi.advanceTimersByTime(500);
     expect(document.documentElement.dataset.routeTransition).toBe("pending");
   });
 
-  it("commits contextual query selections immediately without a crossfade", () => {
+  it("commits contextual query selections immediately without a route transition", () => {
     vi.useFakeTimers();
     const navigate = vi.fn();
 
@@ -91,11 +103,7 @@ describe("route transition intent ownership", () => {
     expect(document.documentElement.dataset.routeTransition).not.toBe("pending");
   });
 
-  it("does not fade out for a target on the current pathname", () => {
-    // Tapping the active bottom-nav tab again used to set `pending`, and
-    // because the pathname never changed nothing fired the enter beat: the
-    // shell sat at opacity 0 until the 9s safety net. Same pathname means
-    // no route switch, so the commit is instantaneous and nothing fades.
+  it("does not enter pending for a target on the current pathname", () => {
     vi.useFakeTimers();
     window.history.replaceState(null, "", "/one");
     const navigate = vi.fn();
@@ -109,10 +117,6 @@ describe("route transition intent ownership", () => {
   });
 
   it("treats the native export's trailing slash as the same pathname", () => {
-    // The native export is built with `trailingSlash: true`: on the phone the
-    // page sits at `/one/connect/` while the nav's href is `/one/connect`.
-    // Compared byte for byte, the active tab tapped again went `pending`
-    // with nowhere to go and the screen stayed blank (bug log B51).
     vi.useFakeTimers();
     window.history.replaceState(null, "", "/one/connect/");
     const navigate = vi.fn();
@@ -125,22 +129,10 @@ describe("route transition intent ownership", () => {
     expect(document.documentElement.dataset.routeTransition).not.toBe("pending");
   });
 
-  it("uses native View Transitions without blanking to pending and classifies direction", async () => {
+  it("never invokes broken synchronous startViewTransition (zero OLD->OLD ghost capture) and classifies all 4 route classes", () => {
     vi.useFakeTimers();
     window.history.replaceState(null, "", "/one");
-    const skipTransition = vi.fn();
-    let resolveFinished!: () => void;
-    const finished = new Promise<void>((resolve) => {
-      resolveFinished = resolve;
-    });
-    const startViewTransition = vi.fn((update: () => void | Promise<void>) => {
-      void update();
-      return {
-        ready: Promise.resolve(),
-        finished,
-        skipTransition,
-      };
-    });
+    const startViewTransition = vi.fn();
     const doc = document as Document & {
       startViewTransition?: typeof startViewTransition;
     };
@@ -151,39 +143,37 @@ describe("route transition intent ownership", () => {
     document.body.append(content);
 
     try {
-      const navigate = vi.fn();
-      beginRouteTransition("/one/files", navigate, "tap", "full");
-
-      expect(startViewTransition).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledTimes(1);
+      const pushNav = vi.fn();
+      beginRouteTransition("/one/files", pushNav, "tap", "full");
+      expect(startViewTransition).not.toHaveBeenCalled();
+      expect(pushNav).toHaveBeenCalledTimes(1);
       expect(document.documentElement.dataset.routeDirection).toBe("push");
-      expect(document.documentElement.dataset.viewTransitionActive).toBe("true");
-      expect(document.documentElement.dataset.routeTransition).not.toBe("pending");
+      expect(document.documentElement.dataset.routeClass).toBe("stack-push");
 
-      // Simulate Next.js resolving router.push asynchronously via history.pushState
-      // while the View Transition is active: must never blank to pending.
       window.history.pushState(null, "", "/one/files");
-      expect(document.documentElement.dataset.routeTransition).not.toBe("pending");
-
-      const second = vi.fn();
-      beginRouteTransition("/one/connect", second, "tap", "full");
-      expect(skipTransition).toHaveBeenCalledTimes(1);
-      expect(second).toHaveBeenCalledTimes(1);
+      const backNav = vi.fn();
+      beginRouteTransition("/one/finance", backNav, "back", "full");
+      expect(startViewTransition).not.toHaveBeenCalled();
+      expect(backNav).toHaveBeenCalledTimes(1);
       expect(document.documentElement.dataset.routeDirection).toBe("pop");
+      expect(document.documentElement.dataset.routeClass).toBe("stack-pop");
 
       window.history.pushState(null, "", "/one/connect");
-      const third = vi.fn();
-      beginRouteTransition("/one/feed", third, "tap", "full");
-      expect(third).toHaveBeenCalledTimes(1);
+      const peerNav = vi.fn();
+      beginRouteTransition("/one/feed", peerNav, "tap", "full");
+      expect(peerNav).toHaveBeenCalledTimes(1);
       expect(document.documentElement.dataset.routeDirection).toBe("tab-forward");
+      expect(document.documentElement.dataset.routeClass).toBe("tab-swap");
 
-      resolveFinished();
-      await Promise.resolve();
+      window.history.pushState(null, "", "/one/location");
+      const modalNav = vi.fn();
+      beginRouteTransition("/one/location/map", modalNav, "tap", "full");
+      expect(modalNav).toHaveBeenCalledTimes(1);
+      expect(document.documentElement.dataset.routeDirection).toBe("modal-present");
+      expect(document.documentElement.dataset.routeClass).toBe("modal-present");
     } finally {
       content.remove();
       doc.startViewTransition = originalStart;
-      delete document.documentElement.dataset.routeDirection;
-      delete document.documentElement.dataset.viewTransitionActive;
     }
   });
 });

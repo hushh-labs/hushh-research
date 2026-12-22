@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
-import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, X } from "@/components/icons";
+import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, Mic, X } from "@/components/icons";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import { CircleChatService, type CircleChatSession, type CircleChatState, type CircleChatReceipt, type CircleMembershipEvent, type CircleChatPage, type CircleMessageState, type ChatMutationResult } from "@/lib/services/circle-chat-service";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
@@ -213,11 +213,11 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       aria-label="Media, links, and docs"
       title="Media, links, and docs"
       onClick={() => setGalleryOpen(true)}
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
+      className="flex h-11 w-11 min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
     >
       <ImageIcon className="h-5 w-5" aria-hidden="true" />
     </button>
-    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+    <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
@@ -238,12 +238,12 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       {collapsible ? <Button variant="text" className="min-h-11" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
         <MessageCircle aria-hidden="true" className="size-4" /> Circle chat
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
-      </Button> : <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
+      </Button> : <div className="flex min-w-0 items-center gap-2 text-[14px] font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
       {alertsControl}
     </div> : null}
     {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3 empty:hidden"><FeedPushPrompt context="chat" dismissible /></div> : null}
-    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-sm">
+    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-[12px]">
       <p>You no longer have access to this circle chat.</p>
       {onBackToCircles ? (
         <button type="button" className={quietStyles.action} onClick={onBackToCircles}>Back to circles</button>
@@ -251,7 +251,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         <Link href={CONNECT_CIRCLES_LIST_HREF} className={quietStyles.action}>Open Circles</Link>
       ) : null}
     </div> : null}
-    {error && !revoked ? <div role="alert" className="p-4 text-sm">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
+    {error && !revoked ? <div role="alert" className="p-4 text-[12px]">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : "min-h-11"} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
     {chatLane && !state && !error && !revoked ? (
       <>
         <div role="status" aria-label="Loading circle messages" className="flex min-h-0 flex-1 flex-col justify-end gap-3 px-4 py-6 sm:px-6">
@@ -270,6 +270,36 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
               visible={open && paneActive}
               sendDisabled
               showSend={false}
+              leadingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} ${laneStyles.attachButton} !h-11 !w-11`}
+                  aria-label="Attach photo, video, or document"
+                  disabled
+                >
+                  <Plus aria-hidden="true" className="size-5" />
+                </button>
+              }
+              trailingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Add emoji"
+                  disabled
+                >
+                  <Smile aria-hidden="true" className="size-5" />
+                </button>
+              }
+              emptyAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Talk to One"
+                  disabled
+                >
+                  <Mic aria-hidden="true" className="size-5" />
+                </button>
+              }
             />
           </div>
         </AgentDockPortal>
@@ -1005,8 +1035,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         }
       }}>Load earlier messages</Button> : null}
       <div role="log" aria-label="Circle message history" aria-live={atBottom && visible ? "polite" : "off"} aria-relevant="additions" aria-busy={loading || loadingOlder}><ol ref={messageList}>{timelineItems
-        .map((item) => item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} /> : <CircleChatMessage key={`message:${item.id}`}
-          message={item.message} previous={item.previous} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
+        .map((item, index) => {
+          const previousTimeline = index > 0 ? timelineItems[index - 1] : undefined;
+          const showDay = !previousTimeline || new Date(item.createdAt).toDateString() !== new Date(previousTimeline.createdAt).toDateString();
+          return item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} showDay={showDay} /> : <CircleChatMessage key={`message:${item.id}`}
+          message={item.message} previous={item.previous} showDayOverride={showDay} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
           onReply={handleReply}
           onReactionSettled={reactionSettled}
           replyDisabled={replyDisabled}
@@ -1017,11 +1050,12 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           onTogglePin={togglePinCircleMessage}
           replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messageById.get(item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
           onJump={jump}
-          onViewerChange={viewerChanged} onMediaError={handleMediaError} />)}</ol></div>
+          onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
+        })}</ol></div>
       {!loading && !error && !messages.length && !outgoing ? (
         <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
           {!membershipEvents.length ? (
-            <p className="text-sm text-muted-foreground">Start the conversation. Say hello or share a file.</p>
+            <p className="text-[12px] text-muted-foreground">Start the conversation. Say hello or share a file.</p>
           ) : null}
           {!sending && !pending ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1042,9 +1076,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     <AgentDockPortal enabled={chatLane} active={visible} visible={visible}>
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
     {reply ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
-      <div className="min-w-0 flex-1 text-sm"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
+      <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
       <Button variant="plain" size="icon-touch" aria-label="Cancel reply" disabled={sending || Boolean(pending)} onClick={() => setReply(null)}><X aria-hidden="true" className="size-4" /></Button>
     </div> : null}
     {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { setFile(null); setValidFile(null); thumbnailRef.current = null; clearFileInputs(); }} />
@@ -1062,7 +1096,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       busy={sending} locked={Boolean(pending)} sendLabel={pending ? "Retry message" : "Send message"}
       sendDisabled={loading || jumping || (chatLane && !pending && text.length > MAX_CHAT_TEXT) || (!pending && Boolean(file) && validFile !== file) || (!text.trim() && !file && !pending)}
       showSend={!chatLane || Boolean(text.trim() || file || pending || sending)}
-      trailingAction={chatLane ? <DirectMessageEmojiPicker messagesLane triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
+      trailingAction={<DirectMessageEmojiPicker messagesLane={chatLane} triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
         const editor = composerEditor.current;
         const start = editor?.selectionStart ?? text.length;
         const end = editor?.selectionEnd ?? start;
@@ -1073,11 +1107,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           if (!active.current || !visibleRef.current || composerEditor.current !== editor) return;
           editor?.focus(); editor?.setSelectionRange(start + emoji.length, start + emoji.length);
         });
-      }} /> : undefined}
-      emptyAction={chatLane ? <ChatLaneMicAction /> : undefined}
+      }} />}
+      emptyAction={<ChatLaneMicAction />}
       leadingAction={<DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}>{chatLane ? <Plus aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}</button>
+          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
@@ -1089,7 +1123,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <DropdownMenuItem onSelect={() => documentInput.current?.click()}>
             <FileText className="h-4 w-4" aria-hidden="true" /> Document
           </DropdownMenuItem>
-          <p className="px-2 pb-0.5 pt-1 text-[11px] text-muted-foreground">Up to 5 MB</p>
+          <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>
         </DropdownMenuContent>
       </DropdownMenu>} />
     {chatLane ? <p id={draftLengthFeedbackId} className={draftLimitError || text.length >= MAX_CHAT_TEXT ? "m-0 text-xs text-destructive" : text.length >= MAX_CHAT_TEXT * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"}

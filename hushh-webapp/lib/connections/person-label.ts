@@ -26,11 +26,15 @@ export function connectPersonName(
 
 /** Circle picker subtitle. The avatar badge communicates the Contacts source. */
 export function connectPersonSelectionDetail(person: {
+  email?: string | null;
+  maskedEmail?: string | null;
   connectedAt?: string | null;
   connectedFromContacts?: boolean;
   isRia?: boolean;
 }): string {
   const details: string[] = [];
+  const contact = (person.email || person.maskedEmail || "").trim();
+  if (contact) details.push(contact);
   const connected = formatLocalDateTime(person.connectedAt, { dateStyle: "medium", timeStyle: "short" });
   if (connected) details.push(`Connected ${connected}`);
   if (person.isRia) details.push("Verified advisor");

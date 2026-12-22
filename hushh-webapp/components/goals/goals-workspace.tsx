@@ -16,6 +16,7 @@ import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@hushh/morphy/ui/button";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { Button as ActionButton } from "@/components/ui/button";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
@@ -737,17 +738,20 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                 {changeStatusLabel}
               </ActionButton>
             </div>
-            <SurfaceCard className="overflow-hidden p-0">
-              <button
-                type="button"
-                disabled={saving || loadError || readbackPending}
-                onClick={() => setConfirm("delete")}
-                className="inline-flex min-h-12 w-full items-center justify-center gap-2 px-4 text-[15px] font-semibold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-destructive/40 disabled:pointer-events-none disabled:opacity-50"
-              >
-                <Trash2 className="size-4 shrink-0" aria-hidden="true" />
-                Delete
-              </button>
-            </SurfaceCard>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="flow"
+              disabled={saving || loadError || readbackPending}
+              onClick={() => setConfirm("delete")}
+              className={cn(
+                CARD_SURFACE,
+                "ui-text-button-label h-11 min-h-11 w-full justify-center rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive",
+              )}
+            >
+              <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+              Delete
+            </ActionButton>
           </div>
         </div>
       ) : selectedId && (workspace || loadError) ? (

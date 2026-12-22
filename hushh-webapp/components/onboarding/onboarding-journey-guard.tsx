@@ -11,7 +11,6 @@ import { SessionVerificationRecovery } from "@/components/auth/session-verificat
 import { useAuth } from "@/hooks/use-auth";
 import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import {
-  buildOneSetupCloudRoute,
   buildOneSetupRoute,
   isOneSetupCapabilityRoute,
   isCapabilityOnboardingRoute,
@@ -387,11 +386,9 @@ export function OnboardingJourneyGuard({
         }
 
         const invitationReturnPath = safeWorldModelInvitationReturnPath(readCurrentHref(), userId);
-        const redirectTarget = isPooledSandboxSwitchAvailable()
-          ? buildOneSetupCloudRoute(invitationReturnPath)
-          : buildOneSetupRoute({
-              returnTo: invitationReturnPath,
-            });
+        const redirectTarget = buildOneSetupRoute({
+          returnTo: invitationReturnPath,
+        });
         if (redirectTargetRef.current === redirectTarget) {
           return;
         }

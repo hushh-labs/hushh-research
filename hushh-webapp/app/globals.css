@@ -1270,16 +1270,22 @@ html.native-keyboard-inset.kb-open
   --app-scrim-color: rgb(0 0 0 / 0.24);
   --app-scrim-filter: blur(4px);
 
-  /* Route transition motion tokens: realtime ease-out curve with
-   * simultaneous GPU View Transitions (150-170ms) and directional CSS fallback. */
-  --motion-route-exit-duration: 60ms;
-  --motion-route-enter-duration: 160ms;
-  --motion-route-tab-duration: 150ms;
-  --motion-route-push-duration: 170ms;
-  --motion-route-pop-duration: 160ms;
-  --motion-route-exit-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --motion-route-enter-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --motion-route-spring-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Route transition motion tokens: unified critically damped closed-form
+   * Morphy spring curves (zero raw cubic-bezier forks, zero exit blanking). */
+  --motion-route-exit-duration: 0ms;
+  --motion-route-enter-duration: var(--morphy-spring-route-pop-duration);
+  --motion-route-tab-duration: 140ms;
+  --motion-route-push-duration: var(--morphy-spring-route-push-duration);
+  --motion-route-pop-duration: var(--morphy-spring-route-pop-duration);
+  --motion-route-modal-duration: var(--morphy-spring-route-modal-duration);
+  --motion-route-exit-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-enter-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-push-ease: var(--morphy-spring-route-push-ease);
+  --motion-route-pop-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-modal-ease: var(--morphy-spring-route-modal-ease);
+  --motion-route-spring-ease: var(--morphy-spring-route-push-ease);
+  --route-push-enter-x: 28%;
+  --route-pop-enter-x: -18%;
 
   --motion-deck-scale-active: 1.14;
   --motion-deck-scale-adjacent: 0.9;
@@ -6596,36 +6602,60 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
      foundation heading lock, by the same mechanism as the hero title (same
      layer, higher specificity, important). Without it an answer's "## Plan"
      rendered at the app's title2 size, as large as the page's own title. The
-     scale tops out at 17px and every line box is 24px, the body rhythm. */
-  .agent-markdown :is(h2, h3, h4, h5) {
+     scale tops out at 18px and every line box sits cleanly on the 4px grid. */
+  .agent-markdown :is(h2, h3, h4, h5, h6) {
     letter-spacing: normal;
   }
 
   .agent-markdown h2 {
-    font-size: 17px !important;
-    line-height: 23px !important;
+    font-size: 18px !important;
+    line-height: 24px !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.02em;
+  }
+
+  .agent-markdown h2[data-agent-sources-label] {
+    font-size: 12px !important;
+    line-height: 20px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .agent-markdown h3 {
+    font-size: 16px !important;
+    line-height: 24px !important;
     font-weight: 600 !important;
     letter-spacing: -0.015em;
   }
 
-  .agent-markdown h3 {
-    font-size: 15.5px !important;
-    line-height: 22px !important;
+  .agent-markdown h4 {
+    font-size: 15px !important;
+    line-height: 24px !important;
     font-weight: 600 !important;
     letter-spacing: -0.01em;
-  }
-
-  .agent-markdown h4 {
-    font-size: 14.5px !important;
-    line-height: 21px !important;
-    font-weight: 600 !important;
-    letter-spacing: -0.005em;
   }
 
   .agent-markdown h5 {
     font-size: 14px !important;
     line-height: 20px !important;
     font-weight: 600 !important;
+    letter-spacing: -0.005em;
+  }
+
+  .agent-markdown h6 {
+    font-size: 13px !important;
+    line-height: 20px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.005em;
+  }
+
+  .agent-markdown h6[data-md-heading-level="6"] {
+    font-size: 12px !important;
+    line-height: 16px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .agent-markdown h2[data-agent-sources-label] {
@@ -7570,6 +7600,86 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --ambient-chrome-bottom-tail-wash: 0%;
 }
 
+/* Edge-to-edge bottom dim (Option A - Exponential Canvas Dissolve): exact
+ * mirror of .ambient-chrome-mask--top::after for the persistent bottom bar,
+ * Agent Bar, and embedded Agent Chat composer dock. Zero flat plateau, zero
+ * Mach-band shelf, zero blur overhead, full Light/Dark parity, and automatic
+ * fade-out to zero clutter once scrolled to the bottom. */
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 0;
+  height: calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather));
+  pointer-events: none;
+  opacity: var(--infinity-shell-bottom-edge, 1);
+  transform: translate3d(
+    0,
+    calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)),
+    0
+  );
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  --bottom-veil-chrome-height: var(--app-bottom-shell-height, 96px);
+  --bottom-veil-feather: clamp(
+    var(--bottom-veil-feather-min, 52px),
+    calc(var(--bottom-veil-chrome-height) * 0.55),
+    var(--bottom-veil-feather-max, 72px)
+  );
+  --bottom-chrome-dim: var(--bottom-veil-dim, 0.11);
+  --bottom-chrome-matte: var(--bottom-veil-matte, 92%);
+  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+  --bottom-veil-matte-color: color-mix(
+    in srgb,
+    var(--bottom-veil-surface) var(--bottom-chrome-matte),
+    transparent
+  );
+  background:
+    linear-gradient(
+      to top,
+      var(--bottom-veil-matte-color) 0%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 92%, transparent) 14%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 78%, transparent) 28%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 59%, transparent) 42%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 39%, transparent) 56%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 22%, transparent) 68%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 10%, transparent) 80%,
+      color-mix(in srgb, var(--bottom-veil-matte-color) 3%, transparent) 90%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to top,
+      rgb(0 0 0 / var(--bottom-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--bottom-chrome-dim) * 0.03)) 76%,
+      rgb(0 0 0 / 0) 100%
+    );
+}
+
+.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
+.dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  --bottom-chrome-dim: var(--bottom-veil-dim-dark, 0.42);
+  --bottom-chrome-matte: var(--bottom-veil-matte-dark, 94%);
+}
+
+:root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+}
+
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
+  z-index: -1;
+  opacity: var(--infinity-shell-bottom-edge, 0);
+  transform: none;
+  --bottom-veil-chrome-height: calc(
+    var(--agent-chat-composer-bottom, 1rem) +
+      var(--agent-chat-composer-stack-height, 3.25rem)
+  );
+  --bottom-veil-surface: var(--one-chat-canvas, var(--app-layout-surface, var(--background)));
+}
+
 html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   background-image: none;
   -webkit-backdrop-filter: none;
@@ -7615,6 +7725,96 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
         var(--tw-exit-scale, 1)
       )
       rotate(var(--tw-exit-rotate, 0));
+  }
+}
+
+/* First-principles GPU spring-linear motion for Radix Select dropdowns (Model
+ * Picker and shared comboboxes): strictly transform + opacity anchored to
+ * --radix-select-content-transform-origin, symmetric enter/exit, zero blur. */
+@keyframes morphy-select-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(
+        var(--select-slide-x, 0px),
+        var(--select-slide-y, -4px),
+        0
+      )
+      scale3d(0.96, 0.96, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes morphy-select-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(
+        var(--select-slide-x, 0px),
+        var(--select-slide-y, -4px),
+        0
+      )
+      scale3d(0.96, 0.96, 1);
+  }
+}
+
+[data-slot="select-content"] {
+  --select-slide-x: 0px;
+  --select-slide-y: -4px;
+  transform-origin: var(--radix-select-content-transform-origin);
+}
+
+[data-slot="select-content"][data-side="top"] {
+  --select-slide-x: 0px;
+  --select-slide-y: 4px;
+}
+
+[data-slot="select-content"][data-side="bottom"] {
+  --select-slide-x: 0px;
+  --select-slide-y: -4px;
+}
+
+[data-slot="select-content"][data-side="left"] {
+  --select-slide-x: 4px;
+  --select-slide-y: 0px;
+}
+
+[data-slot="select-content"][data-side="right"] {
+  --select-slide-x: -4px;
+  --select-slide-y: 0px;
+}
+
+[data-slot="select-content"][data-state="open"] {
+  animation: morphy-select-enter var(--motion-popover-enter-duration)
+    var(--morphy-spring-default-ease) both;
+}
+
+[data-slot="select-content"][data-state="closed"] {
+  animation: morphy-select-exit var(--motion-popover-exit-duration)
+    var(--morphy-spring-default-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes morphy-select-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes morphy-select-exit {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
   }
 }
 
@@ -7749,6 +7949,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
 [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
 [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: var(--infinity-top-edge, 0);
+  --infinity-mask-bottom-edge: var(--infinity-bottom-edge, 0);
   mask-mode: alpha;
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -7765,15 +7966,15 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%
   );
   mask-image: linear-gradient(
     to bottom,
@@ -7790,15 +7991,15 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-bottom-edge)))
       calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%
   );
 }
 
@@ -8599,10 +8800,130 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   --agent-md-quote: color-mix(in oklab, var(--foreground) 80%, transparent);
   --agent-md-link: color-mix(in oklab, var(--app-accent-deep) 76%, black);
   --agent-md-link-rule: color-mix(in oklab, var(--agent-md-link) 35%, transparent);
+  /* Syntax highlighting tokens (>= 6.3:1 WCAG AA contrast on Light well). */
+  --agent-md-tok-keyword: #5b21b6;
+  --agent-md-tok-string: #065f46;
+  --agent-md-tok-comment: #525b6b;
+  --agent-md-tok-number: #9a3412;
+  --agent-md-tok-function: #1d4ed8;
+  --agent-md-tok-type: #115e59;
+  --agent-md-tok-property: #9d174d;
+  --agent-md-tok-operator: #374151;
+  --agent-md-tok-punctuation: #4b5563;
+  --agent-md-tok-tag: #1d4ed8;
+  --agent-md-tok-attr: #9d174d;
+  --agent-md-tok-variable: #7c2d12;
+  /* Restrained Callout / Admonition palette (Light). */
+  --agent-md-callout-note-bg: color-mix(in oklab, var(--app-accent) 7%, var(--agent-md-surface));
+  --agent-md-callout-note-border: color-mix(in oklab, var(--app-accent) 26%, transparent);
+  --agent-md-callout-note-ink: var(--agent-md-link);
+  --agent-md-callout-tip-bg: rgba(16, 185, 129, 0.08);
+  --agent-md-callout-tip-border: rgba(5, 150, 105, 0.28);
+  --agent-md-callout-tip-ink: #065f46;
+  --agent-md-callout-important-bg: rgba(124, 58, 237, 0.07);
+  --agent-md-callout-important-border: rgba(109, 40, 217, 0.26);
+  --agent-md-callout-important-ink: #5b21b6;
+  --agent-md-callout-warning-bg: rgba(217, 119, 6, 0.09);
+  --agent-md-callout-warning-border: rgba(180, 83, 9, 0.28);
+  --agent-md-callout-warning-ink: #92400e;
+  --agent-md-callout-caution-bg: rgba(220, 38, 38, 0.08);
+  --agent-md-callout-caution-border: rgba(185, 28, 28, 0.28);
+  --agent-md-callout-caution-ink: #991b1b;
 }
 
 .dark .agent-markdown {
   --agent-md-link: var(--app-accent-bright);
+  /* Syntax highlighting tokens (>= 7.7:1 WCAG AA contrast on Dark #0A0A0C). */
+  --agent-md-tok-keyword: #c4b5fd;
+  --agent-md-tok-string: #6ee7b7;
+  --agent-md-tok-comment: #9ca3af;
+  --agent-md-tok-number: #fdba74;
+  --agent-md-tok-function: #93c5fd;
+  --agent-md-tok-type: #5eead4;
+  --agent-md-tok-property: #f9a8d4;
+  --agent-md-tok-operator: #cbd5e1;
+  --agent-md-tok-punctuation: #94a3b8;
+  --agent-md-tok-tag: #93c5fd;
+  --agent-md-tok-attr: #f9a8d4;
+  --agent-md-tok-variable: #fde68a;
+  /* Restrained Callout / Admonition palette (Dark). */
+  --agent-md-callout-note-bg: color-mix(in oklab, var(--app-accent) 12%, #0a0a0c);
+  --agent-md-callout-note-border: color-mix(in oklab, var(--app-accent-bright) 30%, transparent);
+  --agent-md-callout-note-ink: var(--app-accent-bright);
+  --agent-md-callout-tip-bg: rgba(16, 185, 129, 0.11);
+  --agent-md-callout-tip-border: rgba(52, 211, 153, 0.28);
+  --agent-md-callout-tip-ink: #6ee7b7;
+  --agent-md-callout-important-bg: rgba(139, 92, 246, 0.12);
+  --agent-md-callout-important-border: rgba(167, 139, 250, 0.3);
+  --agent-md-callout-important-ink: #c4b5fd;
+  --agent-md-callout-warning-bg: rgba(245, 158, 11, 0.12);
+  --agent-md-callout-warning-border: rgba(251, 191, 36, 0.3);
+  --agent-md-callout-warning-ink: #fcd34d;
+  --agent-md-callout-caution-bg: rgba(239, 68, 68, 0.12);
+  --agent-md-callout-caution-border: rgba(248, 113, 113, 0.3);
+  --agent-md-callout-caution-ink: #fca5a5;
+}
+
+.agent-markdown .agent-md-tok-keyword { color: var(--agent-md-tok-keyword); }
+.agent-markdown .agent-md-tok-string { color: var(--agent-md-tok-string); }
+.agent-markdown .agent-md-tok-comment { color: var(--agent-md-tok-comment); font-style: italic; }
+.agent-markdown .agent-md-tok-number { color: var(--agent-md-tok-number); }
+.agent-markdown .agent-md-tok-function { color: var(--agent-md-tok-function); }
+.agent-markdown .agent-md-tok-type { color: var(--agent-md-tok-type); }
+.agent-markdown .agent-md-tok-property { color: var(--agent-md-tok-property); }
+.agent-markdown .agent-md-tok-operator { color: var(--agent-md-tok-operator); }
+.agent-markdown .agent-md-tok-punctuation { color: var(--agent-md-tok-punctuation); }
+.agent-markdown .agent-md-tok-tag { color: var(--agent-md-tok-tag); }
+.agent-markdown .agent-md-tok-attr { color: var(--agent-md-tok-attr); }
+.agent-markdown .agent-md-tok-variable { color: var(--agent-md-tok-variable); }
+
+.agent-markdown .agent-md-callout-note {
+  background: var(--agent-md-callout-note-bg);
+  border-color: var(--agent-md-callout-note-border);
+}
+.agent-markdown .agent-md-callout-note .agent-md-callout-title { color: var(--agent-md-callout-note-ink); }
+.agent-markdown .agent-md-callout-tip {
+  background: var(--agent-md-callout-tip-bg);
+  border-color: var(--agent-md-callout-tip-border);
+}
+.agent-markdown .agent-md-callout-tip .agent-md-callout-title { color: var(--agent-md-callout-tip-ink); }
+.agent-markdown .agent-md-callout-important {
+  background: var(--agent-md-callout-important-bg);
+  border-color: var(--agent-md-callout-important-border);
+}
+.agent-markdown .agent-md-callout-important .agent-md-callout-title { color: var(--agent-md-callout-important-ink); }
+.agent-markdown .agent-md-callout-warning {
+  background: var(--agent-md-callout-warning-bg);
+  border-color: var(--agent-md-callout-warning-border);
+}
+.agent-markdown .agent-md-callout-warning .agent-md-callout-title { color: var(--agent-md-callout-warning-ink); }
+.agent-markdown .agent-md-callout-caution {
+  background: var(--agent-md-callout-caution-bg);
+  border-color: var(--agent-md-callout-caution-border);
+}
+.agent-markdown .agent-md-callout-caution .agent-md-callout-title { color: var(--agent-md-callout-caution-ink); }
+
+.agent-markdown .agent-md-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-markdown .agent-md-details[open] [data-agent-details-chevron] {
+  transform: rotate(180deg);
+}
+
+.agent-markdown .agent-md-math-inline math {
+  font-size: 1.04em;
+}
+
+.agent-markdown .agent-md-math-block math {
+  font-size: 1.18em;
+}
+
+.agent-markdown .agent-md-mermaid svg {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  height: auto;
 }
 
 @media (min-width: 640px) {
@@ -10287,192 +10608,24 @@ html.native-android [data-app-pane-material="profile"] {
   view-transition-name: none;
 }
 
-:root[data-view-transition-active="true"] [data-app-shell-content="true"] {
-  view-transition-name: app-route-content;
-}
-
-::view-transition-group(app-route-content) {
-  overflow: clip;
-}
-
-/* Snapshots present motion; live shell controls continue to own input. */
-::view-transition,
-::view-transition-group(*),
-::view-transition-image-pair(*),
-::view-transition-old(*),
-::view-transition-new(*) {
-  pointer-events: none;
-}
-
-::view-transition-old(app-route-content),
-::view-transition-new(app-route-content) {
-  animation-duration: var(--motion-route-tab-duration);
-  animation-timing-function: var(--motion-route-spring-ease);
-  animation-fill-mode: both;
-  mix-blend-mode: normal;
-}
-
-:root[data-route-direction="crossfade"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-fade-out;
-}
-
-:root[data-route-direction="crossfade"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-fade-in;
-}
-
-:root[data-route-direction="tab-forward"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-tab-forward-out;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-forward"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-tab-forward-in;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-back"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-tab-back-out;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-back"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-tab-back-in;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="push"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-push-out;
-  animation-duration: var(--motion-route-push-duration);
-}
-
-:root[data-route-direction="push"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-push-in;
-  animation-duration: var(--motion-route-push-duration);
-}
-
-:root[data-route-direction="pop"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-pop-out;
-  animation-duration: var(--motion-route-pop-duration);
-  z-index: 2;
-}
-
-:root[data-route-direction="pop"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-pop-in;
-  animation-duration: var(--motion-route-pop-duration);
-  z-index: 1;
-}
-
-@keyframes app-vt-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
+@media (min-width: 768px) {
+  :root {
+    --route-push-enter-x: 24px;
+    --route-pop-enter-x: -20px;
   }
 }
 
-@keyframes app-vt-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes app-vt-tab-forward-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-forward-in {
-  from {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-back-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-back-in {
-  from {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-push-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0.88;
-    transform: translate3d(-6px, 0, 0);
-  }
-}
-
-@keyframes app-vt-push-in {
-  from {
-    opacity: 0;
-    transform: translate3d(12px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-pop-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(12px, 0, 0);
-  }
-}
-
-@keyframes app-vt-pop-in {
-  from {
-    opacity: 0.88;
-    transform: translate3d(-8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-:root[data-route-transition="pending"]:not([data-view-transition-active="true"])
-  [data-app-shell-content="true"] {
-  opacity: 0.98;
-  transition: opacity var(--motion-route-exit-duration)
-    var(--motion-route-exit-ease) 0ms;
+/* ==========================================================================
+ * UNIFORM ROUTE TRANSITION — 4-Class Commit-Synced Compositor Springs
+ *   1. tab-swap: subtle 140ms directional glide (10px -> 0, opacity 0.94 -> 1)
+ *   2. stack-push / stack-pop: responsive lateral spring slide (28%/-18% mobile, 24px/-20px desktop)
+ *   3. contextual-glide: 0ms in-place commit
+ *   4. modal-present / modal-dismiss: crisp vertical spring rise/settle
+ * Zero opacity:0 pending blanking, zero OLD->OLD sync View Transitions, and
+ * zero double .motion-step-enter diagonal wobble.
+ * ========================================================================== */
+:root[data-route-transition="pending"] [data-app-shell-content="true"] {
+  opacity: 1;
 }
 
 [data-review-pulse="true"] {
@@ -10487,36 +10640,128 @@ html.native-android [data-app-pane-material="profile"] {
 }
 
 :root[data-route-transition="entering"][data-route-direction="tab-forward"]
-  [data-app-shell-content="true"] {
-  animation-name: app-vt-tab-forward-in;
-  animation-duration: var(--motion-route-tab-duration);
+  [data-app-shell-content="true"],
+[data-retained-tab-glide="forward"] {
+  animation: app-route-tab-forward-in var(--motion-route-tab-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="tab-back"]
-  [data-app-shell-content="true"] {
-  animation-name: app-vt-tab-back-in;
-  animation-duration: var(--motion-route-tab-duration);
+  [data-app-shell-content="true"],
+[data-retained-tab-glide="back"] {
+  animation: app-route-tab-back-in var(--motion-route-tab-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="push"]
   [data-app-shell-content="true"] {
-  animation-name: app-vt-push-in;
-  animation-duration: var(--motion-route-push-duration);
+  animation: app-route-push-in var(--motion-route-push-duration)
+    var(--motion-route-push-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="pop"]
   [data-app-shell-content="true"] {
-  animation-name: app-vt-pop-in;
-  animation-duration: var(--motion-route-pop-duration);
+  animation: app-route-pop-in var(--motion-route-pop-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
+}
+
+:root[data-route-transition="entering"][data-route-direction="modal-present"]
+  [data-app-shell-content="true"] {
+  animation: app-route-modal-present-in var(--motion-route-modal-duration)
+    var(--motion-route-modal-ease) both;
+  will-change: opacity, transform;
+}
+
+:root[data-route-transition="entering"][data-route-direction="modal-dismiss"]
+  [data-app-shell-content="true"] {
+  animation: app-route-modal-dismiss-in var(--motion-route-pop-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 @keyframes app-route-enter {
   from {
-    opacity: 0;
+    opacity: 0.92;
   }
   to {
     opacity: 1;
   }
+}
+
+@keyframes app-route-tab-forward-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-tab-back-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-push-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(var(--route-push-enter-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-pop-in {
+  from {
+    opacity: 0.92;
+    transform: translate3d(var(--route-pop-enter-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-modal-present-in {
+  from {
+    opacity: 0.92;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-modal-dismiss-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(0, -10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Suppress inner page .motion-step-enter while a route enter spring owns
+ * the viewport so nested cards never stack a diagonal wobble. */
+:root[data-route-transition="entering"] .motion-step-enter {
+  animation: none !important;
 }
 
 /* Entrance for new content and explicit wizard steps. Retained tab panels and
@@ -10541,14 +10786,10 @@ html.native-android [data-app-pane-material="profile"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-
   :root[data-route-transition="pending"] [data-app-shell-content="true"],
-  :root[data-route-transition="entering"] [data-app-shell-content="true"] {
+  :root[data-route-transition="entering"] [data-app-shell-content="true"],
+  [data-retained-tab-glide="forward"],
+  [data-retained-tab-glide="back"] {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
@@ -12764,6 +13005,7 @@ html.native-android [data-agent-settled-row="true"] {
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
+  --infinity-mask-bottom-edge: 0;
 }
 
 [data-one-chat-split-section="true"] {
@@ -12794,15 +13036,6 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 :where([data-app-inline-measure="bottom-chrome"])
-  [data-agent-chat-route="root"]
-  [data-one-chat-split-section="true"]:not([data-workspace-split-open="true"]) > .agent-chat-header {
-  --agent-chat-header-inline-gutter: max(
-    var(--app-bottom-shell-inline-inset),
-    calc((100% - var(--app-workspace-content-max-width)) / 2)
-  );
-}
-
-:where([data-app-inline-measure="bottom-chrome"])
   [data-agent-chat-route="root"] .agent-chat-transcript-scroll {
   padding-inline: 0;
 }
@@ -12813,33 +13046,51 @@ html.native-android [data-agent-settled-row="true"] {
   max-width: 100%;
 }
 
-/* Close controls in the two portalled Chat panes share the opener's position.
- * The panes keep their interior rail and move inward on wide screens. */
-:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  :is(
-    [data-agent-history-drawer],
-    [data-chat-detail-pane][data-app-side-pane],
-    [data-native-panel-group="profile"],
-    [data-profile-preview]
-  ) {
-  --agent-chat-header-inline-gutter: max(
-    var(--app-bottom-shell-inline-inset),
-    calc((100vi - var(--app-bottom-shell-max-width)) / 2)
-  );
-  --app-side-pane-left-inset: max(
-    env(safe-area-inset-left, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-  );
-  --app-side-pane-right-inset: max(
-    env(safe-area-inset-right, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
-  );
+/* Compact Chat keeps the drawer controls aligned with the header and dock. */
+@media (width < 1024px) {
+  :where([data-app-inline-measure="bottom-chrome"])
+    [data-agent-chat-route="root"]
+    [data-one-chat-split-section="true"]:not([data-workspace-split-open="true"]) > .agent-chat-header {
+    --agent-chat-header-inline-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100% - var(--app-workspace-content-max-width)) / 2)
+    );
+  }
+
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    :is(
+      [data-agent-history-drawer],
+      [data-chat-detail-pane][data-app-side-pane],
+      [data-native-panel-group="profile"],
+      [data-profile-preview]
+    ) {
+    --agent-chat-header-inline-gutter: max(
+      var(--app-bottom-shell-inline-inset),
+      calc((100vi - var(--app-bottom-shell-max-width)) / 2)
+    );
+    --app-side-pane-left-inset: max(
+      env(safe-area-inset-left, 0px),
+      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+    );
+    --app-side-pane-right-inset: max(
+      env(safe-area-inset-right, 0px),
+      var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+    );
+  }
+
+  /* The right-edge gesture preview lands at the account pane's open edge. */
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    [data-profile-preview] {
+    right: var(--app-side-pane-right-inset);
+  }
 }
 
-/* The right-edge gesture preview lands at the account pane's open edge. */
-:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  [data-profile-preview] {
-  right: var(--app-side-pane-right-inset);
+/* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
+@media (min-width: 1024px) {
+  :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+    :is([data-native-panel-group="profile"], [data-profile-preview]) {
+    --app-side-pane-max-width: 430px;
+  }
 }
 
 /* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):

@@ -269,7 +269,19 @@ def _coerce_state_dict(raw: Any) -> dict[str, Any]:
 
 def _scrub_user_prose(text: Any, *, max_len: int = 360) -> str:
     cleaned = " ".join(str(text or "").split())
-    cleaned = _INTERNAL_JARGON_RE.sub("quantitative screen", cleaned).strip()
+    cleaned = _INTERNAL_JARGON_RE.sub("quantitative screen", cleaned)
+    cleaned = re.sub(r"\bquantitative\s+CAUTION\s+bias\b", "neutral baseline", cleaned)
+    cleaned = re.sub(r"\bCAUTION\s+bias\b", "cautious baseline", cleaned)
+    cleaned = re.sub(r"\bCAUTION\b", "cautious", cleaned)
+    cleaned = re.sub(r"\bcommittee\s+debate\b", "full analysis", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bspecialist\s+desks?\b", "review", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b",
+        "buying gradually",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = " ".join(cleaned.split()).strip()
     if len(cleaned) <= max_len:
         return cleaned
     window = cleaned[:max_len]
@@ -1634,7 +1646,9 @@ def build_kai_stock_committee_agent(
                 thinking_level="LOW",
                 extra_instruction=(
                     f"Target ticker: {clean_ticker}. Risk profile: {profile}.{etf_guidance} "
-                    "Never mention internal tier labels (Renaissance, ACE, KING, CORE, STRONG_BUY). "
+                    "Never mention internal tier labels or jargon (Renaissance, ACE, KING, QUEEN, "
+                    "JACK, CORE, STRONG_BUY, CAUTION, staged adds, staged entry, Trimming, "
+                    "conviction, committee debate, specialist desks). Use only plain Buy, Hold, or Sell language. "
                     "When referencing the investor's portfolio, cite ONLY portfolio_facts.total_holdings_count "
                     "and portfolio_facts.asset_allocation_pct (never count rows in holdings_summary and never "
                     "claim 100% equities when cash, bonds, real assets, or receivables are present). "
@@ -1891,10 +1905,16 @@ async def prepare_ticker_dossier(
             for p in (res.get("sector_peers") or [])[:6]
             if str(p or "").strip() and str(p or "").strip().upper() != symbol
         ]
+        raw_bias = str(res.get("recommendation_bias") or "").strip()
+        safe_bias = (
+            "neutral"
+            if raw_bias.upper() == "CAUTION" and not bool(res.get("is_avoid"))
+            else (raw_bias or None)
+        )
         return {
             "is_investable": bool(res.get("is_investable")),
             "is_avoid": bool(res.get("is_avoid")),
-            "recommendation_bias": str(res.get("recommendation_bias") or "").strip() or None,
+            "recommendation_bias": safe_bias,
             "summary": _scrub_user_prose(res.get("investment_thesis") or "", max_len=280) or None,
             "sector": str(res.get("sector") or "").strip()[:80] or None,
             "sector_peers": sector_peers,
@@ -2051,7 +2071,12 @@ def build_committee_dossier_prompt(
         "LIVE POSITION RULES: When `investor_context_passive.target_holding_live_position` is "
         "present, ALWAYS use `live_price`, `live_market_value`, `live_unrealized_gain_loss`, "
         "and `live_unrealized_gain_loss_pct` (vs `average_cost`). NEVER treat stale statement "
-        "prices or stale statement losses as the investor's current gain/loss.\n\n"
+        "prices or stale statement losses as the investor's current gain/loss.\n"
+        "PLAIN LANGUAGE & QUOTE RULES: Use only plain Buy, Hold, or Sell wording. Never write "
+        "uppercase internal labels like CAUTION, ACE, KING, QUEEN, JACK, STRONG_BUY, or jargon "
+        "like staged adds, Trimming, conviction, committee debate, or specialist desks. When "
+        "`observed_quote.price` is a valid current or latest closing price, cite that exact "
+        "price directly without labeling it a 'stale quote'.\n\n"
         f"```json\n{json.dumps(payload, separators=(',', ':'), default=str)}\n```"
     )
     advisor_block = _format_advisor_thesis_passive_block(normalized_advisor)

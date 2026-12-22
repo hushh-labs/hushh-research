@@ -61,8 +61,8 @@
 .request, .fromOneActions, .followHead, .fromOneHead { display: flex; align-items: center; gap: 10px; }
 .request { justify-content: space-between; }
 .request > div { min-width: 0; }
-.fromOneHead { color: var(--ins-blue); font-weight: 700; }
-.fromOneTitle { margin: 8px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.fromOneHead { font-size: 16px; color: var(--ins-blue); font-weight: 700; }
+.fromOneTitle { font-size: 14px; margin: 8px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .fromOneDetail { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
 .fromOneActions { flex-shrink: 0; flex-wrap: wrap; }
 .followHead { flex-wrap: wrap; gap: 4px 24px; margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--ins-line); }
@@ -75,7 +75,7 @@
   height: auto;
   padding: 0 20px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 9px;
   box-shadow: none;
   /* Inside the 16-14-12 scale a button's text comes from the action rung (12px); the reference sets these actions at 14px. */
   --one-type-action-size: 14px;

@@ -205,7 +205,7 @@ def test_overview_contract_always_requests_the_qualification_decision():
     from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
 
     schema = EMAIL_OVERVIEW_BRIEF_SCHEMA["properties"]["attention"]["items"]
-    assert {"commitment", "commitment_confidence"} <= set(schema["required"])
+    assert {"commitment", "commitment_confidence", "request_type"} <= set(schema["required"])
 
 
 async def test_cached_open_card_gets_one_qualification_pass_without_resetting_history():
@@ -230,6 +230,22 @@ async def test_cached_open_card_gets_one_qualification_pass_without_resetting_hi
     restored = MailboxLedger.restore(ledger.dump(), "slot", "subject", "rules", 4)
     assert restored.due_again(4) == [] and restored.fresh("open", "s", 4)
     assert restored.view(4)[0] == [card]
+
+
+async def test_recheck_only_open_replies_missing_a_request_type_once():
+    from hushh_mcp.services.pod_mail_sync_state import MailboxLedger
+
+    packet = build_packet(await read(_gmail_message("a", text="Please send the permit.")), now=NOW)
+    [card] = verify(packet, decision(packet.messages[0]))
+    ledger = MailboxLedger("slot", "subject", "rules")
+    ledger.settle_history(id="position")
+    ledger.put("legacy", "s", 1, [card], [])
+    del ledger.threads["legacy"][2][0]["_request_types_checked"]
+    assert ledger.due_again(2) == ["legacy"]
+    ledger.put("legacy", "s", 3, [card], [])
+    assert ledger.due_again(4) == []
+    assert ledger.history["id"] == "position"
+    assert ledger.view(4)[0] == [card]
 
 
 async def test_partial_mailbox_exports_tracking_only_for_verified_threads():

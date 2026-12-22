@@ -19,7 +19,7 @@ import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
 import {
   repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
+  usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
@@ -456,6 +456,7 @@ export function useA2uiVaultFinanceHydration(
   const [financialData, setFinancialData] = useState<KaiFinancialResource | null | undefined>(
     undefined,
   );
+  const [financialLoadError, setFinancialLoadError] = useState(false);
   const [marketData, setMarketData] = useState<KaiHomeInsightsV2 | null>(null);
 
   const isVaultFlagUnlocked = Boolean(vault?.isVaultUnlocked);
@@ -477,25 +478,83 @@ export function useA2uiVaultFinanceHydration(
   useEffect(() => {
     if (!needsVault || !isUnlocked || !userId || !vaultKey || !vaultOwnerToken) {
       setFinancialData(undefined);
+      setFinancialLoadError(false);
       return;
     }
     let active = true;
     const isCurrent = () => active && isVaultSessionEpochCurrent(epoch);
-    void KaiFinancialResourceService.readForAnswer(
-      { userId, vaultKey, vaultOwnerToken },
-      isCurrent,
-    )
-      .then((res) => {
-        if (!isCurrent()) return;
-        const nextResource = res?.isCurrent() ? res.resource : null;
-        setFinancialData(nextResource);
-        if (portfolioConversationId && nextResource?.activePortfolio) {
-          void rememberPortfolioCard(portfolioConversationId, nextResource).catch(() => undefined);
+    setFinancialLoadError(false);
+
+    const warmMemory = KaiFinancialResourceService.peek(userId)?.data ?? null;
+    if (warmMemory) {
+      setFinancialData(warmMemory);
+    }
+
+    const loadResilientVaultSnapshot = async (): Promise<void> => {
+      const attemptRead = async (): Promise<{
+        stale: boolean;
+        resource: KaiFinancialResource | null;
+      }> => {
+        const res = await KaiFinancialResourceService.readForAnswer(
+          { userId, vaultKey, vaultOwnerToken },
+          isCurrent,
+        );
+        if (!res || !res.isCurrent()) {
+          return { stale: true, resource: null };
         }
-      })
-      .catch(() => {
-        if (isCurrent()) setFinancialData(null);
-      });
+        return { stale: false, resource: res.resource };
+      };
+
+      try {
+        const result = await attemptRead();
+        if (!isCurrent() || result.stale) return;
+        setFinancialData(result.resource);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && result.resource?.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, result.resource).catch(() => undefined);
+        }
+        return;
+      } catch {
+        // Retry once on transient network/rollout 5xx before falling back to encrypted device cache.
+      }
+
+      if (!isCurrent()) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!isCurrent()) return;
+
+      try {
+        const retried = await attemptRead();
+        if (!isCurrent() || retried.stale) return;
+        setFinancialData(retried.resource);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && retried.resource?.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, retried.resource).catch(() => undefined);
+        }
+        return;
+      } catch {
+        // Fall back to AES-GCM encrypted device cache (only decrypts in memory with active vaultKey)
+        // instead of falsely displaying "No portfolio imported yet / $0.00" on a transient server error.
+      }
+
+      const fallbackCached =
+        KaiFinancialResourceService.peek(userId)?.data ??
+        (await KaiFinancialResourceService.hydrateFromSecureCache({
+          userId,
+          vaultKey,
+        }).catch(() => null));
+      if (!isCurrent()) return;
+      if (fallbackCached) {
+        setFinancialData(fallbackCached);
+        setFinancialLoadError(false);
+        if (portfolioConversationId && fallbackCached.activePortfolio) {
+          void rememberPortfolioCard(portfolioConversationId, fallbackCached).catch(() => undefined);
+        }
+      } else {
+        setFinancialLoadError(true);
+      }
+    };
+
+    void loadResilientVaultSnapshot();
     return () => {
       active = false;
     };
@@ -519,10 +578,11 @@ export function useA2uiVaultFinanceHydration(
     };
   }, [needsMarket, userId]);
 
-  const portfolioLiveQuotes = usePortfolioLiveQuotes(
-    financialData?.activePortfolio?.holdings,
-    needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
-  );
+  const { quotes: portfolioLiveQuotes, isSettling: isLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      financialData?.activePortfolio?.holdings,
+      needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
+    );
   const effectiveFinancialData = useMemo<KaiFinancialResource | null | undefined>(() => {
     if (!financialData || !financialData.activePortfolio) return financialData;
     const repriced = repricePortfolioWithLiveQuotes(
@@ -535,19 +595,51 @@ export function useA2uiVaultFinanceHydration(
       activePortfolio: repriced.portfolio,
     };
   }, [financialData, portfolioLiveQuotes]);
+  const hasLivePricing = Boolean(
+    effectiveFinancialData?.activePortfolio?.holdings?.some(
+      (holding) => holding.price_basis === "live",
+    ),
+  );
+  const waitingForLiveVaultQuotes = Boolean(
+    needsVault && isUnlocked && effectiveFinancialData?.activePortfolio && isLiveQuotesSettling && !hasLivePricing,
+  );
 
   return useMemo(() => {
     if (!needsHydration) return surface;
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))) {
+    if (needsVault && isUnlocked && financialLoadError && !effectiveFinancialData) {
+      nextDataModel.portfolio = {
+        ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
+          ? (nextDataModel.portfolio as A2uiJsonObject)
+          : {}),
+        asOfLabel: "Vault snapshot temporarily unavailable",
+        totalValue: "Unavailable",
+        totalDelta: "Temporary connection error; refresh to retry",
+        investedValue: "--",
+        cashValue: "--",
+        positionCount: "--",
+        holdingsRows: [["--", "Temporarily unable to load encrypted portfolio", "--", "--", "--"]],
+        sourceLabel: "Encrypted personal vault",
+        coverageLabel: "Your saved portfolio is intact; retry shortly",
+      };
+      mutated = true;
+    } else if (
+      needsVault &&
+      !waitingForLiveVaultQuotes &&
+      (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))
+    ) {
       nextDataModel.portfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
       if (surfaceKind === "plaid_cashflow") {
         nextDataModel.plaid = buildPlaidDataModel(effectiveFinancialData ?? null, isUnlocked);
       }
       mutated = true;
-    } else if (needsVault && isVaultFlagUnlocked && effectiveFinancialData === undefined) {
+    } else if (
+      needsVault &&
+      isVaultFlagUnlocked &&
+      (effectiveFinancialData === undefined || waitingForLiveVaultQuotes)
+    ) {
       nextDataModel.portfolio = {
         ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
           ? (nextDataModel.portfolio as A2uiJsonObject)
@@ -620,5 +712,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [effectiveFinancialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
+  }, [effectiveFinancialData, financialLoadError, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind, waitingForLiveVaultQuotes]);
 }

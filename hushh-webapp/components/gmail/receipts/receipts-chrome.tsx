@@ -85,7 +85,7 @@ export function ReceiptsHeader({
             onClick={onTrailing}
             className={cn(
               mailStyles.utilityAction,
-              "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+              "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[12px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
               !dockTabsInTopBar && styles.viewActivity,
             )}
           >

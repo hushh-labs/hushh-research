@@ -15,17 +15,19 @@ import { useKaiMarketHome } from "@/components/finance/shared/finance-market-hom
 import { marketSurfaceVariablesClassName } from "@/components/finance/shared/market-surface-theme";
 import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { useAuth } from "@/hooks/use-auth";
+import type { SavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { ApiService } from "@/lib/services/api-service";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
 
 /** Stock browsing shares Finance's existing resource and source-selection owner. */
-export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, browseStocks = true, historyRequested = false, onHistoryClose }: {
+export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, browseStocks = true, historyRequested = false, onHistoryClose, savedDecisions }: {
   onAnalyze?: (symbol: string, pickSource: string) => void;
   onSelectedSymbolChange?: (symbol: string | null) => void;
   history?: ReactNode;
   browseStocks?: boolean;
   historyRequested?: boolean;
   onHistoryClose?: () => void;
+  savedDecisions?: SavedStockDecisions;
 }) {
   const { userId } = useAuth();
   const nativeActive = useNativeFinancePaneActive("analysis");
@@ -66,7 +68,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
         {busy ? "Retrying…" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
-    {browseStocks && payload ? <RiaPicksList userId={userId} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
+    {browseStocks && payload ? <RiaPicksList userId={userId} savedDecisions={savedDecisions} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
       nativeStatus={nativeStatus} onHistory={history ? () => setHistoryOpen(true) : undefined} historyOpen={isHistoryOpen}
       activeSourceId={activePickSource} onSourceChange={handlePickSourceChange}
       controlMode="adaptive-surface" loadCompanyFacts={active ? loadCompanyFacts : undefined}

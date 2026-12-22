@@ -115,6 +115,7 @@ def fingerprint(identity: str) -> str:
         "summary",
         "requester",
         "reschedule_missed",
+        "request_type",
         "delegated_event",
         "commitment",
         "commitment_confidence",
@@ -185,12 +186,17 @@ def _needs_qualification(entry: list[Any]) -> bool:
     A fresh rejection is a decision too. A retry keeps its own backoff.
     """
     return entry[4] is None and any(
-        not card.get("_commitments_checked")
-        and any(
-            ask.get("status") == "open" and "auto_track" not in ask
-            for ask in card.get("obligations") or []
+        ask.get("status") == "open"
+        and (
+            (not card.get("_commitments_checked") and "auto_track" not in ask)
+            or (
+                not card.get("_request_types_checked")
+                and ask.get("kind") == "reply"
+                and "request_type" not in ask
+            )
         )
         for card in entry[2]
+        for ask in card.get("obligations") or []
     )
 
 
@@ -201,7 +207,7 @@ def _review_only(card: dict) -> dict:
     return {
         **card,
         "obligations": [
-            {key: value for key, value in ask.items() if key != "auto_track"}
+            {key: value for key, value in ask.items() if key not in ("auto_track", "request_type")}
             for ask in card["obligations"]
         ],
     }
@@ -617,7 +623,10 @@ class MailboxLedger:
         self.threads[thread] = [
             signature,
             now,
-            [{**_stored(item), "_commitments_checked": True} for item in attention],
+            [
+                {**_stored(item), "_commitments_checked": True, "_request_types_checked": True}
+                for item in attention
+            ],
             [_stored(item) for item in updates],
             retry if unverified else None,
             [_stored(item) for item in reminders or []],
@@ -915,6 +924,7 @@ def _shown(item: dict) -> dict:
             "_since",
             "_at",
             "_commitments_checked",
+            "_request_types_checked",
             *mail_repeats.PRIVATE_KEYS,
         )
     }

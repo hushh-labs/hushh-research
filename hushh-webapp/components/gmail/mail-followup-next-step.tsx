@@ -238,6 +238,8 @@ export function MailFollowupNextStep({
           directions={directions}
           writing={writing}
           onChange={setWriting}
+          busy={busy}
+          onChoose={plan === "draft" && !later ? choice => onDraftNow(instruction, choice) : undefined}
         />
       )}
 

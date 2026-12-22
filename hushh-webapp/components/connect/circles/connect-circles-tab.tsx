@@ -904,7 +904,7 @@ export function ConnectCirclesTab({
     const form = actions ? (
       <CreateCircleFlowBody model={creation} />
     ) : (
-      <p className="text-sm text-[color:var(--app-secondary-label)]">
+      <p className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
         Unlock One to create a Circle.
       </p>
     );
@@ -1287,14 +1287,14 @@ export function ConnectCirclesTab({
             </section>
           ) : (
             <div className="py-5 text-center">
-              <h3 className="text-sm font-semibold">
+              <h3 className="text-[14px] font-semibold">
                 {circleQuery
                   ? "No circles found"
                   : joined.length
                     ? "No circles created yet."
                     : "Make a circle"}
               </h3>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 text-[12px] leading-[18px] text-muted-foreground">
                 {circleQuery
                   ? "Try a different name."
                   : "Bring together people you choose."}
@@ -1370,7 +1370,7 @@ export function ConnectCirclesTab({
             type="button"
             variant="plain"
             size="compact"
-            className={styles.utilityAction}
+            className={`min-h-11 ${styles.utilityAction}`}
             showRipple={false}
             onClick={() => go({ action: "join-circle" })}
             data-testid="connect-circle-join"

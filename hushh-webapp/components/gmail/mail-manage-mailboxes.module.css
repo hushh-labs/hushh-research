@@ -8,7 +8,7 @@
   background: transparent;
   color: var(--app-secondary-label);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   line-height: 20px;
   font-weight: 500;
   cursor: pointer;
@@ -26,7 +26,7 @@
   border-bottom: 1px solid var(--app-card-border-standard);
 }
 .row:last-child { border-bottom: 0; }
-.address { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 24px; }
+.address { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-label-size); line-height: 21px; }
 .disconnect {
   min-height: 44px;
   padding-inline: 8px;
@@ -34,7 +34,7 @@
   background: transparent;
   color: var(--app-danger, #d70015);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
 }
