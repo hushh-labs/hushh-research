@@ -6,6 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import type { TopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
+import {
+  createPointerVelocityTracker,
+  runCompositorTransformSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "@hushh/morphy/physics/closed-form-spring";
 import { setTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 
 const AXIS_LOCK_THRESHOLD_PX = 6;
@@ -14,17 +20,35 @@ const VERTICAL_LIMIT_PX = 64;
 const COMMIT_DISTANCE_RATIO = 0.12;
 const COMMIT_DISTANCE_MIN_PX = 44;
 const COMMIT_DISTANCE_MAX_PX = 90;
-const COMMIT_VELOCITY_PX_PER_MS = 0.5;
+const COMMIT_VELOCITY_PX_PER_SEC = 500;
+
+/** Apple progressive rubber-band resistance (WWDC Designing Fluid Interfaces). */
+function rubberbandOffset(
+  deltaPx: number,
+  dimensionPx: number,
+  constant: number,
+): number {
+  const safeDim = Math.max(120, dimensionPx);
+  return (
+    (deltaPx * safeDim * constant) /
+    (safeDim + constant * Math.abs(deltaPx))
+  );
+}
 
 function hasHorizontalScrollParent(target: HTMLElement | null): boolean {
   if (!target || typeof window === "undefined") return false;
   let node: HTMLElement | null = target;
   while (node && node !== document.body) {
-    const style = window.getComputedStyle(node);
-    if (
-      (style.overflowX === "auto" || style.overflowX === "scroll") &&
-      node.scrollWidth > node.clientWidth + 4
-    ) {
+    const className = typeof node.className === "string" ? node.className : "";
+    const inlineOverflowX = node.style.overflowX;
+    const mayScrollX =
+      inlineOverflowX === "auto" ||
+      inlineOverflowX === "scroll" ||
+      className.includes("overflow-x-auto") ||
+      className.includes("overflow-x-scroll") ||
+      className.includes("overflow-auto") ||
+      className.includes("overflow-scroll");
+    if (mayScrollX && node.scrollWidth > node.clientWidth + 4) {
       return true;
     }
     node = node.parentElement;
@@ -79,25 +103,50 @@ export function TopShellRouteSwipe({
     );
     let startX: number | null = null;
     let startY: number | null = null;
-    let startTimestamp = 0;
+    let startOffsetPx = 0;
+    let currentOffsetPx = 0;
+    let springHandle: SpringDriverHandle | null = null;
+    const velocityTracker = createPointerVelocityTracker();
     let tracking = false;
     let ignored = false;
     let axis: "undecided" | "horizontal" | "vertical" = "undecided";
-    const resetVisual = (animate: boolean) => {
+    const resetVisual = (animate: boolean, initialVelocityPxPerSec = 0) => {
+      springHandle?.cancel();
+      springHandle = null;
       const surface = swipeContentRef.current;
       if (surface && !keepsRiaShellStatic) {
-        surface.style.transition = animate
-          ? "transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1)"
-          : "none";
-        surface.style.transform = "translate3d(0, 0, 0)";
-        if (animate) {
-          window.setTimeout(() => {
-            if (surface.style.transform === "translate3d(0, 0, 0)") {
+        if (!animate || Math.abs(currentOffsetPx) < 0.5) {
+          currentOffsetPx = 0;
+          surface.style.transition = "";
+          surface.style.transform = "";
+          surface.style.willChange = "";
+        } else {
+          surface.style.transition = "";
+          surface.style.willChange = "transform";
+          springHandle = runCompositorTransformSpring({
+            element: surface,
+            from: currentOffsetPx,
+            to: 0,
+            options: {
+              ...SPRING_PRESETS.default,
+              initialVelocity: initialVelocityPxPerSec * 0.45,
+              restDelta: 0.5,
+              restSpeed: 8,
+            },
+            formatTransform: (x) => `translate3d(${x.toFixed(2)}px, 0, 0)`,
+            onUpdate: (x) => {
+              currentOffsetPx = x;
+            },
+            onComplete: () => {
+              currentOffsetPx = 0;
+              springHandle = null;
+              surface.style.transform = "";
               surface.style.willChange = "";
-              surface.style.transition = "";
-            }
-          }, 180);
+            },
+          });
         }
+      } else {
+        currentOffsetPx = 0;
       }
       setTopShellTabSwipeState(tabSet.id, activeIndex, false);
     };
@@ -109,13 +158,23 @@ export function TopShellRouteSwipe({
       timestamp: number,
     ) => {
       if (shouldIgnoreSwipeTarget(target)) return reset();
+      const liveSpring = springHandle?.getState();
+      if (liveSpring?.running) {
+        springHandle?.cancel();
+        springHandle = null;
+        startOffsetPx = liveSpring.value;
+        currentOffsetPx = liveSpring.value;
+      } else {
+        startOffsetPx = 0;
+        currentOffsetPx = 0;
+      }
       startX = clientX;
       startY = clientY;
-      startTimestamp = timestamp || performance.now();
+      velocityTracker.reset(clientX, timestamp || performance.now());
       tracking = true;
       const surface = swipeContentRef.current;
       if (surface && !keepsRiaShellStatic) {
-        surface.style.transition = "none";
+        surface.style.transition = "";
         surface.style.willChange = "transform";
       }
     };
@@ -123,13 +182,17 @@ export function TopShellRouteSwipe({
     const reset = () => {
       startX = null;
       startY = null;
-      startTimestamp = 0;
+      startOffsetPx = 0;
       tracking = false;
       ignored = false;
       axis = "undecided";
     };
 
-    const updateTracking = (clientX: number, clientY: number) => {
+    const updateTracking = (
+      clientX: number,
+      clientY: number,
+      timestamp: number,
+    ) => {
       if (
         !tracking ||
         ignored ||
@@ -150,23 +213,34 @@ export function TopShellRouteSwipe({
           horizontal > vertical * DIRECTION_RATIO ? "horizontal" : "vertical";
         if (axis === "vertical") {
           tracking = false;
-          resetVisual(true);
+          resetVisual(true, 0);
         }
       }
       if (axis !== "horizontal" || startX === null) return;
+      velocityTracker.push(clientX, timestamp || performance.now());
+      const viewportWidth = Math.max(1, window.innerWidth);
       const deltaX = clientX - startX;
       const position = Math.max(
         0,
         Math.min(
           tabSet.tabs.length - 1,
-          activeIndex - deltaX / Math.max(1, window.innerWidth),
+          activeIndex - deltaX / viewportWidth,
         ),
       );
       setTopShellTabSwipeState(tabSet.id, position, true);
       const surface = swipeContentRef.current;
       if (surface && !keepsRiaShellStatic) {
-        const resistedDelta = Math.max(-28, Math.min(28, deltaX * 0.18));
-        surface.style.transform = `translate3d(${resistedDelta}px, 0, 0)`;
+        const hasNeighbor =
+          deltaX < 0
+            ? activeIndex < tabSet.tabs.length - 1
+            : activeIndex > 0;
+        const resistedDelta = rubberbandOffset(
+          startOffsetPx + deltaX,
+          viewportWidth * 0.45,
+          hasNeighbor ? 0.55 : 0.22,
+        );
+        currentOffsetPx = resistedDelta;
+        surface.style.transform = `translate3d(${resistedDelta.toFixed(2)}px, 0, 0)`;
       }
     };
 
@@ -182,15 +256,13 @@ export function TopShellRouteSwipe({
         startY === null
       )
         return reset();
+      const now = timestamp || performance.now();
+      velocityTracker.push(clientX, now);
+      const releaseVelocityPxPerSec = velocityTracker.velocityPxPerSec(now);
       const deltaX = clientX - startX;
       const deltaY = clientY - startY;
       const horizontal = Math.abs(deltaX);
       const vertical = Math.abs(deltaY);
-      const durationMs = Math.max(
-        1,
-        (timestamp || performance.now()) - startTimestamp,
-      );
-      const velocity = horizontal / durationMs;
       const finalAxis = axis;
       const destination = tabSet.tabs[activeIndex + (deltaX < 0 ? 1 : -1)];
       const threshold = Math.max(
@@ -204,16 +276,17 @@ export function TopShellRouteSwipe({
         finalAxis === "horizontal" &&
         vertical <= VERTICAL_LIMIT_PX &&
         horizontal >= vertical * DIRECTION_RATIO &&
-        (horizontal >= threshold || velocity >= COMMIT_VELOCITY_PX_PER_MS) &&
+        (horizontal >= threshold ||
+          Math.abs(releaseVelocityPxPerSec) >= COMMIT_VELOCITY_PX_PER_SEC) &&
         Boolean(destination && destination.href !== pathname);
       reset();
 
-      // A cancelled gesture returns to the selected route smoothly. A committed
-      // gesture deliberately keeps its compositor offset through the shared
-      // route exit, so it does not snap back before the new workspace tab
-      // arrives. `navigate` resets it while the outgoing route is invisible.
+      // A cancelled gesture returns to the selected route smoothly on the GPU
+      // spring, inheriting release velocity. A committed gesture deliberately
+      // keeps its compositor offset through the shared route exit, so it does
+      // not snap back before the new workspace tab arrives.
       if (!shouldCommit || !destination) {
-        resetVisual(true);
+        resetVisual(true, releaseVelocityPxPerSec);
         return;
       }
       setTopShellTabSwipeState(
@@ -253,7 +326,7 @@ export function TopShellRouteSwipe({
     const onMove = (event: TouchEvent) => {
       if (event.touches.length !== 1) return;
       const touch = event.touches[0];
-      if (touch) updateTracking(touch.clientX, touch.clientY);
+      if (touch) updateTracking(touch.clientX, touch.clientY, event.timeStamp);
     };
 
     const onEnd = (event: TouchEvent) => {
@@ -269,7 +342,7 @@ export function TopShellRouteSwipe({
     const endListener: EventListener = (event) => onEnd(event as TouchEvent);
     const cancelListener: EventListener = () => {
       reset();
-      resetVisual(true);
+      resetVisual(true, 0);
     };
     // Embla-powered workspaces already receive Pointer Events. Consent uses
     // route-backed tabs so it previously listened only for Touch Events,
@@ -289,7 +362,7 @@ export function TopShellRouteSwipe({
     const pointerMoveListener: EventListener = (event) => {
       const pointer = event as PointerEvent;
       if (!pointer.isPrimary || pointer.pointerType === "touch") return;
-      updateTracking(pointer.clientX, pointer.clientY);
+      updateTracking(pointer.clientX, pointer.clientY, pointer.timeStamp);
     };
     const pointerEndListener: EventListener = (event) => {
       const pointer = event as PointerEvent;

@@ -79,9 +79,13 @@ function Page() {
         <div data-app-inline-measure="bottom-chrome" data-app-chat-active="true">
           <main data-agent-chat-route="root">
             <section data-one-chat-split-section="true" className="relative h-72">
-              <header className="agent-chat-header px-[var(--agent-chat-header-inline-gutter)]">
-                <span>History</span>
-                <span>Profile</span>
+              <header className="agent-chat-header flex items-center justify-between px-[var(--agent-chat-header-inline-gutter)]">
+                <button className="size-11" aria-label="Open history">History</button>
+                <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
+                  <button className="hidden h-11 sm:block">Gemini Helium</button>
+                  <button className="hidden h-11 sm:block">One / Puppy</button>
+                  <button className="size-11" aria-label="Open Profile">Profile</button>
+                </div>
               </header>
               <div className={CHAT_TRANSCRIPT_CLASSNAME}>
                 <div className={CHAT_COLUMN_CLASSNAME}>Conversation</div>
@@ -98,8 +102,8 @@ function Page() {
             </div>
           </aside>
           <aside data-chat-detail-pane data-app-side-pane className="fixed" />
-          <aside data-profile-preview className="fixed inset-y-0 right-0 w-72" />
-          <aside data-app-side-pane data-native-panel-group="profile" className="profile-pane-sheet fixed">
+          <aside data-profile-preview className="fixed inset-y-0 right-0 w-full sm:w-[min(92vw,var(--app-side-pane-max-width))]" />
+          <aside data-app-side-pane data-native-panel-group="profile" data-slot="sheet-content" className="profile-pane-sheet fixed">
             <button className="profile-pane-close absolute">Close profile</button>
           </aside>
         </>

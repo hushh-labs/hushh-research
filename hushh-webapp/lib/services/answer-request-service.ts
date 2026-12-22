@@ -229,7 +229,12 @@ export interface AnswerRequestState {
   disposed?: boolean;
   revocationReason?: string | null;
   createdAt?: string | null;
+  expiresAt?: string | null;
   answeredAt?: string | null;
+  cancelledAt?: string | null;
+  declinedAt?: string | null;
+  ownerDisplayName?: string | null;
+  requesterDisplayName?: string | null;
   currencyLabel?: string;
   /** Participant-scoped receiving readiness; never contains a key or PKM value. */
   requesterKeyReady?: boolean;
@@ -312,7 +317,11 @@ export interface PendingAnswerRequest {
   disposed?: boolean;
   revocationReason?: string | null;
   createdAt?: string | null;
+  expiresAt?: string | null;
   answeredAt?: string | null;
+  cancelledAt?: string | null;
+  declinedAt?: string | null;
+  ownerDisplayName?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
@@ -603,7 +612,7 @@ export class AnswerRequestService {
   static async cancel(
     firebaseIdToken: string,
     requestId: string,
-  ): Promise<void> {
+  ): Promise<{ cancelled: boolean; requestStatus?: string; cancelledAt?: string | null }> {
     if (!firebaseIdToken) throw new Error("Sign in to cancel");
     const response = await ApiService.apiFetch(
       `${requestPath(requestId)}/cancel`,
@@ -614,6 +623,16 @@ export class AnswerRequestService {
       },
     );
     if (!response.ok) throw new Error("This request could not be cancelled");
+    const payload = await response.json().catch(() => null) as {
+      cancelled?: boolean;
+      requestStatus?: string;
+      cancelledAt?: string | null;
+    } | null;
+    return {
+      cancelled: payload?.cancelled !== false,
+      requestStatus: payload?.requestStatus ?? "cancelled",
+      cancelledAt: payload?.cancelledAt ?? null,
+    };
   }
 
   /** Preparation and paid recovery awaiting this owner's device. Scope handles only. */

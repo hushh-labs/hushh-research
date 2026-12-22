@@ -82,7 +82,7 @@ describe("Navbar bottom chrome contract", () => {
     expect(providers).not.toContain("<AgentBar />");
     expect(bottomShell).toContain("export const AppBottomShell = memo(function AppBottomShell");
     expect(bottomShell).not.toContain("AmbientChromeController");
-    expect(bottomShell).not.toContain('edge="bottom"');
+    expect(bottomShell).toContain('edge="bottom"');
     expect(bottomShell).not.toContain("useKaiBottomChromeElementTranslation");
     expect(bottomShell).toContain("snapKaiBottomChromeVisible");
     expect(bottomShell).toContain("onPointerDownCapture");
@@ -110,7 +110,7 @@ describe("Navbar bottom chrome contract", () => {
     expect(agentBar).not.toContain("100vw");
     expect(bottomShell).toContain("BOTTOM_CHROME_COLUMN_CLASSNAME");
     expect(bottomShell).toContain("BOTTOM_CHROME_INSET_CLASSNAME");
-    expect(bottomShell).not.toContain("<AmbientChromeMask");
+    expect(bottomShell).toContain("<AmbientChromeMask");
     expect(bottomShell).toContain("--app-bottom-shell-height");
     expect(bottomShell).not.toContain("xl:hidden");
     expect(navbar).toContain("shellNavigationHidden = false");
