@@ -3653,7 +3653,7 @@ export default function ConnectPageClient() {
                               aria-label="Search people"
                               data-voice-control-id="one-connect-search"
                               className={cn(
-                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
+                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[12px] sm:[--connect-input-size:12px]",
                                 query
                                   ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
                                   : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,

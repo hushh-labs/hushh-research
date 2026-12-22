@@ -8070,6 +8070,17 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   );
 }
 
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"] {
+  --type-navigation-title-size: 16px;
+  --profile-type-header-size: 16px;
+  --profile-type-header-line: 22px;
+}
+
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-one-brand"]::before {
+  content: none;
+}
+
 /* Top controls consume the same foreground token as the top mask. This is
  * intentionally scoped: cards and route content keep their own semantic ink. */
 [data-app-top-bar].ambient-chrome-top-foreground {
