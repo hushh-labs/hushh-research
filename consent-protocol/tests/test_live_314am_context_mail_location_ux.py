@@ -14,7 +14,7 @@ from hushh_mcp.one_adk import agent_tree
 from hushh_mcp.one_adk.follow_up_suggestions import synthesize_location_follow_ups
 from hushh_mcp.one_adk.native_chat_output import _mail_brief_surface
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
-from hushh_mcp.services.email_mail_brief import mail_analysis_outcome
+from hushh_mcp.services.email_mail_brief import _without_addresses, mail_analysis_outcome
 from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
 
 _SKILLS_ROOT = Path(__file__).resolve().parents[1] / "hushh_mcp" / "agents" / "one" / "skills"
@@ -363,3 +363,22 @@ def test_mail_brief_strips_calendar_organizer_addresses_cleanly_and_matches_open
     assert "an email address" not in rendered
     assert "organizer)" not in rendered
     assert "kushal@hushh.ai" not in rendered
+
+
+def test_without_addresses_safety_net_redacts_quoted_and_leading_at_edge_forms() -> None:
+    quoted = _without_addresses('Reply to "Jane"@example.com about Q4', 200)
+    assert quoted == "Reply to an email address about Q4"
+    assert "@" not in quoted
+    assert "example.com" not in quoted
+
+    leading_at = _without_addresses("Forward notice from @name@host.com today", 200)
+    assert leading_at == "Forward notice from an email address today"
+    assert "@" not in leading_at
+    assert "host.com" not in leading_at
+
+    # Calendar separator and clean parenthesized organizer stripping stay intact.
+    calendar_subject = _without_addresses(
+        "Accepted: Hussh Sync @ Tue Dec 22, 2026 11pm (kushal@hushh.ai)",
+        200,
+    )
+    assert calendar_subject == "Accepted: Hussh Sync @ Tue Dec 22, 2026 11pm"
