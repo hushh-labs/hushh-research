@@ -1368,7 +1368,7 @@ export function JoinCircleFlow({
           disabled={busy || pasting}
           isLoading={pasting}
           onClick={() => void pasteFromClipboard()}
-          className={cn("h-[52px] min-h-[52px] w-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[#0088FF] shadow-none hover:bg-[color:var(--app-neutral-fill)] dark:border-[color:var(--app-separator)] dark:bg-transparent dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
+          className={cn("h-[52px] min-h-[52px] w-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[#0088FF] shadow-none hover:bg-[color:var(--app-neutral-fill)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
         >
           Paste from clipboard
         </Button>
