@@ -10,6 +10,7 @@ import { unavailableReceiptAnalysis } from "@/lib/mail/receipt-availability";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import { combineAbortSignals } from "@/lib/utils/abort-signal";
+import { ACCOUNT_CONTEXT_TOOL, parseAccountContextRequest, readAccountContext } from "./account-chat-context";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
@@ -47,7 +48,7 @@ export async function admitsNativeCloudChat(
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
   onCapabilities?: (capabilities: {
-    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; messageMaxChars: number;
+    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
   }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
@@ -69,7 +70,7 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown;
+    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
     chatMessageMaxChars?: unknown;
   } | null;
   const maxChars = payload?.chatMessageMaxChars;
@@ -77,6 +78,7 @@ export async function admitsNativeCloudChat(
     singleMemory: payload?.singleMemoryVersion === 1,
     pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
     receiptReads: payload?.nativeReceiptReadVersion === 1,
+    accountReads: payload?.nativeAccountReadVersion === 1,
     // Agents from before this field refuse a message over 8,000 characters.
     messageMaxChars: typeof maxChars === "number" && Number.isInteger(maxChars) && maxChars >= LEGACY_MESSAGE_MAX_CHARS
       ? maxChars : LEGACY_MESSAGE_MAX_CHARS,
@@ -107,6 +109,7 @@ export async function streamNativeCloudChat(input: {
   locationChatReview?: boolean;
   portfolio?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
   plaid?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
+  accountRunId?: string;
   receipts?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
@@ -351,11 +354,23 @@ export async function streamNativeCloudChat(input: {
           .catch(() => undefined);
       }
       for (const read of receiptContexts ?? []) {
-        if (!input.receipts || !runReceiptRead || sentReceiptRequests.has(read.requestId)) continue;
+        if (!active() || !admittedPod || sentReceiptRequests.has(read.requestId)) continue;
+        let runId: string;
+        let pending: Promise<unknown>;
+        if (read.tool === ACCOUNT_CONTEXT_TOOL) {
+          if (!input.accountRunId || !parseAccountContextRequest(read.request)) continue;
+          runId = input.accountRunId;
+          handlers.onReceiptPrivate?.("account");
+          pending = readAccountContext(ownerId, active)
+            .catch(() => ({ status: "unavailable", reason: "identity_unavailable" }));
+        } else {
+          if (!input.receipts || !runReceiptRead) continue;
+          runId = input.receipts.runId;
+          handlers.onReceiptPrivate?.();
+          pending = readReceipts(runReceiptRead, read.tool, read.request);
+        }
         sentReceiptRequests.add(read.requestId);
-        handlers.onReceiptPrivate?.();
-        const { runId } = input.receipts;
-        void readReceipts(runReceiptRead, read.tool, read.request)
+        void pending
           .then(async result => {
             if (!active() || !admittedPod) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/receipt-context", {

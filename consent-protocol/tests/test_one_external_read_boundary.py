@@ -24,6 +24,8 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_tool,
 )
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 
 class _Model(BaseLlm):
     _steps: list = PrivateAttr()
@@ -1713,7 +1715,12 @@ async def test_calendar_read_then_booking_prepares_review_without_executing_and_
                 user_id="owner",
                 session_id="booking",
                 new_message=types.Content(
-                    role="user", parts=[types.Part(text="Check free time and prepare a meeting.")]
+                    role="user",
+                    parts=[
+                        types.Part(
+                            text="Check free time and prepare a meeting with guest@example.test."
+                        )
+                    ],
                 ),
                 state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
             )
@@ -1739,6 +1746,66 @@ async def test_calendar_read_then_booking_prepares_review_without_executing_and_
         assert "PRIVATE_PROPOSAL" not in projected.model_dump_json()
         assert "hussh:pending_directive:calendar" not in projected.state
         assert session.state["hussh:pending_directive:calendar"]
+    finally:
+        await runner.close()
+
+
+async def test_a_guest_only_the_model_named_gets_no_calendar_review(monkeypatch):
+    from hushh_mcp.agents.calendar import request_scope
+    from hushh_mcp.agents.calendar import tools as calendar_tools
+    from hushh_mcp.one_adk import email_draft_recipients
+
+    monkeypatch.setattr(
+        "hushh_mcp.agents.calendar.request_scope.scope_receipt",
+        lambda _: {"actions": ["create"], "continuation": False},
+    )
+    monkeypatch.setattr(request_scope, "request_scope", AsyncMock(return_value=("create",)))
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: [])
+    service = SimpleNamespace(propose=AsyncMock(), execute=AsyncMock())
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    async def calendar_free_slots(tool_context: ToolContext) -> dict:
+        return {"status": "ok", "slots": []}
+
+    args = {
+        "title": "Meeting",
+        "start_at": "2030-10-17T10:00:00Z",
+        "end_at": "2030-10-17T10:30:00Z",
+        "attendees": ["guest@example.test"],
+    }
+    call = types.Part(function_call=types.FunctionCall(name="propose_calendar_event", args=args))
+    model = _Model(
+        [[_call("calendar_free_slots")], [call], [types.Part(text="Who should I invite?")]]
+    )
+    agent = agent_tree.build_one_text_agent(model=model)
+    agent.instruction = "Fixture root."
+    agent.tools = [calendar_free_slots, calendar_tools.propose_calendar_event]
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id="owner", session_id="booking")
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        events = [
+            event
+            async for event in runner.run_async(
+                user_id="owner",
+                session_id="booking",
+                new_message=types.Content(
+                    role="user", parts=[types.Part(text="Check free time and prepare a meeting.")]
+                ),
+                state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
+            )
+        ]
+        [proposal] = [
+            response.response
+            for event in events
+            for response in event.get_function_responses()
+            if response.name == "propose_calendar_event"
+        ]
+        assert proposal["status"] == "input_required"
+        assert proposal["reason_code"] == "calendar_guest_address_unconfirmed"
+        service.propose.assert_not_awaited()
+        session = await sessions.get_session(app_name="one", user_id="owner", session_id="booking")
+        assert not session.state.get("hussh:pending_directive:calendar")
     finally:
         await runner.close()
 

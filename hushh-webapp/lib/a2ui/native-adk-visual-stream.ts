@@ -1,3 +1,4 @@
+import { ACCOUNT_CONTEXT_TOOL } from "../services/account-chat-context";
 import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
@@ -99,7 +100,7 @@ export type NativeAdkTurnOutput = {
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
   /** Every read this turn asked for: reads asked for together can share one update. */
-  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction; request: unknown }>;
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -352,11 +353,11 @@ export function consumeNativeAdkFrames(
       } };
     } else if (event === "receipt_context" && next.sessionId &&
         typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
-        RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction) &&
+        (payload.tool === ACCOUNT_CONTEXT_TOOL || RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction)) &&
         (next.receiptContexts?.length ?? 0) < 4) {
       next = { ...next, receiptContexts: [...(next.receiptContexts ?? []), {
         requestId: payload.requestId,
-        tool: payload.tool as ReceiptFunction,
+        tool: payload.tool as ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL,
         request: payload.request,
       }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&

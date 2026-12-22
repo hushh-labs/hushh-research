@@ -368,6 +368,17 @@ at most 64 KiB within 60 seconds. A missing or invalid result becomes the closed
 "could not be read" answer. The values reach one model step with every tool off,
 and are never written to chat history.
 
+### Account identity in typed private chat
+
+The pod advertises `nativeAccountReadVersion: 1` independently of saved receipts.
+Only fresh turns with `accountContext: true` may offer `read_account_context`.
+The private device channel above carries the existing closed identity request
+and one masked, validated result. The app verifies the current owner and session
+before and after reading. A missing account response means unavailable. No
+profile values enter the initial prompt, saved memory or directory search.
+Only the requesting device receives the handoff and subsequent answer. Other
+observers receive the terminal event. Older clients and pods leave the capability disabled.
+
 ### Portfolio Import Stream Terminal Diagnostics (V2)
 
 Terminal payload from `POST /api/kai/portfolio/import/stream` now includes:

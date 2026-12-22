@@ -129,7 +129,6 @@ from hushh_mcp.services.person_profile_service import (
 from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
 from hushh_mcp.services.phonetic_person_matcher import (
     TIER_FUZZY,
-    is_definite_name_match,
     rank_candidates,
 )
 from hushh_mcp.services.requester_identity import looks_technical_label
@@ -506,6 +505,7 @@ def _information_person_error(
         "PERSON_AMBIGUOUS": "needs_clarification",
         "PERSON_REQUIRED": "needs_clarification",
         "PERSON_NOT_FOUND": "not_found",
+        "PERSON_LOOKUP_UNAVAILABLE": "search_unavailable_or_timeout",
         "PERSON_PROFILE_NOT_READY": "unavailable",
     }.get(exc.code, "failed")
     result: dict[str, Any] = {"status": status, "message": exc.message}
@@ -2801,8 +2801,9 @@ def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
         return False
     if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
         return True
-    display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
-    return bool(is_definite_name_match(clean, display_name))
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    return is_same_name(clean, str(row.get("displayName") or row.get("display_name") or "").strip())
 
 
 def _filter_connections_with_near_matches(
@@ -2881,6 +2882,20 @@ def _filter_connections_with_near_matches(
     return payload
 
 
+async def _connection_query_people(
+    tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """The shared per-person status for each queried name, directory included."""
+    from hushh_mcp.one_adk.person_lookup import match_connection, owner_said, search_directory_for
+
+    names = [name for name in split_spoken_names(query) if "@" not in name]
+    results = [match_connection(connections, name) for name in names]
+    checked = await search_directory_for(
+        results, owner=user_id, directory_names=owner_said(tool_context, names)
+    )
+    return [person.public() for person in checked]
+
+
 async def list_my_connections(
     tool_context: ToolContext,
     query: str = "",
@@ -2891,7 +2906,9 @@ async def list_my_connections(
     target="connections" first when offered. Listing people cannot change a relationship.
     Pass optional query with one or more person names to find matching active connections
     and surface close spelling or phonetic near-matches ("Did you mean ...?") when no exact
-    match exists, without guessing.
+    match exists, without guessing. For each queried name, people says whether they are a
+    connection, one of several, on Hussh but not connected, only similar, not found, or not
+    checked because a source failed. Say which sources were searched before offering another.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2926,6 +2943,9 @@ async def list_my_connections(
         if clean_query:
             filtered = _filter_connections_with_near_matches(all_connections, clean_query)
             result.update(filtered)
+            result["people"] = await _connection_query_people(
+                tool_context, user_id, all_connections, clean_query
+            )
             trace_rows = filtered["connections"]
         else:
             # The count is the same total Connect shows; One states it, never infers it.
@@ -3531,14 +3551,36 @@ def _resolve_person_for_information(
         unresolved = resolution.unresolved[0]
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
+        from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said
+
+        if connections_only(tool_context):
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. "
+                "I didn't look anywhere else, as you asked.",
+            )
+        typed = tool_context and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        if typed and not owner_said(tool_context, [spoken]):
+            # A name One filled in or lengthened is not the owner's to search with.
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. Use the name "
+                "exactly as you were given it, or say who you mean.",
+            )
         try:
             candidates, candidates_complete = _directory_candidates(
                 connections_service, user_id, spoken
             )
-        except Exception:  # noqa: BLE001 - the directory is a fallback, never a blocker
-            logger.exception("information_request_directory_lookup_failed")
-            candidates = []
-            candidates_complete = True
+        except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
+            logger.warning(
+                "information_request_directory_lookup_failed error=%s", type(exc).__name__
+            )
+            raise ConsentLifecycleError(
+                "PERSON_LOOKUP_UNAVAILABLE",
+                f"{unresolved.spoken_text or spoken} is not in your connections, and other "
+                "Hussh members could not be checked just now. Try again in a moment.",
+            ) from None
         matches = match_by_name(candidates, spoken, _person_display_name)
         if not candidates_complete:
             raise InformationPersonAmbiguous(matches, candidates_complete=False)
@@ -3561,7 +3603,12 @@ def _resolve_person_for_information(
         raise ConsentLifecycleError(
             "PERSON_PROFILE_NOT_READY", "That person's request profile is not ready yet."
         )
-    if confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved):
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    only_close = not is_same_name(spoken, _person_display_name(person))
+    if only_close or (
+        confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved)
+    ):
         raise InformationPersonAmbiguous([person])
     return _remember_information_person(
         tool_context,

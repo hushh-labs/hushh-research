@@ -83,7 +83,8 @@ def validate_account_context_result(request: dict, value: object) -> dict:
 
 
 ACCOUNT_INSTRUCTION = (
-    " For your own Profile / Your Account identity and verification questions, call "
+    " For the owner's own name (including 'what is my name?'), Profile, or verification "
+    "questions, call "
     "read_account_context before answering; finish the first pass at that device call. "
     "Use only returned facts, with masked contacts. Unavailable is not missing or unverified. "
     "The committed shadow observation is not a fresh provider check; last_synced_at and "
@@ -91,7 +92,9 @@ ACCOUNT_INSTRUCTION = (
     "For changes use the existing app actions and their review screens. The typed display-name "
     "action prepares a proposed name in the existing editor; ask the person to review and Save, "
     "never report it as changed when merely opened. Distinguish account "
-    "display name from the encrypted preferred name (what One calls you). Language style uses "
+    "display name from the encrypted preferred name (what One calls you). Label each source "
+    "if they differ. A display name does not establish a legal name. If the account cannot "
+    "be checked, still use an explicitly saved name with its source. Language style uses "
     "existing style Settings review; turn timezone is not a saved account timezone. "
     "Do not invent plan, billing, storage usage, linked identity inventory or notification "
     "settings, signup date or 2FA status. Sign-in provider rows are not a complete linked-session "

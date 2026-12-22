@@ -1026,4 +1026,60 @@ async def pod_action_confirm_route(
     )
 
 
-__all__ = ["SCOPE_POD_ACT", "router", "run_action_confirm"]
+async def run_calendar_cancel(
+    proposal_id: str,
+    *,
+    consent_token: str,
+    verifier: Any = None,
+    session: Optional[dict] = None,
+    store: Any = None,
+) -> dict:
+    """Expire one prepared Calendar change the owner rejected, so nothing can claim it later.
+
+    The answer is the final status. Only ``expired`` means it was cancelled: a change
+    already running or finished is reported as it is and never touched.
+    """
+    from hushh_mcp.services.pod_action_proposals import kind_of, pod_action_proposals
+    from hushh_mcp.services.pod_owner_cloud import (
+        personal_sandbox_workspace_runtime,
+        pod_owner_user_id,
+    )
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(status_code=404, detail="not found")
+    claims = await admit_owner_local(
+        consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+    )
+    owner = str(claims.get("user_id") or "")
+    if not owner or owner != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    if not _PROPOSAL_ID.fullmatch(proposal_id or "") or kind_of(proposal_id) != "calendar":
+        raise _refused(404, "ACTION_UNKNOWN")
+    try:
+        ledger = store if store is not None else pod_action_proposals()
+        status = await ledger.supersede(proposal_id=proposal_id, owner_id=owner, kind="calendar")
+    except Exception as exc:  # noqa: BLE001 - every failure becomes one authored answer
+        refused = _explain(exc)
+        logger.info("pod_actions.cancel_refused code=%s", refused.detail)
+        raise refused from None
+    if status is None:
+        raise _refused(404, "ACTION_UNKNOWN")
+    logger.info("pod_actions.cancelled kind=calendar status=%s", status)
+    return {"proposalId": proposal_id, "kind": "calendar", "status": status}
+
+
+@router.post("/actions/{proposal_id}/cancel")
+async def pod_action_cancel_route(
+    proposal_id: str,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict:
+    from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
+
+    if not personal_sandbox_workspace_runtime():
+        raise HTTPException(status_code=404, detail="not found")
+    door = await owner_local_door(x_consent_token, authorization, scope=SCOPE_POD_ACT, held=True)
+    return await run_calendar_cancel(proposal_id, **door)
+
+
+__all__ = ["SCOPE_POD_ACT", "router", "run_action_confirm", "run_calendar_cancel"]
