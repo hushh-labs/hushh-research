@@ -256,13 +256,16 @@ async def search_my_contacts(
         if binding is None:
             people = await google_people.search_contacts(query, limit=limit)
             if not people and query.strip():
-                near_people = await _find_contact_near_matches(
-                    google_people,
-                    query.strip(),
-                    limit=limit,
-                    emails_only=False,
-                    read_other=False,
-                )
+                try:
+                    near_people = await _find_contact_near_matches(
+                        google_people,
+                        query.strip(),
+                        limit=limit,
+                        emails_only=False,
+                        read_other=False,
+                    )
+                except Exception:
+                    near_people = []
                 if near_people:
                     from hushh_mcp.services.spoken_name_resolver import join_names_for_speech
 

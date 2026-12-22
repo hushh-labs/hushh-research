@@ -331,6 +331,9 @@ async def test_search_my_contacts_surfaces_typo_near_matches_without_auto_inviti
 
     fake_people.search_contacts = _search_contacts
 
+    import hushh_mcp.pod_connectors as pod_connectors_pkg
+
+    monkeypatch.setattr(pod_connectors_pkg, "google_people", fake_people, raising=False)
     with patch.dict("sys.modules", {"hushh_mcp.pod_connectors.google_people": fake_people}):
         # Direct non-calendar search for typo "Chrish"
         direct = await contacts_tool.search_my_contacts(_ctx(), query="Chrish")
