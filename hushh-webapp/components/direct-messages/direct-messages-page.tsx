@@ -386,7 +386,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     </> : <><div className={styles.fileMessageCard}>
       {attachment.kind === "video" ? <CameraIcon className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
-        <span>{attachment.size < 1024 * 1024 ? `${(attachment.size / 1024).toFixed(1)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {typeLabel}</span></div>
+        <span>{formatAttachmentBytes(attachment.size)} · {typeLabel}</span></div>
       <button type="button" disabled={!admitted || opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
         {opening ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileActionIcon className="h-5 w-5" aria-hidden="true" />}
       </button>
