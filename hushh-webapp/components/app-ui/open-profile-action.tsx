@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { UserRound } from "@/components/icons";
+import { connectionAvatarInitials } from "@/components/connections/connection-person-avatar";
 import { IdentityVerifiedBadge } from "@/components/profile/identity-verified-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
@@ -23,7 +24,7 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
   const lastPointerActivationRef = useRef(0);
   const { status } = useIdentityVerificationStatus();
   const verified = status?.status === "verified";
-  const initials = displayName?.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+  const initials = displayName?.trim() ? connectionAvatarInitials(displayName) : undefined;
   return <ShellActionSurface
     variant="avatar"
     aria-label="Open Profile"
