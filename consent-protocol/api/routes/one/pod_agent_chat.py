@@ -277,6 +277,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
     else:
         native = {}
 
+    from hushh_mcp.one_adk.multimodal_attachments import CHAT_MESSAGE_MAX_CHARS
     from hushh_mcp.services.pod_files.chat_staging import (
         CHAT_STAGING_RETENTION_DAYS,
         MAX_CHAT_ATTACHMENT_BYTES,
@@ -295,6 +296,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "maxTurnBytes": MAX_CHAT_TURN_TOTAL_BYTES,
             "retentionDays": CHAT_STAGING_RETENTION_DAYS,
         },
+        "chatMessageMaxChars": CHAT_MESSAGE_MAX_CHARS,
         "podCommandCheckpointVersion": 1,
         # This pod accepts `singleMemory` turns and PUT /api/one/pod/memory/document.
         "singleMemoryVersion": 1,

@@ -29,6 +29,13 @@ beforeEach(() => {
 });
 
 describe("EditMemorySheet", () => {
+  it("says the memory is already empty when there is nothing to forget", async () => {
+    edits.propose.mockResolvedValue({ ...proposal([]), alreadyEmpty: true });
+    open(); ask("delete all my memory");
+    expect(await screen.findByText("Your memory is already empty, so there's nothing to delete.")).toBeInTheDocument();
+    expect(edits.save).not.toHaveBeenCalled();
+  });
+
   it("saves an addition straight away and refreshes the files", async () => {
     edits.propose.mockResolvedValue(proposal([{ kind: "add", text: "Likes tea", section: "Food" }]));
     open(); ask("I like tea");
