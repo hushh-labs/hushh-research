@@ -228,11 +228,13 @@ export function DirectMessageInfoRequestCard({
   senderIsViewer,
   peerPersonRef,
   onRequestAnother,
+  onSearchTextChange,
 }: {
   bundleId: string;
   senderIsViewer: boolean;
   peerPersonRef?: string | null;
   onRequestAnother?: () => void;
+  onSearchTextChange?: (text: string | null) => void;
 }) {
   const { user, userId } = useAuth();
   const vault = useContext(VaultContext);
@@ -453,6 +455,16 @@ export function DirectMessageInfoRequestCard({
   };
 
   const badge = view ? statusBadge(view.status) : null;
+  const searchableInfoText = view
+    ? [view.purpose, ...view.labels].filter(Boolean).join(" ").trim() || null
+    : null;
+  useEffect(() => {
+    if (!onSearchTextChange) return;
+    onSearchTextChange(searchableInfoText);
+    return () => {
+      onSearchTextChange(null);
+    };
+  }, [onSearchTextChange, searchableInfoText]);
   const profileSharedHref = peerPersonRef
     ? `${buildPersonProfileRoute(peerPersonRef)}&section=shared`
     : `${ROUTES.CONSENTS}?tab=history`;
