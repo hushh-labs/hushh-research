@@ -1292,7 +1292,7 @@ describe("LocationImmersiveMap demo experience", () => {
       expect(trayToggle).toHaveAttribute("aria-expanded", "true");
       expect(screen.getByTestId("one-location-map-people-tray")).toHaveStyle({
         height:
-          "clamp(72px, 170px, min(29.5rem, calc(50dvh - max(40px, env(safe-area-inset-bottom, 0px)) - 32px)))",
+          "clamp(56px, 170px, min(29.5rem, calc(100dvh - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom))))",
       });
       // Shorter content, shorter sheet -- not the fixed viewport-derived
       // allowance the populated-tray case reaches for.
