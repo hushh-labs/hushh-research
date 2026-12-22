@@ -1103,9 +1103,9 @@ function FeedPageSession({
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />
             </> : null}
-            {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+            {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
               <span>Some activity could not load. Other updates are still loading.</span>
-              <Button type="button" variant="none" size="compact" onClick={() => void retryFeed()}>Retry</Button>
+              <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
             </div> : null}
 
             {contentLoading && !hasHistory && !hasActionables ? (
@@ -1125,7 +1125,7 @@ function FeedPageSession({
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void retryFeed()}
                 >
                   Retry
@@ -1146,7 +1146,7 @@ function FeedPageSession({
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void retryFeed()}
                 >
                   Retry
@@ -1209,7 +1209,7 @@ function FeedPageSession({
                   type="button"
                   variant="none"
                   effect="fade"
-                  size="compact"
+                  className="min-h-11 px-4"
                   onClick={() => void loadMore()}
                   disabled={loadingMore}
                 >
@@ -1232,7 +1232,6 @@ function FeedPageSession({
                   data-profile-role="action"
                   type="button"
                   variant="secondary"
-                  size="compact"
                   onClick={() => {
                     if (!clearArmed) {
                       setClearArmed(true);
@@ -1249,8 +1248,8 @@ function FeedPageSession({
                   data-testid="feed-clear"
                   className={
                     clearArmed
-                      ? "w-auto max-w-full whitespace-nowrap bg-destructive/10 px-4 text-destructive hover:bg-destructive/15"
-                      : "w-auto max-w-full whitespace-nowrap bg-transparent px-4 text-[color:var(--app-secondary-label)] hover:bg-foreground/[0.04]"
+                      ? "h-11 min-h-11 w-auto max-w-full whitespace-nowrap bg-destructive/10 px-4 text-destructive hover:bg-destructive/15"
+                      : "h-11 min-h-11 w-auto max-w-full whitespace-nowrap bg-transparent px-4 text-[color:var(--app-secondary-label)] hover:bg-foreground/[0.04]"
                   }
                 >
                   {clearing
@@ -1309,9 +1308,9 @@ function FeedLaneStatus({ label, loading, error, retry }: { label: string; loadi
   return <section aria-label={`${label} status`} aria-busy={loading} className="space-y-1.5">
     <SectionLabel>{label}</SectionLabel>
     {loading ? <FeedSkeletonGroup rows={2} /> : null}
-    {error ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+    {error ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
       <span>{label} could not refresh.</span>
-      <Button type="button" variant="none" size="compact" onClick={() => void retry()}>Retry</Button>
+      <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retry()}>Retry</Button>
     </div> : null}
   </section>;
 }
