@@ -1,3 +1,5 @@
+import { OneLocationStateResource } from "../../lib/one-location/one-location-state-resource";
+import type { OneLocationState } from "../../lib/one-location/types";
 // Synthetic service port only. Render the production page, CSS and lifecycle.
 import { dispatchDirectMessagesUpdated } from "../../lib/direct-messages/direct-message-events";
 import { appInteractionCoordinator } from "../../lib/interaction/interaction-intent-coordinator";
@@ -64,6 +66,13 @@ let delayRouteMint = false;
 let settleRouteMint: (() => void) | null = null;
 let routeResolutions = 0;
 const fixture = {
+  locationPreview(status: "active" | "revoked") {
+    const id = "11111111-2222-4333-8444-555555555555";
+    OneLocationStateResource.write("fixture-owner", { ownerGrants: [{ id, status, expiresAt: null }], receivedGrants: [] } as OneLocationState);
+    Object.assign(rows.get("maya")!.at(-1)!, { content: `[location-share:${id}]`, senderIsViewer: true });
+    dispatchDirectMessagesUpdated({ userId: "fixture-owner", conversationId: "maya", messageId: "location-preview", source: "sse" });
+  },
+
   sends, reads, deliveries, inboxPages,
   routeRequests,
   routeResolutions: () => routeResolutions,

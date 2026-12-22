@@ -98,6 +98,21 @@ export function transcriptBottomOccluder(
 export const LATEST_RESPONSE_CONTROLS_SELECTOR = '[data-chat-latest-controls="true"]';
 
 /**
+ * Returns the latest visible (non-collapsed) interactive controls row marked
+ * with `LATEST_RESPONSE_CONTROLS_SELECTOR` inside the transcript.
+ */
+export function findLatestResponseControls(transcript: HTMLElement): HTMLElement | null {
+  const nodes = transcript.querySelectorAll<HTMLElement>(LATEST_RESPONSE_CONTROLS_SELECTOR);
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const candidate = nodes[index];
+    if (candidate && candidate.getBoundingClientRect().height > 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
  * The reader has reached the latest answer's choices once their top edge is
  * above the covered band. "Jump to latest" would only lead there, so it stops
  * floating over them (QA, 13 and 18 Dec: the pill sat on the choice chips).
@@ -106,7 +121,7 @@ export function latestResponseControlsReached(
   transcript: HTMLElement,
   occluder: Occluder | null,
 ): boolean {
-  const controls = transcript.querySelector<HTMLElement>(LATEST_RESPONSE_CONTROLS_SELECTOR);
+  const controls = findLatestResponseControls(transcript);
   if (!controls) return false;
   const controlsRect = controls.getBoundingClientRect();
   if (controlsRect.height <= 0) return false;
@@ -177,14 +192,34 @@ export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number
     Number.parseFloat(computed.scrollPaddingTop) ||
     0;
   const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+  const headerHeight = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-height"));
+  const liveShellHeight = Number.parseFloat(computed.getPropertyValue("--top-shell-live-height"));
   const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
   const safeTopPx = Number.isFinite(safeTop) ? Math.max(0, safeTop) : 0;
-  const barBottom =
-    Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight + safeTopPx : 0;
+  const barBottom = Math.max(
+    Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight + safeTopPx : 0,
+    Number.isFinite(headerHeight) && headerHeight > 0 ? headerHeight : 0,
+    Number.isFinite(liveShellHeight) && liveShellHeight > 0 ? liveShellHeight : 0,
+  );
   let chromeInset = barBottom > 0 ? barBottom + 12 : rawTopInset;
+  let liveActionsBottom = 0;
 
   const splitSection = transcript.closest<HTMLElement>("[data-one-chat-split-section]");
   const header = splitSection?.querySelector<HTMLElement>(":scope > .agent-chat-header") ?? null;
+  if (header) {
+    const transcriptRect = transcript.getBoundingClientRect();
+    const actions = header.querySelector<HTMLElement>('[data-agent-chat-header-region="actions"]');
+    if (actions) {
+      const actionsRect = actions.getBoundingClientRect();
+      if (actionsRect.height > 0) {
+        const relativeBottom = actionsRect.bottom - transcriptRect.top;
+        if (relativeBottom > 0) {
+          liveActionsBottom = relativeBottom + 12;
+          chromeInset = Math.max(chromeInset, liveActionsBottom);
+        }
+      }
+    }
+  }
   if (header?.dataset.oneCenteredHeader === "true") {
     const headerComputed = window.getComputedStyle(header);
     const pillTop = Number.parseFloat(headerComputed.getPropertyValue("--one-header-pill-top"));
@@ -218,10 +253,8 @@ export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number
     }
   }
 
-  if (rawTopInset > 0) {
-    return Math.max(0, Math.min(rawTopInset, chromeInset));
-  }
-  return Math.max(0, chromeInset);
+  const bounded = rawTopInset > 0 ? Math.min(rawTopInset, chromeInset) : chromeInset;
+  return Math.max(0, liveActionsBottom, bounded);
 }
 
 /**
@@ -250,6 +283,62 @@ export function computeSendRevealScrollTop(
   // Maximum scrollTop that still keeps latestUser's top edge visible below the header.
   const maxSafeTop = Math.max(0, userGeom.scrollTop + (userGeom.elementTop - bandTop));
   return Math.min(endTop, Math.max(userTop, maxSafeTop));
+}
+
+export type SettledTurnRevealOptions = {
+  /**
+   * True when the settled turn owns an active interactive proposal / directive
+   * card at the bottom (even if its portal node is still committing).
+   */
+  hasActiveInteractiveCard?: boolean;
+};
+
+/**
+ * Compute the one-shot reveal scrollTop when an assistant turn finishes.
+ *
+ * Plain long prose answers keep the user's own prompt visible below the top
+ * header (delegating to `computeSendRevealScrollTop`), so the reader reads from
+ * the top of the answer. When the settled turn ends with an active interactive
+ * proposal or A2UI action card (`[data-chat-latest-controls="true"]` after the
+ * latest user turn, or `hasActiveInteractiveCard`), reveal the card's bottom
+ * CTA row cleanly above the bottom occluder so "Jump to latest" never overlaps
+ * the action buttons.
+ */
+export function computeSettledTurnRevealScrollTop(
+  transcript: HTMLElement,
+  messagesEnd: HTMLElement,
+  overlay: Pick<HTMLElement, "getBoundingClientRect"> | null,
+  topInsetPx: number = 0,
+  gap: number = TRANSCRIPT_REVEAL_GAP_PX,
+  options?: SettledTurnRevealOptions,
+): number {
+  const latestUser = findLatestUserTurn(transcript);
+  const latestControls = findLatestResponseControls(transcript);
+  const controlsFollowLatestUser = Boolean(
+    latestControls &&
+      (!latestUser ||
+        latestControls === latestUser ||
+        Boolean(
+          typeof latestUser.compareDocumentPosition === "function" &&
+            (latestUser.compareDocumentPosition(latestControls) &
+              Node.DOCUMENT_POSITION_FOLLOWING),
+        )),
+  );
+  if (!controlsFollowLatestUser && !options?.hasActiveInteractiveCard) {
+    return computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx, gap);
+  }
+  const endTop = transcriptRevealScrollTop(
+    measureTranscriptReveal(transcript, messagesEnd, overlay, topInsetPx),
+    gap,
+  );
+  if (!controlsFollowLatestUser || !latestControls) {
+    return endTop;
+  }
+  const controlsTop = transcriptRevealScrollTop(
+    measureTranscriptReveal(transcript, latestControls, overlay, topInsetPx),
+    gap,
+  );
+  return Math.max(controlsTop, endTop);
 }
 
 /** How far the end may sit below the composer band and still be "at the end". */

@@ -108,11 +108,20 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
                   needsSetup ? onSetupCircles() : onUseStarter(starter)
                 }
                 aria-label={`Setup ${starter.label} circle`}
+                className="flex flex-1 items-center justify-between gap-2 text-left"
               >
-                <strong>
-                  {creating === starter.id ? "Creating…" : starter.label}
-                </strong>
-                <small>{starter.description}</small>
+                <span className="min-w-0 flex-1">
+                  <strong>
+                    {creating === starter.id ? "Creating…" : starter.label}
+                  </strong>
+                  <small>{starter.description}</small>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] px-3 py-1 text-[12px] font-semibold text-[color:var(--app-accent)]"
+                >
+                  + Use
+                </span>
               </button>
               <Button
                 type="button"

@@ -1320,6 +1320,7 @@ class GoogleCalendarService:
         calendar_ids: list[str] | None = None,
         include_subscribed_calendars: bool = False,
         expected_binding: tuple[str, ...] | None = None,
+        extra_busy_intervals: list[tuple[datetime, datetime]] | None = None,
     ) -> dict[str, Any]:
         """Return the earliest free slots of a requested duration.
 
@@ -1358,6 +1359,7 @@ class GoogleCalendarService:
                 duration_minutes=duration,
                 limit=max_slots,
                 expected_binding=expected_binding,
+                extra_busy_intervals=extra_busy_intervals,
             )
         availability = await self.freebusy(
             user_id=user_id,
@@ -1373,6 +1375,12 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
+        if extra_busy_intervals:
+            busy = self.merge_busy_intervals(
+                [*busy, *extra_busy_intervals],
+                range_start=range_start,
+                range_end=range_end,
+            )
         from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
@@ -1389,6 +1397,34 @@ class GoogleCalendarService:
                 window_start=range_start,
             ),
         }
+
+    @staticmethod
+    def merge_busy_intervals(
+        intervals: list[tuple[datetime, datetime]],
+        *,
+        range_start: datetime | None = None,
+        range_end: datetime | None = None,
+    ) -> list[tuple[datetime, datetime]]:
+        """Optionally clip to [range_start, range_end], sort, and coalesce busy intervals."""
+        clipped: list[tuple[datetime, datetime]] = []
+        for left, right in intervals:
+            if range_start is not None:
+                left = max(left, range_start)
+            if range_end is not None:
+                right = min(right, range_end)
+            if left < right:
+                clipped.append((left, right))
+        if not clipped:
+            return []
+        clipped.sort(key=lambda item: (item[0], item[1]))
+        merged: list[tuple[datetime, datetime]] = [clipped[0]]
+        for left, right in clipped[1:]:
+            prev_left, prev_right = merged[-1]
+            if left <= prev_right:
+                merged[-1] = (prev_left, max(prev_right, right))
+            else:
+                merged.append((left, right))
+        return merged
 
     @classmethod
     def _merged_busy_intervals(

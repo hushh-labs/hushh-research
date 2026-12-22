@@ -507,7 +507,7 @@ async def clear_pod_goals_projection(
 def format_pod_goals_grounding(
     plan: PodGoalsPlanPayload | None, *, goal_id: str | None = None
 ) -> str | None:
-    """Render a bounded, prompt-safe summary of active Goals and Tasks for sleeping runs."""
+    """Render a bounded, prompt-safe summary of active Goals and Tasks for pod turns."""
     if plan is None or (not plan.goals and not plan.tasks):
         return None
 
@@ -526,8 +526,7 @@ def format_pod_goals_grounding(
         linked_task_ids.update(task.id for task in linked)
         done_count = sum(1 for task in linked if task.status == "done")
         meta_parts = [f"status={goal.status}"]
-        if goal.target_date:
-            meta_parts.append(f"target_date={goal.target_date}")
+        meta_parts.append(f"target_date={goal.target_date or 'none'}")
         if linked:
             meta_parts.append(f"steps={done_count}/{len(linked)}")
         header = f"- Goal ({', '.join(meta_parts)}): {goal.title}"

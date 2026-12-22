@@ -3634,7 +3634,7 @@
         "voice": false,
         "web": false
       },
-      "system_instruction_sha256": "1d1e1bc047bd32bf5a90f85d8444c60085c7635725e8c42e3c93f19c087e596c",
+      "system_instruction_sha256": "bfc458cc091e2a5d2b65a34eaa326ce912bf337812a114bbfd23a074fe089bd2",
       "telemetry_namespace": "agent.kai",
       "tools": [
         {
@@ -5869,7 +5869,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "4e7f23b40008c34decfa142f502a5b3131c373ff1b5170160e9aba1bc0ecc3cc",
+      "system_instruction_sha256": "270b560fe13cd1460db14248c80a7bf6624569b125d8d48ce69dc48e10cf249b",
       "telemetry_namespace": "agent.one",
       "tools": [
         {

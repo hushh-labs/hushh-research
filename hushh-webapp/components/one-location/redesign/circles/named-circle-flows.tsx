@@ -882,9 +882,12 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
       <Body className={cn("space-y-5", connectStyles.circleCreateDetails)}>
       <h1 className="sr-only">Create a Circle</h1>
 
-      <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
-        Step 1 of 2 · Name your Circle, then add people now or later.
-      </p>
+      <div className="space-y-1">
+        <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
+          Step 1 of 2 · Name your circle, then add people next.
+        </p>
+      </div>
 
       <label className="flex flex-col gap-2">
         <span className="ui-text-form-label">
@@ -1014,16 +1017,27 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
 
       </Body>
       <Footer className={inTaskSurface ? undefined : CIRCLE_SHEET_CTA_CLASSNAME}>
-        <Button
-          type="button"
-          size="prominent"
-          disabled={!canSubmit}
-          isLoading={busy || saving}
-          onClick={() => void submit()}
-          className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
-        >
-          {busy || saving ? "Creating…" : "Create circle"}
-        </Button>
+        <div className="flex w-full flex-col gap-1.5">
+          {!canSubmit && !busy && !saving ? (
+            <p
+              role="status"
+              data-testid="create-circle-disabled-hint"
+              className="text-center text-[12px] text-muted-foreground"
+            >
+              Enter a circle name to continue. You can add people right after creating it.
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            size="prominent"
+            disabled={!canSubmit}
+            isLoading={busy || saving}
+            onClick={() => void submit()}
+            className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
+          >
+            {busy || saving ? "Creating…" : "Create circle"}
+          </Button>
+        </div>
       </Footer>
       </div>
     </div></NativeLocationLayer>
@@ -1189,9 +1203,12 @@ export function JoinCircleFlow({
       <h1 className="sr-only">Join a Circle</h1>
 
       <div className="space-y-4">
-        <div className="space-y-2">
+        <div className="space-y-1">
           <p data-profile-role="label" id="one-location-join-code-label" className="text-[16px] font-semibold leading-[22px] text-foreground">
             Enter invite code
+          </p>
+          <p className="text-[12px] text-[color:var(--app-secondary-label)]">
+            Ask the circle creator for their 12-character code.
           </p>
         </div>
         <fieldset
@@ -1362,7 +1379,7 @@ export function JoinCircleFlow({
           disabled={busy || pasting}
           isLoading={pasting}
           onClick={() => void pasteFromClipboard()}
-          className={cn("h-[52px] min-h-[52px] w-full bg-[#F0F0F0] text-[#0088FF] shadow-none hover:bg-[#E5E5EA] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
+          className={cn("h-[52px] min-h-[52px] w-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[#0088FF] shadow-none hover:bg-[color:var(--app-neutral-fill)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
         >
           Paste from clipboard
         </Button>

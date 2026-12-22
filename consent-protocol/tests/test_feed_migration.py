@@ -13,8 +13,10 @@ from tests.test_hushh_tech_client_migration import (
 FEED_ATTENTION_TABLES = {
     "feed_attention_activations",
     "feed_attention_case_state",
+    "feed_attention_favourites",
     "feed_attention_preferences",
     "feed_attention_runtime",
+    "feed_attention_settings",
 }
 
 

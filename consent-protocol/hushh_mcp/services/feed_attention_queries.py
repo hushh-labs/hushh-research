@@ -108,7 +108,7 @@ def _join_requests(columns, joins, facts):
           'person',CASE WHEN {alias}.{participants[0]}=:user_id THEN {alias}.{participants[1]} ELSE {alias}.{participants[0]} END,
           'expires_at',{expires},'revision',COALESCE(to_jsonb({alias})->>'revision',''),
           'created_at',to_jsonb({alias})->>'created_at',
-          'price',COALESCE(to_jsonb({alias})->>'quoted_amount_cents',to_jsonb({alias})->>'agreed_amount_cents',''),
+          'price',COALESCE(to_jsonb({alias})->>'quoted_amount_cents',to_jsonb({alias})->>'agreed_amount_cents',to_jsonb({alias})->>'amount_cents',''),
           'negotiation',COALESCE(to_jsonb({alias})->>'negotiation_state','')) ELSE '{{}}'::jsonb END""")
 
 

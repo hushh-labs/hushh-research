@@ -716,3 +716,41 @@ it("preserves a newer terminal payment status instead of replacing it with expir
   expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Revoked");
   expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
 });
+
+it("shows Cancelled before token lookup and acknowledgement, then rolls back a rejected cancellation", async () => {
+  const state = { role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" };
+  const payment = { requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 };
+  m.state.mockResolvedValue(state); m.payment.mockResolvedValue(payment);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  const token = deferred<string>(); m.token.mockReturnValueOnce(token.promise);
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  fireEvent.click(button);
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  expect(m.cancel).not.toHaveBeenCalled();
+  await act(async () => token.resolve("fixture-id-token"));
+  expect(m.cancel).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  await act(async () => reject(new Error("Cancellation unavailable")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+  expect(screen.getByRole("alert")).toHaveTextContent("Cancellation unavailable");
+  expect(screen.getByRole("button", { name: "Cancel request" })).toBeEnabled();
+});
+
+it("does not roll a failed old cancellation into a different request", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  await act(async () => fireEvent.click(button));
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "answered", question: "Different request" });
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  view.rerender(<AnswerRequestCard requestId={OTHER_REQUEST} messagesLane />);
+  await screen.findByText("Different request");
+  await act(async () => reject(new Error("Old cancellation failed")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Answered");
+  expect(screen.queryByText("Old cancellation failed")).not.toBeInTheDocument();
+});
