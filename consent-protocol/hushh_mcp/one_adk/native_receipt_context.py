@@ -178,6 +178,10 @@ class NativeReceiptContext:
             )
             self._handoffs.append(batch.handoff)
         tool_context.state[STATE_RECEIPT_RESULT] = batch.handoff
+        if name == ACCOUNT_CONTEXT_TOOL and read.result.result().get("status") == "ok":
+            from hushh_mcp.one_adk.chat_task_state import record_account_read
+
+            record_account_read(tool_context.state)
         return {"status": "read_complete", "content_redacted": True}
 
 

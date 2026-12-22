@@ -255,6 +255,7 @@ async def test_changing_the_mailbox_leaves_one_live_review(chat, before, after):
         ("people.expand", "nali", "discoverable_unconnected"),
         ("people.directory_only", "nali", "discoverable_unconnected"),
         ("people.similar_only", "nalya", "similar_name_needs_clarification"),
+        # "I meant Lani, only in my Hussh connections."
         ("people.correct_subject", "Lani", "not_found"),
     ],
 )
@@ -266,11 +267,21 @@ async def test_people_questions_get_one_honest_status_that_carries_forward(
     monkeypatch.setattr(
         action_tools, "_information_read_user_id", AsyncMock(return_value=("owner", None))
     )
+    limited = name == "people.correct_subject"
+    if limited:
+        directory = AsyncMock(side_effect=AssertionError("the owner limited this search"))
+        monkeypatch.setattr(person_lookup, "_directory", directory)
     context = chat.context(f"{CASES[name]['prompt']} ({query})")
     result = await action_tools.list_my_connections(context, query=query)
     [person] = result["people"]
     assert person["status"] == status
-    assert person["searched"] == [person_lookup.CONNECTIONS, person_lookup.DIRECTORY]
+    if limited:
+        directory.assert_not_awaited()
+        assert person["searched"] == [person_lookup.CONNECTIONS]
+        assert person["unchecked"] == [person_lookup.DIRECTORY]
+    else:
+        assert person["searched"] == [person_lookup.CONNECTIONS, person_lookup.DIRECTORY]
+        assert "unchecked" not in person
     assert "leak@example.net" not in json.dumps(result)
     record_chat_task_facts(SimpleNamespace(name="list_my_connections"), context, result)
     switch_state = dict(chat.state)

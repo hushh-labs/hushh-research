@@ -71,7 +71,7 @@ def calendar_guest_choices(people: list[dict[str, Any]]) -> list[dict[str, Any]]
                 {
                     "ordinal": len(choices) + 1,
                     "name": name if "@" not in name else "",
-                    "mailbox_hint": f"{address.username[:1]}… ({address.domain})",
+                    "mailbox_hint": mailbox_hint(email),
                     "email": email,
                 }
             )
@@ -125,6 +125,64 @@ async def resolve_calendar_contact_attendees(
     if offer.groups and len(emails) != len(offer.groups):
         return None
     return emails, offer.grant_binding
+
+
+class _HeldContact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    owner_id: str = Field(min_length=1, max_length=256)
+    conversation_id: str = Field(min_length=1, max_length=256)
+    grant_binding: tuple[str, ...] = Field(min_length=4, max_length=64)
+    email: str = Field(min_length=3, max_length=320)
+
+
+def hold_contact_guest(tool_context: ToolContext, email: str, binding: tuple[str, ...]) -> str:
+    """A reference to one chosen contact. The address stays in this process, for minutes."""
+    held = _HeldContact(
+        owner_id=str(tool_context.state.get("hussh:user_id") or ""),
+        conversation_id=_conversation_id(tool_context),
+        grant_binding=binding,
+        email=email,
+    )
+    return store_request_secret(held.model_dump_json())
+
+
+async def open_contact_guests(
+    tool_context: ToolContext, references: list[str]
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The addresses behind held references, only while the same Contacts grant is live."""
+    from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
+
+    if not references:
+        return {}, ()
+    try:
+        from hushh_mcp.pod_connectors import google_people
+
+        owner = await pod_tool_owner(tool_context, "contacts")
+        binding = google_people.contacts_grant_binding()
+    except Exception:  # noqa: BLE001 - no current grant means nothing may be opened
+        return {}, ()
+    opened: dict[str, str] = {}
+    for reference in references:
+        if not reference.startswith(REQUEST_SECRET_PREFIX):
+            continue
+        try:
+            held = _HeldContact.model_validate_json(resolve_request_secret(reference))
+        except ValidationError:
+            continue
+        if (held.owner_id, held.conversation_id, held.grant_binding) == (
+            owner,
+            _conversation_id(tool_context),
+            binding,
+        ):
+            opened[reference] = held.email
+    return opened, binding if opened else ()
+
+
+def mailbox_hint(email: str) -> str:
+    """How a contact's mailbox may be shown to the model: never the address."""
+    username, _, domain = email.rpartition("@")
+    return f"{username[:1]}… ({domain})"
 
 
 def calendar_contact_names(tool_context: ToolContext, ordinals: list[int]) -> list[str]:

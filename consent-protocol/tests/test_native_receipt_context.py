@@ -350,9 +350,26 @@ async def test_native_identity_is_private_for_one_answer_only(reads):
             == types.FunctionCallingConfigMode.NONE
         )
         assert ctx.state[STATE_ACCOUNT_CONTEXT_PRIVATE] == ["turn"]
+        assert ctx.state["temp:hussh:chat_trace"] == {"account.read": 1}
         name = ACCOUNT_RESULT["identity"]["display_name"]
         assert name in req.contents[-1].parts[0].text
         assert name not in json.dumps(ctx.state)
+    finally:
+        device.finish()
+
+
+async def test_an_account_read_the_device_could_not_answer_is_not_counted_as_read():
+    from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
+    from tests.test_receipt_client_tools import ACCOUNT_QUERY
+
+    device = NativeReceiptContext(OWNER, THREAD, RUN, BINDING, receipts=False, account=True)
+    try:
+        (offer,) = _offers(device.offer(_event(_call("id", ACCOUNT_QUERY, ACCOUNT_CONTEXT_TOOL))))
+        missing = {"status": "unavailable", "reason": "identity_unavailable"}
+        assert _resolve(offer["requestId"], missing)
+        ctx = _tool_context("id")
+        await device.tools()[0].run_async(args=ACCOUNT_QUERY, tool_context=ctx)
+        assert "temp:hussh:chat_trace" not in ctx.state
     finally:
         device.finish()
 

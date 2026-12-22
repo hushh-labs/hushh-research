@@ -10,6 +10,7 @@ from hushh_mcp.one_adk.email_memory_turn import (
     pending_memory_receipt,
 )
 from hushh_mcp.one_adk.email_review_contract import valid_gmail_review
+from hushh_mcp.one_adk.private_chat_state import with_private
 from hushh_mcp.one_adk.receipt_memory_turn import resolve_receipt_memory
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.services.email_oss.memory import memory_save_digest
@@ -68,5 +69,7 @@ def admit_email_directive(tool_context: Any, *, kind: str, payload: dict) -> boo
     if kind != "action" or not (memory_proposal or valid_gmail_review(payload)):
         return False
     if memory_proposal:
-        tool_context.state[STATE_EMAIL_MEMORY_PENDING] = pending_memory_receipt(payload)
+        tool_context.state[STATE_EMAIL_MEMORY_PENDING] = with_private(
+            tool_context.state, pending_memory_receipt(payload)
+        )
     return True

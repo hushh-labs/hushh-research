@@ -129,7 +129,6 @@ from hushh_mcp.services.person_profile_service import (
 from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
 from hushh_mcp.services.phonetic_person_matcher import (
     TIER_FUZZY,
-    is_definite_name_match,
     rank_candidates,
 )
 from hushh_mcp.services.requester_identity import looks_technical_label
@@ -2802,8 +2801,9 @@ def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
         return False
     if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
         return True
-    display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
-    return bool(is_definite_name_match(clean, display_name))
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    return is_same_name(clean, str(row.get("displayName") or row.get("display_name") or "").strip())
 
 
 def _filter_connections_with_near_matches(
@@ -3551,6 +3551,14 @@ def _resolve_person_for_information(
         unresolved = resolution.unresolved[0]
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
+        from hushh_mcp.one_adk.person_lookup import connections_only
+
+        if connections_only(tool_context):
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. "
+                "I didn't look anywhere else, as you asked.",
+            )
         try:
             candidates, candidates_complete = _directory_candidates(
                 connections_service, user_id, spoken

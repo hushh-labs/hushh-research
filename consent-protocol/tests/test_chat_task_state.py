@@ -9,9 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from hushh_mcp.agents.calendar.guest_review import STATE_GUEST_ROSTER
-from hushh_mcp.one_adk import chat_memory, chat_task_state
+from hushh_mcp.one_adk import chat_memory, chat_task_state, output_privacy
 from hushh_mcp.one_adk.output_privacy import _public_state
+from hushh_mcp.one_adk.private_chat_state import (
+    PRIVATE_CONTAINER,
+    read_private,
+    with_private,
+    write_private,
+)
 from hushh_mcp.one_adk.prompt_kernel import build_one_instruction_blocks
 
 PEOPLE = [
@@ -55,7 +60,7 @@ def _facts(state) -> dict:
 
 def test_people_and_sources_reach_the_next_turn_as_data():
     state = _state()
-    _record(state, people=PEOPLE)
+    _record(state, status="ok", people=PEOPLE)
     _record(state, name="gmail_search_mail", status="ok")
     facts = _facts(state)
     assert [person["name"] for person in facts["people"]] == ["Bo", "Dev"]
@@ -101,10 +106,129 @@ def test_facts_expire_and_never_leave_in_public_state():
     state = _state()
     _record(state, people=PEOPLE)
     public = _public_state(state)
-    assert chat_task_state.STATE_CHAT_TASK not in public
+    assert PRIVATE_CONTAINER in state and PRIVATE_CONTAINER not in public
     assert chat_task_state.STATE_CHAT_TRACE not in public
-    state[chat_task_state.STATE_CHAT_TASK]["expires_at"] = time.time() - 1
+    held = read_private(state.get, "chat_task_state")
+    write_private(state, "chat_task_state", {**held, "expires_at": time.time() - 1})
     assert chat_task_state.chat_task_instruction(state.get) == ""
+
+
+# ``_PRIVATE_STATE_KEYS`` exactly as origin/dev shipped it before this state existed. An
+# older backend can read a newer session during a rollout or a rollback.
+DEPLOYED_PRIVATE_KEYS = frozenset(
+    {
+        "temp:hussh:mcp_approval",
+        "hussh:mail_read_offer",
+        "hussh:email_page",
+        "hussh:email_selection",
+        "hussh:email_memory_pending",
+        "hussh:contact_attendee_offer",
+        "temp:one_contact_calendar_read",
+        "hussh:calendar_event_read_offer",
+        "hussh:calendar_invitation_read_offer",
+        "hussh:calendar_list_read_offer",
+        "hussh:calendar_opening_read_offer",
+        "hussh:calendar_guest_clarification",
+        "temp:hussh:calendar_guest_recovery",
+        "temp:hussh:calendar_request_scope",
+        "temp:hussh:turn_started_at",
+        "hussh:calendar_events_page",
+        "hussh:calendar_event_attendees",
+        "temp:hussh:calendar_meeting_evidence",
+    }
+)
+
+
+def test_an_older_backend_never_shows_the_new_private_facts(monkeypatch):
+    from ag_ui.core import EventType, StateDeltaEvent, StateSnapshotEvent
+
+    before = _state()
+    state = dict(before)
+    _record(state, people=PEOPLE)
+    write_private(state, "calendar_guest_rosters", {"create": {"guests": [{"name": "Ari"}]}})
+    durable = {key for key in state if key not in before and not key.startswith("temp:")}
+    assert durable == {PRIVATE_CONTAINER}  # Nothing new under a name an old reader lacks.
+
+    monkeypatch.setattr(output_privacy, "_PRIVATE_STATE_KEYS", DEPLOYED_PRIVATE_KEYS)
+    snapshot = output_privacy.public_event(
+        StateSnapshotEvent(type=EventType.STATE_SNAPSHOT, snapshot=state)
+    )
+    delta = output_privacy.public_event(
+        StateDeltaEvent(
+            type=EventType.STATE_DELTA,
+            delta=[
+                {"op": "add", "path": f"/{PRIVATE_CONTAINER}", "value": state[PRIVATE_CONTAINER]},
+                {"op": "add", "path": f"/{PRIVATE_CONTAINER}/one_chat/chat_task_state", "value": 1},
+                {"op": "add", "path": "", "value": state},
+            ],
+        )
+    )
+    shown = snapshot.model_dump_json() + delta.model_dump_json()
+    for private in ("one_chat", "bo.home@example.com", "Dev Kumar", "Ari"):
+        assert private not in shown
+
+
+def test_email_memory_and_chat_facts_share_the_container_without_losing_either():
+    state = _state()
+    _record(state, people=PEOPLE)
+    receipt = {"request_id": "r", "digest": "d", "receipt_ref": "p"}
+    state[PRIVATE_CONTAINER] = with_private(state, receipt)
+    assert _facts(state)["people"] and state[PRIVATE_CONTAINER]["request_id"] == "r"
+    _record(state, people=[{"name": "Cy", "status": "not_found"}])
+    assert state[PRIVATE_CONTAINER]["request_id"] == "r"
+    state[PRIVATE_CONTAINER] = with_private(state, None)
+    assert "request_id" not in state[PRIVATE_CONTAINER] and len(_facts(state)["people"]) == 3
+    # An older backend that clears the key costs a question, never an error.
+    state[PRIVATE_CONTAINER] = None
+    assert _facts(state) == {}
+    assert with_private(state, None) is None
+
+
+@pytest.mark.parametrize(
+    "status", ["unavailable", "connection_required", "failed", "blocked", None]
+)
+def test_a_tool_that_failed_is_never_a_searched_source(status):
+    state = _state()
+    _record(state, people=PEOPLE)
+    for name in ("gmail_search_mail", "search_my_contacts"):
+        _record(state, name=name, **({"status": status} if status else {}))
+    assert _facts(state)["sources_searched"] == ["connections", "hussh_directory"]
+    counts = state[chat_task_state.STATE_CHAT_TRACE]
+    assert counts["unavailable.gmail"] == counts["unavailable.google_contacts"] == 1
+    assert "searched.gmail" not in counts
+
+
+def test_a_directory_outage_leaves_connections_as_searched():
+    state = _state()
+    row = {
+        "name": "Dev",
+        "status": "search_unavailable_or_timeout",
+        "searched": ["connections"],
+        "unavailable": ["hussh_directory"],
+    }
+    _record(state, status="ok", people=[row])
+    facts = _facts(state)
+    assert facts["people"] == [row] and facts["sources_searched"] == ["connections"]
+
+
+def test_an_account_read_counts_only_when_the_facts_arrived():
+    from hushh_mcp.one_adk.account_context_contract import ACCOUNT_CONTEXT_TOOL
+
+    # The device channel answers "read_complete" whatever was inside it.
+    for read, expected in ((False, "account.unavailable"), (True, "account.read")):
+        state = _state()
+        if read:
+            chat_task_state.record_account_read(state)
+        _record(state, name=ACCOUNT_CONTEXT_TOOL, status="read_complete", content_redacted=True)
+        assert state[chat_task_state.STATE_CHAT_TRACE] == {expected: 1}
+
+
+def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog):
+    state = _state(**{"hussh:conversation_id": "ada@example.com"})
+    with caplog.at_level(logging.INFO, logger=chat_task_state.__name__):
+        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="ada.private"))
+    [line] = [r.getMessage() for r in caplog.records if "one.chat_turn_trace" in r.getMessage()]
+    assert "ada" not in line and "example" not in line
 
 
 def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
@@ -121,11 +245,11 @@ def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
     }
     state = _state(
         **{
-            STATE_GUEST_ROSTER: {"create": roster},
             "hussh:pkm_context": "PRIVATE MEMORY",
             chat_memory._REQUEST_BYTES_KEY: {"model": "gemini-helium", "bytes": 1},
         }
     )
+    write_private(state, "calendar_guest_rosters", {"create": roster})
     _record(state, people=PEOPLE)
     with caplog.at_level(logging.INFO, logger=chat_task_state.__name__):
         chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="turn-12345678"))
