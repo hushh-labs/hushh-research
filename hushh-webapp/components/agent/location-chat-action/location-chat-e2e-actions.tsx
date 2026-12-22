@@ -1544,11 +1544,15 @@ export function LocationChatE2eActions({
     />;
   }
 
+  const circleName = proposal.circles?.[0]?.trim();
+  const closedCardTitle = proposal.action !== "manage_circles" ? "Location"
+    : circleName ? `Circle “${circleName}”` : "Circle";
+
   if (dismissed) {
     if (onConversationText) return null;
     return (
       <LocationChatActionCard
-        model={{ phase: "result", title: "Location", status: "Cancelled" }}
+        model={{ phase: "result", title: closedCardTitle, status: "Cancelled" }}
       />
     );
   }
@@ -1563,7 +1567,7 @@ export function LocationChatE2eActions({
       <LocationChatActionCard
         model={{
           phase: "result",
-          title: "Location",
+          title: closedCardTitle,
           status: status ?? "Proposed in an earlier turn.",
         }}
       />
