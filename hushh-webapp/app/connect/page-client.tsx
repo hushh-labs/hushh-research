@@ -385,7 +385,7 @@ const CONNECT_ROW_ACTION_CLASSNAME =
 const CONNECT_ROW_ACTION_PILL_CLASSNAME =
   "inline-flex h-11 min-w-[88px] items-center justify-center rounded-full border px-[15px]";
 const CONNECT_INLINE_BUTTON_CLASSNAME =
-  "ui-text-compact-button-label h-11 min-h-11 rounded-xl px-2.5 text-[13px] leading-4";
+  "ui-text-compact-button-label h-11 min-h-11 rounded-xl px-2.5 text-[12px] leading-4";
 const CONNECT_SECTION_CONTROL_LABEL_CLASSNAME = styles.utilityLabel;
 
 /** Maximum number of connection requests the People bulk action can send. */
@@ -3615,7 +3615,7 @@ export default function ConnectPageClient() {
                           value={connectionsQuery}
                           maxLength={CONNECT_SEARCH_MAX_LENGTH}
                           onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
-                          className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
+                          className="h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
                         />
                         {connectionsQuery.length >= CONNECT_SEARCH_MAX_LENGTH ? (
                           <p role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
@@ -3653,7 +3653,7 @@ export default function ConnectPageClient() {
                               aria-label="Search people"
                               data-voice-control-id="one-connect-search"
                               className={cn(
-                                "h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
+                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
                                 query
                                   ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
                                   : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
@@ -3688,7 +3688,7 @@ export default function ConnectPageClient() {
                                   setQuery("");
                                   searchInputRef.current?.focus();
                                 }}
-                                className="absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                                className="absolute inset-y-0 right-0 z-10 flex h-11 min-h-11 w-11 min-w-11 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
                               >
                                 <X className="size-4" />
                               </button>
@@ -3838,7 +3838,7 @@ export default function ConnectPageClient() {
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
                             disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
-                            className={styles.utilityAction}>
+                            className={cn("min-h-11", styles.utilityAction)}>
                             <RefreshCw aria-hidden="true" className={cn("mr-1.5 size-4 shrink-0", connectionsRefreshingFirstPage && "animate-spin")} />
                             {connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh"}
                           </Button>
@@ -3914,7 +3914,7 @@ export default function ConnectPageClient() {
                                   <ConnectionPersonAvatar
                                     size="compact"
                                     className="!size-9 max-[350px]:!size-8"
-                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(connection.userId))}
+                                    fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(connection.userId))}
                                     photoUrl={connection.photoUrl ?? null}
                                     label={connectionName}
                                     verified={connection.isRia === true}
@@ -4182,7 +4182,7 @@ export default function ConnectPageClient() {
                                         <ConnectionPersonAvatar
                                           size="compact"
                                           className="!size-9 max-[350px]:!size-8"
-                                          fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(person.userId))}
+                                          fallbackClassName={cn("text-[12px] font-semibold text-white", connectionAvatarTone(person.userId))}
                                           photoUrl={person.photoUrl}
                                           label={title}
                                         />
