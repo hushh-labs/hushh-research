@@ -1007,9 +1007,10 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
   // whenever a check-in place is named (even before recipient/circle selection)
   // and compares against saved places + reverse-geocoded device GPS without
   // hard-failing on strict measurement freshness gates.
+  const hasCheckInContext = Boolean(proposal.checkInPlace?.trim() || choices.length);
   useEffect(() => {
     const typedPlace = proposal.checkInPlace?.trim();
-    if (!typedPlace && !choices.length) {
+    if (!hasCheckInContext) {
       setPrecheckGps(null);
       return;
     }
@@ -1106,7 +1107,7 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
     })();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choices.length, ownerId, proposal.checkInPlace, token, vaultKey]);
+  }, [hasCheckInContext, ownerId, proposal.checkInPlace, token, vaultKey]);
 
   function clearReview() {
     envelopeCache.current.clear();
