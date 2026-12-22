@@ -1014,16 +1014,27 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
 
       </Body>
       <Footer className={inTaskSurface ? undefined : CIRCLE_SHEET_CTA_CLASSNAME}>
-        <Button
-          type="button"
-          size="prominent"
-          disabled={!canSubmit}
-          isLoading={busy || saving}
-          onClick={() => void submit()}
-          className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
-        >
-          {busy || saving ? "Creating…" : "Create circle"}
-        </Button>
+        <div className="flex w-full flex-col gap-1.5">
+          {!canSubmit && !busy && !saving ? (
+            <p
+              role="status"
+              data-testid="create-circle-disabled-hint"
+              className="text-center text-[12px] text-muted-foreground"
+            >
+              Enter a circle name to continue. You can add people right after creating it.
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            size="prominent"
+            disabled={!canSubmit}
+            isLoading={busy || saving}
+            onClick={() => void submit()}
+            className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
+          >
+            {busy || saving ? "Creating…" : "Create circle"}
+          </Button>
+        </div>
       </Footer>
       </div>
     </div></NativeLocationLayer>
