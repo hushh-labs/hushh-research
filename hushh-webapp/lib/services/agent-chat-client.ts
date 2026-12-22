@@ -71,6 +71,7 @@ import {
   registerAttachedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
+import { AGENT_TURN_FINALIZE_WATCHDOG_REASON } from "@/lib/agent/chat-finalization-watchdog";
 import {
   parseStoredTextAttachments,
   type AgentTextAttachment,
@@ -2799,7 +2800,11 @@ async function streamAgentChatAttempt(input: {
       const cancel = () => {
         if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
         else {
-          if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON && ownerSessionCurrent()) {
+          if (
+            input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON &&
+            input.signal?.reason !== AGENT_TURN_FINALIZE_WATCHDOG_REASON &&
+            ownerSessionCurrent()
+          ) {
             // Best-effort idempotent cancel in case the request already reached the pod
             // before onStart (or if aborted without a queue-owned stop).
             void createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
@@ -3111,6 +3116,17 @@ async function streamAgentChatAttempt(input: {
     loseStream();
     agent.abortRun();
   };
+  const onCleanEofTransport = () => {
+    if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
+        detached || input.signal?.aborted) return;
+    if (canCompleteSettledEof()) {
+      completeSettledEof();
+      agent.abortRun();
+      return;
+    }
+    loseStream();
+    agent.abortRun();
+  };
   const liveness = createAgentStreamLiveness(
     async (init) => {
       const caller = init as ApiFetchOptions | undefined;
@@ -3131,7 +3147,7 @@ async function streamAgentChatAttempt(input: {
     },
     onLostTransport,
     () => handlers.onStreamHealth?.({ kind: "bytes" }),
-    onLostTransport,
+    onCleanEofTransport,
   );
   const agent = new HttpAgent({
     url: "/api/one/agent-chat",
@@ -3150,6 +3166,8 @@ async function streamAgentChatAttempt(input: {
     fetch: (_url, init) => liveness.fetch(init),
   });
   let text = "";
+  let textSettled = false;
+  const activeToolCallIds = new Set<string>();
   let runStarted = false;
   let failure: Error | null = null;
   let interrupted = false;
@@ -3210,6 +3228,23 @@ async function streamAgentChatAttempt(input: {
   // was replaced, or went silent. Fail the turn so the person can retry
   // instead of watching a working state that nothing will ever settle. A run
   // this client stopped on purpose (confirmation, detach, cancel) is not lost.
+  const canCompleteSettledEof = () =>
+    textSettled &&
+    text.trim().length > 0 &&
+    activeToolCallIds.size === 0 &&
+    receiptCalls.size === 0 &&
+    wikiCalls.size === 0 &&
+    plaidCalls.size === 0 &&
+    mcpReviews.size === 0;
+  const completeSettledEof = () => {
+    if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
+        detached || input.signal?.aborted) return;
+    runTerminal = true;
+    serverTerminal = true;
+    activityAttempt?.settled("returned");
+    handlers.onComplete?.({ conversationId: threadId });
+    finishTerminalRun();
+  };
   const loseStream = () => {
     if (runTerminal || streamLost || failure || intentionallyStoppedAtConfirmation ||
         detached || input.signal?.aborted) return;
@@ -3325,7 +3360,10 @@ async function streamAgentChatAttempt(input: {
         await sleepWithSignals(delayMs, input.signal, resumeSignal);
         continue;
       }
-      if (!runTerminal) loseStream();
+      if (!runTerminal) {
+        if (canCompleteSettledEof()) completeSettledEof();
+        else loseStream();
+      }
       return;
     }
   };
@@ -3701,11 +3739,13 @@ async function streamAgentChatAttempt(input: {
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
     onTextMessageEndEvent: () => {
+      if (text.trim().length > 0) textSettled = true;
       if (!input.signal?.aborted) handlers.onTextEnd?.();
     },
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
+        textSettled = false;
         markFirstText(event.delta);
       }
       text += event.delta;
@@ -3738,6 +3778,8 @@ async function streamAgentChatAttempt(input: {
       ) {
         return;
       }
+      activeToolCallIds.add(event.toolCallId);
+      textSettled = false;
       if (event.toolCallName === "adk_request_confirmation") confirmationArgs.set(event.toolCallId, "");
       if (event.toolCallName === ACCOUNT_CONTEXT_TOOL || event.toolCallName === PORTFOLIO_CONTEXT_TOOL ||
           RECEIPT_FUNCTIONS.includes(event.toolCallName as ReceiptFunction)) receiptArgs.set(event.toolCallId, "");
@@ -3840,6 +3882,7 @@ async function streamAgentChatAttempt(input: {
       );
     },
     onToolCallResultEvent: ({ event }) => {
+      activeToolCallIds.delete(event.toolCallId);
       const wireAdkTrace = parseSafeAdkTrace((event as { metadata?: unknown }).metadata);
       const rawToolCallName =
         typeof (event as { toolCallName?: unknown }).toolCallName === "string"
@@ -4448,7 +4491,10 @@ async function streamAgentChatAttempt(input: {
     // Detaching keeps the server turn. A queue-owned Stop already sent the
     // cancellation. Repeating it could stop a later turn in the same thread.
     if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detached = true;
-    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) {
+    else if (
+      input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON &&
+      input.signal?.reason !== AGENT_TURN_FINALIZE_WATCHDOG_REASON
+    ) {
       // Before RUN_STARTED (or any server event), the server may not have
       // registered a run yet. Abort the in-flight fetch locally and send a
       // best-effort idempotent cancel without surfacing a false stop error.
@@ -4750,9 +4796,15 @@ export async function streamAgentIntro(input: {
     return { conversationId: null, model: null, text: PRIVATE_AGENT_INTRO_REPLY };
   }
   let text = "";
+  let textSettled = false;
   let failure: Error | null = null;
   let runTerminal = false;
   let streamLost = false;
+  const completeSettledIntroEof = () => {
+    if (runTerminal || streamLost || failure || input.signal?.aborted) return;
+    runTerminal = true;
+    handlers.onComplete?.({ conversationId: threadId });
+  };
   // Same guarantee as a vault turn: a stream that stops without the server
   // ending the run fails the turn instead of leaving it waiting.
   const loseStream = () => {
@@ -4766,9 +4818,21 @@ export async function streamAgentIntro(input: {
     loseStream();
     agent.abortRun();
   };
+  const onCleanEofIntroTransport = () => {
+    if (runTerminal || streamLost || failure || input.signal?.aborted) return;
+    if (textSettled && text.trim().length > 0) {
+      completeSettledIntroEof();
+      agent.abortRun();
+      return;
+    }
+    loseStream();
+    agent.abortRun();
+  };
   const liveness = createAgentStreamLiveness(
     (init) => nativeStreamFetch("/api/one/agent-chat", { ...init, isEffectCurrent: current }),
     onLostTransport,
+    () => undefined,
+    onCleanEofIntroTransport,
   );
   const agent = new HttpAgent({
     url: "/api/one/agent-chat",
@@ -4786,10 +4850,12 @@ export async function streamAgentIntro(input: {
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
     onTextMessageEndEvent: () => {
+      if (text.trim().length > 0) textSettled = true;
       if (!input.signal?.aborted) handlers.onTextEnd?.();
     },
     onTextMessageContentEvent: ({ event }) => {
       if (input.signal?.aborted) return;
+      if (event.delta.length > 0) textSettled = false;
       text += event.delta;
       handlers.onToken?.(event.delta);
     },
@@ -4829,7 +4895,10 @@ export async function streamAgentIntro(input: {
     input.signal?.removeEventListener("abort", abort);
   }
   if (input.signal?.aborted) throw new DOMException("Agent turn cancelled", "AbortError");
-  if (!runTerminal) loseStream();
+  if (!runTerminal) {
+    if (textSettled && text.trim().length > 0) completeSettledIntroEof();
+    else loseStream();
+  }
   if (failure) throw failure;
   return { conversationId: threadId, model: null, text };
 }
