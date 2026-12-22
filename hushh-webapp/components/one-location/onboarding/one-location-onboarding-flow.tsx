@@ -716,13 +716,13 @@ function ReadyScreen({
           <h1 ref={headingRef} tabIndex={-1} data-location-type-role="overlay-title" className="min-w-0 flex-1 truncate text-[color:var(--app-label)] outline-none" data-one-ready-title>{LOCATION_ONBOARDING_CIRCLE_TITLE}</h1>
         </div>
       </header>
-      <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
 
       <div
         className={READY_PANEL_CLASSNAME}
         data-testid="one-location-onboarding-ready-panel"
       >
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-px py-1">
+          <OnboardingLiveMap point={mapPoint} emptyLabel={mapEmptyLabel} className={READY_MAP_CLASSNAME} />
           <div
             className="rounded-[20px] border border-[#e4e6e9] bg-[#f8f9fb] p-4 dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-primary-surface)]"
             data-testid="one-location-onboarding-invite-card"
@@ -992,7 +992,7 @@ function ReadyScreen({
               outcome. Retrying the code lives inside the card above. */}
           <PrimaryButton
             voiceControlId={completeControlId}
-            className="mx-auto flex max-w-[244px]"
+            className="mx-auto flex max-w-[244px] rounded-[9px]"
             onClick={onContinue}
             busy={completing}
             disabled={leaving}
