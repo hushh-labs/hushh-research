@@ -4791,6 +4791,7 @@ export default function ConnectPageClient() {
         </Dialog>
 
         <Dialog
+          modal
           open={syncContactsConfirmOpen}
           onOpenChange={setSyncContactsConfirmOpen}
         >
