@@ -1,4 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { Children, isValidElement } from "react";
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/font/google", () => ({
@@ -8,6 +10,7 @@ vi.mock("next/font/google", () => ({
 }));
 
 import { metadata } from "@/app/layout";
+import { metadata as inviteMetadata } from "@/app/r/[slug]/page";
 
 function scriptIn(tree: unknown, id: string): Record<string, unknown> | undefined {
   if (!isValidElement<Record<string, unknown>>(tree)) return undefined;
@@ -30,7 +33,20 @@ describe("root layout metadata", () => {
     expect(metadata.openGraph?.siteName).toBe("Hussh");
     expect(metadata.openGraph?.url).toBe("https://one.hussh.si");
     expect(metadata.twitter?.card).toBe("summary_large_image");
-    expect(metadata.twitter?.images).toEqual(["/quiet-emoji-icon.png"]);
+    expect(metadata.twitter?.images).toEqual(["/brand/share-card.png"]);
+  });
+
+  it.each([["root", metadata], ["invite", inviteMetadata]])("sends a large %s card whose image has the declared size", async (_name, page) => {
+    const image = (page.openGraph?.images as Array<{ url: string; width: number; height: number }>)[0]!;
+    const file = await sharp(await readFile(`public${image.url}`)).metadata();
+    expect([file.width, file.height]).toEqual([1200, 630]);
+    expect([image.width, image.height]).toEqual([1200, 630]);
+  });
+
+  it("names One on a shared invite without identifying the sender", () => {
+    expect(inviteMetadata.title).toBe("You're invited to One");
+    expect(inviteMetadata.openGraph?.title).toBe(inviteMetadata.title);
+    expect(inviteMetadata.twitter?.title).toBe(inviteMetadata.title);
   });
 
   it.each(["G-H1KGXGZTCF", ""])("configures protected defaults before loaders with measurement ID '%s'", async (measurementId) => {
