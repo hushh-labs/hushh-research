@@ -513,14 +513,14 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "ria-home",
     resolve: (pathname) => {
       if (pathname !== ROUTES.RIA_HOME && pathname !== ROUTES.RIA_PROFILE) return undefined;
-      return { backHref: ROUTES.ONE_HOME, width: "content", align: "center", items: [] };
+      return { backHref: ROUTES.ONE_HOME, width: "agent", align: "center", items: [] };
     },
   },
   {
     id: "ria-picks-exact",
     resolve: (pathname) => {
       if (pathname !== ROUTES.RIA_PICKS) return undefined;
-      return { backHref: ROUTES.RIA_PROFILE, width: "content", align: "center", items: [] };
+      return { backHref: ROUTES.RIA_PROFILE, width: "agent", align: "center", items: [] };
     },
   },
   {
@@ -948,7 +948,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
           fromProfile
