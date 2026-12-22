@@ -1236,16 +1236,18 @@ describe("visible back arrow on tab roots", () => {
     );
   }
 
+  it.each(["/one", "/"])("hides the arrow on the home tab %s", (href) => {
+    expect(arrow(href)).toBe(false);
+  });
+
   it.each([
     "/one/connect",
     "/one/connect?tab=all",
     "/one/connect?tab=all&view=connections",
     "/one/connect?tab=circles",
     "/one/feed",
-    "/one",
-    "/",
-  ])("hides the arrow on the tab root %s", (href) => {
-    expect(arrow(href)).toBe(false);
+  ])("shows the arrow at the top of %s", (href) => {
+    expect(arrow(href)).toBe(true);
   });
 
   it.each([

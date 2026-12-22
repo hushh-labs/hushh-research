@@ -310,7 +310,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
                 }
                 changeQuery(next);
               }}
-              className="h-10 min-w-0 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:h-9 sm:text-[14px] [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-10 min-w-0 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:h-9 sm:text-[12px] [&::-webkit-search-cancel-button]:appearance-none"
               data-voice-control-id="feed.search.query"
             />
           </div>
