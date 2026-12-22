@@ -579,4 +579,16 @@ describe("CircleMessagesPane saved selection", () => {
     expect(screen.getByRole("button", { name: "Unlock One" })).toBeEnabled();
   });
 
+
+it("retains the selected Circle across lane changes without restarting its chat", async () => {
+  mocks.listCircles.mockResolvedValue([circle("room")]);
+  const view = render(<CircleMessagesPane active initialCircleId="room" />);
+  await screen.findByTestId("circle-chat");
+  view.rerender(<CircleMessagesPane active={false} initialCircleId="room" />);
+  view.rerender(<CircleMessagesPane active initialCircleId="room" />);
+  expect(await screen.findByTestId("circle-chat")).toHaveTextContent("room");
+  expect(mocks.startChat).toHaveBeenCalledOnce();
+  expect(mocks.stopChat).not.toHaveBeenCalled();
+});
+
 });

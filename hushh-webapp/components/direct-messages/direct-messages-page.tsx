@@ -1952,15 +1952,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     router.replace(ROUTES.ONE_MESSAGES, { scroll: false });
   };
 
+  const rememberedPeopleSelection = useRef<{ ownerId: string | null; selection: DirectMessageSelection | null }>({ ownerId: userId, selection: null });
   const chooseLane = useCallback((nextLane: "people" | "circles") => {
     if (nextLane === lane) return;
-    onClearSelection?.();
-    if (nextLane === "circles") replaceMessageHistory(null);
-    writeLastMessagesSelection(userId, nextLane === "people"
-      ? { lane: "people", token: null }
-      : { lane: "circles", circleId: null });
+    if (nextLane === "circles") {
+      rememberedPeopleSelection.current = { ownerId: userId, selection: selection ?? null };
+      onClearSelection?.();
+      replaceMessageHistory(null);
+      writeLastMessagesSelection(userId, { lane: "circles", circleId: null });
+    } else {
+      const remembered = rememberedPeopleSelection.current.ownerId === userId ? rememberedPeopleSelection.current.selection : null;
+      writeLastMessagesSelection(userId, { lane: "people", token: null });
+      if (remembered) {
+        if (onSelect) onSelect(remembered);
+        else void navigateDirectMessage(router, remembered.kind === "person" ? { personRef: remembered.ref } : { conversationId: remembered.ref });
+      }
+    }
     setLane(nextLane);
-  }, [lane, onClearSelection, userId]);
+  }, [lane, onClearSelection, onSelect, router, selection, userId]);
 
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
