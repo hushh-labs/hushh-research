@@ -1,0 +1,248 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/hooks/use-auth";
+import { VaultContext } from "@/lib/vault/vault-context";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  walletCardRequestHref,
+  type WalletCardRequest,
+} from "@/lib/wallet/card-request";
+import {
+  CardAccessUnavailableError,
+  CardRequestStateError,
+  WalletCardAccessService,
+} from "@/lib/services/wallet-card-access-service";
+
+type CachedCardRequest = {
+  scope: string;
+  request: WalletCardRequest;
+  savedAt: number;
+};
+
+const CARD_REQUEST_CACHE = new Map<string, CachedCardRequest>();
+const CACHE_TTL_MS = 3 * 60_000;
+
+function readCachedCardRequest(scope: string, requestId: string): WalletCardRequest | null {
+  const entry = CARD_REQUEST_CACHE.get(`${scope}:${requestId}`);
+  if (!entry || entry.scope !== scope || Date.now() - entry.savedAt > CACHE_TTL_MS) return null;
+  return entry.request;
+}
+
+function writeCachedCardRequest(scope: string, requestId: string, request: WalletCardRequest) {
+  if (CARD_REQUEST_CACHE.size > 64) {
+    const oldestKey = CARD_REQUEST_CACHE.keys().next().value;
+    if (oldestKey) CARD_REQUEST_CACHE.delete(oldestKey);
+  }
+  CARD_REQUEST_CACHE.set(`${scope}:${requestId}`, { scope, request, savedAt: Date.now() });
+}
+
+function formatCardRequestStatus(status: WalletCardRequest["status"]): {
+  label: string;
+  variant: "secondary" | "outline" | "destructive";
+} {
+  switch (status) {
+    case "pending":
+      return { label: "Pending", variant: "secondary" };
+    case "fulfilled":
+      return { label: "Card shared", variant: "secondary" };
+    case "declined":
+      return { label: "Declined", variant: "outline" };
+    case "cancelled":
+      return { label: "Cancelled", variant: "outline" };
+    case "expired":
+      return { label: "Expired", variant: "outline" };
+  }
+}
+
+function formatShortDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(parsed);
+}
+
+export function DirectMessageCardRequestCard({
+  requestId,
+  senderIsViewer,
+}: {
+  requestId: string;
+  senderIsViewer: boolean;
+}) {
+  const { user, userId } = useAuth();
+  const vault = useContext(VaultContext);
+  const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
+  const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
+  const scope = `${userId ?? ""}|${vaultOwnerToken ?? ""}|${isVaultUnlocked}`;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+
+  const [request, setRequest] = useState<WalletCardRequest | null>(() =>
+    readCachedCardRequest(scope, requestId),
+  );
+  const [loading, setLoading] = useState(() => !readCachedCardRequest(scope, requestId));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const href = useMemo(() => walletCardRequestHref(requestId), [requestId]);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!user || !userId || !vaultOwnerToken || !isVaultUnlocked) {
+        setLoading(false);
+        return;
+      }
+      const expectedScope = scopeRef.current;
+      const isCurrent = () => !signal?.aborted && scopeRef.current === expectedScope;
+      try {
+        const fetched = await WalletCardAccessService.getRequest(
+          {
+            userId,
+            vaultOwnerToken,
+            getIdToken: () => user.getIdToken(),
+            isCurrent,
+          },
+          requestId,
+          signal,
+        );
+        if (!isCurrent()) return;
+        writeCachedCardRequest(expectedScope, requestId, fetched);
+        setRequest(fetched);
+        setError(null);
+      } catch (cause) {
+        if (!isCurrent()) return;
+        if (cause instanceof CardRequestStateError || cause instanceof CardAccessUnavailableError) {
+          setError(cause.message);
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [isVaultUnlocked, requestId, user, userId, vaultOwnerToken],
+  );
+
+  useEffect(() => {
+    const cached = readCachedCardRequest(scope, requestId);
+    setRequest(cached);
+    setLoading(!cached && Boolean(user && userId && vaultOwnerToken && isVaultUnlocked));
+    setError(null);
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [isVaultUnlocked, load, requestId, scope, user, userId, vaultOwnerToken]);
+
+  const decide = async (action: "cancel" | "decline") => {
+    if (!user || !userId || !vaultOwnerToken || !isVaultUnlocked || busy) return;
+    const expectedScope = scopeRef.current;
+    const isCurrent = () => scopeRef.current === expectedScope;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await WalletCardAccessService.decideRequest(
+        {
+          userId,
+          vaultOwnerToken,
+          getIdToken: () => user.getIdToken(),
+          isCurrent,
+        },
+        requestId,
+        action,
+      );
+      if (!isCurrent()) return;
+      writeCachedCardRequest(expectedScope, requestId, updated);
+      setRequest(updated);
+    } catch (cause) {
+      if (isCurrent()) {
+        setError(cause instanceof Error ? cause.message : "Could not update this request.");
+      }
+    } finally {
+      if (isCurrent()) setBusy(false);
+    }
+  };
+
+  const badge = request ? formatCardRequestStatus(request.status) : null;
+  const expiryLabel = formatShortDate(request?.expiresAt);
+  const createdLabel = formatShortDate(request?.createdAt);
+  const isPending = request?.status === "pending";
+  const isRequester = request ? request.role === "requester" : senderIsViewer;
+
+  return (
+    <div
+      data-testid={`dm-card-request-${requestId}`}
+      className="min-w-[230px] max-w-[320px] space-y-2 rounded-xl border border-border bg-card p-3 text-left text-foreground"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold tracking-tight text-muted-foreground">
+          Wallet card request
+        </span>
+        {badge ? (
+          <Badge variant={badge.variant}>{badge.label}</Badge>
+        ) : loading ? (
+          <span className="text-[11px] text-muted-foreground">Checking…</span>
+        ) : null}
+      </div>
+
+      <p className="text-sm leading-snug text-foreground">
+        {request
+          ? isRequester
+            ? `Asked ${request.ownerName} to share a Wallet card`
+            : `${request.requesterName} requested a Wallet card`
+          : senderIsViewer
+            ? "You requested a Wallet card"
+            : "Wallet card requested"}
+      </p>
+
+      {createdLabel || expiryLabel ? (
+        <p className="text-xs text-muted-foreground">
+          {[
+            createdLabel ? `Sent ${createdLabel}` : null,
+            isPending && expiryLabel ? `Expires ${expiryLabel}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {isPending && isRequester ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void decide("cancel")}
+          >
+            {busy ? "Cancelling…" : "Cancel request"}
+          </Button>
+        ) : null}
+        {isPending && !isRequester ? (
+          <>
+            <Button asChild size="sm">
+              <Link href={href}>Choose card</Link>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void decide("decline")}
+            >
+              {busy ? "Declining…" : "Decline"}
+            </Button>
+          </>
+        ) : (
+          <Link className="text-xs font-medium underline underline-offset-4" href={href}>
+            View card request
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}

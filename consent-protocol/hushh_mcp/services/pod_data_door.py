@@ -850,25 +850,32 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_link_rows[:50]:
         if not isinstance(row, dict):
             raise ValueError("location summary public link invalid")
-        links.append(
-            {
-                "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
-                or "",
-                "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
-                or "active",
-                "remainingMinutes": _bounded_int(
-                    row.get("remainingMinutes"),
-                    field="link.remainingMinutes",
-                    allow_none=True,
-                    minimum=0,
-                ),
-                "remainingLabel": _bounded_str(
-                    row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
-                )
-                or "active",
-                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
-            }
+        link_row: dict[str, Any] = {
+            "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
+            or "",
+            "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
+            or "active",
+            "remainingMinutes": _bounded_int(
+                row.get("remainingMinutes"),
+                field="link.remainingMinutes",
+                allow_none=True,
+                minimum=0,
+            ),
+            "remainingLabel": _bounded_str(
+                row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
+            )
+            or "active",
+            "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+        }
+        link_label = _bounded_str(row.get("linkLabel"), limit=120, field="link.linkLabel")
+        if link_label:
+            link_row["linkLabel"] = link_label
+        intended_audience = _bounded_str(
+            row.get("intendedAudience"), limit=120, field="link.intendedAudience"
         )
+        if intended_audience:
+            link_row["intendedAudience"] = intended_audience
+        links.append(link_row)
 
     raw_setup = raw.get("setupStatus")
     if raw_setup is None:
@@ -1882,15 +1889,18 @@ def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
                     )
             except ValueError:
                 remaining_label = "active"
-        links.append(
-            {
-                "inviteId": str(invite.get("id") or ""),
-                "status": "active",
-                "remainingMinutes": remaining_minutes,
-                "remainingLabel": remaining_label,
-                "expiresAt": str(expires_raw) if expires_raw else None,
-            }
-        )
+        link_entry: dict[str, Any] = {
+            "inviteId": str(invite.get("id") or ""),
+            "status": "active",
+            "remainingMinutes": remaining_minutes,
+            "remainingLabel": remaining_label,
+            "expiresAt": str(expires_raw) if expires_raw else None,
+        }
+        if invite.get("linkLabel"):
+            link_entry["linkLabel"] = str(invite.get("linkLabel")).strip()
+        if invite.get("intendedAudience"):
+            link_entry["intendedAudience"] = str(invite.get("intendedAudience")).strip()
+        links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
 
@@ -2237,8 +2247,9 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
         }
         seen_keys: set[str] = set()
         advisors: list[dict[str, Any]] = []
-        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
-            for item in source_items:
+
+        def _append_candidates(items: list[Any]) -> None:
+            for item in items:
                 if not isinstance(item, dict):
                     continue
                 person_ref = _safe_advisor_identifier(item.get("personRef"))
@@ -2305,6 +2316,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                         "connected": bool(person_ref and person_ref in connected_refs),
                     }
                 )
+                if len(advisors) >= 50:
+                    break
+
+        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
+            _append_candidates(source_items)
+            if len(advisors) >= 50:
+                break
+
+        # If global empty-query discovery returned 0 real advisors (e.g. directory cap saturated
+        # by test profiles), pull verified service-listed advisors so One Chat matches Finance
+        # "Recommend advisor" parity.
+        if not advisors:
+            for svc in (
+                "portfolio_management",
+                "tax_planning",
+                "retirement_planning",
+                "estate_planning",
+            ):
+                try:
+                    svc_page = advisor_candidates(owner_id, service=svc, page=1) or {}
+                except Exception:  # noqa: BLE001
+                    continue
+                _append_candidates(svc_page.get("items") or [])
                 if len(advisors) >= 50:
                     break
 

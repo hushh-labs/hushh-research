@@ -15,6 +15,9 @@ import {
 } from "@/lib/services/public-stock-quote";
 
 const PUBLIC_TICKER_RE = /^[A-Z][A-Z0-9.-]{0,15}$/;
+const PLAN_OR_FUND_CODE_RE = /^[A-Z]{2,4}\d{4,}$/;
+const OCC_OPTION_SYMBOL_RE = /^[A-Z]{1,6}\d{6}[CP]\d{8}$/;
+const CUSIP_SYMBOL_RE = /^[0-9A-Z]{9}$/;
 
 export type LiveRepricedHolding<T extends Holding = Holding> = T & {
   price_basis?: "live" | "statement";
@@ -48,6 +51,13 @@ export function isLiveQuotableHolding(holding: Holding): boolean {
   if (holding.identifier_type === "cusip" || holding.identifier_type === "derived") return false;
   const sym = normalizeSymbol(holding.symbol);
   if (!sym || !PUBLIC_TICKER_RE.test(sym)) return false;
+  if (
+    PLAN_OR_FUND_CODE_RE.test(sym) ||
+    OCC_OPTION_SYMBOL_RE.test(sym) ||
+    (CUSIP_SYMBOL_RE.test(sym) && /\d/.test(sym) && !sym.includes("."))
+  ) {
+    return false;
+  }
   const assetHint = `${holding.asset_type || ""} ${holding.asset_class || ""}`.toLowerCase();
   if (assetHint.includes("receivable") || assetHint.includes("cash") || assetHint.includes("sweep")) {
     return false;
@@ -264,16 +274,18 @@ export function repricePortfolioWithLiveQuotes(
 
 /**
  * Subscribe to the shared public quote cache and fetch live batch quotes for up to
- * 100 unique non-cash holdings (2 batches of 50) so large portfolios (52+ holdings)
- * render current live market prices across Portfolio, Performance, and Holdings.
+ * 100 unique non-cash holdings (2 batches of 50) while reporting whether the initial
+ * batch quote lookup is still in flight (capped at 1200ms) so UI surfaces never flash
+ * stale statement totals before live quotes arrive.
  */
-export function usePortfolioLiveQuotes(
+export function usePortfolioLiveQuotesStatus(
   holdings: readonly Holding[] | undefined,
   enabled = true,
-): Record<string, PublicStockQuote> {
+): { quotes: Record<string, PublicStockQuote>; isSettling: boolean } {
   const [quotes, setQuotes] = useState<Record<string, PublicStockQuote>>(() =>
     getCachedPublicStockQuotesSnapshot(),
   );
+  const [settledKey, setSettledKey] = useState<string>("");
 
   const symbolsKey = useMemo(() => {
     if (!enabled || !holdings?.length) return "";
@@ -291,6 +303,14 @@ export function usePortfolioLiveQuotes(
       .map(([sym]) => sym)
       .join(",");
   }, [enabled, holdings]);
+
+  const hasAnyCachedForSymbols = useMemo(() => {
+    if (!symbolsKey) return false;
+    return symbolsKey.split(",").some((sym) => {
+      const q = quotes[sym];
+      return Boolean(q && Number.isFinite(q.price) && q.price > 0);
+    });
+  }, [quotes, symbolsKey]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -324,9 +344,16 @@ export function usePortfolioLiveQuotes(
       chunks.push(allSymbols.slice(i, i + 50));
     }
 
+    const fallbackTimer = setTimeout(() => {
+      if (!controller.signal.aborted) {
+        setSettledKey(symbolsKey);
+      }
+    }, 2500);
+
     void Promise.allSettled(
       chunks.map((chunk) => loadPublicStockQuotesBatch(chunk, controller.signal, live)),
     ).then((results) => {
+      clearTimeout(fallbackTimer);
       if (controller.signal.aborted) return;
       setQuotes((current) => {
         let changed = false;
@@ -342,10 +369,29 @@ export function usePortfolioLiveQuotes(
         }
         return changed ? next : current;
       });
+      setSettledKey(symbolsKey);
     });
 
-    return () => controller.abort();
+    return () => {
+      clearTimeout(fallbackTimer);
+      controller.abort();
+    };
   }, [enabled, symbolsKey]);
 
-  return quotes;
+  const isSettling = Boolean(
+    enabled && symbolsKey && !hasAnyCachedForSymbols && settledKey !== symbolsKey,
+  );
+  return { quotes, isSettling };
+}
+
+/**
+ * Subscribe to the shared public quote cache and fetch live batch quotes for up to
+ * 100 unique non-cash holdings (2 batches of 50) so large portfolios (52+ holdings)
+ * render current live market prices across Portfolio, Performance, and Holdings.
+ */
+export function usePortfolioLiveQuotes(
+  holdings: readonly Holding[] | undefined,
+  enabled = true,
+): Record<string, PublicStockQuote> {
+  return usePortfolioLiveQuotesStatus(holdings, enabled).quotes;
 }

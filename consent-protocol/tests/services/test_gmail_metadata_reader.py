@@ -1641,21 +1641,61 @@ async def test_missing_read_permission_refuses_before_token_refresh(scope):
         await _reader(gmail, lambda _: pytest.fail("provider called")).read("list_recent", {})
 
 
-async def test_toolbar_counts_read_only_system_label_totals():
+async def test_toolbar_counts_scope_unread_ids_only_and_keep_all_drafts():
+    pages = []
+
+    def respond(request):
+        params = request.url.params
+        if request.url.path.endswith("/labels/DRAFT"):
+            assert params["fields"] == "messagesTotal"
+            return _response({"messagesTotal": 3})
+        assert request.url.path.endswith("/messages")
+        assert params.get_list("labelIds") == ["INBOX", "UNREAD"]
+        assert params["q"] == "after:1700000000"
+        assert params["fields"] == "messages(id),nextPageToken"
+        assert params["includeSpamTrash"] == "false"
+        assert params["maxResults"] == "500"
+        pages.append(params.get("pageToken"))
+        if len(pages) == 1:
+            return _response({"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "next"})
+        return _response({"messages": [{"id": "b"}, {"id": "c"}], "resultSizeEstimate": 919})
+
+    result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
+    assert result == {"inbox": 3, "drafts": 3, "inbox_after": 1700000000}
+    assert pages == [None, "next"]
+
+
+@pytest.mark.parametrize(
+    "scenario,expected,pages",
+    [
+        ("empty", 0, 1),
+        ("malformed", None, 1),
+        ("repeat", None, 2),
+        ("capped", None, 4),
+    ],
+)
+async def test_toolbar_counts_omit_uncertain_totals(scenario, expected, pages):
     calls = []
 
     def respond(request):
-        label = request.url.path.split("/")[-1]
-        calls.append((label, request.url.params["fields"]))
-        return _response({"messagesUnread": 14, "messagesTotal": 3})
+        if request.url.path.endswith("/labels/DRAFT"):
+            return _response({"messagesTotal": 5})
+        calls.append(request.url.params.get("pageToken"))
+        if scenario == "empty":
+            return _response({})
+        if scenario == "malformed":
+            return _response({"messages": [{}]})
+        cursor = "again" if scenario == "repeat" else str(len(calls))
+        return _response({"messages": [{"id": "one"}], "nextPageToken": cursor})
 
-    assert await _reader(_Gmail(), respond).folder_counts() == {"inbox": 14, "drafts": 3}
-    assert sorted(calls) == [("DRAFT", "messagesTotal"), ("INBOX", "messagesUnread")]
+    result = await _reader(_Gmail(), respond).folder_counts(inbox_after=1700000000)
+    assert result == {"inbox": expected, "drafts": 5, "inbox_after": 1700000000}
+    assert len(calls) == pages
 
 
 @pytest.mark.parametrize("invalid", [None, False, -1, "9"])
 async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
     with pytest.raises(GmailMetadataError, match="retryable"):
-        await _reader(
-            _Gmail(), lambda _: _response({"messagesUnread": invalid, "messagesTotal": 0})
-        ).folder_counts()
+        await _reader(_Gmail(), lambda _: _response({"messagesTotal": invalid})).folder_counts(
+            inbox_after=1700000000
+        )

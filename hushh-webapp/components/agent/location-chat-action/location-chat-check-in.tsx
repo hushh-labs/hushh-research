@@ -1040,7 +1040,7 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
       }
       if (typeof OneLocationService.captureCurrentPosition === "function") {
         const fastPt = await OneLocationService.captureCurrentPosition({
-          maxAgeMs: 60_000,
+          maxAgeMs: 45_000,
           fastNetworkFallback: true,
         }).catch(() => null);
         if (fastPt) return fastPt;
@@ -1050,6 +1050,26 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
     void (async () => {
       const pt = await resolvePreviewPoint();
       if (!active || !pt) return;
+      const ptAgeMs = Date.now() - Date.parse(pt.capturedAt);
+      if (
+        Number.isFinite(ptAgeMs) &&
+        ptAgeMs > 25_000 &&
+        typeof OneLocationService.getPermissionState === "function" &&
+        typeof OneLocationService.captureCurrentPosition === "function"
+      ) {
+        void OneLocationService.getPermissionState()
+          .then((perm) => {
+            if (!active || perm?.state !== "granted") return;
+            return OneLocationService.captureCurrentPosition({
+              maxAgeMs: 25_000,
+              fastNetworkFallback: true,
+            }).then((refreshed) => {
+              if (!active || !refreshed) return;
+              setPrecheckGps((prev) => (prev ? { ...prev, point: refreshed } : prev));
+            });
+          })
+          .catch(() => undefined);
+      }
       let detected = `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`;
       let hasGeocodedAddress = false;
       const [geocoded, savedLocations] = await Promise.all([
@@ -1518,12 +1538,16 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
       setDraftMinutes(minutes);
       void run(async (isCurrent) => {
         const precheckCapturedMs = precheckGps?.point ? Date.parse(precheckGps.point.capturedAt) : NaN;
-        const canReusePrecheck = Boolean(
-          precheckGps?.mismatch &&
-          precheckGps.point &&
+        let canReusePrecheck = Boolean(
+          precheckGps?.point &&
           Number.isFinite(precheckCapturedMs) &&
           Date.now() - precheckCapturedMs <= 45_000,
         );
+        if (canReusePrecheck && typeof OneLocationService.getPermissionState === "function") {
+          const perm = await OneLocationService.getPermissionState().catch(() => null);
+          if (!isCurrent()) return;
+          if (perm && perm.state !== "granted") canReusePrecheck = false;
+        }
         const point = canReusePrecheck ? precheckGps!.point : await capturePoint();
         if (!isCurrent()) return;
         const typedPlace = proposal.checkInPlace?.trim();
@@ -1558,11 +1582,22 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
       if (!event.nativeEvent.isTrusted) return;
       void run(async (isCurrent) => {
         const confirmedAt = review.confirmedAt ?? new Date().toISOString();
-        if (!review.confirmedAt && Date.now() - Date.parse(review.point.capturedAt) > 55_000) {
+        const reviewAgeMs = Date.now() - Date.parse(review.point.capturedAt);
+        if (!review.confirmedAt && (!Number.isFinite(reviewAgeMs) || reviewAgeMs > 55_000)) {
           clearReview();
           throw new Error("The preview expired. Capture your current location again.");
         }
-        const [, fresh] = await Promise.all([captureChatLocation(), loadAudience(token, ownerId, choices)]);
+        const needsRecapture = !Number.isFinite(reviewAgeMs) || reviewAgeMs > 45_000;
+        const [, fresh] = await Promise.all([
+          needsRecapture
+            ? captureChatLocation()
+            : typeof OneLocationService.getPermissionState === "function"
+              ? OneLocationService.getPermissionState().then((perm) => {
+                  if (perm?.state === "denied") throw new Error("Location permission was denied.");
+                })
+              : Promise.resolve(),
+          loadAudience(token, ownerId, choices),
+        ]);
         if (!isCurrent()) return;
         const freshById = new Map(fresh.map((entry) => [entry.person.userId, entry]));
         if (review.audience.some(({ person, circleId }) => {

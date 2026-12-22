@@ -296,7 +296,9 @@ export function EditMemorySheet({
         if (!proposal.changes.length) {
           reply(
             [
-              omitted || kept || "Nothing in your memory needed changing. Tell me what to add, change or forget.",
+              omitted || kept || (proposal.alreadyEmpty
+                ? "Your memory is already empty, so there's nothing to delete."
+                : "Nothing in your memory needed changing. Tell me what to add, change or forget."),
               uncheckedNote(proposal.uncheckedFiles),
             ]
               .filter(Boolean)

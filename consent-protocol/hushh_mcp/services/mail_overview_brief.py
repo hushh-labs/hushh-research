@@ -1109,6 +1109,9 @@ def _verify_obligation(
         "reason": reason,
         "summary": summary,
         "auto_track": eligible,
+        "request_type": raw.get("request_type")
+        if raw.get("request_type") in ("meeting_request", "document_or_information", "other")
+        else None,
         "reschedule_missed": raw.get("reschedule_missed") is True
         and kind == "reply"
         and not delegated,
@@ -1159,6 +1162,7 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "reason": item["reason"],
         "summary": item["summary"],
         **({"auto_track": True} if item.get("auto_track") else {}),
+        **({"request_type": item["request_type"]} if item.get("request_type") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],
         "due": item["due"],

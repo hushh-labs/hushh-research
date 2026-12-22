@@ -446,7 +446,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
         if (!mounted || perm?.state !== "granted") return;
         if (typeof OneLocationService.captureCurrentPosition !== "function") return;
         const point = await OneLocationService.captureCurrentPosition({
-          maxAgeMs: 60_000,
+          maxAgeMs: 25_000,
           fastNetworkFallback: true,
         });
         if (!mounted || !point) return;

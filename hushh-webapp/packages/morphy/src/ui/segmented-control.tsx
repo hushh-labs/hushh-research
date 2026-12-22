@@ -24,6 +24,12 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { MaterialRipple } from "./material-ripple";
+import {
+  createPointerVelocityTracker,
+  runCompositorTransformSpring,
+  SPRING_PRESETS,
+  type SpringDriverHandle,
+} from "../physics/closed-form-spring";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 
 // =============================================================================
@@ -100,6 +106,21 @@ export function SegmentedControl({
   const isExpanding = variant === "expanding";
   const isSliding = variant === "sliding";
   const buttonsRef = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const indicatorRef = React.useRef<HTMLSpanElement | null>(null);
+  const springRef = React.useRef<SpringDriverHandle | null>(null);
+  const slotPositionRef = React.useRef<number | null>(null);
+  const slotVelocityRef = React.useRef(0);
+  const suppressScrubClickRef = React.useRef(false);
+  const scrubStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startSlot: number;
+    slotWidth: number;
+    scrubbing: boolean;
+    velocityTracker: ReturnType<typeof createPointerVelocityTracker>;
+  } | null>(null);
 
   // Size configurations
   const sizeConfig = {
@@ -181,14 +202,224 @@ export function SegmentedControl({
 
   const usesSlidingThumb =
     !isExpanding && mobileColumns !== 2 && options.length > 0;
+  const thumbInsetPx = size === "lg" && !isSliding ? 4 : 3;
+
+  const formatIndicatorTransform = React.useCallback(
+    (slotPos: number, slotVel: number) => {
+      const stretch = Math.min(0.11, Math.abs(slotVel) * 0.016);
+      const scaleX = 1 + stretch;
+      const scaleY = 1 - stretch * 0.42;
+      return stretch > 0.002
+        ? `translate3d(${slotPos * 100}%, 0, 0) scale3d(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}, 1)`
+        : `translate3d(${slotPos * 100}%, 0, 0)`;
+    },
+    [],
+  );
+
+  const writeIndicatorTransform = React.useCallback(
+    (slotPos: number, slotVel: number) => {
+      const indicator = indicatorRef.current;
+      if (!indicator) return;
+      indicator.style.transform = formatIndicatorTransform(slotPos, slotVel);
+    },
+    [formatIndicatorTransform],
+  );
+
+  React.useLayoutEffect(() => {
+    if (!usesSlidingThumb || activeIndex < 0) {
+      springRef.current?.cancel();
+      springRef.current = null;
+      slotPositionRef.current = null;
+      slotVelocityRef.current = 0;
+      return;
+    }
+
+    if (slotPositionRef.current === null) {
+      slotPositionRef.current = activeIndex;
+      slotVelocityRef.current = 0;
+      writeIndicatorTransform(activeIndex, 0);
+      return;
+    }
+
+    const previousSpring = springRef.current?.getState();
+    const currentPos = previousSpring?.running
+      ? previousSpring.value
+      : slotPositionRef.current;
+    const initialVel = previousSpring?.running
+      ? previousSpring.velocity
+      : slotVelocityRef.current;
+
+    if (
+      Math.abs(currentPos - activeIndex) < 0.001 &&
+      Math.abs(initialVel) < 0.01
+    ) {
+      springRef.current?.cancel();
+      slotPositionRef.current = activeIndex;
+      slotVelocityRef.current = 0;
+      writeIndicatorTransform(activeIndex, 0);
+      return;
+    }
+
+    springRef.current?.cancel();
+    springRef.current = runCompositorTransformSpring({
+      element: indicatorRef.current,
+      from: currentPos,
+      to: activeIndex,
+      // Matches SegmentedPill liquidGlide tap selection physics exactly.
+      options: {
+        ...SPRING_PRESETS.press,
+        visualDuration: 0.18,
+        initialVelocity: initialVel,
+        restDelta: 0.002,
+        restSpeed: 0.04,
+      },
+      formatTransform: formatIndicatorTransform,
+      onUpdate: (pos, vel) => {
+        slotPositionRef.current = pos;
+        slotVelocityRef.current = vel;
+      },
+      onComplete: () => {
+        slotPositionRef.current = activeIndex;
+        slotVelocityRef.current = 0;
+      },
+    });
+
+    return () => {
+      springRef.current?.cancel();
+    };
+  }, [activeIndex, formatIndicatorTransform, usesSlidingThumb, writeIndicatorTransform]);
+
+  const handleContainerPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!usesSlidingThumb || disabled || options.length < 2) return;
+    if (event.isPrimary === false || event.button !== 0) return;
+    suppressScrubClickRef.current = false;
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const slotWidth = (rect.width - thumbInsetPx * 2) / options.length;
+    if (slotWidth <= 8) return;
+    const velocityTracker = createPointerVelocityTracker();
+    velocityTracker.reset(event.clientX, event.timeStamp);
+    scrubStateRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startSlot: (event.clientX - rect.left - thumbInsetPx) / slotWidth - 0.5,
+      slotWidth,
+      scrubbing: false,
+      velocityTracker,
+    };
+  };
+
+  const handleContainerPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const scrub = scrubStateRef.current;
+    if (!scrub || scrub.pointerId !== event.pointerId) return;
+    const dx = event.clientX - scrub.startX;
+    const dy = event.clientY - scrub.startY;
+    if (!scrub.scrubbing) {
+      if (Math.abs(dx) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        scrubStateRef.current = null;
+        return;
+      }
+      scrub.scrubbing = true;
+      springRef.current?.cancel();
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable on synthetic events.
+      }
+    }
+    scrub.velocityTracker.push(event.clientX, event.timeStamp);
+    const rawSlot = scrub.startSlot + dx / scrub.slotWidth;
+    const maxSlot = Math.max(0, options.length - 1);
+    const clampedSlot =
+      rawSlot < 0
+        ? rawSlot * 0.18
+        : rawSlot > maxSlot
+          ? maxSlot + (rawSlot - maxSlot) * 0.18
+          : rawSlot;
+    const slotVel = scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
+    slotPositionRef.current = clampedSlot;
+    slotVelocityRef.current = slotVel;
+    writeIndicatorTransform(clampedSlot, slotVel * 0.65);
+  };
+
+  const finishContainerScrub = (
+    event: React.PointerEvent<HTMLDivElement>,
+    cancelled: boolean,
+  ) => {
+    const scrub = scrubStateRef.current;
+    if (!scrub || scrub.pointerId !== event.pointerId) return;
+    scrubStateRef.current = null;
+    if (!scrub.scrubbing) return;
+    const currentPos = slotPositionRef.current ?? Math.max(0, activeIndex);
+    const slotVel = cancelled
+      ? 0
+      : scrub.velocityTracker.velocityPxPerSec(event.timeStamp) / scrub.slotWidth;
+    slotVelocityRef.current = slotVel;
+    const releaseSlot =
+      scrub.startSlot + (event.clientX - scrub.startX) / scrub.slotWidth;
+    suppressScrubClickRef.current = !cancelled;
+    const fallbackIndex = Math.max(0, activeIndex);
+    const nearestIndex = cancelled
+      ? fallbackIndex
+      : Math.max(0, Math.min(options.length - 1, Math.round(releaseSlot)));
+    const targetOption = options[nearestIndex];
+    if (!cancelled && targetOption && targetOption.value !== value) {
+      onValueChange(targetOption.value);
+      if (hapticFeedback) appHaptic("selection");
+      return;
+    }
+    if (activeIndex < 0) return;
+    springRef.current?.cancel();
+    springRef.current = runCompositorTransformSpring({
+      element: indicatorRef.current,
+      from: currentPos,
+      to: activeIndex,
+      options: {
+        ...SPRING_PRESETS.press,
+        initialVelocity: slotVel,
+        restDelta: 0.002,
+        restSpeed: 0.04,
+      },
+      formatTransform: formatIndicatorTransform,
+      onUpdate: (pos, vel) => {
+        slotPositionRef.current = pos;
+        slotVelocityRef.current = vel;
+      },
+      onComplete: () => {
+        slotPositionRef.current = activeIndex;
+        slotVelocityRef.current = 0;
+      },
+    });
+  };
 
   return (
     <div
+      ref={containerRef}
       role="radiogroup"
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
+      data-liquid-glide={usesSlidingThumb ? "true" : undefined}
+      onPointerDown={usesSlidingThumb ? handleContainerPointerDown : undefined}
+      onPointerMove={usesSlidingThumb ? handleContainerPointerMove : undefined}
+      onPointerUp={usesSlidingThumb ? (e) => finishContainerScrub(e, false) : undefined}
+      onPointerCancel={usesSlidingThumb ? (e) => finishContainerScrub(e, true) : undefined}
+      onClickCapture={
+        usesSlidingThumb
+          ? (e) => {
+              if (suppressScrubClickRef.current && e.detail > 0) {
+                suppressScrubClickRef.current = false;
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }
+          : undefined
+      }
       className={cn(
         "relative inline-flex items-center rounded-full p-[3px] bg-[color:var(--app-segmented-track-surface,rgba(120,120,128,0.12))] dark:bg-[color:var(--app-segmented-track-surface,rgba(255,255,255,0.09))]",
+        usesSlidingThumb && "touch-pan-y select-none",
         isSliding ? "h-10" : config.container,
         mobileColumns === 2 && !isSliding && "grid h-auto grid-cols-2 sm:inline-flex",
         disabled && "opacity-50",
@@ -197,14 +428,15 @@ export function SegmentedControl({
     >
       {usesSlidingThumb && activeIndex >= 0 ? (
         <span
+          ref={indicatorRef}
           aria-hidden="true"
           data-slot="segmented-selection"
           className={cn(
-            "pointer-events-none absolute rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
+            "pointer-events-none absolute origin-center rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
             size === "lg" && !isSliding ? "inset-y-1 left-1" : "inset-y-[3px] left-[3px]",
           )}
           style={{
-            width: `calc((100% - ${size === "lg" && !isSliding ? "8px" : "6px"}) / ${options.length})`,
+            width: `calc((100% - ${thumbInsetPx * 2}px) / ${options.length})`,
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
           }}
         />

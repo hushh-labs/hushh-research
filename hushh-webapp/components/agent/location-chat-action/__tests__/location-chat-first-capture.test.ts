@@ -8,7 +8,7 @@ const service = vi.hoisted(() => ({
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: service }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false, getPlatform: () => "web" } }));
 
-import { captureChatLocation } from "../location-chat-permission";
+import { captureChatLocation, captureChatPublicLinkLocation } from "../location-chat-permission";
 
 const point = { latitude: 1, longitude: 2, accuracyM: 20, capturedAt: new Date().toISOString(), sourcePlatform: "web" };
 const timeout = () => Object.assign(new Error("Could not get your location."), { name: "LocationTimeoutError" });
@@ -36,4 +36,20 @@ test("a device that already allowed Location gets no second silent attempt", asy
   service.captureCurrentPosition.mockRejectedValueOnce(timeout());
   await expect(captureChatLocation()).rejects.toThrow("Could not get your location.");
   expect(service.captureCurrentPosition).toHaveBeenCalledOnce();
+});
+
+test("captureChatPublicLinkLocation matches /one/location 2-minute reuse and still refuses permission denial", async () => {
+  service.getPermissionState.mockResolvedValueOnce(state("granted"));
+  service.captureCurrentPosition.mockResolvedValueOnce(point);
+  await expect(captureChatPublicLinkLocation()).resolves.toEqual({ point, reducedAccuracy: false });
+  expect(service.captureCurrentPosition).toHaveBeenCalledWith({
+    maxAgeMs: 120_000,
+    fastNetworkFallback: true,
+  });
+
+  service.getPermissionState.mockResolvedValueOnce(state("denied"));
+  service.captureCurrentPosition.mockRejectedValueOnce(denied());
+  await expect(captureChatPublicLinkLocation()).rejects.toThrow("Denied");
+  expect(service.invalidateCapturedPosition).toHaveBeenCalledOnce();
+  expect(service.captureCurrentPosition).toHaveBeenCalledTimes(2);
 });

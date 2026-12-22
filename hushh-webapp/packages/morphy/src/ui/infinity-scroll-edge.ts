@@ -189,19 +189,43 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
-  const syncShellTopChrome = () => {
+  const syncBottomShellEdge = (value: string) => {
+    const bottomShellNodes = document.querySelectorAll<HTMLElement>(
+      "[data-app-bottom-shell], .ambient-chrome-mask--bottom",
+    );
+    for (let i = 0; i < bottomShellNodes.length; i += 1) {
+      const node = bottomShellNodes[i]!;
+      if (node.style.getPropertyValue("--infinity-shell-bottom-edge") !== value) {
+        node.style.setProperty("--infinity-shell-bottom-edge", value);
+      }
+    }
+  };
+
+  const syncShellEdgeChrome = () => {
     if (clientHeight <= 0) return;
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
     if (chatSplit) {
       // Both transcripts stay mounted. Their scroll positions are independent,
-      // and scrolling a nested card must never change the header.
+      // and scrolling a nested card must never change the header or dock veil.
       if (target.dataset.oneTranscriptViewport === "true") {
         if (chatSplit.style.getPropertyValue("--infinity-shell-top-edge") !== top) {
           chatSplit.style.setProperty("--infinity-shell-top-edge", top);
         }
+        if (chatSplit.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
+          chatSplit.style.setProperty("--infinity-shell-bottom-edge", bottom);
+        }
+        if (chatSplit.dataset.agentSurfaceMode !== "puppy") {
+          syncBottomShellEdge(bottom);
+        }
       } else if (target.dataset.puppyChatViewport === "true") {
         if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
           chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
+        }
+        if (chatSplit.style.getPropertyValue("--infinity-puppy-bottom-edge") !== bottom) {
+          chatSplit.style.setProperty("--infinity-puppy-bottom-edge", bottom);
+        }
+        if (chatSplit.dataset.agentSurfaceMode === "puppy") {
+          syncBottomShellEdge(bottom);
         }
       }
     } else if (!selfStage) {
@@ -214,6 +238,7 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
           node.style.setProperty("--infinity-shell-top-edge", top);
         }
       }
+      syncBottomShellEdge(bottom);
     }
   };
 
@@ -225,14 +250,14 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     previous.active === active &&
     previous.selfStage === selfStage
   ) {
-    syncShellTopChrome();
+    syncShellEdgeChrome();
     return;
   }
 
   cachedStates.set(target, { top, bottom, active, selfStage });
   target.style.setProperty("--infinity-top-edge", top);
   target.style.setProperty("--infinity-bottom-edge", bottom);
-  syncShellTopChrome();
+  syncShellEdgeChrome();
 
   if (selfStage) {
     if (target.getAttribute(INFINITY_SCROLL_SELF_ATTR) !== "true") {

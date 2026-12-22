@@ -134,7 +134,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     if (!isCurrent() || cancelledRef.current) return;
     if (existing) { setInvite(existing); setPoint(null); return; }
     const capturedAt = Date.parse(location.capturedAt);
-    if (!Number.isFinite(capturedAt) || Math.abs(Date.now() - capturedAt) > 55_000) {
+    if (!Number.isFinite(capturedAt) || Math.abs(Date.now() - capturedAt) > 10 * 60_000) {
       setPoint(null);
       throw new Error("The location is out of date. Ask me for a fresh link.");
     }

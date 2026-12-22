@@ -220,6 +220,9 @@ class GmailLiveReceiptItem(BaseModel):
 
     id: int
     invoice_pdf_count: int = Field(default=0, ge=0, le=2)
+    owner_settlement: Literal["paid", "refunded", "paid_unpriced", "refunded_unpriced"] | None = (
+        None
+    )
     source_id: str = Field(min_length=1, max_length=340)
     event_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     durable_source_ref: str | None = Field(
@@ -256,6 +259,7 @@ class GmailLiveReceiptItem(BaseModel):
     currency: str | None = Field(default=None, max_length=3)
     line_items: list[GmailLiveReceiptLineItem] = Field(default_factory=list, max_length=25)
     extraction_tier: Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"] | None = None
+    amount_document_format: Literal["docx", "txt"] | None = None
     amount_provenance: (
         Literal[
             "structured_jsonld",

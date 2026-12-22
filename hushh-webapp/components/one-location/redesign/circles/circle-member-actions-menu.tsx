@@ -274,7 +274,7 @@ export function CircleMemberActionsMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
-  const hasMenu = Boolean(messageHref) || canShare || canRemove || Boolean(canToggleAdmin && onToggleAdmin);
+  const hasMenu = Boolean(profileHref) || Boolean(messageHref) || canShare || canRemove || Boolean(canToggleAdmin && onToggleAdmin);
   const menuLabel = `Actions for ${displayName}`;
 
   if (!hasMenu) {
@@ -528,6 +528,14 @@ export function CircleMemberActionsMenu({
           collisionPadding={CIRCLE_MEMBER_ACTIONS_MENU_COLLISION_PADDING_PX}
           className={MEMBER_ACTIONS_MENU_SURFACE_CLASSNAME}
         >
+          {profileHref ? (
+            <DropdownMenuItem asChild className={MEMBER_ACTIONS_MENU_ITEM_CLASSNAME}>
+              <PersonProfileLink href={profileHref} data-testid="circle-member-view-profile">
+                <UserRound className="h-4 w-4 text-current" />
+                View profile
+              </PersonProfileLink>
+            </DropdownMenuItem>
+          ) : null}
           {messageHref ? (
             <DropdownMenuItem asChild className={MEMBER_ACTIONS_MENU_ITEM_CLASSNAME}>
               <DirectMessageLink href={messageHref} data-testid="circle-member-message">

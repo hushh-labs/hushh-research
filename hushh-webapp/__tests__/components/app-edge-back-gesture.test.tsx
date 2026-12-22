@@ -34,6 +34,10 @@ vi.mock("@/lib/utils/browser-navigation", () => ({
   requestInternalAppNavigation: vi.fn(),
 }));
 
+vi.mock("@/lib/capacitor/app-haptics", () => ({
+  appHaptic: vi.fn(),
+}));
+
 function touch(id: number, x: number, y: number) {
   return { identifier: id, clientX: x, clientY: y } as unknown as Touch;
 }
@@ -55,7 +59,12 @@ describe("AppEdgeBackGesture", () => {
     backAction.resolve.mockImplementation(() => null!);
     backAction.navigate.mockImplementation(params => actual.navigateTopShellBack(params));
     const feature = vi.fn(() => true);
-    const view = render(<AppEdgeBackGesture />);
+    const view = render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-app-shell-content="true" />
+      </>,
+    );
     let release: () => void = () => {};
     try {
       act(() => { release = registerBackLayer({ pathname: navigation.pathname, depth: 1, back: feature }); });
@@ -71,9 +80,14 @@ describe("AppEdgeBackGesture", () => {
     }
   });
 
-  it("commits a rightward edge swipe without cancelling the touch default", () => {
+  it("tracks [data-app-shell-content] 1:1 with GPU translate3d and commits without cancelling the touch default", () => {
     const registrations = vi.spyOn(window, "addEventListener");
-    const view = render(<AppEdgeBackGesture />);
+    const view = render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-testid="shell-surface" data-app-shell-content="true" />
+      </>,
+    );
     for (const name of ["pointerdown", "pointermove", "pointerup", "touchstart", "touchmove", "touchend"]) {
       const listeners = registrations.mock.calls.filter(([type]) => type === name);
       expect(listeners).toHaveLength(1);
@@ -85,14 +99,15 @@ describe("AppEdgeBackGesture", () => {
     }
     registrations.mockRestore();
 
+    // No detached floating arrow pill is rendered.
+    expect(view.queryByTestId("app-edge-back-indicator")).toBeNull();
+
     fireEvent.touchStart(document, {
       touches: [touch(1, 12, 300)],
       timeStamp: 0,
     });
 
-    // Passive listeners: the move must never be default-prevented, because a
-    // non-passive touchmove on `window` makes WebKit wait for the main thread
-    // on every scroll in the app, not only on edge swipes.
+    // Passive listeners: the move must never be default-prevented.
     const move = new TouchEvent("touchmove", {
       bubbles: true,
       cancelable: true,
@@ -102,8 +117,10 @@ describe("AppEdgeBackGesture", () => {
     document.dispatchEvent(move);
     expect(cancellation).not.toHaveBeenCalled();
     expect(move.defaultPrevented).toBe(false);
-    const indicator = view.getByTestId("app-edge-back-indicator");
-    expect(indicator.dataset.appEdgeBackActive).toBe("true");
+
+    const surface = view.getByTestId("shell-surface");
+    expect(surface.dataset.edgeBackTracking).toBe("true");
+    expect(surface.style.transform).toBe("translate3d(40px, 0, 0)");
     expect(document.documentElement.hasAttribute("data-app-edge-back-active")).toBe(false);
     expect(document.documentElement.style.getPropertyValue("--app-edge-back-offset")).toBe("");
 
@@ -116,8 +133,53 @@ describe("AppEdgeBackGesture", () => {
     view.unmount();
   });
 
+  it("springs [data-app-shell-content] back to 0px via WAAPI compositor spring when released short of commit", () => {
+    const view = render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-testid="shell-surface" data-app-shell-content="true" />
+      </>,
+    );
+    const surface = view.getByTestId("shell-surface");
+    let finishCallback: (() => void) | null = null;
+    const animateSpy = vi.fn(() => {
+      const animation = {
+        currentTime: 0,
+        cancel: vi.fn(),
+        set onfinish(cb: (() => void) | null) {
+          finishCallback = cb;
+        },
+        get onfinish() {
+          return finishCallback;
+        },
+      } as unknown as Animation;
+      return animation;
+    });
+    surface.animate = animateSpy;
+
+    fireEvent.touchStart(document, { touches: [touch(10, 10, 300)], timeStamp: 0 });
+    fireEvent.touchMove(document, { touches: [touch(10, 44, 302)], timeStamp: 200 });
+    expect(surface.style.transform).toBe("translate3d(26px, 0, 0)");
+
+    fireEvent.touchEnd(document, { changedTouches: [touch(10, 44, 302)], timeStamp: 350 });
+    expect(backAction.navigate).not.toHaveBeenCalled();
+    expect(animateSpy).toHaveBeenCalledOnce();
+
+    act(() => {
+      finishCallback?.();
+    });
+    expect(surface.dataset.edgeBackTracking).toBeUndefined();
+    expect(surface.style.transform).toBe("");
+    view.unmount();
+  });
+
   it("ignores a touch that starts outside the 28px edge lane", () => {
-    const view = render(<AppEdgeBackGesture />);
+    const view = render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-testid="shell-surface" data-app-shell-content="true" />
+      </>,
+    );
 
     fireEvent.touchStart(document, {
       touches: [touch(2, 120, 300)],
@@ -133,12 +195,18 @@ describe("AppEdgeBackGesture", () => {
     });
 
     expect(backAction.navigate).not.toHaveBeenCalled();
-    expect(view.getByTestId("app-edge-back-indicator").dataset.appEdgeBackActive).not.toBe("true");
+    expect(view.getByTestId("shell-surface").dataset.edgeBackTracking).toBeUndefined();
     expect(document.documentElement.hasAttribute("data-app-edge-back-active")).toBe(false);
+    view.unmount();
   });
 
   it("yields to a vertical drag that begins in the edge lane", () => {
-    render(<AppEdgeBackGesture />);
+    render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-app-shell-content="true" />
+      </>,
+    );
 
     fireEvent.touchStart(document, {
       touches: [touch(3, 10, 300)],
@@ -158,7 +226,12 @@ describe("AppEdgeBackGesture", () => {
 
   it("does nothing off native iOS", () => {
     capacitor.native = false;
-    render(<AppEdgeBackGesture />);
+    render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-app-shell-content="true" />
+      </>,
+    );
 
     fireEvent.touchStart(document, {
       touches: [touch(4, 12, 300)],

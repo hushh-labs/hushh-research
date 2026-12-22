@@ -8,16 +8,16 @@ export const CHAT_WELCOME_COPY_CLASSNAME =
 
 /** Shared presentation only: live chat and the read-only product introduction. */
 export const CHAT_USER_BUBBLE_CLASSNAME =
-  "rounded-2xl rounded-br-[6px] bg-[linear-gradient(145deg,var(--app-accent),var(--app-accent-deep))] px-3.5 py-2 text-[color:var(--app-accent-fg)] shadow-[0_12px_28px_-22px_var(--app-accent-deep)]";
+  "rounded-2xl rounded-br-[6px] bg-[linear-gradient(145deg,var(--app-accent),var(--app-accent-deep))] px-4 py-2 text-[color:var(--app-accent-fg)] shadow-[0_12px_28px_-22px_var(--app-accent-deep)]";
 
-export const CHAT_ASSISTANT_BODY_CLASSNAME = "px-0.5 py-1 text-foreground";
+export const CHAT_ASSISTANT_BODY_CLASSNAME = "px-0 py-1 text-foreground";
 
 /**
  * Antigravity document-first answer surface: unboxed prose directly on the canvas,
  * letting headings, code blocks, tables, and structured cards breathe without gray boxes.
  */
 export const ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME =
-  "px-0 py-0.5 text-[15px] leading-[1.65] text-foreground";
+  "px-0 py-1 text-[15px] leading-6 text-foreground";
 
 type OneChatBubbleProps = Omit<ComponentPropsWithoutRef<"div">, "children"> & {
   children: ReactNode;

@@ -1,6 +1,9 @@
 /* Mail adopts Connect's compact roles; shared chrome keeps its own frame. */
 .typography {
   composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
+  --one-type-body-size: var(--one-type-caption-size);
+  --one-type-body-line: var(--one-type-caption-line);
+  --mail-input-size: var(--one-type-caption-size);
   --type-helper-text-size: 12px;
   --type-helper-text-line: 18px;
   --type-page-subtitle-size: 12px;
@@ -31,7 +34,7 @@
   --type-form-label-size: var(--one-type-label-size);
   --type-form-label-line: 21px;
   --type-form-label-weight: 550;
-  --type-input-value-size: var(--one-type-body-size);
+  --type-input-value-size: var(--mail-input-size);
   --type-input-value-line: 22px;
   --type-input-value-weight: 400;
   --foundation-title2-size: 14px;
@@ -44,8 +47,8 @@
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
-  font-size: 14px;
-  line-height: 21px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 .typography :global([data-slot="page-header-description"]),
 .typography :global([data-slot="settings-row-description"]),
@@ -162,7 +165,8 @@
 .action:active .pill { background: var(--app-accent-tint); }
 .action:disabled { opacity: 0.6; }
 @media (max-width: 620px) {
-  .typography { --type-input-value-size: 16px; }
+  /* iOS zooms when a focused field is smaller than 16px. */
+  .typography { --mail-input-size: var(--one-type-input-mobile-floor); }
   .pill { min-width: 78px; padding-inline: 11px; }
   .utilityAction { --type-compact-button-label-size: 12px; font-size: 12px; }
 }
@@ -170,29 +174,33 @@
   .pill { min-width: 72px; padding-inline: 9px; }
 }
 
-/* Portals inherit the shared dialog title role, independently of section headings. */
-.portal {
-  --one-type-title-size: 20px;
-  --one-type-title-line: 28px;
-  --foundation-title2-size: 20px;
-  --foundation-title2-line: 28px;
-  --foundation-title2-weight: 600;
-  --foundation-title3-size: 20px;
-  --foundation-title3-line: 28px;
-  --foundation-title3-weight: 600;
-  --type-navigation-title-size: 20px;
-  --type-navigation-title-line: 28px;
+/* Connect, Tasks and consent dialogs set independent sizes in the base layer.
+   Use Mail roles only when the portal itself belongs to this workspace. */
+.typography.portal {
+  --connect-input-size: var(--mail-input-size);
+  --type-input-value-size: var(--mail-input-size);
+  --type-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --foundation-title3-size: var(--one-type-heading-size);
+  --foundation-title3-line: var(--one-type-heading-line);
+  --type-navigation-title-size: var(--one-type-title-size);
+  --type-navigation-title-line: var(--one-type-title-line);
   --type-navigation-title-weight: 600;
 }
-.portal :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
-  font-size: 20px !important;
-  line-height: 28px !important;
-  font-weight: 600 !important;
-}
-.portal :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
-  font-size: var(--one-type-caption-size) !important;
-  line-height: 18px !important;
-  font-weight: 400 !important;
+@layer base {
+  .typography.portal[role][data-slot][data-state] :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
+    font-size: var(--type-navigation-title-size) !important;
+    line-height: var(--type-navigation-title-line) !important;
+    font-weight: 600 !important;
+  }
+  .typography.portal[role][data-slot][data-state] :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: 400 !important;
+  }
+  .typography.portal :global(.ui-text-input-value) {
+    --type-input-value-size: var(--mail-input-size);
+  }
 }
 .detailPortal {
   --type-row-description-size: var(--one-type-caption-size);
@@ -204,10 +212,8 @@
 }
 .fullPageTitle,
 .callback {
-  --one-type-title-size: 28px;
-  --one-type-title-line: 36px;
-  --foundation-title1-size: 28px;
-  --foundation-title1-line: 36px;
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-line: var(--one-type-title-line);
   --foundation-title1-weight: 600;
 }
 .callbackStatus :global(p) {

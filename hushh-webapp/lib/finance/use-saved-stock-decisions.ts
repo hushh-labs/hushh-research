@@ -32,6 +32,7 @@ export function useSavedStockDecisions(
 
   useEffect(() => {
     if (!userId || !vaultKey) return;
+    if (typeof KaiHistoryService?.getLocalLatestDecisions !== "function") return;
     let active = true;
     void KaiHistoryService.getLocalLatestDecisions({ userId, vaultKey })
       .then((decisions) => {

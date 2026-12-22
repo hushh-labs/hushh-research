@@ -410,6 +410,7 @@ import {
   getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
+import { readPostSetupStarterPrompts } from "@/lib/onboarding/value-first-onboarding-state";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -4245,10 +4246,13 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
-  const welcomePrompts = useMemo(
-    () => getWelcomePrompts(welcomePromptSetIndex),
-    [welcomePromptSetIndex],
-  );
+  const welcomePrompts = useMemo(() => {
+    if (welcomePromptSetIndex === 0) {
+      const curated = readPostSetupStarterPrompts(applicationOwnerId);
+      if (curated && curated.length > 0) return curated;
+    }
+    return getWelcomePrompts(welcomePromptSetIndex);
+  }, [applicationOwnerId, welcomePromptSetIndex]);
   // One's conversational onboarding replaces the old post-setup tile card.
   const chatOnboarding = useChatOnboarding({
     userId: applicationOwnerId ?? undefined,
@@ -4716,7 +4720,12 @@ export function AgentChatWorkspace({
       if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
       return current.map(message => message === answer ? { ...message, locationChatText: text,
         locationTextScope: scope,
-        ...(message.locationReplyFor ? { text } : {}) } : message);
+        ...(message.locationReplyFor ||
+          (message.locationChatProposal?.action === "stop" &&
+            message.locationChatProposal?.stopAll &&
+            message.locationChatProposal?.autoExecute)
+          ? { text }
+          : {}) } : message);
     };
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
@@ -13865,8 +13874,10 @@ export function AgentChatWorkspace({
         id: crypto.randomUUID(),
         role: "assistant",
         ...stampNow(),
-        text: "Stopping active location sharing…",
+        text: "",
+        locationChatText: "Stopping active location sharing…",
         locationChatProposal: stopProposal,
+        locationComposerProposal: true,
         status: "done",
         renderAsPlainAssistantMessage: true,
       };
@@ -16836,13 +16847,12 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="min-w-[12.5rem] rounded-[16px]"
+                    className="min-w-[12.5rem]"
                   >
                     {modelPreference.choices.map((choice) => (
                       <SelectItem
                         key={choice.model_id}
                         value={choice.model_id}
-                        className="rounded-[10px]"
                       >
                         {choice.label}
                       </SelectItem>
@@ -16999,10 +17009,10 @@ export function AgentChatWorkspace({
                   position="popper"
                   align="start"
                   sideOffset={6}
-                  className="w-[var(--radix-select-trigger-width)] rounded-[16px]"
+                  className="w-[var(--radix-select-trigger-width)]"
                 >
                   {modelPreference.choices.map((choice) => (
-                    <SelectItem key={choice.model_id} value={choice.model_id} className="rounded-[10px]">
+                    <SelectItem key={choice.model_id} value={choice.model_id}>
                       {choice.label}
                     </SelectItem>
                   ))}
