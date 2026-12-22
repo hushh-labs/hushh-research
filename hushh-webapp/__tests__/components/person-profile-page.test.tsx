@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { toast } from "sonner";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
@@ -1879,8 +1879,6 @@ describe("PersonProfilePage packets a connection has listed", () => {
     expect(screen.getByTestId("person-profile-safety-menu")).toBeInTheDocument();
   });
 
-  beforeEach(() => { vi.mocked(toast.success).mockClear(); vi.mocked(toast.error).mockClear(); });
-
   it("sends a report for an incoming request and says so only once it is accepted", async () => {
     mocks.getViewer.mockResolvedValue(viewerProfile({
       relationship: { status: "pending_incoming", connectionId: null, connectedAt: null, requestId: "req-incoming-1" },
@@ -1917,19 +1915,12 @@ describe("PersonProfilePage packets a connection has listed", () => {
   });
 
   it.each([true, false])("says the profile link was copied only when it was (%s)", async (copied) => {
-    const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: copied ? vi.fn().mockResolvedValue(undefined) : vi.fn().mockRejectedValue(new Error("denied")) },
-      configurable: true,
-    });
-    try {
-      render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Share profile" }));
-      await waitFor(() => expect(copied ? toast.success : toast.error).toHaveBeenCalledTimes(1));
-      expect(copied ? toast.error : toast.success).not.toHaveBeenCalled();
-    } finally {
-      if (before) Object.defineProperty(navigator, "clipboard", before);
-      else delete (navigator as { clipboard?: unknown }).clipboard;
-    }
+    const writeText = async () => { if (!copied) throw new Error("denied"); };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    onTestFinished(() => { delete (navigator as { clipboard?: unknown }).clipboard; });
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Share profile" }));
+    await waitFor(() => expect(copied ? toast.success : toast.error).toHaveBeenCalledTimes(1));
+    expect(copied ? toast.error : toast.success).not.toHaveBeenCalled();
   });
 });
