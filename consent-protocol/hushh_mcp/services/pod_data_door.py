@@ -51,6 +51,8 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from typing import Any, Awaitable, Callable, Literal, Optional
 from urllib.parse import quote, unquote
 
@@ -66,6 +68,160 @@ from hushh_mcp.services.pod_marketplace_read import (
 logger = logging.getLogger(__name__)
 
 
+_MAX_FREEBUSY_ATTENDEES = 10
+
+
+def normalize_freebusy_attendee_emails(emails: list[str] | None) -> list[str]:
+    """Validate, deduplicate, and bound attendee emails for Google Calendar free/busy."""
+    if emails is None:
+        return []
+    if not isinstance(emails, list):
+        raise ValueError("attendee_emails must be a list of email addresses")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in emails:
+        if not isinstance(item, str):
+            raise ValueError("each attendee email must be a string")
+        candidate = item.strip()
+        if not candidate:
+            continue
+        if len(candidate) > 320 or any(ch.isspace() or not ch.isprintable() for ch in candidate):
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}")
+        try:
+            address = Address(addr_spec=candidate)
+        except (ValueError, IndexError, HeaderParseError) as exc:
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}") from exc
+        if (
+            not address.username
+            or not address.domain
+            or "." not in address.domain
+            or address.addr_spec != candidate
+        ):
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}")
+        key = candidate.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(candidate)
+        if len(cleaned) > _MAX_FREEBUSY_ATTENDEES:
+            raise ValueError(f"at most {_MAX_FREEBUSY_ATTENDEES} attendee emails may be checked")
+    return cleaned
+
+
+def _iso_utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+async def read_attendee_freebusy(
+    service: Any,
+    *,
+    user_id: str,
+    start_at: str,
+    end_at: str,
+    emails: list[str],
+    expected_binding: tuple[str, ...] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[datetime, datetime]]]:
+    """Query free/busy for other attendees without letting private calendars crash the read."""
+    from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+    if not emails:
+        return [], []
+    binding_kw: dict[str, Any] = (
+        {"expected_binding": expected_binding} if expected_binding is not None else {}
+    )
+    answers: dict[str, dict[str, Any]] = {}
+    attendee_fn = getattr(service, "attendee_freebusy", None)
+    try:
+        if callable(attendee_fn):
+            answers = dict(
+                await attendee_fn(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=emails,
+                    **binding_kw,
+                )
+            )
+        else:
+            raw_fb = await service.freebusy(
+                user_id=user_id,
+                start_at=start_at,
+                end_at=end_at,
+                calendar_ids=emails,
+                **binding_kw,
+            )
+            calendars = raw_fb.get("calendars") if isinstance(raw_fb, dict) else {}
+            by_name = (
+                {str(k).casefold(): v for k, v in calendars.items()}
+                if isinstance(calendars, dict)
+                else {}
+            )
+            range_start = datetime.fromisoformat(start_at.replace("Z", "+00:00"))
+            range_end = datetime.fromisoformat(end_at.replace("Z", "+00:00"))
+            for email in emails:
+                entry = by_name.get(email.casefold())
+                if not isinstance(entry, dict):
+                    answers[email] = {"status": "unknown", "reason": "unavailable", "busy": []}
+                    continue
+                errors = entry.get("errors")
+                if errors:
+                    reasons = {
+                        str(item.get("reason")) if isinstance(item, dict) else "unknown"
+                        for item in (errors if isinstance(errors, list) else [errors])
+                    }
+                    answers[email] = {
+                        "status": "unknown",
+                        "reason": "not_shared"
+                        if reasons <= {"notFound", "forbidden"}
+                        else "unavailable",
+                        "busy": [],
+                    }
+                    continue
+                try:
+                    busy = GoogleCalendarService._merged_busy_intervals(
+                        calendars={email: entry}, range_start=range_start, range_end=range_end
+                    )
+                    answers[email] = {"status": "known", "reason": None, "busy": busy}
+                except GoogleConnectionError:
+                    answers[email] = {"status": "unknown", "reason": "unavailable", "busy": []}
+    except GoogleConnectionError as exc:
+        if exc.status_code in (401, 403, 422):
+            raise
+        answers = {
+            email: {"status": "unknown", "reason": "unavailable", "busy": []} for email in emails
+        }
+
+    entries: list[dict[str, Any]] = []
+    extra_busy: list[tuple[datetime, datetime]] = []
+    for email in emails:
+        answer = answers.get(email) or {"status": "unknown", "reason": "unavailable", "busy": []}
+        if answer.get("status") == "known":
+            busy_tuples = list(answer.get("busy") or [])
+            extra_busy.extend(busy_tuples)
+            entries.append(
+                {
+                    "email": email,
+                    "status": "calendar_visible",
+                    "reason": None,
+                    "busy": [
+                        {"start": _iso_utc(left), "end": _iso_utc(right)}
+                        for left, right in busy_tuples
+                    ],
+                }
+            )
+        else:
+            entries.append(
+                {
+                    "email": email,
+                    "status": "calendar_private",
+                    "reason": str(answer.get("reason") or "not_shared"),
+                    "busy": [],
+                }
+            )
+    return entries, extra_busy
+
+
 class CalendarReadOptions(BaseModel):
     """Bounded primary-calendar reads; never owner selection or mutations."""
 
@@ -77,6 +233,7 @@ class CalendarReadOptions(BaseModel):
     limit: int = Field(default=3, ge=1, le=20)
     event_limit: int = Field(default=100, ge=1, le=250)
     query: str | None = Field(default=None, max_length=512)
+    attendee_emails: list[str] | None = Field(default=None, max_length=_MAX_FREEBUSY_ATTENDEES)
 
     @model_validator(mode="after")
     def bounded_window(self) -> "CalendarReadOptions":
@@ -89,6 +246,11 @@ class CalendarReadOptions(BaseModel):
             raise ValueError("duration only applies to openings")
         if self.operation != "events" and (self.query is not None or self.event_limit != 100):
             raise ValueError("query and event_limit only apply to events")
+        if self.attendee_emails is not None:
+            if self.operation == "events":
+                raise ValueError("attendee_emails only applies to availability and openings")
+            normalized = normalize_freebusy_attendee_emails(self.attendee_emails)
+            self.attendee_emails = normalized or None
         return self
 
 
@@ -438,6 +600,64 @@ def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> 
         ]
         if len(result["openings"]) != len(openings[: options.limit]):
             raise ValueError("calendar openings malformed")
+    if options.attendee_emails:
+        allowed_emails = {email.casefold(): email for email in options.attendee_emails}
+        raw_attendees = raw.get("attendee_availability")
+        by_email: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_attendees, list):
+            for entry in raw_attendees:
+                if not isinstance(entry, dict) or not isinstance(entry.get("email"), str):
+                    continue
+                canonical = allowed_emails.get(entry["email"].casefold())
+                if canonical is None:
+                    continue
+                raw_status = entry.get("status")
+                status = (
+                    "calendar_visible" if raw_status == "calendar_visible" else "calendar_private"
+                )
+                raw_reason = entry.get("reason")
+                reason = (
+                    raw_reason
+                    if raw_reason in {"not_shared", "unavailable"}
+                    else (None if status == "calendar_visible" else "unavailable")
+                )
+                raw_busy = entry.get("busy") if status == "calendar_visible" else []
+                projected_busy = (
+                    [
+                        {"start": item["start"], "end": item["end"]}
+                        for item in raw_busy
+                        if isinstance(item, dict)
+                        and isinstance(item.get("start"), str)
+                        and isinstance(item.get("end"), str)
+                    ]
+                    if isinstance(raw_busy, list)
+                    else []
+                )
+                by_email[canonical.casefold()] = {
+                    "email": canonical,
+                    "status": status,
+                    "reason": reason,
+                    "busy": projected_busy,
+                }
+        projected_attendees = [
+            by_email.get(
+                email.casefold(),
+                {
+                    "email": email,
+                    "status": "calendar_private",
+                    "reason": "unavailable",
+                    "busy": [],
+                },
+            )
+            for email in options.attendee_emails
+        ]
+        result["attendee_availability"] = projected_attendees
+        result["readable_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] == "calendar_visible"
+        ]
+        result["private_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] != "calendar_visible"
+        ]
     return result
 
 
@@ -1795,14 +2015,36 @@ async def _read_calendar(
         service = get_google_calendar_service()
         if options and options.operation == "availability":
             listed = await service.freebusy(user_id=owner_id, start_at=start_at, end_at=end_at)
+            if options.attendee_emails:
+                attendee_entries, _ = await read_attendee_freebusy(
+                    service,
+                    user_id=owner_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=list(options.attendee_emails),
+                )
+                listed = {**listed, "attendee_availability": attendee_entries}
         elif options and options.operation == "openings":
+            attendee_entries: list[dict[str, Any]] = []
+            extra_busy: list[tuple[datetime, datetime]] = []
+            if options.attendee_emails:
+                attendee_entries, extra_busy = await read_attendee_freebusy(
+                    service,
+                    user_id=owner_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=list(options.attendee_emails),
+                )
             listed = await service.find_openings(
                 user_id=owner_id,
                 start_at=start_at,
                 end_at=end_at,
                 duration_minutes=int(options.duration_minutes or 0),
                 limit=options.limit,
+                **({"extra_busy_intervals": extra_busy} if extra_busy else {}),
             )
+            if attendee_entries:
+                listed = {**listed, "attendee_availability": attendee_entries}
         else:
             listed = await service.list_events(
                 user_id=owner_id,

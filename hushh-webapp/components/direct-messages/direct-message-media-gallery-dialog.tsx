@@ -1,5 +1,9 @@
 "use client";
 
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
+import { DirectMessageMediaViewer, type GalleryAttachmentAccess } from "./direct-message-media-viewer";
+
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -21,7 +25,7 @@ import { directMessagePlainText } from "./direct-message-shared-content";
 
 export type DirectMessageGalleryTab = "media" | "links" | "docs" | "starred";
 
-type Props = {
+type Props = Partial<GalleryAttachmentAccess> & {
   open: boolean;
   initialTab?: DirectMessageGalleryTab;
   onOpenChange: (open: boolean) => void;
@@ -30,6 +34,7 @@ type Props = {
   starredMessageIds: readonly string[];
   onJumpToMessage: (messageId: string) => void;
   onToggleStar?: (messageId: string) => void;
+  onForward?: (message: DirectMessage) => void;
 };
 
 const TABS: ReadonlyArray<{ id: DirectMessageGalleryTab; label: string }> = [
@@ -48,14 +53,21 @@ export function DirectMessageMediaGalleryDialog({
   starredMessageIds,
   onJumpToMessage,
   onToggleStar,
+  loadAttachment,
+  isCurrentVisit,
+  onForward,
 }: Props) {
   const [activeTab, setActiveTab] = useState<DirectMessageGalleryTab>(initialTab);
   const [lastOpen, setLastOpen] = useState(open);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const selected = open ? messages.find(message => message.id === viewing && message.attachment && !message.deletedForEveryoneAt) : undefined;
+  useBackLayer(ROUTES.ONE_MESSAGES, selected ? 3 : 0, () => { setViewing(null); return true; });
   const jumpingRef = useRef(false);
 
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) setActiveTab(initialTab);
+    setViewing(null);
   }
 
   useEffect(() => {
@@ -118,6 +130,7 @@ export function DirectMessageMediaGalleryDialog({
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        onEscapeKeyDown={event => { if (selected) { event.preventDefault(); setViewing(null); } }}
         onCloseAutoFocus={(event) => {
           if (jumpingRef.current) {
             event.preventDefault();
@@ -134,6 +147,12 @@ export function DirectMessageMediaGalleryDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {selected && loadAttachment && isCurrentVisit ? <DirectMessageMediaViewer
+          key={`${selected.conversationId}:${selected.id}`} message={selected} peerLabel={peerLabel}
+          loadAttachment={loadAttachment} isCurrentVisit={isCurrentVisit}
+          onBack={() => setViewing(null)} onJump={() => jump(selected.id)}
+          onForward={onForward ? () => { jumpingRef.current = true; onOpenChange(false); onForward(selected); } : undefined}
+        /> : <>
         {/* Canonical Connect segmented tab strip: 36px rounded-[10px] track + rounded-[8px] elevated active pill */}
         <div
           role="tablist"
@@ -183,7 +202,7 @@ export function DirectMessageMediaGalleryDialog({
                     <li key={item.id}>
                       <button
                         type="button"
-                        onClick={() => jump(item.messageId)}
+                        onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
                         className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       >
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
@@ -208,7 +227,7 @@ export function DirectMessageMediaGalleryDialog({
                           </span>
                         </span>
                         <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
-                          View
+                          {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
                         </span>
                       </button>
                     </li>
@@ -234,7 +253,7 @@ export function DirectMessageMediaGalleryDialog({
                   >
                     <button
                       type="button"
-                      onClick={() => jump(item.messageId)}
+                      onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
@@ -279,7 +298,7 @@ export function DirectMessageMediaGalleryDialog({
                     <li key={item.id}>
                       <button
                         type="button"
-                        onClick={() => jump(item.messageId)}
+                        onClick={() => loadAttachment && isCurrentVisit ? setViewing(item.messageId) : jump(item.messageId)}
                         className="flex w-full items-center gap-3 rounded-[12px] p-2.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       >
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-black/[0.05] text-foreground dark:bg-white/[0.08]">
@@ -300,7 +319,7 @@ export function DirectMessageMediaGalleryDialog({
                           </span>
                         </span>
                         <span className="shrink-0 text-[12px] font-medium text-[color:var(--app-accent)]">
-                          View
+                          {loadAttachment && isCurrentVisit ? "View" : "Go to message"}
                         </span>
                       </button>
                     </li>
@@ -369,6 +388,7 @@ export function DirectMessageMediaGalleryDialog({
             )
           ) : null}
         </div>
+        </>}
       </DialogContent>
     </Dialog>
   );

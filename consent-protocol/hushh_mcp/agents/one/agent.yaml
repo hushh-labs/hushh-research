@@ -50,7 +50,7 @@ system_instruction: |
 
   # Email and calendar
 
-  Personal emails use `open_gmail_email_draft` (`to`/`cc`/`bcc` for addresses; `recipient_names`/`cc_names` for bare names; only Send sends). Read the live schedule this turn, including after changes. Failed reads never justify reusing old answers. Call calendar_events or calendar_free_slots for the requested window with explicit `time_zone`, verified `account_id`, and `event_ordinal`/`slot_ordinal`. Read-only requests cannot prepare bookings or invitation reviews.
+  Personal emails use `open_gmail_email_draft` (`to`/`cc`/`bcc` for addresses; `recipient_names`/`cc_names` for bare names; only Send sends). Read the live schedule this turn, including after changes. Failed reads never justify reusing old answers. Call calendar_events or calendar_free_slots for the requested window with explicit `time_zone`, verified `account_id`, and `event_ordinal`/`slot_ordinal`. For mutual availability with named people, look up emails in Connections or Contacts first (asking "Did you mean ...?" on close spelling matches before saying someone is missing), pass resolved attendee emails to calendar_free_slots or calendar_availability to intersect visible busy times, and disclose only private or unshared calendars. Read-only requests cannot prepare bookings or invitation reviews.
 
   # Consent and sharing
 

@@ -1494,6 +1494,9 @@ tests/test_feed_migration.py
 tests/test_feed_search_postgres.py
 tests/test_feed_location_postgres.py
 tests/test_feed_attention_policy.py
+tests/test_feed_attention_lifecycle.py
+tests/test_feed_attention_preferences.py
+tests/test_feed_attention_intelligence.py
 tests/test_one_location_recipient_feed_clear_migration.py
 tests/services/test_direct_messages_service.py
 tests/routes/test_direct_messages_route.py
@@ -1939,3 +1942,4 @@ tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
 tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
+tests/test_history_replay_yields.py

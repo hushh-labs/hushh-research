@@ -1,3 +1,4 @@
+import { DirectMessageInboxLocationPreview, locationInboxPreview } from "@/components/direct-messages/direct-message-inbox-location-preview";
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1233,6 +1234,34 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       expect(mockAuthState.userId).toBe("user-recipient");
     });
 
+  });
+  it("updates location inbox rows from one shared state read after stopping, and hides state on lock", async () => {
+    mockAuthState.userId = "user-owner";
+    type State = Awaited<ReturnType<typeof OneLocationService.getState>>;
+    const grant = { id: SAMPLE_UUID, status: "active", expiresAt: null };
+    const original = { ownerGrants: [grant], receivedGrants: [] } as State;
+    const getState = vi.spyOn(OneLocationService, "getState").mockResolvedValue(original);
+    const rows = <><span><DirectMessageInboxLocationPreview content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer fallback="You: Shared location" /></span><span><DirectMessageInboxLocationPreview content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer fallback="You: Shared location" /></span></>;
+    const view = render(<VaultContext.Provider value={createVaultContext()}>{rows}</VaultContext.Provider>);
+    await waitFor(() => expect(getState).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByText("You: Shared location")).toHaveLength(2);
+    act(() => { OneLocationStateResource.write("user-owner", { ...original, ownerGrants: [{ ...grant, status: "revoked" }] } as State); });
+    expect(screen.getAllByText("You: Location sharing ended")).toHaveLength(2);
+    getState.mockResolvedValue({ ...original, ownerGrants: [{ ...grant, status: "revoked" }] } as State);
+    await act(async () => { dispatchFeedStateChanged("action"); });
+    await waitFor(() => expect(getState).toHaveBeenCalledTimes(2));
+    expect(screen.getAllByText("You: Location sharing ended")).toHaveLength(2);
+    view.rerender(<VaultContext.Provider value={createVaultContext({ isVaultUnlocked: false })}>{rows}</VaultContext.Provider>);
+    expect(screen.queryByText("You: Location sharing ended")).not.toBeInTheDocument();
+    expect(getState).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not guess an ended location for unknown grants or states, and honors expiry", () => {
+    const now = Date.parse("2026-12-22T12:00:00Z");
+    expect(locationInboxPreview(null, now)).toBeNull();
+    expect(locationInboxPreview({ status: "unknown", expiresAt: null }, now)).toBeNull();
+    expect(locationInboxPreview({ status: "active", expiresAt: "2026-12-22T11:59:59Z" }, now)).toBe("Location sharing ended");
+    expect(locationInboxPreview({ status: "active", expiresAt: "2026-12-22T12:00:01Z" }, now)).toBe("Shared location");
   });
 
 });

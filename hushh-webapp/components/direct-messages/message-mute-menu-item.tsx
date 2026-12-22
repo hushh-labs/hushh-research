@@ -19,7 +19,7 @@ import { morphyToast } from "@hushh/morphy/ui/morphy";
 type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
-export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onMutedChanged, onFavoriteChanged }: {
+export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onMutedChanged, onFavoriteChanged, onSaved }: {
   ownerId: string;
   conversationId: string;
   getIdToken: () => Promise<string>;
@@ -27,12 +27,14 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   initialFavorite?: boolean;
   onMutedChanged?: (muted: boolean) => void;
   onFavoriteChanged?: (favorite: boolean) => void;
+  onSaved?: () => void;
 }) {
   const scope = useMemo(() => ({ ownerId, conversationId }), [ownerId, conversationId]);
   const latestScope = useRef(scope); latestScope.current = scope;
   const token = useRef(getIdToken); token.current = getIdToken;
   const onMutedChangedRef = useRef(onMutedChanged); onMutedChangedRef.current = onMutedChanged;
   const favoriteChanged = useRef(onFavoriteChanged); favoriteChanged.current = onFavoriteChanged;
+  const saved = useRef(onSaved); saved.current = onSaved;
   const hasInitialMuted = typeof initialMuted === "boolean";
   const hasInitialFavorite = typeof initialFavorite === "boolean";
   const request = useRef<{ controller: AbortController; pending: boolean; write: boolean } | null>(null);
@@ -75,6 +77,7 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
           morphyToast.success(value.favorite ? "Added to favorites" : "Removed from favorites");
           favoriteChanged.current?.(value.favorite);
         }
+        if (isWrite) saved.current?.();
       }
     } catch {
       // A failed response may follow an accepted write: read again before another toggle.

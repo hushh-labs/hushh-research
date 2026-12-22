@@ -125,3 +125,70 @@ it.each([409, 503])("keeps current proof visible when marking it read returns %s
   expect(screen.queryByText(/This case is unavailable/)).not.toBeInTheDocument();
   view.unmount();
 });
+
+it("renders pinned live SOS alerts, persistent Needs you, and proof-grade price breakdown in detail", async () => {
+  const sosCase = {
+    id: "1".repeat(64), material_version: "2".repeat(64), intent: "location_emergency",
+    agent: "location", category: "location", state: "active", why: "An emergency is active",
+    tier: 0, needs_you: false, protected: true, child_count: 1, at: "2026-12-22T10:00:00Z",
+    children: [{ source_id: "sos-1", operation_key: "location-grant:sos-1", state: "active" }],
+  };
+  const pricedCase = {
+    id: "3".repeat(64), material_version: "4".repeat(64), intent: "information_request",
+    agent: "drive", category: "drive", state: "pending", why: "A request needs your price",
+    tier: 1, needs_you: true, protected: false, next_action: "Review price", child_count: 1,
+    at: "2026-12-22T10:05:00Z", expires_at: "2026-12-27T10:05:00Z",
+    children: [{ source_id: "req-1", operation_key: "document:req-1", state: "pending" }],
+    proof: {
+      people_count: 1, scope: "drive",
+      money: { price_cents: 1000, hussh_fee_cents: 30, hussh_fee_bps: 300, processing_fee_cents: null, net_cents: null, currency: "usd" as const },
+      term_expires_at: "2026-12-27T10:05:00Z", payout_state: null, negotiation: null,
+      history: [{ state: "pending", at: "2026-12-22T10:05:00Z" }],
+    },
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [pricedCase], live: [sosCase], needs_you_preview: [pricedCase],
+    needs_you_count: 1, overflow_count: 0, unread_count: 1,
+    covered_operation_keys: ["document:req-1"], view: "for_you", config: { snooze_days: 30 },
+  });
+  mocks.attentionDetail.mockResolvedValue(pricedCase);
+  mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  expect(await screen.findByTestId("feed-attention-live")).toBeInTheDocument();
+  expect(screen.getByText("Active emergency")).toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-needs-you")).toBeInTheDocument();
+  // Deduplicated: pricedCase renders once inside Needs you, not duplicated below.
+  expect(screen.getAllByText("A request needs your price")).toHaveLength(1);
+  expect(screen.getByText("$10.00")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Review price"));
+  const moneyBox = await screen.findByTestId("feed-attention-money");
+  expect(moneyBox).toHaveTextContent("$10.00");
+  expect(moneyBox).toHaveTextContent("Hussh fee (3%)");
+  expect(moneyBox).toHaveTextContent("-$0.30");
+  expect(moneyBox).toHaveTextContent("Settled after payment");
+  expect(moneyBox).toHaveTextContent("Calculated after payment");
+  expect(screen.getByTestId("feed-attention-proof")).toHaveTextContent("1 person");
+  view.unmount();
+});
+
+it("renders quiet weekly seller earnings digest when present and omits it on zero-state", async () => {
+  mocks.attentionPage.mockResolvedValue({
+    items: [], live: [], needs_you_preview: [], needs_you_count: 0, overflow_count: 0,
+    unread_count: 0, covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 },
+    seller_digest: { subscriber_count: 3, earned_cents: 2733, scopes: ["drive"], window_days: 7 },
+  });
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  const digest = await screen.findByTestId("feed-attention-seller-digest");
+  expect(digest).toHaveTextContent("3 people accessed Drive this week");
+  expect(digest).toHaveTextContent("$27.33 earned");
+  view.unmount();
+});
