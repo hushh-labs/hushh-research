@@ -39,6 +39,9 @@ class _ContactAttendeeOffer(BaseModel):
     emails: list[str] = Field(min_length=1, max_length=25)
     groups: list[tuple[int, int]] = Field(default_factory=list, max_length=5)
     names: list[str] = Field(default_factory=list, max_length=5)
+    # Each contact's own name, lined up with ``emails``, and the turn that showed them.
+    labels: list[str] = Field(max_length=25)
+    turn: str = Field(max_length=256)
 
 
 def _conversation_id(tool_context: ToolContext) -> str:
@@ -80,12 +83,27 @@ def calendar_guest_choices(people: list[dict[str, Any]]) -> list[dict[str, Any]]
     return choices
 
 
+class ContactPick(NamedTuple):
+    """One numbered contact One passed, beside every choice the same search returned.
+
+    A number from One is a request, not the owner's pick: Calendar decides from
+    ``options``, ``shown_in`` and the owner's words whether this person is settled.
+    """
+
+    searched: str
+    email: str
+    ordinal: int
+    options: tuple[dict[str, Any], ...]
+    shown_in: str
+
+
 class ContactSelection(NamedTuple):
     """Chosen contacts, all read from one verified offer. ``names`` lines up with ``emails``."""
 
     emails: list[str]
     binding: tuple[str, ...]
     names: list[str]
+    picks: tuple[ContactPick, ...]
 
 
 async def resolve_calendar_contact_attendees(
@@ -106,7 +124,11 @@ async def resolve_calendar_contact_attendees(
         return None
     try:
         offer = _ContactAttendeeOffer.model_validate_json(resolve_request_secret(reference))
-        if offer.owner_id != owner or offer.conversation_id != _conversation_id(tool_context):
+        if (
+            offer.owner_id != owner
+            or offer.conversation_id != _conversation_id(tool_context)
+            or len(offer.labels) != len(offer.emails)
+        ):
             return None
         from hushh_mcp.pod_connectors import google_people
 
@@ -129,12 +151,31 @@ async def resolve_calendar_contact_attendees(
         )
     ):
         return None
-    chosen: dict[str, str] = {}
+    chosen: dict[str, ContactPick] = {}
     for ordinal in ordinals:
-        chosen.setdefault(offer.emails[ordinal - 1], _searched_name(offer, ordinal))
+        first, last = next(
+            (group for group in offer.groups if group[0] <= ordinal <= group[1]),
+            (1, len(offer.emails)),
+        )
+        options = tuple(
+            {
+                "name": offer.labels[number - 1],
+                "mailbox_hint": mailbox_hint(offer.emails[number - 1]),
+                "email": offer.emails[number - 1],
+                "ordinal": number,
+            }
+            for number in range(first, last + 1)
+        )
+        email = offer.emails[ordinal - 1]
+        chosen.setdefault(
+            email, ContactPick(_searched_name(offer, ordinal), email, ordinal, options, offer.turn)
+        )
     if offer.groups and len(chosen) != len(offer.groups):
         return None
-    return ContactSelection(list(chosen), offer.grant_binding, list(chosen.values()))
+    picks = tuple(chosen.values())
+    return ContactSelection(
+        list(chosen), offer.grant_binding, [pick.searched for pick in picks], picks
+    )
 
 
 def _searched_name(offer: _ContactAttendeeOffer, ordinal: int) -> str:
@@ -485,6 +526,8 @@ async def search_my_contacts(
         emails=[choice["email"] for choice in choices],
         groups=groups if queries is not None else [],
         names=names[:5],
+        labels=[choice["name"] for choice in choices],
+        turn=str(getattr(tool_context, "invocation_id", "") or ""),
     )
     tool_context.state[STATE_CONTACT_ATTENDEE_OFFER] = store_request_secret(
         offer.model_dump_json(), ttl_seconds=_OFFER_TTL_SECONDS

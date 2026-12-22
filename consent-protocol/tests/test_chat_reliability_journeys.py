@@ -221,6 +221,7 @@ async def test_explicit_removal_leaves_exactly_the_guests_the_owner_kept(chat, b
     case = CASES["calendar.explicit_removal"]
     await chat.say(case["history"][0]["user"], attendee_names=["Ari", "Bo", "Cleo", "Dev"])
     switch(chat, after)
+    chat.reader.removed[case["prompt"]] = {"Drop Bo and Dev": ["Bo", "Dev"]}
     result = await chat.say(
         case["prompt"], attendee_names=["Ari", "Cleo"], removed_guests=["Bo", "Dev"]
     )
@@ -237,10 +238,12 @@ async def test_changing_the_mailbox_leaves_one_live_review(chat, before, after):
     case = CASES["calendar.change"]
     asked = await chat.say(case["history"][0]["user"], attendee_names=["Bo"])
     assert statuses(asked) == {"Bo": "ambiguous"}
+    chat.reader.chosen[case["history"][1]["user"]] = ["Use work"]
     drafted = await chat.say(case["history"][1]["user"], attendees=["bo@work.example"])
     assert drafted["status"] == "confirmation_required"
     earlier = chat.state[PENDING]["proposal_id"]
     switch(chat, after)
+    chat.reader.chosen[case["prompt"]] = ["the personal one"]
     changed = await chat.say(case["prompt"], attendees=["bo@personal.example"])
     assert changed["status"] == "confirmation_required"
     assert chat.invited() == ["bo@personal.example"]

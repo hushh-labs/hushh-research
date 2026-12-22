@@ -23,7 +23,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_TOOL,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
-from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held
+from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
@@ -173,6 +173,11 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
 
 
 def _guest_view(guest: dict[str, Any]) -> dict[str, Any]:
+    if guest.get("source") == "selected":
+        # Good only with its own live selection. Showing the address here would invite One to
+        # pass it back as if the owner had typed it.
+        name = mailbox_hint(guest["name"]) if "@" in guest["name"] else guest["name"]
+        return {"name": name, "source": "event_or_mail_selection", "status": "pass_selection_again"}
     if guest.get("email"):
         return {"name": guest["name"], "status": "settled", "email": guest["email"]}
     if guest.get("contact_ref"):

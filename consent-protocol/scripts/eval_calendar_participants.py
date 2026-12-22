@@ -19,7 +19,8 @@ from types import SimpleNamespace
 from hushh_mcp.agents.calendar import participant_intake
 from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
 
-# (messages, already on the list, change, exact people expected in any case)
+# (messages, already on the list, change, exact people expected in any case). A name on
+# the list ending in "?" is still open; the others are settled.
 CASES: list[tuple[list[str], list[str], str, list[str]]] = [
     (
         ["schedule a meet with ankit, giri, jhumma at 5 earliest"],
@@ -89,6 +90,48 @@ CASES: list[tuple[list[str], list[str], str, list[str]]] = [
     (["my manager is Dana"], ["my manager"], "create", ["dana"]),
     (["set up a call with someone from finance at 4"], [], "create", []),
     (["take Bo off the 5pm"], [], "edit", []),
+    (["Meet Ari"], [], "create", ["ari"]),
+    (["add Giri"], ["Ari"], "create", ["giri"]),
+    (
+        ["what are ari and bo's emails?", "ok set up 30 min with both at 5"],
+        [],
+        "create",
+        ["ari", "bo"],
+    ),
+]
+
+# Who the owner leaves out, which choice they take, and who they say will be there.
+# (newest message, already on the list, removed names, chosen words, attendance)
+ANSWERS: list[tuple[str, list[str], list[str], list[str], str]] = [
+    ("not 2, use 1", ["Jhumma?"], [], ["1"], "not_said"),
+    ("2", ["Jhumma?"], [], ["2"], "not_said"),
+    ("the hushh one", ["Jhumma?", "Ari"], [], ["the hushh one"], "not_said"),
+    ("2, at 6 PM", ["Jhumma?"], [], ["2"], "not_said"),
+    ("make it 2 PM", ["Jhumma?"], [], [], "not_said"),
+    ("skip Bo and book with Ari", ["Bo?", "Ari"], ["Bo"], [], "not_said"),
+    ("leave roop, book with others", ["roop?", "Ari", "Giri"], ["roop"], [], "not_said"),
+    (
+        "ohh i don;t have mail ids of both please schedule with remaings",
+        ["roop?", "ankit?", "Giri"],
+        ["ankit", "roop"],
+        [],
+        "not_said",
+    ),
+    ("no keep everyone", ["Ari", "Drew?"], [], [], "not_said"),
+    ("don't remove Drew", ["Ari", "Drew?"], [], [], "not_said"),
+    ("Ari ko hata do aur book karo", ["Ari", "Bo"], ["Ari"], [], "not_said"),
+    ("block focus time at 6, just me", ["Ari"], ["Ari"], [], "only_owner"),
+    ("set up a call with someone from finance at 4", [], [], [], "unclear"),
+    ("make it 6 PM", ["Ari"], [], [], "not_said"),
+]
+
+
+# What an edit asks of an existing event's guest list.
+OPERATIONS: list[tuple[str, str]] = [
+    ("take Bo off the 5pm", "replace"),
+    ("make it just Ari", "replace"),
+    ("add Bo to my sync with Ari", "add"),
+    ("Move it to 6", "none"),
 ]
 
 
@@ -99,29 +142,58 @@ async def main(name: str, runs: int) -> int:
         return model
 
     agent = SimpleNamespace(canonical_model_async=canonical)
-    context = SimpleNamespace(
-        _invocation_context=SimpleNamespace(agent=agent), state={"hussh:user_id": "synthetic"}
-    )
     participant_intake.resolve_request_secret = lambda _ref: "synthetic"
-    slots, seconds = asyncio.Semaphore(6), []
+    slots = asyncio.Semaphore(8)
+    seconds: list[float] = []
 
-    async def read(case):
-        messages, on_list, change, expected = case
+    async def ask(messages, on_list, change):
+        people = [{"name": n.rstrip("?"), "settled": not n.endswith("?")} for n in on_list]
+        context = SimpleNamespace(
+            _invocation_context=SimpleNamespace(agent=agent),
+            state={"hussh:user_id": "synthetic"},
+            invocation_id="turn",
+        )
         async with slots:
             started = time.monotonic()
             intake = await participant_intake.read_participants(
-                context, change=change, messages=messages, on_list=on_list
+                context, change=change, messages=messages, on_list=people
             )
             seconds.append(time.monotonic() - started)
+        return intake
+
+    async def read(case):
+        messages, on_list, change, expected = case
+        intake = await ask(messages, on_list, change)
         got = sorted(one.phrase.casefold() for one in intake.participants) if intake else None
         return messages[-1], got, got == sorted(expected)
 
-    results = await asyncio.gather(*(read(case) for _ in range(runs) for case in CASES))
+    async def operation(case):
+        text, expected = case
+        intake = await ask([text], [], "edit")
+        got = intake and intake.operation
+        return text, got, got == expected
+
+    async def answer(case):
+        text, on_list, removed, chosen, attendance = case
+        intake = await ask([text], on_list, "create")
+        got = intake and (
+            sorted(name for one in intake.removed for name in one.names),
+            [one.phrase.casefold() for one in intake.chosen],
+            intake.attendance,
+        )
+        return text, got, got == (removed, chosen, attendance)
+
+    results = await asyncio.gather(
+        *(read(case) for _ in range(runs) for case in CASES),
+        *(answer(case) for _ in range(runs) for case in ANSWERS),
+        *(operation(case) for _ in range(runs) for case in OPERATIONS),
+    )
     missed = [(text, got) for text, got, right in results if not right]
     seconds.sort()
     print(
         f"{name}: {len(results) - len(missed)}/{len(results)} right, "
-        f"p50 {seconds[len(seconds) // 2]:.1f}s, p95 {seconds[int(len(seconds) * 0.95)]:.1f}s"
+        f"p50 {seconds[len(seconds) // 2]:.1f}s, p95 {seconds[int(len(seconds) * 0.95)]:.1f}s, "
+        f"max {seconds[-1]:.1f}s"
     )
     for text, got in missed:
         print("  missed:", json.dumps({"text": text, "got": got}, ensure_ascii=False))

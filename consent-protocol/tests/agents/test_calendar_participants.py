@@ -15,11 +15,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
-from hushh_mcp.agents.calendar.participant_intake import Participant, ParticipantIntake
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, person_lookup, request_secrets
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.services.google_calendar_proposals import SqlCalendarProposalStore
+from tests.agents.calendar_participants import intake
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat
 
 ROWS = [
@@ -132,10 +132,12 @@ async def test_a_request_that_could_not_be_read_never_becomes_nobody(chat, monke
 
 @pytest.mark.parametrize("phrase", ["Dana", "ari vale", "a@example.com"])
 async def test_a_reading_may_only_quote_the_owner(monkeypatch, phrase):
-    reading = ParticipantIntake(participants=[Participant(phrase=phrase, message_index=0)])
-    monkeypatch.setattr(participant_intake, "_ask", AsyncMock(return_value=reading))
+    text = "meet Ari, ana.a@example.com"
+    monkeypatch.setattr(
+        participant_intake, "_ask", AsyncMock(return_value=intake([phrase], messages=[text]))
+    )
     read = await participant_intake.read_participants(
-        None, change="create", messages=["meet Ari, ana.a@example.com"], on_list=[]
+        SimpleNamespace(state={}, invocation_id="t"), change="create", messages=[text], on_list=[]
     )
     assert read is None
 
@@ -182,6 +184,7 @@ async def test_a_correction_swaps_the_person_without_a_second_question(chat):
     await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
     text = "I meant Jhumma, not Drew"
     chat.reader.people[text] = [{"phrase": "Jhumma", "instead_of": "Drew"}]
+    chat.reader.operation = "correct"
     done = await chat.say(text, attendee_names=["Ari", "Jhumma"])
     assert done["status"] == "confirmation_required"
     assert chat.invited() == ["ari@example.com", "jhumma@example.com"]
@@ -190,6 +193,7 @@ async def test_a_correction_swaps_the_person_without_a_second_question(chat):
 async def test_a_title_may_not_keep_a_guest_the_owner_removed(chat):
     await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
     args = {"attendee_names": ["Ari"], "removed_guests": ["Drew"]}
+    chat.reader.removed["skip Drew and book"] = {"skip Drew": ["Drew"]}
     context = chat.context("skip Drew and book")
     result = await chat.call(context, title="Call with Ari and Drew", **args)
     assert no_card(chat, result)["reason_code"] == "calendar_title_names_removed_guest"
@@ -238,12 +242,14 @@ async def test_an_addition_stays_an_addition_and_a_new_list_stays_a_list(chat, r
     waiting = await reschedule("add Bo to it", operation="add", attendee_names=["Bo"])
     assert waiting["people"][0]["status"] == "ambiguous"
     # The answer arrives as if it were the whole list. It must not drop the current guests.
+    chat.reader.chosen["the studio one"] = ["the studio one"]
     await reschedule("the studio one", attendees=["bo@studio.example"])
     assert plan(chat) == {"add_attendees": ["bo@studio.example"]}
 
 
 async def test_a_replacement_survives_a_later_answer(chat, reschedule):
     await reschedule("make it just Bo", operation="replace", attendees=["Bo"])
+    chat.reader.chosen["the studio one"] = ["the studio one"]
     await reschedule("the studio one", add_attendees=["bo@studio.example"])
     assert plan(chat) == {"attendees": ["bo@studio.example"]}
 
@@ -278,6 +284,7 @@ async def test_retrying_with_a_suggested_name_is_not_the_owners_yes(chat, said, 
 @pytest.mark.parametrize("answer", ["yes", "yes, Mary", "Mary Chen", "I meant Mary"])
 async def test_the_owners_own_answer_settles_the_suggested_person_at_once(chat, answer):
     await chat.say("meet Mark", attendee_names=["Mark"])
+    chat.reader.chosen[answer] = [answer]
     done = await chat.say(answer, attendee_names=["Mary Chen"])
     assert done["status"] == "confirmation_required" and chat.invited() == ["mary@example.com"]
 
@@ -298,25 +305,30 @@ async def test_one_address_inside_another_authorizes_nobody(chat):
     assert done["status"] == "confirmation_required" and chat.invited() == ["joanna@example.org"]
 
 
-async def test_a_shown_address_is_matched_whole(chat):
+def tool_showed(chat, *addresses):
+    """A lookup earlier in this chat returned these addresses. The owner never typed them."""
+    part = SimpleNamespace(
+        function_response=SimpleNamespace(response={"connections": list(addresses)})
+    )
     chat.events.append(
         SimpleNamespace(
-            author="one",
-            invocation_id="turn-0",
-            content=SimpleNamespace(
-                role="user",
-                parts=[
-                    SimpleNamespace(
-                        function_response=SimpleNamespace(
-                            response={"from": "J <joanna@example.org>"}
-                        )
-                    )
-                ],
-            ),
+            author="one", invocation_id="turn-0", content=SimpleNamespace(role="user", parts=[part])
         )
     )
-    words = guest_review._Words(chat.context("hello"))
-    assert words.shown("joanna@example.org") and not words.shown("anna@example.org")
+
+
+@pytest.mark.parametrize(
+    ("text", "address"),
+    [("Meet Mark", "mary@example.com"), ("Meet Ari", "stranger@elsewhere.example")],
+)
+async def test_an_address_a_tool_showed_earlier_is_not_the_owners_choice(chat, text, address):
+    tool_showed(chat, address)
+    name = text.split()[-1]
+    context = chat.context(text)
+    for guest in (address, f"{name} <{address}>", f"{address} <{address}>"):
+        no_card(chat, await chat.call(context, attendees=[guest]))
+    later = await chat.say("make it 6 PM", hour=18, attendees=[address])
+    no_card(chat, later)
 
 
 # --- Easy answers work the first time --------------------------------------------------
@@ -341,6 +353,7 @@ async def test_choices_are_numbered_once_across_everyone(two_lists):
         3: "bo.home@example.com",
         4: "bo@studio.example",
     }
+    two_lists.reader.chosen["2 and 4"] = ["2", "4"]
     done = await two_lists.say(
         "2 and 4", attendees=["Jhumma <jdas@hussh.example>", "Bo <bo@studio.example>"]
     )
@@ -350,9 +363,11 @@ async def test_choices_are_numbered_once_across_everyone(two_lists):
 
 async def test_numbers_stay_the_same_while_some_are_still_open(two_lists):
     await two_lists.say("meet Jhumma and Bo", attendee_names=["Jhumma", "Bo"])
+    two_lists.reader.chosen["2"] = ["2"]
     left = await two_lists.say("2", attendees=["Jhumma <jdas@hussh.example>"])
     bo = next(p for p in left["people"] if p["name"] == "Bo")
     assert [choice["number"] for choice in bo["choices"]] == [3, 4]
+    two_lists.reader.chosen["4 please"] = ["4"]
     done = await two_lists.say("4 please", attendees=["Bo <bo@studio.example>"])
     assert done["status"] == "confirmation_required"
 
@@ -360,6 +375,7 @@ async def test_numbers_stay_the_same_while_some_are_still_open(two_lists):
 @pytest.mark.parametrize("answer", ["2", "#2", "the second one", "the hussh one", "2, at 6 PM"])
 async def test_a_short_answer_settles_the_choice_without_another_question(two_lists, answer):
     await two_lists.say("meet Jhumma", attendee_names=["Jhumma"])
+    two_lists.reader.chosen[answer] = [answer.split(",")[0]]
     done = await two_lists.say(answer, attendees=["jdas@hussh.example"])
     assert done["status"] == "confirmation_required"
 
@@ -367,11 +383,13 @@ async def test_a_short_answer_settles_the_choice_without_another_question(two_li
 @pytest.mark.parametrize("answer", ["2 PM", "at 2", "make it 2:30", "1", "the first one"])
 async def test_a_time_or_another_number_never_picks_the_choice(two_lists, answer):
     await two_lists.say("meet Jhumma", attendee_names=["Jhumma"])
+    two_lists.reader.chosen[answer] = [answer] if answer in ("1", "the first one") else []
     no_card(two_lists, await two_lists.say(answer, attendees=["jdas@hussh.example"]))
 
 
 async def test_skipping_someone_and_booking_takes_one_message(chat):
     await chat.say("meet Giri and Dev", attendee_names=["Giri", "Dev"])
+    chat.reader.removed["skip dev and book"] = {"skip dev": ["Dev"]}
     done = await chat.say("skip dev and book", attendee_names=["Giri"], removed_guests=["Dev"])
     assert done["status"] == "confirmation_required" and chat.invited() == ["giri@example.com"]
 
@@ -505,6 +523,8 @@ def contacts(monkeypatch, chat):
             emails=[email for _, email in people],
             groups=[(i, i) for i in range(1, len(people) + 1)],
             names=[name for name, _ in people],
+            labels=[name for name, _ in people],
+            turn=f"turn-{chat.turn}",
         )
         chat.state[contacts_tool.STATE_CONTACT_ATTENDEE_OFFER] = (
             request_secrets.store_request_secret(value.model_dump_json())

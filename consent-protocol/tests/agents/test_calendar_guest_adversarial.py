@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hushh_mcp.agents.calendar import guest_review, owner_answer, tools
+from hushh_mcp.agents.calendar import guest_review, tools
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, person_lookup
 from hushh_mcp.one_adk.chat_task_state import STATE_REVIEW_WITHDRAWN, chat_task_instruction
@@ -91,6 +91,7 @@ async def test_a_name_the_model_left_out_blocks_even_with_a_neutral_title(chat, 
     denied = await chat.say("6 PM please", attendee_names=["Ari"], removed_guests=[missing])
     assert blocked(chat, denied)
     assert denied["reason_code"] == "calendar_guest_removal_unconfirmed"
+    chat.reader.removed[f"leave {missing} out"] = {f"leave {missing} out": [missing]}
     done = await chat.say(f"leave {missing} out", attendee_names=["Ari"], removed_guests=[missing])
     assert done["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
 
@@ -179,6 +180,8 @@ async def test_a_second_call_is_never_the_owners_answer(chat, answer):
 async def test_clear_owner_words_do_remove_a_guest(chat, answer):
     await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
     await chat.say("6 PM", hour=18, removed_guests=["Drew"])
+    if "Drew" in answer:
+        chat.reader.removed[answer] = {answer: ["Drew"]}
     done = await chat.say(answer, attendee_names=["Ari"], removed_guests=["Drew"])
     assert done["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
 
@@ -191,25 +194,16 @@ async def test_a_yes_to_something_else_does_not_remove_anyone(chat):
     assert blocked(chat, late)
 
 
-def test_removal_words_apply_to_the_person_they_name():
-    assert owner_answer.removes("drop Bo and keep Ari", "Bo", ["Ari"])
-    assert not owner_answer.removes("drop Bo and keep Ari", "Ari", ["Bo"])
-    assert not owner_answer.removes("drop Bo", "Ari", ["Bo"], just_asked=True)
-    assert owner_answer.removes("Drew ko hata do", "Drew", [])
-    assert not owner_answer.removes("Drew ko mat hatao", "Drew", [])
-
-
-def test_a_removal_reaches_only_the_names_it_covers():
-    everyone = ["Bo", "Dev", "Cy", "Ari"]
-    dropped = [
-        name
-        for name in everyone
-        if owner_answer.removes(
-            "drop Bo, Dev and Cy, Ari is coming", name, [n for n in everyone if n != name]
-        )
-    ]
-    assert dropped == ["Bo", "Dev", "Cy"]
-    assert not owner_answer.removes("Drew is coming, leave Ari out", "Drew", ["Ari"])
+async def test_leaving_one_person_out_keeps_the_others(chat):
+    text = "skip Bo and book with Ari"
+    chat.reader.removed[text] = {"skip Bo": ["Bo"]}
+    await chat.say("meet Ari and Bo", attendee_names=["Ari", "Bo"])
+    # One may leave the removal out, or try to take Ari off with it.
+    context = chat.context(text)
+    wrong = await chat.call(context, removed_guests=["Bo", "Ari"])
+    assert blocked(chat, wrong) and wrong["waiting"] == ["Ari"]
+    done = await chat.call(context)
+    assert done["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
 
 
 async def test_new_meeting_cannot_shed_guests_after_a_no(chat):
@@ -221,6 +215,16 @@ async def test_new_meeting_cannot_shed_guests_after_a_no(chat):
 
 
 # --- Google Contacts -------------------------------------------------------------------
+
+
+def juno(searched, turn):
+    option = {
+        "name": "Juno",
+        "mailbox_hint": "j... (private.example)",
+        "email": "juno@private.example",
+        "ordinal": 1,
+    }
+    return contacts_tool.ContactPick(searched, option["email"], 1, (option,), turn)
 
 
 @pytest.fixture
@@ -241,8 +245,11 @@ def contacts(monkeypatch, chat):
         contacts_tool,
         "resolve_calendar_contact_attendees",
         AsyncMock(
-            side_effect=lambda *_: contacts_tool.ContactSelection(
-                ["juno@private.example"], BINDING, [grant.name]
+            side_effect=lambda context, _: contacts_tool.ContactSelection(
+                ["juno@private.example"],
+                BINDING,
+                [grant.name],
+                (juno(grant.name, context.invocation_id),),
             )
         ),
     )
@@ -273,8 +280,10 @@ async def test_a_chosen_contact_survives_a_time_change_without_its_address(chat,
 
 async def test_a_contact_is_never_labelled_with_its_address(chat, contacts):
     contacts.name = "juno@private.example"
-    await chat.say("meet them", contact_ordinals=[1])
-    assert "juno@private.example" not in json.dumps(chat.state, default=str)
+    done = await chat.say("meet juno@private.example", contact_ordinals=[1])
+    assert done["status"] == "confirmation_required"
+    [guest] = guest_review.load_roster(chat.context("x"), "create").guests
+    assert "@" not in guest.name and not guest.email
 
 
 async def test_a_changed_grant_keeps_the_guest_and_asks_to_choose_again(chat, contacts):
