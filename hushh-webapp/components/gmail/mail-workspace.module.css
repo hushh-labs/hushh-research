@@ -183,17 +183,17 @@
   --type-compact-button-label-size: var(--one-type-action-size);
   --foundation-title3-size: var(--one-type-heading-size);
   --foundation-title3-line: var(--one-type-heading-line);
-  --type-navigation-title-size: var(--one-type-title-size);
-  --type-navigation-title-line: var(--one-type-title-line);
+  --type-navigation-title-size: 16px;
+  --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
 }
 @layer base {
-  .typography.portal[role][data-slot][data-state] :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
+  .typography.portal[role][data-slot] :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
     font-size: var(--type-navigation-title-size) !important;
     line-height: var(--type-navigation-title-line) !important;
     font-weight: 600 !important;
   }
-  .typography.portal[role][data-slot][data-state] :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
+  .typography.portal[role][data-slot] :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
     font-size: var(--one-type-caption-size) !important;
     line-height: var(--one-type-caption-line) !important;
     font-weight: 400 !important;
