@@ -16,9 +16,11 @@ fails its checks there is no answer, and Calendar prepares no review.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any, Literal
@@ -33,8 +35,12 @@ from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 logger = logging.getLogger(__name__)
 
 _GENE = "agent_calendar_participant_intake"
-_ATTEMPTS = 2
-_TIMEOUT_SECONDS = 10
+STATE_UNREAD = "temp:hussh:calendar_intake_unread_turn"
+# At most two readings and one wait. The second starts when the first is slow or wrong,
+# and the first good answer wins. After that the turn has no more, whatever One calls.
+_READINGS = 2
+_SECOND_AFTER_SECONDS = 5.0
+_TOTAL_SECONDS = 14.0
 # A longer message is a pasted text: repeating all of it back would only time out.
 _MAX_ACCOUNTED_WORDS = 80
 
@@ -171,6 +177,37 @@ def _problem(intake: ParticipantIntake, messages: list[str], on_list: list[str])
     return ""
 
 
+async def _first_good_reading(
+    context: Any, request: dict[str, Any], messages: list[str], names: list[str]
+) -> ParticipantIntake | None:
+    ends = time.monotonic() + _TOTAL_SECONDS
+    running: set[asyncio.Task[ParticipantIntake]] = set()
+    started = 0
+    try:
+        while (left := ends - time.monotonic()) > 0 and (running or started < _READINGS):
+            if started < _READINGS:
+                running.add(asyncio.create_task(_ask(context, dict(request), seconds=left)))
+                started += 1
+            wait = left if started == _READINGS else min(left, _SECOND_AFTER_SECONDS)
+            done, running = await asyncio.wait(
+                running, timeout=wait, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                if (error := task.exception()) is not None:
+                    outcome = type(error).__name__
+                    request["fix"] = "The answer did not match the schema."
+                elif problem := _problem(task.result(), messages, names):
+                    outcome, request["fix"] = "rejected", problem
+                else:
+                    return task.result()
+                logger.info("calendar.participant_intake outcome=failed reason=%s", outcome)
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+    return None
+
+
 async def read_participants(
     context: Any,
     *,
@@ -180,28 +217,27 @@ async def read_participants(
 ) -> ParticipantIntake | None:
     """The people these messages ask for, or None when they could not be read.
 
-    ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``.
+    ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``. A
+    failure is final for the turn, so a slow model costs the owner one bounded wait and
+    never one wait for each call One makes.
     """
+    turn = str(getattr(context, "invocation_id", "") or "")
+    if turn and context.state.get(STATE_UNREAD) == turn:
+        return None
     request: dict[str, Any] = {
         "change": change,
         "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
         "already_on_list": on_list,
     }
-    names = [str(one["name"]) for one in on_list]
-    for _ in range(_ATTEMPTS):
-        try:
-            intake = await _ask(context, request, seconds=_TIMEOUT_SECONDS)
-        except Exception as exc:  # noqa: BLE001 - an unread request never becomes "nobody"
-            logger.info("calendar.participant_intake outcome=failed error=%s", type(exc).__name__)
-            continue
-        if not (problem := _problem(intake, messages, names)):
-            logger.info(
-                "calendar.participant_intake outcome=read people=%d", len(intake.participants)
-            )
-            return intake
-        request["fix"] = problem
-        logger.info("calendar.participant_intake outcome=rejected")
-    return None
+    intake = await _first_good_reading(
+        context, request, messages, [str(one["name"]) for one in on_list]
+    )
+    if intake is None:
+        context.state[STATE_UNREAD] = turn
+        logger.info("calendar.participant_intake outcome=unread")
+    else:
+        logger.info("calendar.participant_intake outcome=read people=%d", len(intake.participants))
+    return intake
 
 
 __all__ = [

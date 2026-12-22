@@ -7,7 +7,6 @@ Everything is synthetic: no model, network or real address book.
 from __future__ import annotations
 
 import json
-import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -19,6 +18,7 @@ from hushh_mcp.one_adk import contacts_tool, person_lookup
 from hushh_mcp.one_adk.chat_task_state import STATE_REVIEW_WITHDRAWN, chat_task_instruction
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
+from tests.agents.calendar_participants import use_contacts_grant
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat, _Log
 
 BINDING = ("credential", "subject", "1", "contacts.readonly")
@@ -234,12 +234,7 @@ def contacts(monkeypatch, chat):
 
     grant = SimpleNamespace(binding=BINDING)
     monkeypatch.setattr(pod_connector_tools, "pod_tool_owner", AsyncMock(return_value="owner"))
-    # The real module loads only inside an owner's own cloud agent.
-    monkeypatch.setitem(
-        sys.modules,
-        "hushh_mcp.pod_connectors.google_people",
-        SimpleNamespace(contacts_grant_binding=lambda *_: grant.binding),
-    )
+    use_contacts_grant(monkeypatch, lambda *_: grant.binding)
     grant.name = "Juno"
     monkeypatch.setattr(
         contacts_tool,

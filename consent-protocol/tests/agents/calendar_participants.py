@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import sys
+from types import SimpleNamespace
 
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
@@ -16,6 +18,18 @@ from hushh_mcp.agents.calendar.participant_intake import (
 CAST = (
     "Ari Bo Cy Drew Ros Kit Dev Cleo Juno Quinn Mark Nali Robin Alex Taylor Jhumma Giri Kushal"
 ).split()
+
+
+def use_contacts_grant(monkeypatch, binding):
+    """Stand in for the Contacts reader, which loads only inside an owner's own cloud agent.
+
+    The real one may already be loaded by another test, so both ways of importing it change.
+    """
+    import hushh_mcp.pod_connectors as package
+
+    reader = SimpleNamespace(contacts_grant_binding=binding, ContactsUnavailable=OSError)
+    monkeypatch.setitem(sys.modules, "hushh_mcp.pod_connectors.google_people", reader)
+    monkeypatch.setattr(package, "google_people", reader, raising=False)
 
 
 def intake(people=(), *, messages=(), **fields):

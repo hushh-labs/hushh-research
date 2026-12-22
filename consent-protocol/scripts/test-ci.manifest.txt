@@ -126,6 +126,7 @@ tests/agents/test_calendar_guest_clarification.py
 tests/agents/test_calendar_guest_adversarial.py
 tests/agents/test_calendar_guest_review.py
 tests/agents/test_calendar_participants.py
+tests/agents/test_calendar_owner_evidence.py
 tests/agents/test_calendar_review_boundary.py
 tests/agents/test_calendar_conversation_compatibility.py
 tests/agents/test_calendar_slot_matrix.py

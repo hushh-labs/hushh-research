@@ -19,7 +19,7 @@ from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, person_lookup, request_secrets
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.services.google_calendar_proposals import SqlCalendarProposalStore
-from tests.agents.calendar_participants import intake
+from tests.agents.calendar_participants import intake, use_contacts_grant
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat
 
 ROWS = [
@@ -503,17 +503,11 @@ async def test_a_second_cancel_never_reports_that_the_change_went_ahead():
 @pytest.fixture
 def contacts(monkeypatch, chat):
     """The real offer and selection code, with a grant that can be changed mid-call."""
-    import sys
-
     from hushh_mcp.one_adk import pod_connector_tools
 
     binding = ("credential", "subject", "1", "contacts.readonly")
     monkeypatch.setattr(pod_connector_tools, "pod_tool_owner", AsyncMock(return_value="owner"))
-    monkeypatch.setitem(
-        sys.modules,
-        "hushh_mcp.pod_connectors.google_people",
-        SimpleNamespace(contacts_grant_binding=lambda *_: binding, ContactsUnavailable=OSError),
-    )
+    use_contacts_grant(monkeypatch, lambda *_: binding)
 
     def offer(*people):
         value = contacts_tool._ContactAttendeeOffer(

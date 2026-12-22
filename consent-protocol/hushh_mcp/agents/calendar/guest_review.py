@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from hushh_mcp.agents.calendar import owner_answer
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
 from hushh_mcp.agents.calendar.participant_intake import (
+    Chosen,
     Participant,
     ParticipantIntake,
     Removed,
@@ -44,6 +45,7 @@ from hushh_mcp.agents.calendar.participant_intake import (
 from hushh_mcp.agents.calendar.request_scope import (
     _extract_user_content_text,
     current_user_messages,
+    scope_receipt,
 )
 from hushh_mcp.one_adk.contacts_tool import (
     ContactPick,
@@ -513,12 +515,39 @@ def _evidence(context: Any, turn: str) -> _Evidence:
     return _Evidence(turn=turn)
 
 
+def _exact_answer(context: Any, messages: list[str], held: list[Guest]) -> ParticipantIntake | None:
+    """A reply that is only an offered number or one mailbox needs no second reading."""
+    if len(messages) != 1:
+        return None
+    text = messages[0].strip()
+    reading = nobody_said()
+    offered = {row.get("number") for g in held if g.open for row in _offers(g.lookup)}
+    if text.isdecimal() and int(text) in offered:
+        reading.chosen.append(Chosen(phrase=text, message_index=0))
+        return reading
+    if _usable_address(text) != text.casefold():
+        return None
+    if any(guest.open for guest in held):
+        return reading  # Someone was waiting for an address, and this is one.
+    receipt = scope_receipt(context)
+    if not held and receipt and receipt.get("continuation"):
+        # The request assessment already found this to be the answer to "Who should join?".
+        reading.attendance, reading.operation = "named", "add"
+        reading.participants.append(
+            Participant(phrase=text, message_index=0, meeting=1, instead_of="")
+        )
+        return reading
+    return None
+
+
 async def _read_request(
     context: Any, action: Action, messages: list[str], held: list[Guest], unplaced: list[str]
 ) -> ParticipantIntake | None:
     """The intake for these messages, read once however many calls this turn makes."""
     if not messages:
         return nobody_said()
+    if (exact := _exact_answer(context, messages, held)) is not None:
+        return exact
     on_list = [
         *({"name": guest.name, "settled": not guest.open} for guest in held),
         *({"name": name, "settled": False} for name in unplaced),
