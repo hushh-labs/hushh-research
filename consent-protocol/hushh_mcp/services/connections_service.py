@@ -3881,7 +3881,7 @@ class ConnectionsService:
                 "connectionId": str(r.get("connection_id") or ""),
                 "userId": str(r.get("user_id") or ""),
                 "publicPersonRef": public_person_refs.get(str(r.get("user_id") or "")),
-                "displayName": label_from_identity_row(r, allow_email_handle=False) or None,
+                "displayName": label_from_identity_row(r, allow_email_handle=True) or None,
                 "photoUrl": r.get("photo_url"),
                 "email": r.get("email"),
                 "emailVerified": r.get("email_verified") is True,
@@ -3917,7 +3917,7 @@ class ConnectionsService:
         offset = (normalized_page - 1) * normalized_limit
 
         candidates_sql = f"""
-            WITH filtered AS (
+            WITH base_connections AS (
               SELECT
                 connection.id AS connection_id,
                 CASE
@@ -3925,13 +3925,29 @@ class ConnectionsService:
                   ELSE connection.user_a_id
                 END AS user_id,
                 identity.display_name, COALESCE(NULLIF(BTRIM(identity.custom_photo_url), ''), NULLIF(BTRIM(identity.photo_url), '')) AS photo_url, identity.email, identity.email_verified, identity.phone_number, identity.phone_verified, connection.created_at,
-                LOWER(BTRIM(COALESCE(
-                  NULLIF(identity.display_name, ''),
-                  CASE
+                LOWER(CASE
+                  WHEN NULLIF(BTRIM(identity.display_name), '') IS NOT NULL
+                   AND BTRIM(identity.display_name) <> CASE
+                     WHEN connection.user_a_id = :user_id THEN connection.user_b_id
+                     ELSE connection.user_a_id
+                   END
+                   AND LOWER(BTRIM(identity.display_name)) NOT LIKE 'ria:%'
+                   AND BTRIM(identity.display_name) !~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
+                   AND NOT (
+                     POSITION(' ' IN BTRIM(identity.display_name)) = 0
+                     AND LENGTH(BTRIM(identity.display_name)) >= 20
+                     AND POSITION('@' IN BTRIM(identity.display_name)) = 0
+                   ) THEN BTRIM(identity.display_name)
+                  WHEN NULLIF(BTRIM(SPLIT_PART(COALESCE(identity.email, ''), '@', 1)), '') IS NOT NULL
+                   AND NOT (
+                     POSITION(' ' IN BTRIM(SPLIT_PART(identity.email, '@', 1))) = 0
+                     AND LENGTH(BTRIM(SPLIT_PART(identity.email, '@', 1))) >= 20
+                   ) THEN BTRIM(SPLIT_PART(identity.email, '@', 1))
+                  ELSE CASE
                     WHEN connection.user_a_id = :user_id THEN connection.user_b_id
                     ELSE connection.user_a_id
                   END
-                ))) AS normalized_name
+                END) AS normalized_name
               FROM connections connection
               LEFT JOIN actor_identity_cache identity
                 ON identity.user_id = CASE
@@ -3986,19 +4002,6 @@ class ConnectionsService:
                   )), 'hex')
                 )
                 AND (
-                  :query = ''
-                  OR POSITION(
-                    :query IN LOWER(BTRIM(COALESCE(
-                      NULLIF(identity.display_name, ''),
-                      CASE
-                        WHEN connection.user_a_id = :user_id
-                        THEN connection.user_b_id
-                        ELSE connection.user_a_id
-                      END
-                    )))
-                  ) > 0
-                )
-                AND (
                   :audience = 'all'
                   OR EXISTS (
                     SELECT 1
@@ -4011,6 +4014,14 @@ class ConnectionsService:
                       AND {_RIA_VERIFIED_STATUS_SQL}
                   )
                 )
+            ),
+            filtered AS (
+              SELECT * FROM base_connections
+              WHERE (
+                :query = ''
+                OR POSITION(:query IN normalized_name) > 0
+                OR POSITION(:query IN LOWER(BTRIM(COALESCE(email, '')))) > 0
+              )
             )
         """  # nosec B608 # the RIA predicate is a static module constant.
         candidate_params = {
@@ -4106,7 +4117,7 @@ class ConnectionsService:
                 "connectionId": str(row.get("connection_id") or ""),
                 "userId": str(row.get("user_id") or ""),
                 "publicPersonRef": public_person_refs.get(str(row.get("user_id") or "")),
-                "displayName": label_from_identity_row(row, allow_email_handle=False) or None,
+                "displayName": label_from_identity_row(row, allow_email_handle=True) or None,
                 "photoUrl": row.get("photo_url"),
                 "email": row.get("email"),
                 "createdAt": row.get("created_at"),

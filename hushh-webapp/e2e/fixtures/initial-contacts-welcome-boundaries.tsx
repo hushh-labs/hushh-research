@@ -26,7 +26,10 @@ export const createConnectCircleActions = () => actions;
 export const OneLocationService = {
   listCircles: async () => [],
   listCircleMembersPage: async () => ({ items: [], hasMore: false }),
-  ensureTrustedSystemCircle: async () => ({ id: "trusted", name: "Trusted" }),
+  ensureTrustedSystemCircle: async () => {
+    if ((window as Window & { __trustedFails?: boolean }).__trustedFails) throw new Error("fixture");
+    return { id: "trusted", name: "Trusted" };
+  },
 };
 export const ReferralService = { getSummary: async () => ({ link: "https://one.example.test/invite/aarav" }) };
 export const buildInviteToOneShare = () => ({ url: "https://one.example.test" });
