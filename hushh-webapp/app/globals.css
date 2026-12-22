@@ -14506,7 +14506,6 @@ input[type="password"]::-ms-clear,
   right: 0;
 }
 
-<<<<<<< Updated upstream
 /* Report 3 Fix 6 (I2) & Fix 12 (F26):
  * 1) Move Sonner toast close cross out of its unlayered top-left overhang to
  *    a standardized top-right 40px tap target inside the toast frame.
@@ -14731,4 +14730,3 @@ input[type="password"]::-ms-clear,
     }
   }
 }
->>>>>>> Stashed changes
