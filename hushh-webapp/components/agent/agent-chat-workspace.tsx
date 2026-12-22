@@ -8805,7 +8805,8 @@ export function AgentChatWorkspace({
 
     if (!affirmative) {
       const isCancel = isBareNegativeReviewReply(text) || isNaturalCancelReply(text);
-      if (isCancel && cards.length === 1 && directive && calendarTyped) {
+      // Cancelling is always safe, so it works even on a card that needs a tap to confirm.
+      if (isCancel && cards.length === 1 && directive && calendarPayload) {
         echoTypedReply(text, "calendar-cancel-reply");
         cancelCalendarDirective();
         return true;
@@ -14762,7 +14763,27 @@ export function AgentChatWorkspace({
     setPendingSpecialistDirective(null);
     setCalendarSlot(null);
     setPendingSlot(null);
-    toast.info("Calendar change cancelled. Nothing was changed.", { className: calendarType.toast });
+    const cancelled = () =>
+      toast.info("Calendar change cancelled. Nothing was changed.", { className: calendarType.toast });
+    const payload = pendingSpecialistDirective?.directive.payload as Record<string, unknown> | undefined;
+    const proposalId = payload?.type === "calendar.execute_proposal" ? String(payload.proposalId ?? "") : "";
+    if (!proposalId) {
+      cancelled();
+      return;
+    }
+    // The card closes at once. The message waits for the server to expire the review.
+    const token = getVaultOwnerToken();
+    void (token && applicationOwnerId
+      ? GoogleCalendarService.cancelProposal({
+          vaultOwnerToken: token,
+          userId: applicationOwnerId,
+          proposalId,
+        })
+      : Promise.reject(new Error("Unlock your vault to cancel this Calendar review. It may still be open."))
+    ).then(cancelled, (error: unknown) =>
+      toast.error(error instanceof Error ? error.message : "Could not cancel this Calendar review.", {
+        className: calendarType.toast,
+      }));
   };
   const renderCalendarConnectCard = (directive: SpecialistDirectiveEvent) => {
     const { payload } = directive.directive;

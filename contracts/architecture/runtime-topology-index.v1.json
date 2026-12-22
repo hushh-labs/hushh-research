@@ -1405,7 +1405,9 @@
       "exact_tables": [
         "feed_attention_activations",
         "feed_attention_case_state",
-        "feed_attention_preferences"
+        "feed_attention_favourites",
+        "feed_attention_preferences",
+        "feed_attention_settings"
       ],
       "id": "feed_attention_owner_presentation",
       "lifecycle_status": "uat_synthetic",
@@ -8044,11 +8046,11 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "9fdff5e474533974c9dcff52e82545eadfac34f59df09681c149a466ecd5d9f9",
-    "agent_registry": "8ee18a1d7136efb647cdaf09696a87bc1462965582f1033f440250671ddf0431",
+    "agent_registry": "15217929d7c750000637bcb2dc10f768f998b031bd158b3e362eac493013f889",
     "cache_manifest": "c7d8f234f747152fe673331fb3f0f23e73ba4e7da24342fad12144c4b85129d5",
-    "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
+    "data_plane": "9e20dd6ee701fb0522044dc3791f389f54c24089254ef0001df623f6487fad6a",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "fdd3816ca6174d3dd6659d819e20de4e880d253bf9100956e34131b78a155a4a",
+    "one_specialist_tools": "eccb002cd086d30a3800e2a2f6bf0354327a527f0567f325b2c14f50f53f5109",
     "route_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
     "route_layout": "938d2d7382e7a66531ffddb57804429b58008af77d2524ae258a5396135c9ee7",
     "surface_map": "241c20e1424657e8f51915f4083babc31928d30a5f3ebcda514fc94df0bb7ea1",

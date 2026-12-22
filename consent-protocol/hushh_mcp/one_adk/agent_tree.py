@@ -1830,8 +1830,8 @@ async def open_gmail_email_draft(
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
     active connections, never guesses an address, and reports an ambiguous or
     unknown name instead of opening the draft. When that question offers
-    choices, put the refs of the ones the owner picks in recipient_choices,
-    comma-separated, for To. Set to_self=True when the owner asks to email
+    choices, put the numbers (or refs) of the ones the owner picks in
+    recipient_choices, comma-separated. Set to_self=True when the owner asks to email
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
@@ -1860,9 +1860,9 @@ async def open_gmail_email_draft(
 
     from hushh_mcp.agents.email.chat_tools import resolve_owner_gmail_address
     from hushh_mcp.one_adk.email_draft_tool import (
-        draft_envelope,
         draft_field_refusal,
         draft_opened_result,
+        resolve_draft,
     )
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
@@ -1904,7 +1904,7 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await draft_envelope(user_id, fields, tool_context.state)
+    envelope = await resolve_draft(user_id, fields, tool_context)
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
@@ -2897,12 +2897,12 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
     )
-    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools, load_tools
+    from hushh_mcp.one_adk.tool_scoping import build_load_tools, deduplicate_root_roster_tools
 
     tools.extend(
         [
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
-            load_tools,
+            build_load_tools(),
             CoreFilesToolset(),
             PersonalLedgerToolset(),
             PreferencesToolset(),
@@ -3023,6 +3023,13 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
     if isinstance(tools_dict, dict) and excluded:
         for excluded_name in excluded:
             tools_dict.pop(excluded_name, None)
+
+
+def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
+    from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+
+    record_chat_task_facts(tool, tool_context, tool_response)
+    return after_external_read_tool(tool, args, tool_context, tool_response)
 
 
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
@@ -3147,7 +3154,9 @@ def build_one_text_agent(
     text_model = _resolve_text_model(model, vertex_project=vertex_project)
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
+    from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
+    from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
@@ -3201,9 +3210,12 @@ def build_one_text_agent(
             settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
+            # A typed "cancel it" ends the prepared card before One answers.
+            withdraw_rejected_review,
         ],
         before_tool_callback=_before_one_tool,
-        after_tool_callback=after_external_read_tool,
+        after_tool_callback=_after_one_tool,
+        after_agent_callback=log_turn_trace,
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[

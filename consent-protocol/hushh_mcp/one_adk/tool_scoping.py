@@ -38,6 +38,7 @@ execution and ``before_tool`` callbacks, never in declaration visibility.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -609,19 +610,34 @@ def join_tool_families(state: Any, families: Iterable[str]) -> None:
     _record_families(state, list(dict.fromkeys([*active_tool_families(state), *added])))
 
 
+def blocked_tool_families() -> frozenset[str]:
+    """Families this deployment's policy refuses, so One is never told it has them.
+
+    Google Contacts runs only in the owner's own cloud. A connector that is merely
+    not connected yet is still offered: the owner can connect it here.
+    """
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_owner_cloud import owner_cloud_agent
+
+    return frozenset() if not pod_mode() or owner_cloud_agent() else frozenset({"contacts"})
+
+
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
     state = getattr(tool_context, "state", None)
     requested = [str(item or "").strip().lower() for item in families or []]
-    loaded = _clean_families(requested)
+    blocked = blocked_tool_families()
+    unavailable = [item for item in _clean_families(requested) if item in blocked]
+    loaded = [item for item in _clean_families(requested) if item not in blocked]
     unknown = [item for item in dict.fromkeys(requested) if item and item not in TOOL_FAMILIES]
     join_tool_families(state, loaded)
     tools = {family: sorted(TOOL_FAMILIES[family][1]) for family in loaded}
     return {
-        "status": "ok" if loaded else "unknown_family",
+        "status": "ok" if loaded else "unavailable_here" if unavailable else "unknown_family",
         "loaded": loaded,
         "unknown": unknown,
-        "available": sorted(TOOL_FAMILIES),
+        **({"unavailable_here": unavailable} if unavailable else {}),
+        "available": sorted(set(TOOL_FAMILIES) - blocked),
         "tools": tools,
         "note": (
             "Loaded tools are available on your next step in this turn. A connector "
@@ -631,15 +647,37 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     }
 
 
-load_tools.__doc__ = (
-    "Load a family of tools before using it. Core tools are always loaded; call this "
-    "first whenever the request needs a family below, then call the loaded tool in "
-    "the same turn (loading a domain skill with load_skill loads its families too). "
-    "Loading is safe, does nothing visible, and stays loaded for the rest of the "
-    "conversation. Families:\n"
-    + "\n".join(f"- {family}: {summary}" for family, (summary, _) in TOOL_FAMILIES.items())
-    + '\n\nArgs:\n  families: Family ids to load, for example ["calendar_read"].'
-)
+def _load_tools_doc(blocked: frozenset[str] = frozenset()) -> str:
+    return (
+        "Load a family of tools before using it. Core tools are always loaded; call this "
+        "first whenever the request needs a family below, then call the loaded tool in "
+        "the same turn (loading a domain skill with load_skill loads its families too). "
+        "Loading is safe, does nothing visible, and stays loaded for the rest of the "
+        "conversation. Families:\n"
+        + "\n".join(
+            f"- {family}: {summary}"
+            for family, (summary, _) in TOOL_FAMILIES.items()
+            if family not in blocked
+        )
+        + '\n\nArgs:\n  families: Family ids to load, for example ["calendar_read"].'
+    )
+
+
+load_tools.__doc__ = _load_tools_doc()
+
+
+def build_load_tools() -> Any:
+    """``load_tools`` whose catalog lists only what this deployment allows."""
+    blocked = blocked_tool_families()
+    if not blocked:
+        return load_tools
+
+    @functools.wraps(load_tools)
+    def scoped(families: list[str], tool_context: Any = None) -> dict[str, Any]:
+        return load_tools(families, tool_context)
+
+    scoped.__doc__ = _load_tools_doc(blocked)
+    return scoped
 
 
 def _ordered_scoped_declarations(

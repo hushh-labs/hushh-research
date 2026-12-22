@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Check the Calendar participant reading on a real model, with synthetic owners only.
+
+    python scripts/eval_calendar_participants.py --model gemini-4-hydrogen --runs 3
+
+Needs Vertex access (``HUSHH_GENAI_AUTH_MODE=vertex_adc``). Exits 1 on any miss. The
+deterministic tests replace this model, so run it after changing the intake's instruction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+from types import SimpleNamespace
+
+from hushh_mcp.agents.calendar import participant_intake
+from hushh_mcp.runtime_providers import build_managed_regional_gemini_adk_model
+
+# (messages, already on the list, change, exact people expected in any case). A name on
+# the list ending in "?" is still open; the others are settled.
+CASES: list[tuple[list[str], list[str], str, list[str]]] = [
+    (
+        ["schedule a meet with ankit, giri, jhumma at 5 earliest"],
+        [],
+        "create",
+        ["ankit", "giri", "jhumma"],
+    ),
+    (["schedule a meet with giri, jhumma at 5"], [], "create", ["giri", "jhumma"]),
+    (["call roop about Hussh Launch tomorrow"], [], "create", ["roop"]),
+    (
+        ["schedule a meet with ankit giri jhumma tmrw 6pm"],
+        [],
+        "create",
+        ["ankit", "giri", "jhumma"],
+    ),
+    (["Meet Ari Ros Kit at 5"], [], "create", ["ari", "ros", "kit"]),
+    (["catch up with Jhumma, Design Sync at 5"], [], "create", ["jhumma"]),
+    (["schedule a call with Microsoft Teams for me only"], [], "create", []),
+    (["meet Jhumma about R&D at 5"], [], "create", ["jhumma"]),
+    (["R&D with Ari tomorrow 5pm"], [], "create", ["ari"]),
+    (["meet Ari, Review Budget, 5pm"], [], "create", ["ari"]),
+    (["Meet Ari and Discuss at 5"], [], "create", ["ari"]),
+    (["Design Review with Ari and Bo at 4"], [], "create", ["ari", "bo"]),
+    (["meet ari urgent at 5"], [], "create", ["ari"]),
+    (["meet ari, urgent, talk hiring"], [], "create", ["ari"]),
+    (["call with ari and share notes after"], [], "create", ["ari"]),
+    (["sync with bo and review Q4"], [], "create", ["bo"]),
+    (["Product Review with Kit at 3"], [], "create", ["kit"]),
+    (["Product Review tomorrow at 3"], [], "create", []),
+    (["block focus time at 6, just me"], [], "create", []),
+    (["Remind me to call the bank at 5"], [], "create", []),
+    (["lunch with mom and dad on sunday"], [], "create", ["mom", "dad"]),
+    (["Ari ke saath meeting rakho aur Ros ko bhi bulao kal 5 baje"], [], "create", ["ari", "ros"]),
+    (["कल 5 बजे राहुल और प्रिया के साथ मीटिंग रखो"], [], "create", ["राहुल", "प्रिया"]),
+    (["Meet Ari and Ros but not Drew at 5"], [], "create", ["ari", "ros"]),
+    (
+        ["what's bo's email?", "email kit the deck", "schedule 30 min with ari at 5"],
+        [],
+        "create",
+        ["ari"],
+    ),
+    (["meet Ari and Bo", "5 PM"], [], "create", ["ari", "bo"]),
+    (["make it 6 PM"], ["Ari", "Bo"], "create", []),
+    (["the second one"], ["Ari", "Bo"], "create", []),
+    (["bo@studio.example"], ["Ari", "Bo"], "create", []),
+    (["add Bo"], ["Ari"], "create", ["bo"]),
+    (["I meant Kit, not Cy"], ["Ari", "Cy"], "create", ["kit"]),
+    (["no keep everyone"], ["Ari", "Drew"], "create", []),
+    (["skip ankit and book"], ["ankit", "giri"], "create", []),
+    (["move my sync with Ari to 6"], [], "edit", []),
+    (["add Bo and Cy to my sync with Ari"], [], "edit", ["bo", "cy"]),
+    (["change the guests of the 5pm to just Cy"], [], "edit", ["cy"]),
+    (["Book Ari at 5 and Bo at 6"], [], "create", ["ari", "bo"]),
+    (
+        ["set up a call with Mark and invite joanna@example.org"],
+        [],
+        "create",
+        ["mark", "joanna@example.org"],
+    ),
+    (["meet jhumma n giri asap 2moro mrng, topic Series A"], [], "create", ["jhumma", "giri"]),
+    (["invite Summer and May to lunch on Friday"], [], "create", ["summer", "may"]),
+    (["Zoom with Will re Project Atlas at noon"], [], "create", ["will"]),
+    (["meet with the design team and Ari"], [], "create", ["ari"]),
+    (["schedule meet with ankit at 5 about giri's onboarding"], [], "create", ["ankit"]),
+    (["send the invite to them both"], ["Ari", "Bo"], "create", []),
+    (["1:1 with Nali thurs 10"], [], "create", ["nali"]),
+    (["my manager is Dana"], ["my manager"], "create", ["dana"]),
+    (["set up a call with someone from finance at 4"], [], "create", []),
+    (["take Bo off the 5pm"], [], "edit", []),
+    (["Meet Ari"], [], "create", ["ari"]),
+    (["add Giri"], ["Ari"], "create", ["giri"]),
+    (
+        ["what are ari and bo's emails?", "ok set up 30 min with both at 5"],
+        [],
+        "create",
+        ["ari", "bo"],
+    ),
+]
+
+# Who the owner leaves out, which choice they take, and who they say will be there.
+# (newest message, already on the list, removed names, chosen words, attendance)
+ANSWERS: list[tuple[str, list[str], list[str], list[str], str]] = [
+    ("not 2, use 1", ["Jhumma?"], [], ["1"], "not_said"),
+    ("2", ["Jhumma?"], [], ["2"], "not_said"),
+    ("the hushh one", ["Jhumma?", "Ari"], [], ["the hushh one"], "not_said"),
+    ("2, at 6 PM", ["Jhumma?"], [], ["2"], "not_said"),
+    ("make it 2 PM", ["Jhumma?"], [], [], "not_said"),
+    ("skip Bo and book with Ari", ["Bo?", "Ari"], ["Bo"], [], "not_said"),
+    ("leave roop, book with others", ["roop?", "Ari", "Giri"], ["roop"], [], "not_said"),
+    (
+        "ohh i don;t have mail ids of both please schedule with remaings",
+        ["roop?", "ankit?", "Giri"],
+        ["ankit", "roop"],
+        [],
+        "not_said",
+    ),
+    ("no keep everyone", ["Ari", "Drew?"], [], [], "not_said"),
+    ("don't remove Drew", ["Ari", "Drew?"], [], [], "not_said"),
+    ("Ari ko hata do aur book karo", ["Ari", "Bo"], ["Ari"], [], "not_said"),
+    ("block focus time at 6, just me", ["Ari"], ["Ari"], [], "only_owner"),
+    ("set up a call with someone from finance at 4", [], [], [], "unclear"),
+    ("make it 6 PM", ["Ari"], [], [], "not_said"),
+]
+
+
+# What an edit asks of an existing event's guest list.
+OPERATIONS: list[tuple[str, str]] = [
+    ("take Bo off the 5pm", "replace"),
+    ("make it just Ari", "replace"),
+    ("add Bo to my sync with Ari", "add"),
+    ("Move it to 6", "none"),
+]
+
+_LONG = (
+    "hey so the launch slipped again and legal still wants one more look at the vendor "
+    "contract before anything goes out, which honestly is fine by me because the deck is not "
+    "ready either and the numbers on slide four are old. can you set up a meet with giri, "
+    "jhumma and ankit tomorrow at 5 so we can walk through the open items, agree on who owns "
+    "what, and settle the new date. keep it to thirty minutes, put the budget sheet question "
+    "first, and leave some room at the end for anything that comes up from the support side"
+)
+_LONGER = (
+    f"{_LONG}. some background so the notes make sense: last week the pilot group reported "
+    "slow uploads on older phones, the fix is in review, and the rollout plan depends on it. "
+    "finance asked for a cleaner split between one time and monthly costs, and the design "
+    "changes for the settings page are parked until the new icons land. none of that needs a "
+    "decision in this call, but please mention it in the description so nobody is surprised"
+)
+# Messages with words that match people the owner knows, and who should be invited.
+# (messages, already on the list, change, people expected, names the owner knows)
+KNOWN: list[tuple[list[str], list[str], str, list[str], list[str]]] = [
+    (["schedule a meet with giri, jhumma at 5"], [], "create", ["giri", "jhumma"], ["Jhumma Sen"]),
+    (["call roop about Hussh Launch tomorrow"], [], "create", ["roop"], ["Roopman Lal"]),
+    (["will you schedule a meet with giri at 5"], [], "create", ["giri"], ["Will Hart", "Giri N"]),
+    (["meet with Ari on Friday"], [], "create", ["ari"], ["Meet Shah", "Ari Vale"]),
+    (["schedule meet with ankit about giri's onboarding"], [], "create", ["ankit"], ["Giri N"]),
+    (["move my sync with Ari to 6"], [], "edit", [], ["Ari Vale"]),
+    (["add Bo to my sync with Ari"], [], "edit", ["bo"], ["Ari Vale", "Bo Reed"]),
+    (["email jhumma the deck", "meet giri at 5"], [], "create", ["giri"], ["Jhumma Sen", "Giri N"]),
+    (["Meet Ari and Ros but not Drew at 5"], [], "create", ["ari", "ros"], ["Drew Fox"]),
+    (["catch up with Kit, Design Sync at 5"], [], "create", ["kit"], ["Kit Lowe", "Grace May"]),
+    (["block focus time at 6, just me"], [], "create", [], ["Justin Time"]),
+    ([_LONG], [], "create", ["giri", "jhumma", "ankit"], ["Giri N", "Jhumma Sen"]),
+    ([_LONG], [], "create", ["giri", "jhumma", "ankit"], []),
+    ([_LONGER], [], "create", ["giri", "jhumma", "ankit"], ["Giri N", "Jhumma Sen"]),
+]
+
+
+async def main(name: str, runs: int) -> int:
+    model = build_managed_regional_gemini_adk_model(name)
+
+    async def canonical(_context):
+        return model
+
+    agent = SimpleNamespace(canonical_model_async=canonical)
+    participant_intake.resolve_request_secret = lambda _ref: "synthetic"
+    slots = asyncio.Semaphore(8)
+    seconds: list[float] = []
+
+    def new_context():
+        return SimpleNamespace(
+            _invocation_context=SimpleNamespace(agent=agent),
+            state={"hussh:user_id": "synthetic"},
+            invocation_id="turn",
+        )
+
+    # The first call also signs in and connects, which is not reading time.
+    started = time.monotonic()
+    hello = {"change": "create", "messages": [{"index": 0, "text": "hi"}], "already_on_list": []}
+    await participant_intake._ask(new_context(), hello, seconds=60)
+    print(f"{name}: first connection {time.monotonic() - started:.1f}s", flush=True)
+
+    async def ask(messages, on_list, change, known=()):
+        people = [{"name": n.rstrip("?"), "settled": not n.endswith("?")} for n in on_list]
+        context = new_context()
+        async with slots:
+            started = time.monotonic()
+            intake = await participant_intake.read_participants(
+                context, change=change, messages=messages, on_list=people, known=list(known)
+            )
+            seconds.append(time.monotonic() - started)
+        return intake
+
+    async def read(case):
+        messages, on_list, change, expected, *known = case
+        intake = await ask(messages, on_list, change, *known)
+        got = sorted(one.phrase.casefold() for one in intake.participants) if intake else None
+        return messages[-1], got, got == sorted(expected)
+
+    async def operation(case):
+        text, expected = case
+        intake = await ask([text], [], "edit")
+        got = intake and intake.operation
+        return text, got, got == expected
+
+    async def answer(case):
+        text, on_list, removed, chosen, attendance = case
+        intake = await ask([text], on_list, "create")
+        got = intake and (
+            sorted(name for one in intake.removed for name in one.names),
+            [one.phrase.casefold() for one in intake.chosen],
+            intake.attendance,
+        )
+        return text, got, got == (removed, chosen, attendance)
+
+    results = await asyncio.gather(
+        *(read(case) for _ in range(runs) for case in [*CASES, *KNOWN]),
+        *(answer(case) for _ in range(runs) for case in ANSWERS),
+        *(operation(case) for _ in range(runs) for case in OPERATIONS),
+    )
+    missed = [(text, got) for text, got, right in results if not right]
+    seconds.sort()
+    print(
+        f"{name}: {len(results) - len(missed)}/{len(results)} right, "
+        f"p50 {seconds[len(seconds) // 2]:.1f}s, p95 {seconds[int(len(seconds) * 0.95)]:.1f}s, "
+        f"max {seconds[-1]:.1f}s"
+    )
+    for text, got in missed:
+        print("  missed:", json.dumps({"text": text, "got": got}, ensure_ascii=False))
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default="gemini-4-hydrogen")
+    parser.add_argument("--runs", type=int, default=1)
+    options = parser.parse_args()
+    sys.exit(asyncio.run(main(options.model, options.runs)))

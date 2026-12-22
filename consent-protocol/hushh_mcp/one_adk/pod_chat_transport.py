@@ -345,14 +345,17 @@ class _ActiveTurnHub:
         self.replay.append(frame)
         self.replay_bytes += len(frame)
 
-    async def publish(self, frame: bytes) -> None:
+    async def publish(self, frame: bytes, *, primary_only: bool = False) -> None:
         if len(frame) > _MAX_BYTES:
             raise RuntimeError("Pod chat frame exceeds its transport bound.")
         if self.terminated:
             return
-        self._record_replay(frame)
+        if not primary_only:
+            self._record_replay(frame)
         if self.primary.attached:
             await self.primary.publish_primary(frame)
+        if primary_only:
+            return
         for observer in list(self.observers):
             if not observer.push_observer(frame):
                 self.observers.discard(observer)
@@ -449,6 +452,7 @@ async def stream_pod_chat_frames[Event](
     restart_frame: Callable[[], bytes] | None = None,
     stop_frame: Callable[[], bytes] | None = None,
     is_settling: Callable[[Event], bool] | None = None,
+    primary_only: Callable[[], bool] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Keep preparation, timeout, detach, live mirroring, and settlement on one owner lane."""
     if pod_chat_draining():
@@ -501,13 +505,19 @@ async def stream_pod_chat_frames[Event](
                     hub.started = True
                     if is_settling is not None and is_settling(event):
                         hub.settling = True
-                    if is_terminal(event):
+                    terminal = is_terminal(event)
+                    if terminal:
                         hub.settling = True
                         hub.terminal_emitted = True
                         hub.begin_handoff(_TERMINAL_HANDOFF_SECONDS)
                     frame = encode(event)
                     if frame:
-                        await hub.publish(frame)
+                        await hub.publish(
+                            frame,
+                            primary_only=not terminal
+                            and primary_only is not None
+                            and primary_only(),
+                        )
         except asyncio.CancelledError:
             if hub.stop_requested:
                 hub.terminate_for_stop()

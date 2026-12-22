@@ -271,6 +271,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeFinanceVisualVersion": 2,
             # This agent accepts `receiptContext` turns and POST agent-chat/receipt-context.
             "nativeReceiptReadVersion": 1,
+            "nativeAccountReadVersion": 1,
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
@@ -500,7 +501,9 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     if input.attachments and "chatAttachments" not in forwarded:
         forwarded["chatAttachments"] = [item.to_descriptor() for item in input.attachments]
     try:
-        state, options = _trusted_turn_state(input.thread_id, forwarded, owner)
+        state, options = _trusted_turn_state(
+            input.thread_id, forwarded, owner, account_enabled=input.account_context
+        )
     except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
@@ -604,11 +607,16 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
             fast_unconnected=is_plaid_fast_unconnected(state),
         )
     receipts = None
-    if input.receipt_context and not finance_only:
+    if (input.receipt_context or input.account_context) and not finance_only:
         from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
 
         receipts = NativeReceiptContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            receipts=input.receipt_context,
+            account=input.account_context,
         )
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid, receipts

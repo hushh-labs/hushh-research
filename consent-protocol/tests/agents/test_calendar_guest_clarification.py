@@ -23,6 +23,7 @@ from pydantic import PrivateAttr
 from hushh_mcp.agents.calendar import tools
 from hushh_mcp.agents.calendar.guest_clarification import STATE_GUEST_CLARIFICATION
 from hushh_mcp.one_adk import agent_tree
+from tests.agents.calendar_participants import Reader
 from tests.agents.test_calendar_contract_matrix import port_with_event
 from tests.agents.test_calendar_request_scope import call
 
@@ -38,6 +39,8 @@ TERMS = {
 
 
 class GuestModel(BaseLlm):
+    """Answers One's own steps and both of Calendar's readings, each by its own schema."""
+
     _steps: list = PrivateAttr()
     _scopes: list = PrivateAttr()
     _inputs: list = PrivateAttr(default_factory=list)
@@ -45,6 +48,7 @@ class GuestModel(BaseLlm):
     _recovery: list = PrivateAttr(default_factory=list)
     _answers: list = PrivateAttr(default_factory=list)
     _root_calls: int = PrivateAttr(default=0)
+    _reader: Reader = PrivateAttr(default_factory=Reader)
 
     def __init__(self, steps, scopes):
         super().__init__(model="scripted")
@@ -53,8 +57,13 @@ class GuestModel(BaseLlm):
     async def generate_content_async(self, llm_request, stream=False):
         if llm_request.config.response_schema:
             assert not llm_request.tools_dict
-            self._inputs.append(json.loads(llm_request.contents[-1].parts[0].text))
-            parts = [types.Part(text=json.dumps(self._scopes.pop(0)))]
+            request = json.loads(llm_request.contents[-1].parts[0].text)
+            if "already_on_list" in request:  # Who the owner asked for.
+                reading = (await self._reader(None, request)).model_dump(mode="json")
+            else:  # What the owner allowed.
+                self._inputs.append(request)
+                reading = self._scopes.pop(0)
+            parts = [types.Part(text=json.dumps(reading))]
         else:
             self._root_calls += 1
             for content in llm_request.contents:

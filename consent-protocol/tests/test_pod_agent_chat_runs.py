@@ -102,6 +102,43 @@ def test_native_capability_is_not_advertised_without_visual_processor(monkeypatc
     assert "nativeA2uiVersion" not in response.json()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_native_chat_negotiates_account_tool_separately(monkeypatch, enabled):
+    from hushh_mcp.one_adk.account_context_contract import (
+        ACCOUNT_CONTEXT_TOOL,
+        STATE_ACCOUNT_CONTEXT_ENABLED,
+    )
+
+    client = _client()
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    turns = []
+
+    async def stream_native(options, turn):
+        turns.append(turn)
+        yield b"event: done\ndata: {}\n\n"
+
+    owner.stream_native = stream_native
+    monkeypatch.setattr(pod_agent_chat, "_portfolio_binding", lambda _owner: b"synthetic")
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+    body = {
+        "transport": "native-adk-v1",
+        "threadId": "thread",
+        "runId": "run",
+        "message": "What is my name?",
+        "forwardedProps": {"singleMemory": True},
+        **({"accountContext": True} if enabled else {}),
+    }
+    assert client.post("/api/one/pod/agent-chat", json=body).status_code == 200
+    (turn,) = turns
+    assert turn.state[STATE_ACCOUNT_CONTEXT_ENABLED] is enabled
+    if enabled:
+        assert [tool.name for tool in turn.receipt_read.tools()] == [ACCOUNT_CONTEXT_TOOL]
+        turn.receipt_read.finish()
+    else:
+        assert turn.receipt_read is None
+
+
 def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
     client = _client()
     owner = _owner()

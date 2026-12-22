@@ -11,7 +11,7 @@ import asyncio
 from datetime import datetime
 from email.errors import HeaderParseError
 from email.headerregistry import Address
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.adk.tools.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -38,6 +38,10 @@ class _ContactAttendeeOffer(BaseModel):
     grant_binding: tuple[str, ...] = Field(min_length=4, max_length=64)
     emails: list[str] = Field(min_length=1, max_length=25)
     groups: list[tuple[int, int]] = Field(default_factory=list, max_length=5)
+    names: list[str] = Field(default_factory=list, max_length=5)
+    # Each contact's own name, lined up with ``emails``, and the turn that showed them.
+    labels: list[str] = Field(max_length=25)
+    turn: str = Field(max_length=256)
 
 
 def _conversation_id(tool_context: ToolContext) -> str:
@@ -70,7 +74,7 @@ def calendar_guest_choices(people: list[dict[str, Any]]) -> list[dict[str, Any]]
                 {
                     "ordinal": len(choices) + 1,
                     "name": name if "@" not in name else "",
-                    "mailbox_hint": f"{address.username[:1]}… ({address.domain})",
+                    "mailbox_hint": mailbox_hint(email),
                     "email": email,
                 }
             )
@@ -79,10 +83,33 @@ def calendar_guest_choices(people: list[dict[str, Any]]) -> list[dict[str, Any]]
     return choices
 
 
+class ContactPick(NamedTuple):
+    """One numbered contact One passed, beside every choice the same search returned.
+
+    A number from One is a request, not the owner's pick: Calendar decides from
+    ``options``, ``shown_in`` and the owner's words whether this person is settled.
+    """
+
+    searched: str
+    email: str
+    ordinal: int
+    options: tuple[dict[str, Any], ...]
+    shown_in: str
+
+
+class ContactSelection(NamedTuple):
+    """Chosen contacts, all read from one verified offer. ``names`` lines up with ``emails``."""
+
+    emails: list[str]
+    binding: tuple[str, ...]
+    names: list[str]
+    picks: tuple[ContactPick, ...]
+
+
 async def resolve_calendar_contact_attendees(
     tool_context: ToolContext, ordinals: list[int]
-) -> tuple[list[str], tuple[str, ...]] | None:
-    """Resolve exact addresses from the current owner's bounded Contacts offer."""
+) -> ContactSelection | None:
+    """Resolve exact addresses and their searched names from the owner's bounded offer."""
     from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 
     if tool_context.state.get("temp:one_execution_surface") != "typed_chat":
@@ -97,7 +124,11 @@ async def resolve_calendar_contact_attendees(
         return None
     try:
         offer = _ContactAttendeeOffer.model_validate_json(resolve_request_secret(reference))
-        if offer.owner_id != owner or offer.conversation_id != _conversation_id(tool_context):
+        if (
+            offer.owner_id != owner
+            or offer.conversation_id != _conversation_id(tool_context)
+            or len(offer.labels) != len(offer.emails)
+        ):
             return None
         from hushh_mcp.pod_connectors import google_people
 
@@ -120,10 +151,106 @@ async def resolve_calendar_contact_attendees(
         )
     ):
         return None
-    emails = list(dict.fromkeys(offer.emails[ordinal - 1] for ordinal in ordinals))
-    if offer.groups and len(emails) != len(offer.groups):
+    chosen: dict[str, ContactPick] = {}
+    for ordinal in ordinals:
+        first, last = next(
+            (group for group in offer.groups if group[0] <= ordinal <= group[1]),
+            (1, len(offer.emails)),
+        )
+        options = tuple(
+            {
+                "name": offer.labels[number - 1],
+                "mailbox_hint": mailbox_hint(offer.emails[number - 1]),
+                "email": offer.emails[number - 1],
+                "ordinal": number,
+            }
+            for number in range(first, last + 1)
+        )
+        email = offer.emails[ordinal - 1]
+        chosen.setdefault(
+            email, ContactPick(_searched_name(offer, ordinal), email, ordinal, options, offer.turn)
+        )
+    if offer.groups and len(chosen) != len(offer.groups):
         return None
-    return emails, offer.grant_binding
+    picks = tuple(chosen.values())
+    return ContactSelection(
+        list(chosen), offer.grant_binding, [pick.searched for pick in picks], picks
+    )
+
+
+def _searched_name(offer: _ContactAttendeeOffer, ordinal: int) -> str:
+    """The name this numbered choice was searched for."""
+    for name, (first, last) in zip(offer.names, offer.groups, strict=False):
+        if first <= ordinal <= last:
+            return name
+    return offer.names[0] if offer.names else ""
+
+
+class _HeldContact(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    owner_id: str = Field(min_length=1, max_length=256)
+    conversation_id: str = Field(min_length=1, max_length=256)
+    grant_binding: tuple[str, ...] = Field(min_length=4, max_length=64)
+    email: str = Field(min_length=3, max_length=320)
+
+
+def hold_contact_guest(tool_context: ToolContext, email: str, binding: tuple[str, ...]) -> str:
+    """A reference to one chosen contact. The address stays in this process, for minutes."""
+    held = _HeldContact(
+        owner_id=str(tool_context.state.get("hussh:user_id") or ""),
+        conversation_id=_conversation_id(tool_context),
+        grant_binding=binding,
+        email=email,
+    )
+    return store_request_secret(held.model_dump_json())
+
+
+async def open_contact_guests(
+    tool_context: ToolContext, references: list[str]
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The addresses behind held references, only while the same Contacts grant is live."""
+    from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
+
+    if not references:
+        return {}, ()
+    try:
+        from hushh_mcp.pod_connectors import google_people
+
+        owner = await pod_tool_owner(tool_context, "contacts")
+        binding = google_people.contacts_grant_binding()
+    except Exception:  # noqa: BLE001 - no current grant means nothing may be opened
+        return {}, ()
+    opened: dict[str, str] = {}
+    for reference in references:
+        if not reference.startswith(REQUEST_SECRET_PREFIX):
+            continue
+        try:
+            held = _HeldContact.model_validate_json(resolve_request_secret(reference))
+        except ValidationError:
+            continue
+        if (held.owner_id, held.conversation_id, held.grant_binding) == (
+            owner,
+            _conversation_id(tool_context),
+            binding,
+        ):
+            opened[reference] = held.email
+    return opened, binding if opened else ()
+
+
+def mailbox_hint(email: str) -> str:
+    """How a contact's mailbox may be shown to the model: never the address."""
+    username, _, domain = email.rpartition("@")
+    return f"{username[:1]}… ({domain})"
+
+
+def contact_guest_is_held(reference: object) -> bool:
+    """Whether this process still holds the chosen contact behind a reference."""
+    return bool(
+        isinstance(reference, str)
+        and reference.startswith(REQUEST_SECRET_PREFIX)
+        and resolve_request_secret(reference)
+    )
 
 
 def _near_match_prefix(name: str) -> str | None:
@@ -398,6 +525,9 @@ async def search_my_contacts(
         grant_binding=binding,
         emails=[choice["email"] for choice in choices],
         groups=groups if queries is not None else [],
+        names=names[:5],
+        labels=[choice["name"] for choice in choices],
+        turn=str(getattr(tool_context, "invocation_id", "") or ""),
     )
     tool_context.state[STATE_CONTACT_ATTENDEE_OFFER] = store_request_secret(
         offer.model_dump_json(), ttl_seconds=_OFFER_TTL_SECONDS
