@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { Component, type ReactNode } from "react";
+import { Component, useCallback, type ReactNode } from "react";
 import { FinanceShareMessage } from "@/components/finance/sharing/finance-share-message";
 import { financeReference } from "@/lib/finance-sharing/contract";
 import { AdvisorReviewMessage } from "@/components/finance/advisor/advisor-review-message";
@@ -10,10 +9,7 @@ import { WalletSharedCardMessage } from "@/components/wallet/wallet-shared-card-
 import { WalletCardAccessMessage } from "@/components/wallet/wallet-card-access-message";
 import { cardAccessReference } from "@/lib/services/wallet-card-access-service";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
-import {
-  cardRequestReference,
-  walletCardRequestHref,
-} from "@/lib/wallet/card-request";
+import { cardRequestReference } from "@/lib/wallet/card-request";
 import {
   answerRequestReference,
   infoRequestReference,
@@ -23,6 +19,7 @@ import {
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
 import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
+import { DirectMessageCardRequestCard } from "./direct-message-card-request-card";
 import { messageSearchRanges } from "@/lib/direct-messages/message-search";
 
 /** Per-card crash isolation so a stale or malformed authorization card never crashes a conversation. */
@@ -85,6 +82,7 @@ export function MessageSearchText({ text, query = "", className }: { text: strin
 
 /** Opaque share messages resolve through their own live authorization owner. */
 export function DirectMessageSharedContent({
+  messageId,
   content,
   senderIsViewer,
   peerPersonRef,
@@ -93,7 +91,9 @@ export function DirectMessageSharedContent({
   highlightClassName,
   onRequestAnother,
   onShareAgain,
+  onSearchTextChange,
 }: {
+  messageId?: string;
   content: string;
   senderIsViewer: boolean;
   peerPersonRef?: string | null;
@@ -102,7 +102,16 @@ export function DirectMessageSharedContent({
   highlightClassName?: string;
   onRequestAnother?: () => void;
   onShareAgain?: () => void;
+  onSearchTextChange?: (messageId: string, text: string | null) => void;
 }) {
+  const reportSearchText = useCallback(
+    (text: string | null) => {
+      if (messageId && onSearchTextChange) {
+        onSearchTextChange(messageId, text);
+      }
+    },
+    [messageId, onSearchTextChange],
+  );
   const answerRequest = answerRequestReference(content);
   if (answerRequest) {
     return (
@@ -111,7 +120,12 @@ export function DirectMessageSharedContent({
           data-testid={`dm-answer-request-card-${answerRequest}`}
           className="min-w-[240px] max-w-[360px]"
         >
-          <AnswerRequestCard requestId={answerRequest} embedded messagesLane />
+          <AnswerRequestCard
+            requestId={answerRequest}
+            embedded
+            messagesLane
+            onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
+          />
         </div>
       </SharedCardErrorBoundary>
     );
@@ -125,6 +139,7 @@ export function DirectMessageSharedContent({
           senderIsViewer={senderIsViewer}
           peerPersonRef={peerPersonRef}
           onRequestAnother={onRequestAnother}
+          onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
         />
       </SharedCardErrorBoundary>
     );
@@ -160,12 +175,9 @@ export function DirectMessageSharedContent({
   const request = cardRequestReference(content);
   if (request)
     return (
-      <Link
-        className="underline underline-offset-4"
-        href={walletCardRequestHref(request)}
-      >
-        View card request
-      </Link>
+      <SharedCardErrorBoundary key={`card-request:${request}`} fallbackLabel="This card request">
+        <DirectMessageCardRequestCard requestId={request} senderIsViewer={senderIsViewer} />
+      </SharedCardErrorBoundary>
     );
   const card = cardAccessReference(content);
   if (card) {

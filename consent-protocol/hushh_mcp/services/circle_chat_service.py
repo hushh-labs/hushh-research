@@ -167,6 +167,55 @@ class CircleChatService:
             ).encode()
         ).hexdigest()
 
+    def inbox(self, user: str, circle_ids: list[str]) -> dict:
+        """One bounded member-scoped projection; only the viewer opens ciphertext."""
+        if not circle_ids or len(circle_ids) > 50:
+            raise CircleChatError("INVALID_CIRCLE_BATCH", "Choose up to 50 circles.", 422)
+        params = {"user": user, "circles": circle_ids}
+        with self.db.engine.begin() as conn:
+            # Fence removal/deletion while assembling the projection, as state does.
+            _rows(
+                conn,
+                """SELECT c.id FROM one_location_circles c
+                JOIN one_location_circle_memberships mine ON mine.circle_id = c.id
+                  AND mine.user_id = :user AND mine.status = 'active'
+                WHERE c.status = 'active' AND NOT c.is_system AND c.system_kind IS NULL
+                  AND c.id = ANY(CAST(:circles AS uuid[]))
+                ORDER BY c.id FOR SHARE OF c""",
+                params,
+            )
+            rows = _rows(
+                conn,
+                """SELECT DISTINCT ON (m.circle_id)
+                m.circle_id, m.id, m.sequence, m.client_message_id, m.sender_user_id,
+                m.created_at, m.ciphertext, m.iv, m.image_iv, r.envelope,
+                m.revision, m.reply_to_message_id, m.edited_at, m.deleted_for_everyone_at,
+                NULLIF(identity.display_name, m.sender_user_id) AS sender_name,
+                count(*) FILTER (WHERE r.read_at IS NULL AND m.deleted_for_everyone_at IS NULL)
+                  OVER (PARTITION BY m.circle_id) AS unread_count
+                FROM circle_chat_messages m
+                JOIN circle_chat_recipients r ON r.message_id = m.id AND r.recipient_user_id = :user
+                JOIN one_location_circle_memberships mine ON mine.circle_id = m.circle_id
+                  AND mine.user_id = :user AND mine.status = 'active'
+                  AND mine.joined_at = r.membership_joined_at
+                JOIN one_location_circles c ON c.id = m.circle_id AND c.status = 'active'
+                  AND NOT c.is_system AND c.system_kind IS NULL
+                LEFT JOIN actor_identity_cache identity ON identity.user_id = m.sender_user_id
+                WHERE r.deleted_at IS NULL AND m.circle_id = ANY(CAST(:circles AS uuid[]))
+                ORDER BY m.circle_id, m.sequence DESC""",
+                params,
+            )
+            return {
+                "items": [
+                    {
+                        "circleId": str(row["circle_id"]),
+                        "unreadCount": int(row["unread_count"]),
+                        "latest": _wire(row),
+                    }
+                    for row in rows
+                ]
+            }
+
     def state(self, user: str, circle: str, *, include_messages: bool = False) -> dict:
         with self.db.engine.begin() as conn:
             membership = self._circle(conn, user, circle)
@@ -599,6 +648,28 @@ class CircleChatService:
                       SELECT first_event.id FROM circle_chat_membership_events first_event
                       WHERE first_event.circle_id = event.circle_id
                       ORDER BY first_event.created_at, first_event.id LIMIT 1
+                    )
+                  )
+                  AND (
+                    event.kind <> 'member_joined'
+                    OR EXISTS (
+                      SELECT 1 FROM one_location_circle_memberships live_member
+                      WHERE live_member.circle_id = event.circle_id
+                        AND live_member.user_id = event.subject_user_id
+                        AND live_member.status = 'active'
+                        AND NOT EXISTS (
+                          SELECT 1 FROM public.account_deletion_tombstones retired_member
+                          WHERE retired_member.user_id_hash = 'sha256:' || encode(
+                            digest(BTRIM(live_member.user_id), 'sha256'), 'hex'
+                          )
+                        )
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM circle_chat_membership_events departure
+                      WHERE departure.circle_id = event.circle_id
+                        AND departure.subject_user_id = event.subject_user_id
+                        AND departure.kind IN ('member_left', 'member_removed')
+                        AND departure.created_at >= event.created_at
                     )
                   )
               ), recent AS (

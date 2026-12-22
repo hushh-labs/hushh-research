@@ -170,6 +170,25 @@ async def list_conversations(
         raise _handle(exc) from exc
 
 
+@router.get("/conversations/search")
+async def search_conversations(
+    response: Response,
+    query: str = Query(default="", max_length=160),
+    limit: int = Query(default=50, ge=1, le=100),
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await run_in_threadpool(
+            _service().search_conversations,
+            firebase_uid,
+            query=query,
+            limit=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _handle(exc) from exc
+
+
 @router.delete("/conversations/{conversation_id}")
 async def delete_conversation(
     conversation_id: UUID,
