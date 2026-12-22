@@ -49,6 +49,37 @@ async def _hydrate_memory_deletion_fence(context: Any) -> Any:
         return None
 
 
+async def _hydrate_pod_goals_grounding(context: Any) -> str:
+    """Read the owner's projected Goals and Tasks plan for foreground pod chat turns."""
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+    from hushh_mcp.services.pod_goals_projection import (
+        format_pod_goals_grounding,
+        read_pod_goals_projection,
+    )
+
+    owner = str(getattr(context, "owner", "") or "").strip()
+    hushh_id = str(getattr(context, "hushh_id", "") or "").strip()
+    if not owner or not hushh_id:
+        return ""
+    log = getattr(context, "log", None)
+    if log is None:
+        log = getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None)
+    if log is None:
+        return ""
+    try:
+        plan, _ = await read_pod_goals_projection(
+            log,
+            hushh_id=hushh_id,
+            owner_user_id=owner,
+            background=False,
+        )
+        return format_pod_goals_grounding(plan) or ""
+    except PodLogFenced:
+        raise
+    except Exception:  # noqa: BLE001 - ordinary missing/unreadable goals projection degrades safely
+        return ""
+
+
 async def cancel_pending_catch_up_reviews() -> int:
     """Cancel and drain any in-flight background memory catch-up tasks cleanly."""
     pending = [task for task in tuple(_BACKGROUND_REVIEW_TASKS) if not task.done()]
@@ -245,6 +276,7 @@ class PodChatMemory(BaseMemoryService):
             STATE_MEMORY_AVAILABLE,
             STATE_MEMORY_DIGEST,
         )
+        from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING
         from hushh_mcp.one_adk.text_runtime import _memory_digest
         from hushh_mcp.one_adk.wiki_recall_tools import (
             STATE_WIKI_HOT_DIGEST,
@@ -327,6 +359,7 @@ class PodChatMemory(BaseMemoryService):
                     )
                 )
                 fence_read = reads.create_task(_hydrate_memory_deletion_fence(self.context))
+                goals_read = reads.create_task(_hydrate_pod_goals_grounding(self.context))
                 wiki_hot_read = reads.create_task(wiki_hot_digest())
                 migration_read = reads.create_task(read_pod_wiki_migration_state(self.wiki_library))
                 classic_read = reads.create_task(
@@ -341,6 +374,9 @@ class PodChatMemory(BaseMemoryService):
         fence = fence_read.result()
         if fence is not None and fence.epoch > 0:
             input.state[MEMORY_DELETION_EPOCH_KEY] = fence.epoch
+        goals_grounding = goals_read.result()
+        if goals_grounding:
+            input.state[STATE_GOALS_GROUNDING] = goals_grounding
         wiki_hot = wiki_hot_read.result()
         classic = classic_read.result()
 
@@ -441,11 +477,14 @@ class PodSingleMemoryChat(PodChatMemory):
     async def prepare_turn(self, input) -> None:
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
         from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
-        from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+        from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING, STATE_SINGLE_MEMORY
         from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
 
         await self.context.require_access()
-        fence = await _hydrate_memory_deletion_fence(self.context)
+        fence, goals_grounding = await asyncio.gather(
+            _hydrate_memory_deletion_fence(self.context),
+            _hydrate_pod_goals_grounding(self.context),
+        )
         updates: dict[str, Any] = {
             STATE_SINGLE_MEMORY: True,
             SHARED_CHAT_KEY: self.summarizes,
@@ -453,6 +492,7 @@ class PodSingleMemoryChat(PodChatMemory):
             STATE_MEMORY_AVAILABLE: False,
             STATE_MEMORY_DIGEST: "",
             STATE_WIKI_HOT_DIGEST: "",
+            STATE_GOALS_GROUNDING: goals_grounding,
         }
         if fence is not None and fence.epoch > 0:
             updates[MEMORY_DELETION_EPOCH_KEY] = fence.epoch
@@ -508,5 +548,11 @@ async def build_memory_hooks(
     async def prepare(input):
         if memory is not None:
             await memory.prepare(input, model=owner_model, provider=provider, model_id=model)
+        else:
+            from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING
+
+            goals_grounding = await _hydrate_pod_goals_grounding(context)
+            if goals_grounding:
+                input.state[STATE_GOALS_GROUNDING] = goals_grounding
 
     return memory, prepare

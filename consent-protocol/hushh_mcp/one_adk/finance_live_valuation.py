@@ -108,6 +108,27 @@ def clear_live_quotes_for_tests() -> None:
     _QUOTES.clear()
 
 
+def _format_currency(value: float | None, currency: str | None = None) -> str | None:
+    if value is None or not math.isfinite(value):
+        return None
+    ccy = str(currency or "USD").strip().upper() or "USD"
+    sign = "-" if value < 0 else ""
+    amt = f"{abs(value):,.2f}"
+    if ccy == "USD":
+        return f"{sign}${amt}"
+    return f"{sign}{ccy} {amt}"
+
+
+def _with_formatted_market_value(row: dict[str, Any]) -> dict[str, Any]:
+    mv = _number(row.get("market_value"))
+    if mv is None:
+        return row
+    formatted = _format_currency(mv, str(row.get("currency") or "") or None)
+    if formatted is None or row.get("formatted_market_value") == formatted:
+        return row
+    return {**row, "formatted_market_value": formatted}
+
+
 def _priced(
     row: dict[str, Any], quote: dict[str, Any], *, gain_key: str, pct_key: str
 ) -> dict[str, Any] | None:
@@ -127,15 +148,22 @@ def _priced(
         cost = derived if derived > 0 else None
     value = round(shares * price, 2)
     gain = round(value - cost, 2) if cost is not None and cost > 0 else None
-    return {
+    ccy = held_in or quoted_in or "USD"
+    out = {
         **row,
         "market_value": value,
+        "formatted_market_value": _format_currency(value, ccy),
         gain_key: gain,
         pct_key: round(gain / cost * 100.0, 2) if gain is not None and cost else None,
         "live_price": round(price, 4),
         "statement_market_value": statement_value,
         "statement_" + gain_key: statement_gain,
     }
+    if quote.get("is_stale") is True:
+        out["quote_is_stale"] = True
+    if quote.get("market_state"):
+        out["quote_market_state"] = quote["market_state"]
+    return out
 
 
 def _is_already_live_priced_row(row: dict[str, Any]) -> bool:
@@ -169,7 +197,7 @@ async def _price_rows(
     total_eligible = already_live_count + len(eligible)
     for row in rows:
         if isinstance(row, dict) and _is_already_live_priced_row(row):
-            priced_rows.append(row)
+            priced_rows.append(_with_formatted_market_value(row))
             continue
         sym = str(row.get(symbol_key) or "").strip().upper() if isinstance(row, dict) else ""
         quote = (
@@ -179,14 +207,20 @@ async def _price_rows(
         )
         updated = _priced(row, quote, gain_key=gain_key, pct_key=pct_key) if quote else None
         if updated is None:
-            priced_rows.append(row)
+            priced_rows.append(_with_formatted_market_value(row) if isinstance(row, dict) else row)
             continue
         priced += 1
         if updated["statement_market_value"] is not None:
             value_change += updated["market_value"] - updated["statement_market_value"]
         priced_rows.append(updated)
     as_of = max((str(q.get("as_of") or "") for q in quotes.values()), default="")
-    valuation = {
+    stale_quotes = any(bool(q.get("is_stale")) for q in quotes.values())
+    quote_disclosures = [
+        str(q["session_disclosure"])
+        for q in quotes.values()
+        if isinstance(q.get("session_disclosure"), str) and q["session_disclosure"]
+    ]
+    valuation: dict[str, Any] = {
         "basis": "live"
         if priced and priced == total_eligible
         else "mixed"
@@ -196,7 +230,15 @@ async def _price_rows(
         "holdings_with_shares": total_eligible,
         "prices_as_of": as_of or datetime.now(UTC).isoformat(timespec="seconds"),
         "value_change": round(value_change, 2),
+        "number_consistency_rule": (
+            "Copy each holding's exact market_value / formatted_market_value verbatim into both "
+            "prose and tables. Never multiply rounded price by shares or re-round in prose."
+        ),
     }
+    if stale_quotes:
+        valuation["quotes_stale"] = True
+    if quote_disclosures:
+        valuation["session_disclosure"] = quote_disclosures[0]
     return priced_rows, valuation
 
 
