@@ -223,7 +223,7 @@ export function EnterpriseSsoSection({
             disabled={busy}
             className="w-full text-center text-sm font-semibold text-[#387BF5] transition-opacity hover:opacity-75 disabled:opacity-40"
           >
-            Use another sign-in option
+            Use another sign-in method
           </button>
         </form>
       ) : (
