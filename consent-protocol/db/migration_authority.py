@@ -720,40 +720,51 @@ def _replay_location_auto_approve_scope_sql(entry: MigrationManifestEntryV2) -> 
         or entry.checksum_sha256 != checksum
     ):
         raise MigrationAuthorityError("Location auto-approve scope replay source checksum changed")
-    # Only the exact validated 466 timed-window predicate may survive replay.
-    # Fresh and pre-466 schemas still install 199's multi-circle constraint.
+    # 199 already acquires the table lock via ADD COLUMN IF NOT EXISTS circle_ids.
+    # Only the exact validated 466 predicate (with expires_at TIMESTAMPTZ installed)
+    # may survive. Fresh and unrelated schemas still install 199's multi-circle check.
     successor = (
-        "CHECK ((((NOT enabled) AND (scope_kind IS NULL) AND (circle_id IS NULL) AND "
-        "(circle_ids IS NULL) AND (enabled_at IS NULL)) OR (enabled AND (enabled_at IS NOT NULL) AND "
-        "(((scope_kind = 'all_contacts'::text) AND (circle_id IS NULL) AND (circle_ids IS NULL)) OR "
-        "((scope_kind = 'circle'::text) AND (circle_id IS NOT NULL) AND (circle_ids IS NULL)) OR "
-        "((scope_kind = 'circles'::text) AND (circle_id IS NULL) AND (circle_ids IS NOT NULL) AND "
-        "(cardinality(circle_ids) > 0)) OR "
-        "((scope_kind = 'timed'::text) AND (expires_at IS NOT NULL) AND (expires_at > enabled_at) AND "
-        "((circle_ids IS NULL) OR ((circle_id IS NULL) AND (cardinality(circle_ids) > 0))))))))"
+        "CHECK((((NOTenabled)AND(scope_kindISNULL)AND(circle_idISNULL)"
+        "AND(circle_idsISNULL)AND(enabled_atISNULL))"
+        "OR(enabledAND(enabled_atISNOTNULL)AND("
+        "((scope_kind='all_contacts'::text)AND(circle_idISNULL)AND(circle_idsISNULL))"
+        "OR((scope_kind='circle'::text)AND(circle_idISNOTNULL)AND(circle_idsISNULL))"
+        "OR((scope_kind='circles'::text)AND(circle_idISNULL)AND(circle_idsISNOTNULL)"
+        "AND(cardinality(circle_ids)>0))"
+        "OR((scope_kind='timed'::text)AND(expires_atISNOTNULL)"
+        "AND(expires_at>enabled_at)AND((circle_idsISNULL)"
+        "OR((circle_idISNULL)AND(cardinality(circle_ids)>0))))))))"
     ).replace("'", "''")
     drop = entry.sql.index(
         "ALTER TABLE one_location_auto_approve_preferences\n"
         "  DROP CONSTRAINT IF EXISTS one_location_auto_approve_scope_check;"
     )
-    end = entry.sql.index(
-        "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids", drop
+    comment = entry.sql.index(
+        "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids IS", drop
     )
     guard = f"""DO $auto_approve_scope$
 BEGIN
- IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint c
-     WHERE c.conrelid = 'one_location_auto_approve_preferences'::regclass
-       AND c.conname = 'one_location_auto_approve_scope_check'
-       AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
-       AND pg_get_constraintdef(c.oid) = '{successor}'
+ IF NOT (
+    EXISTS (
+      SELECT 1 FROM pg_attribute
+       WHERE attrelid = 'one_location_auto_approve_preferences'::regclass
+         AND attname = 'expires_at'
+         AND NOT attisdropped
+         AND atttypid = 'timestamptz'::regtype
+    )
+    AND EXISTS (
+      SELECT 1 FROM pg_constraint c
+       WHERE c.conrelid = 'one_location_auto_approve_preferences'::regclass
+         AND c.conname = 'one_location_auto_approve_scope_check'
+         AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
+         AND regexp_replace(pg_get_constraintdef(c.oid), '[[:space:]]', '', 'g') = '{successor}'
+    )
  ) THEN
-{entry.sql[drop:end]}
- END IF;
+{entry.sql[drop:comment]} END IF;
 END $auto_approve_scope$;
 
 """
-    return entry.sql[:drop] + guard + entry.sql[end:]
+    return entry.sql[:drop] + guard + entry.sql[comment:]
 
 
 def _replay_pwm_lifecycle_sql(entry: MigrationManifestEntryV2) -> str:
@@ -814,6 +825,7 @@ def _replay_sql(entry: MigrationManifestEntryV2) -> str:
         and entry.filename == "150_one_location_until_stopped_grants.sql"
     ):
         return _replay_location_duration_sql(entry)
+
     if (
         entry.migration_id == "199"
         and entry.filename == "199_one_location_auto_approve_multi_circle_scope.sql"
