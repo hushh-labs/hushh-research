@@ -3971,7 +3971,7 @@ describe("My connections before the first page answers", () => {
     render(<ConnectPageClient />);
     fireEvent.click(await screen.findByRole("tab", { name: "Connections", exact: true }), { button: 0, ctrlKey: false });
     expect(screen.queryByRole("tab", { name: /Connections 0/ })).toBeNull();
-    expect(screen.queryByText("No connections yet")).toBeNull();
+    expect(screen.queryByText("Build your connections")).toBeNull();
     // Negative control: no empty-state actions while the list is still unknown.
     expect(screen.queryByTestId("connect-connections-empty")).toBeNull();
 
@@ -3984,7 +3984,7 @@ describe("My connections before the first page answers", () => {
         audience: "all",
       }),
     );
-    expect(await screen.findByText("No connections yet")).toBeVisible();
+    expect(await screen.findByText("Build your connections")).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     // An empty list is a starting point, not a dead end: one way forward, no Refresh, no "0".
     const empty = screen.getByTestId("connect-connections-empty");
