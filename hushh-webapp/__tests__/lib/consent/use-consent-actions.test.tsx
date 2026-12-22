@@ -169,6 +169,25 @@ describe("useConsentActions async action locks", () => {
     );
   });
 
+  it("stops each person's access when two people hold the same scope", async () => {
+    const pending = deferredResponse();
+    mocks.revokeConsent.mockReturnValue(pending.promise);
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    act(() => {
+      void result.current.handleRevoke("attr.food.*", "req-alice", { quiet: true });
+    });
+    expect(result.current.isScopeBusy("attr.food.*", "req-alice")).toBe(true);
+    expect(result.current.isScopeBusy("attr.food.*", "req-bob")).toBe(false);
+
+    act(() => {
+      void result.current.handleRevoke("attr.food.*", "req-bob", { quiet: true });
+    });
+    expect(
+      mocks.revokeConsent.mock.calls.map((call) => call[0].requestId),
+    ).toEqual(["req-alice", "req-bob"]);
+  });
+
   it("deduplicates revoke calls for the same scope while in flight", async () => {
     const pending = deferredResponse();
     mocks.revokeConsent.mockReturnValueOnce(pending.promise);
