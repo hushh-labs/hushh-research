@@ -99,6 +99,20 @@ load_module("hushh_mcp.hushh_adk.manifest")
     ) == [2, 3, 5, 6, 9]
 
 
+def test_import_forms_from_a_nested_connector():
+    source = """
+from hushh_mcp import hushh_adk
+from ...one_adk import runtime
+def load():
+    from ... import one_adk
+from hushh_mcp.types import UserID
+from . import helper
+from hushh_mcp.one_adk_contracts import Port
+"""
+    names = _imports(ast.parse(source), f"{CONNECTORS[1]}.demo")
+    assert sorted(line for line, name in names if _inside(name, _harnesses())) == [2, 3, 5]
+
+
 def _report():
     """Report the shortest static path per connector, then each non-service route import."""
     harnesses = _harnesses()
