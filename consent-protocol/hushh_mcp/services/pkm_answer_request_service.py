@@ -44,6 +44,7 @@ from hushh_mcp.services.answer_composition_receipt import (
     CompositionReceiptError,
     verify_composition_receipt,
 )
+from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.external_connector_lifecycle_store import (
     ExternalConnectorLifecycleStore,
 )
@@ -78,7 +79,6 @@ from hushh_mcp.services.pkm_answer_receiving_queries import (
     STAGE_RECIPIENT_DELIVERY,
 )
 from hushh_mcp.services.pkm_answer_work_worker import file_refund
-from hushh_mcp.services.requester_identity import label_from_identity_row
 from hushh_mcp.services.shared_cipher_relay_service import (
     LEGACY_INLINE_MAX_PLAINTEXT_BYTES,
     MAX_UNIFIED_PLAINTEXT_BYTES,
@@ -2042,37 +2042,11 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             )
             if row is None:
                 raise AnswerRequestError("request_unavailable")
-            effective_status = row["status"]
+            presentation = answer_request_presentation(row, user_id, request_id=request_id)
+            effective_status = presentation["requestStatus"]
             expires_at = row.get("expires_at")
-            if (
-                effective_status
-                in {"awaiting_owner_engagement", "pending_resolution", "awaiting_owner"}
-                and expires_at is not None
-                and expires_at <= datetime.now(UTC)
-            ):
-                effective_status = "expired"
-            owner_display_name = (
-                label_from_identity_row(
-                    {
-                        "user_id": row.get("owner_user_id"),
-                        "display_name": row.get("owner_display_name"),
-                        "email": row.get("owner_email"),
-                    },
-                    allow_email_handle=True,
-                )
-                or None
-            )
-            requester_display_name = (
-                label_from_identity_row(
-                    {
-                        "user_id": row.get("requester_user_id"),
-                        "display_name": row.get("requester_display_name"),
-                        "email": row.get("requester_email"),
-                    },
-                    allow_email_handle=True,
-                )
-                or None
-            )
+            owner_display_name = presentation["ownerDisplayName"]
+            requester_display_name = presentation["requesterDisplayName"]
             result = {
                 "role": "owner" if row["owner_user_id"] == user_id else "requester",
                 "requestStatus": effective_status,
