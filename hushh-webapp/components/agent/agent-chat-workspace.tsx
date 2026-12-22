@@ -410,6 +410,7 @@ import {
   getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
+import { readPostSetupStarterPrompts } from "@/lib/onboarding/value-first-onboarding-state";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -4245,10 +4246,13 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
-  const welcomePrompts = useMemo(
-    () => getWelcomePrompts(welcomePromptSetIndex),
-    [welcomePromptSetIndex],
-  );
+  const welcomePrompts = useMemo(() => {
+    if (welcomePromptSetIndex === 0) {
+      const curated = readPostSetupStarterPrompts(applicationOwnerId);
+      if (curated && curated.length > 0) return curated;
+    }
+    return getWelcomePrompts(welcomePromptSetIndex);
+  }, [applicationOwnerId, welcomePromptSetIndex]);
   // One's conversational onboarding replaces the old post-setup tile card.
   const chatOnboarding = useChatOnboarding({
     userId: applicationOwnerId ?? undefined,

@@ -89,5 +89,51 @@ export function getWelcomePrompts(promptSetIndex: number): readonly AgentWelcome
   );
 }
 
+/**
+ * Curated Turn-1 prompts shown in Home Chat right after value-first onboarding.
+ * Prioritizes grounded prompts matching what the owner connected, filled to 3
+ * unique starters strictly from `ALL_WELCOME_PROMPTS`.
+ */
+export function getPostSetupCuratedPrompts(
+  connectedIds: readonly string[],
+): readonly AgentWelcomePrompt[] {
+  const normalized = new Set(
+    connectedIds.map((id) => id.trim().toLowerCase()).filter(Boolean),
+  );
+  const selected: AgentWelcomePrompt[] = [];
+  const pushUnique = (prompt: AgentWelcomePrompt) => {
+    if (!selected.includes(prompt) && selected.length < 3) {
+      selected.push(prompt);
+    }
+  };
+
+  if (normalized.has("gmail")) {
+    pushUnique("Which emails need a reply?");
+  }
+  if (normalized.has("calendar")) {
+    pushUnique("What's on my calendar this week?");
+  }
+  if (normalized.has("finance")) {
+    pushUnique("Show my portfolio holdings and health score");
+  }
+  if (normalized.has("contacts")) {
+    pushUnique("Who has access to my information right now?");
+  }
+  if (normalized.has("drive")) {
+    pushUnique("What do you remember about me?");
+  }
+
+  const defaults: readonly AgentWelcomePrompt[] = [
+    "What's on my calendar this week?",
+    "Which emails need a reply?",
+    "What do you remember about me?",
+    "Who has access to my information right now?",
+  ];
+  for (const fallback of defaults) {
+    pushUnique(fallback);
+  }
+  return selected;
+}
+
 /** Every curated starter, for contract tests and docs. */
 export const ALL_WELCOME_PROMPTS: readonly AgentWelcomePrompt[] = WELCOME_PROMPT_DECK.flat();
