@@ -281,7 +281,7 @@ Sources: [global typography](../../app/globals.css),
 | **Connect** | Relationship `none` | POST connection request with fresh Firebase ID token and no requested/offered information scopes. Busy disables it; acknowledgement changes state. Error allows retry. |
 | **Cancel request** | `pending_outgoing` | POST withdrawal of the outgoing connection request. Same acknowledgement/error behavior. |
 | **Accept / Decline** | `pending_incoming` with active `requestId` | Calls `ConnectionsService.accept` or `ConnectionsService.reject` with a fresh Firebase ID token, updates relationship state, and invalidates connection caches. |
-| **Profile options → Remove / Block / Report** | Authenticated viewer (`Remove connection` when connected; `Block user` & `Report user` on relationship profiles) | `Remove connection` calls DELETE connection; `Block user` confirms in dialog then calls `DirectMessagesService.blockUser`; `Report user` opens safety reason sheet. |
+| **Profile options → Remove / Block / Report** | Authenticated viewer (`Remove connection` when connected; `Block user` on relationship profiles; `Report user` only for an incoming request) | `Remove connection` calls DELETE connection; `Block user` confirms in dialog then calls `DirectMessagesService.blockUser`; `Report user` opens the reason dialog, then `ConnectionsService.report` sends it, declines the request and blocks the sender. |
 | **Sign in** | Guest | `/login`. |
 | **Try again** | Viewer read failure | Re-reads current viewer state; no mutation. |
 
