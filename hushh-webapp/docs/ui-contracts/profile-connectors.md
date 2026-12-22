@@ -289,8 +289,8 @@ Created cross-object record never becomes verified Contact binding. Source:
 
 | Surface | Exact content / CTA variants |
 | --- | --- |
-| Mail disconnect | `Disconnect Mail?` / `Drive stays connected.` / `Cancel` / `Disconnect`. |
-| Drive disconnect | `Disconnect Google Drive?` / `This removes its selected files from One. Existing Google sharing stays active until you revoke it. Mail stays connected.` / `Cancel` / `Disconnect`. |
+| Mail disconnect | `Disconnect Mail?` / `Other connections stay active.` / `Cancel` / `Disconnect`. |
+| Drive disconnect | `Disconnect Google Drive?` / `This removes its selected files from One. Existing Google sharing stays active until you revoke it.` / `Cancel` / `Disconnect`. |
 | Calendar disconnect | `Disconnect Calendar?` / `Other connections stay active.` / `Cancel` / `Disconnect`. |
 | Curated disconnect | `Disconnect this connector?` / `Your information in that service is unchanged.` / `Cancel` / `Disconnect`. |
 | Bank disconnect | `Disconnect this bank?` / `This removes its connected financial records from your vault. Other banks stay connected.` / `Cancel` / `Disconnect`. |
