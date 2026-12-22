@@ -131,6 +131,39 @@ export function registerDirectMessagePhotoPreviewCase({ renderConnectionThread }
 }
 
 export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderConnectionThread }: Pick<MediaCaseContext, "mocks" | "visibleMessage" | "renderConnectionThread">) {
+  const showMessage = (message: Partial<DirectMessage>) => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, ...message }] });
+    renderConnectionThread();
+  };
+
+  it("shows no delivery tick on a message deleted for everyone", async () => {
+    showMessage({ senderIsViewer: true, content: "This message was deleted.", deletedForEveryoneAt: "2026-10-06T10:05:00.000Z" });
+    const bubble = (await screen.findByText("This message was deleted.")).closest("article")!;
+    expect(within(bubble).queryByRole("img", { name: /^(Sent|Delivered|Read)$/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a small file's real size before sending", async () => {
+    renderConnectionThread();
+    await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const input = document.querySelector('input[accept*=".pdf"]')!;
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array(2048)], "notes.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("notes.pdf · 2 KB")).toBeInTheDocument();
+  });
+
+  it("gives a video card one play control", async () => {
+    showMessage({ content: "", attachment: { kind: "video", name: "Clip.mp4", mimeType: "video/mp4", size: 24 } });
+    const open = await screen.findByRole("button", { name: "Open video", exact: true });
+    const [typeIcon, actionIcon] = Array.from(open.parentElement!.querySelectorAll("svg"));
+    expect(typeIcon!.innerHTML).not.toBe(actionIcon!.innerHTML);
+  });
+
+  it("puts a caption below its attachment", async () => {
+    showMessage({ content: "Here is the form.", attachment: { kind: "document", name: "Form.pdf", mimeType: "application/pdf", size: 24 } });
+    const file = await screen.findByTitle("Form.pdf");
+    expect(file.compareDocumentPosition(screen.getByText("Here is the form.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("describes attachment-only replies without revealing deleted quote text", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const original = { ...visibleMessage, content: "", attachment: { kind: "document", name: "Notes.pdf", mimeType: "application/pdf", size: 24 } };
