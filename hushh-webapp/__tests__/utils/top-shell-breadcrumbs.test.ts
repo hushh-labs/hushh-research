@@ -710,7 +710,7 @@ describe("top shell breadcrumbs", () => {
       // No origin → Agents dashboard.
       expect(resolveTopShellBreadcrumb(path)).toEqual({
         backHref: "/one",
-        width: path === "/one/location" ? "agent" : "profile",
+        width: "agent",
         align: "center",
         items: expectedItems,
       });
@@ -721,7 +721,7 @@ describe("top shell breadcrumbs", () => {
         const fromOne = new URLSearchParams({ from: origin });
         expect(resolveTopShellBreadcrumb(path, fromOne)).toEqual({
           backHref: origin,
-          width: path === "/one/location" ? "agent" : "profile",
+          width: "agent",
           align: "center",
           items: expectedItems,
         });
@@ -1067,7 +1067,7 @@ describe("top shell breadcrumbs", () => {
   it("keeps primary RIA pages on back-arrow-only top chrome", () => {
     expect(resolveTopShellBreadcrumb("/ria/profile")).toEqual({
       backHref: "/one",
-      width: "content",
+      width: "agent",
       align: "center",
       items: [],
     });
@@ -1081,7 +1081,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/ria/picks")).toEqual({
       backHref: "/ria/profile",
-      width: "content",
+      width: "agent",
       align: "center",
       items: [],
     });
@@ -1093,7 +1093,7 @@ describe("top shell breadcrumbs", () => {
     // unknown, or absent -- resolves to the same plain three-crumb Picks.
     const barePicks = {
       backHref: "/ria/profile",
-      width: "content" as const,
+      width: "agent" as const,
       align: "center" as const,
       items: [],
     };
