@@ -37,13 +37,18 @@ const BUSY_DELAYS_MS = [500, 1_500, 4_000] as const;
 export const RESTART_RETRY_DELAY_MS = 2_000;
 
 /** Contact the owner's pod directly. A caller decides compatibility before sending a turn. */
+/** What an agent that does not report `chatMessageMaxChars` accepts in one message. */
+export const LEGACY_MESSAGE_MAX_CHARS = 8_000;
+
 export async function admitsNativeCloudChat(
   headers: HeadersInit, isCurrent: () => boolean, signal?: AbortSignal,
   locationChatReview = false,
   locationChatConversation = false,
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
-  onCapabilities?: (capabilities: { singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean }) => void,
+  onCapabilities?: (capabilities: {
+    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; messageMaxChars: number;
+  }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
   const response = await sendWhileAgentWakes(
@@ -65,11 +70,16 @@ export async function admitsNativeCloudChat(
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
     singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown;
+    chatMessageMaxChars?: unknown;
   } | null;
+  const maxChars = payload?.chatMessageMaxChars;
   onCapabilities?.({
     singleMemory: payload?.singleMemoryVersion === 1,
     pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
     receiptReads: payload?.nativeReceiptReadVersion === 1,
+    // Agents from before this field refuse a message over 8,000 characters.
+    messageMaxChars: typeof maxChars === "number" && Number.isInteger(maxChars) && maxChars >= LEGACY_MESSAGE_MAX_CHARS
+      ? maxChars : LEGACY_MESSAGE_MAX_CHARS,
   });
   const version = visualMode === DEV_FINANCE_VISUAL_MODE
     ? payload?.nativeFinanceVisualVersion : payload?.nativeAdkChatVersion;
