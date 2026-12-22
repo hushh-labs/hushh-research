@@ -939,6 +939,47 @@ describe("native Cloud chat", () => {
     expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
   });
 
+  it("uses the account read once on a fresh native turn without sending profile details in the prompt", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const read = { requestId: "c".repeat(48), tool: "read_account_context", request: { section: "identity" } };
+    const frame = `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`;
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    const result = { status: "ok", source: "committed_account_identity", identity: {
+      display_name: "Synthetic Name", masked_email: null, masked_phone: null, email_verified: null,
+      phone_verified: null, has_photo: null, last_synced_at: null,
+    } };
+    accountRead.mockReset().mockResolvedValue(result);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    ownerPod.mockReset().mockImplementation(async (route, _request, _wake, admitted) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeAccountReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frame}${frame}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Answered."}]}}\n\nevent: done\ndata: {}\n\n'));
+      controller.close();
+      return new Response(null, { status: 204 });
+    });
+    await streamAgentChat({ ...input, message: "What is my name?", handlers: { onReceiptPrivate, onNativeOutput } });
+    const sent = JSON.parse(String(ownerPod.mock.calls[1]![1]?.body));
+    expect(sent.accountContext).toBe(true);
+    expect(sent).not.toHaveProperty("receiptContext");
+    expect(JSON.stringify(sent)).not.toContain("Synthetic Name");
+    expect(accountRead).toHaveBeenCalledTimes(1);
+    expect(onReceiptPrivate).toHaveBeenCalledWith("account");
+    const [path, response, , , pod] = ownerPod.mock.calls[2]!;
+    expect([path, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+    expect(JSON.parse(String(response?.body))).toEqual({
+      requestId: read.requestId, threadId: "native-thread", runId: sent.runId, result,
+    });
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Synthetic Name");
+  });
+
   // QA 11466: private chat said it could not see bills that were saved on this device.
   it("answers two receipt reads that arrive together, each from this device and once", async () => {
     const ownerPod = vi.mocked(ApiService.ownerPodRequest);
@@ -991,6 +1032,7 @@ describe("native Cloud chat", () => {
       .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
     await streamAgentChat(input).catch(() => undefined);
     expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("receiptContext");
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("accountContext");
   });
 });
 

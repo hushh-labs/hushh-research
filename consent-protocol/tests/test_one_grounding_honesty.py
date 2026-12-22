@@ -250,9 +250,10 @@ def test_unlocked_single_memory_empty_turn_does_not_claim_vault_locked() -> None
         )
     )
     assert _ABSENCE_MARKER in out
-    assert "vault is unlocked; no memory entries saved yet" in out
+    assert "vault is unlocked" in out
     assert "do not tell them their vault needs to be unlocked" in out
-    assert "nothing is saved in their memory yet" in out
+    assert "nothing is saved in their memory yet" not in out
+    assert "No saved memory entries were supplied" in out
 
 
 def test_locked_single_memory_turn_without_consent_token_keeps_generic_absence() -> None:
@@ -269,7 +270,7 @@ def test_locked_single_memory_turn_without_consent_token_keeps_generic_absence()
         )
     )
     assert _ABSENCE_MARKER in out
-    assert "vault is unlocked; no memory entries saved yet" not in out
+    assert "vault is unlocked" not in out
 
 
 def test_explicit_grounding_reason_wins_over_unlocked_empty_memory_default() -> None:
@@ -289,7 +290,7 @@ def test_explicit_grounding_reason_wins_over_unlocked_empty_memory_default() -> 
     )
     assert _ABSENCE_MARKER in out
     assert "(vault unlock expired)" in out
-    assert "vault is unlocked; no memory entries saved yet" not in out
+    assert "vault is unlocked" not in out
 
 
 def test_single_memory_rule_guides_background_delete_without_erroring_tools() -> None:
