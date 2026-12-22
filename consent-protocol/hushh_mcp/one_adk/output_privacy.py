@@ -119,6 +119,7 @@ _PRIVATE_STATE_KEYS = frozenset(
         "temp:hussh:calendar_review_withdrawn",
         "temp:hussh:calendar_guest_recovery",
         "temp:hussh:calendar_request_scope",
+        "temp:hussh:calendar_participant_intake",
         "temp:hussh:turn_started_at",
         "hussh:calendar_events_page",
         "hussh:calendar_event_attendees",

@@ -11,7 +11,7 @@ import asyncio
 from datetime import datetime
 from email.errors import HeaderParseError
 from email.headerregistry import Address
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.adk.tools.tool_context import ToolContext
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -80,10 +80,18 @@ def calendar_guest_choices(people: list[dict[str, Any]]) -> list[dict[str, Any]]
     return choices
 
 
+class ContactSelection(NamedTuple):
+    """Chosen contacts, all read from one verified offer. ``names`` lines up with ``emails``."""
+
+    emails: list[str]
+    binding: tuple[str, ...]
+    names: list[str]
+
+
 async def resolve_calendar_contact_attendees(
     tool_context: ToolContext, ordinals: list[int]
-) -> tuple[list[str], tuple[str, ...]] | None:
-    """Resolve exact addresses from the current owner's bounded Contacts offer."""
+) -> ContactSelection | None:
+    """Resolve exact addresses and their searched names from the owner's bounded offer."""
     from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 
     if tool_context.state.get("temp:one_execution_surface") != "typed_chat":
@@ -121,10 +129,20 @@ async def resolve_calendar_contact_attendees(
         )
     ):
         return None
-    emails = list(dict.fromkeys(offer.emails[ordinal - 1] for ordinal in ordinals))
-    if offer.groups and len(emails) != len(offer.groups):
+    chosen: dict[str, str] = {}
+    for ordinal in ordinals:
+        chosen.setdefault(offer.emails[ordinal - 1], _searched_name(offer, ordinal))
+    if offer.groups and len(chosen) != len(offer.groups):
         return None
-    return emails, offer.grant_binding
+    return ContactSelection(list(chosen), offer.grant_binding, list(chosen.values()))
+
+
+def _searched_name(offer: _ContactAttendeeOffer, ordinal: int) -> str:
+    """The name this numbered choice was searched for."""
+    for name, (first, last) in zip(offer.names, offer.groups, strict=False):
+        if first <= ordinal <= last:
+            return name
+    return offer.names[0] if offer.names else ""
 
 
 class _HeldContact(BaseModel):
@@ -185,23 +203,13 @@ def mailbox_hint(email: str) -> str:
     return f"{username[:1]}… ({domain})"
 
 
-def calendar_contact_names(tool_context: ToolContext, ordinals: list[int]) -> list[str]:
-    """The searched name behind each choice, in order. Call after the offer is verified."""
-    reference = tool_context.state.get(STATE_CONTACT_ATTENDEE_OFFER)
-    offer = _ContactAttendeeOffer.model_validate_json(resolve_request_secret(reference))
-    if not offer.names:
-        return ["" for _ in ordinals]
-    return [
-        next(
-            (
-                name
-                for name, (first, last) in zip(offer.names, offer.groups, strict=False)
-                if first <= ordinal <= last
-            ),
-            offer.names[0],
-        )
-        for ordinal in ordinals
-    ]
+def contact_guest_is_held(reference: object) -> bool:
+    """Whether this process still holds the chosen contact behind a reference."""
+    return bool(
+        isinstance(reference, str)
+        and reference.startswith(REQUEST_SECRET_PREFIX)
+        and resolve_request_secret(reference)
+    )
 
 
 def _near_match_prefix(name: str) -> str | None:

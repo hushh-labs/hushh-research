@@ -21,6 +21,8 @@ from hushh_mcp.agents.calendar.read_projection import local_read_result, turn_cl
 from hushh_mcp.one_adk import agent_tree
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 A07 = (
     "For owner@example.test, show my meetings on 6 November 2026, "
     "using Asia/Kolkata. Include exact start/end times and identify the account "

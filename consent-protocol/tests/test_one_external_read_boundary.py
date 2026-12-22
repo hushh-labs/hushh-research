@@ -24,6 +24,8 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_tool,
 )
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 
 class _Model(BaseLlm):
     _steps: list = PrivateAttr()

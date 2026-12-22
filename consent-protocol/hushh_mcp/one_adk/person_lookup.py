@@ -56,7 +56,12 @@ _RELATIONSHIPS = frozenset({"connected", "pending_incoming", "pending_outgoing",
 
 @dataclass(frozen=True)
 class PersonLookup:
-    """What one spoken name resolved to. ``address`` is for the server, not the model."""
+    """What one spoken name resolved to. ``address`` is for the server, not the model.
+
+    A directory match or suggestion also keeps the directory's own ``person_ref`` so a
+    governed action can address that exact person. ``public()`` always leaves it out, so
+    it never reaches the model, the chat state or a log.
+    """
 
     name: str
     status: PersonStatus
@@ -82,9 +87,9 @@ class PersonLookup:
         if self.omitted_choices:
             result["omitted_choices"] = self.omitted_choices
         if self.directory:
-            result["directory_matches"] = [dict(item) for item in self.directory]
+            result["directory_matches"] = [_without_ref(item) for item in self.directory]
         if self.suggestions:
-            result["suggestions"] = [dict(item) for item in self.suggestions]
+            result["suggestions"] = [_without_ref(item) for item in self.suggestions]
         result["searched"] = list(self.searched)
         if self.unavailable:
             result["unavailable"] = list(self.unavailable)
@@ -97,6 +102,10 @@ class PersonLookup:
 class _Directory:
     status: Literal["observed", "unavailable", "not_checked"]
     people: tuple[dict[str, str], ...] = field(default=())
+
+
+def _without_ref(item: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in item.items() if key != "person_ref"}
 
 
 def _choice(row: dict[str, Any]) -> dict[str, str]:
@@ -160,7 +169,7 @@ def match_connection(rows: list[dict[str, Any]], name: str) -> PersonLookup:
 
 
 def _read_directory(owner: str, name: str) -> _Directory:
-    """One owner-signed, name-only directory page. No address or person id is kept."""
+    """One owner-signed, name-only directory page. No address is kept, and nothing public names the account."""
     from hushh_mcp.services.pod_command_reads import MetadataCommandReadOptions
     from hushh_mcp.services.pod_information_discovery import private_information_discovery
 
@@ -172,6 +181,11 @@ def _read_directory(owner: str, name: str) -> _Directory:
     page = result["projection"]
     if page["status"] != "observed":
         return _Directory("unavailable")
+    accounts = {
+        seen.get("reference"): str(seen.get("id") or "")
+        for seen in result.get("observations") or ()
+        if seen.get("kind") == "person"
+    }
     people = []
     for item in page["items"][:_DIRECTORY_PAGE]:
         shown = str(item.get("name") or "").strip()
@@ -182,6 +196,7 @@ def _read_directory(owner: str, name: str) -> _Directory:
             {
                 "name": shown,
                 "relationship": relationship if relationship in _RELATIONSHIPS else "unknown",
+                **({"person_ref": ref} if (ref := accounts.get(item.get("reference"))) else {}),
             }
         )
     return _Directory("observed", tuple(people))
@@ -210,7 +225,7 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
         )
     known = {normalize_spoken_name(item["name"]) for item in roster.suggestions}
     near = tuple(
-        {"name": p["name"], "source": DIRECTORY, "relationship": p["relationship"]}
+        {**p, "source": DIRECTORY}
         for p in found.people
         if normalize_spoken_name(p["name"]) not in known
     )
@@ -319,21 +334,28 @@ async def lookup_people(
     return results
 
 
-# An owner's limit is honoured in code, like an explicit "do not book". Recognising
-# too much only keeps a name private until the owner asks for a wider search.
-_NOT_BEYOND = re.compile(
-    r"\b(?:do not|don['’]?t|never|without|not)\b[^.!?\n]{0,24}"
-    r"\b(?:directory|outside|beyond|all of hussh|everyone on hussh)\b",
+# An owner's limit is honoured in code, like an explicit "do not book". A limit is read
+# first, so naming the directory to rule it out never opens it, and wording that could go
+# either way keeps the search narrow until the owner asks for a wider one.
+_OWN_PEOPLE = r"(?:connections?|connected|mutuals?|my network)"
+_NOT_ONLY = re.compile(rf"\bnot (?:just|only)\b[^.!?\n]{{0,24}}\b{_OWN_PEOPLE}\b", re.IGNORECASE)
+_RULED_OUT = re.compile(
+    r"\b(?:do not|don['’]?t|never|without|not|skip|exclud\w+|avoid|ignor\w+|leave out|except)\b"
+    r"[^.!?\n]{0,24}\b(?:directory|outside|beyond|all of hussh|everyone on hussh)\b"
+    r"|\bno (?:hussh )?directory\b|\bleave\b[^.!?\n]{0,24}\bdirectory\b[^.!?\n]{0,8}\bout\b",
     re.IGNORECASE,
 )
-_BEYOND = re.compile(
-    r"\bdirectory\b|\b(?:outside|beyond|other than|not just|not only)\b[^.!?\n]{0,12}"
-    r"\b(?:connections?|network)\b",
+_ONLY_THERE = re.compile(
+    rf"\b(?:only|just|sirf|bas)\b[^.!?\n]{{0,40}}\b{_OWN_PEOPLE}\b"
+    rf"|\b{_OWN_PEOPLE}\b[^.!?\n]{{0,12}}\b(?:only|alone|hi)\b",
     re.IGNORECASE,
 )
-_CONNECTIONS_ONLY = re.compile(
-    r"\b(?:only|just|sirf|bas)\b[^.!?\n]{0,40}\b(?:connections?|connected|my network)\b"
-    r"|\b(?:connections?|connected people|my network)\b[^.!?\n]{0,12}\b(?:only|alone|hi)\b",
+_OUTSIDE = re.compile(
+    rf"\b(?:outside|beyond|other than)\b[^.!?\n]{{0,12}}\b{_OWN_PEOPLE}\b", re.IGNORECASE
+)
+_DIRECTORY = re.compile(
+    r"\b(?:search|check|look|try|use|find|include|ask|see|in|from|through|via|also)\b"
+    r"[^.,;!?\n]{0,32}\bdirectory\b|\bdirectory (?:too|also|as well|please|is fine|is ok)\b",
     re.IGNORECASE,
 )
 _ANYWHERE = re.compile(
@@ -361,14 +383,13 @@ def _owner_messages(context: Any) -> list[str]:
 def connections_only(context: Any) -> bool:
     """Whether the owner's latest word on where to look is their connections alone."""
     for text in reversed(_owner_messages(context)):
-        if _NOT_BEYOND.search(text):
+        own = _OUTSIDE.sub(" ", _NOT_ONLY.sub(" ", text))
+        if _RULED_OUT.search(_NOT_ONLY.sub(" ", text)) or _ONLY_THERE.search(own):
             return True
-        if _BEYOND.search(text):
+        if any(wider.search(text) for wider in (_NOT_ONLY, _OUTSIDE, _DIRECTORY, _ANYWHERE)):
             return False
-        if _CONNECTIONS_ONLY.search(text):
-            return True
-        if _ANYWHERE.search(text):
-            return False
+        if "directory" in text.casefold():
+            return True  # Named, but not asked for: "leave the directory out".
     return False
 
 
@@ -391,7 +412,16 @@ def owner_said(context: Any, names: list[str]) -> list[str]:
     ]
 
 
+# How every people question reads, whatever the surface. Facts stay in the tool result.
+PLAIN_REPLY = (
+    "Write one short reply in everyday words, easy to scan. End with exactly what to type or tap "
+    "next. Take a short answer such as a number, 'the second one' or 'skip them and book' as "
+    "final and act on it at once. Never ask again about anything already settled. Never show "
+    "a status, a code or tool words such as directory, lookup, roster or grant."
+)
+
 __all__ = [
+    "PLAIN_REPLY",
     "CONNECTIONS",
     "DIRECTORY",
     "PersonLookup",

@@ -42,6 +42,8 @@ from hushh_mcp.one_adk.output_privacy import drop_replayed_tool_placeholders
 from hushh_mcp.services import product_activity as activity_sink
 from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 
 class _ScriptedModel(BaseLlm):
     _steps: list = PrivateAttr()
@@ -78,9 +80,7 @@ def _fc(name: str, **args) -> types.Part:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reply_text", ["2pm works", "book the first slot", "use my work calendar"])
-async def test_multiturn_calendar_scheduling_zero_extra_llm_hops_and_solo_focus_block(
-    monkeypatch, reply_text
-):
+async def test_multiturn_calendar_scheduling_and_solo_focus_block(monkeypatch, reply_text):
     monkeypatch.setenv("ENVIRONMENT", "test")
     service = SimpleNamespace(
         find_openings=AsyncMock(
