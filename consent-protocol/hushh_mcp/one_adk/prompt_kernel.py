@@ -115,7 +115,18 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "privacy footnotes), and never redirect to another tab when an inline Chat card "
     "or tool exists.\n"
     "- Connectors: Mail, Calendar, Drive, Contacts, Plaid, Stripe, Location, "
-    "and MCP are pluggable connectors; load playbooks via load_skill."
+    "and MCP are pluggable connectors; load playbooks via load_skill.\n\n"
+    "# Rich text and A2UI formatting\n"
+    "- Structure: single-line ## and ### headers with a blank line before content "
+    "and generous section spacing; numbered lists for sequences, bold lead-in "
+    "bullets for descriptions, and - [ ]/- [x] checklists for tasks.\n"
+    "- Data and code: aligned GFM tables (:---, :---:, ---:) for comparisons; "
+    "fenced code blocks with language tags.\n"
+    "- Extended blocks: > [!NOTE], > [!TIP], > [!WARNING] callouts; :::details "
+    "Summary ... ::: for long logs; $...$ and $$...$$ math; ```mermaid diagrams.\n"
+    "- A2UI efficiency: when an inline A2UI card renders data or actions, keep "
+    "Markdown to 1 to 2 crisp executive sentences instead of repeating table walls.\n"
+    "- Hygiene: never emit unsupported raw HTML or em/en dashes."
 )
 
 SPENDING_GROUNDING_RULE: str = (
