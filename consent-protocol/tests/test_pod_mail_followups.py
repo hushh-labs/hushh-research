@@ -1377,8 +1377,14 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["recent", "search"])
-async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(monkeypatch, operation):
+@pytest.mark.parametrize(
+    "operation,query,asked",
+    # Recent is the Inbox alone; a search covers all mail.
+    [("recent", {}, ("INBOX", None)), ("search", {"query": "priya"}, (None, "priya"))],
+)
+async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(
+    monkeypatch, operation, query, asked
+):
     held = SimpleNamespace(
         credential_id="slot-c",
         account_subject="subject-c",
@@ -1400,13 +1406,7 @@ async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(monk
             "id": identity,
             "threadId": threads[identity],
             "internalDate": "1797606000000",
-            "labelIds": [],
-            "payload": {
-                "headers": [
-                    {"name": "Subject", "value": "Head start"},
-                    {"name": "From", "value": "Priya <priya@example.test>"},
-                ]
-            },
+            "payload": {"headers": []},
         }
 
     async def session(_self, body, **_kwargs):
@@ -1415,17 +1415,15 @@ async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(monk
     monkeypatch.setattr(mail.GmailMetadataReader, "_get", get)
     monkeypatch.setattr(mail.GmailMetadataReader, "_session", session)
     monkeypatch.setattr(mail.GmailMetadataReader, "require_current", AsyncMock())
-    chosen = {"account": "mail-c", "connection": "slot-c"}
     result = await mail.run_mail(
         operation,
-        mail.Search(**chosen, query="priya") if operation == "search" else mail.Selection(**chosen),
+        (mail.Search if query else mail.Selection)(account="mail-c", connection="slot-c", **query),
         owner="owner",
         check=AsyncMock(),
         consent_token=None,
         model_factory=lambda: object(),
     )
-    # Recent is the Inbox alone; a search covers all mail.
-    assert listed == [("INBOX", None) if operation == "recent" else (None, "priya")]
+    assert listed == [asked]
     assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
     assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
     assert "cafe01" not in str(result) and "beef02" not in str(result)
