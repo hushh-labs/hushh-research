@@ -472,6 +472,7 @@ _MAIL_LIST_CARD_TOOLS = frozenset({"gmail_search_mail", "gmail_list_needs_reply"
 _MAIL_LIST_PRESENTATION_INTENTS = frozenset({"show_list", "list", "browse"})
 _MAX_MATCHED_MAIL_CARD_ROWS = 5
 _MAIL_SUBJECT_PREFIX_RE = re.compile(r"^(?:(?:re|fwd|fw)\s*:\s*)+", re.IGNORECASE)
+_TYPED_MAIL_SEND_TOOL = "gmail_manage_drafts"
 _MAIL_DRAFT_TOOLS = frozenset(
     {
         "open_gmail_email_draft",
@@ -1641,6 +1642,8 @@ _EMAIL_SEND_READINESS = frozenset(
     }
 )
 _EMAIL_PRIMARY_ACTIONS = frozenset({"send", "save_draft", "schedule"})
+_TYPED_MAIL_SEND_STATUSES = frozenset({"sent", "already_sent", "outcome_unknown"})
+_MAIL_PROPOSAL_ID_RE = re.compile(r"gmod_[A-Za-z0-9_-]{16,64}")
 
 
 def _bounded_draft_str(value: Any, limit: int) -> str:
@@ -1650,10 +1653,19 @@ def _bounded_draft_str(value: Any, limit: int) -> str:
 
 
 def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
-    """Project bounded live-only fields for interactive EmailDraftCard opening."""
-    if tool_name not in _MAIL_DRAFT_TOOLS:
+    """Project bounded live-only fields that open, or close, the interactive EmailDraftCard."""
+    if tool_name not in _MAIL_DRAFT_TOOLS and tool_name != _TYPED_MAIL_SEND_TOOL:
         return None
     payload = _unwrap_tool_dict(raw)
+    if tool_name == _TYPED_MAIL_SEND_TOOL:
+        # Only which draft and what happened: the card for that draft must stop offering Send.
+        if (
+            payload is None
+            or payload.get("status") not in _TYPED_MAIL_SEND_STATUSES
+            or not _MAIL_PROPOSAL_ID_RE.fullmatch(str(payload.get("proposal_id") or ""))
+        ):
+            return None
+        return {"status": payload["status"], "proposal_id": payload["proposal_id"]}
     if payload is None or payload.get("status") != "draft_opened":
         return None
 
@@ -1722,6 +1734,9 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
     }
     if drive_file_id:
         draft_out["drive_file_id"] = drive_file_id
+    proposal_id = draft_src.get("proposalId")
+    if isinstance(proposal_id, str) and _MAIL_PROPOSAL_ID_RE.fullmatch(proposal_id):
+        draft_out["proposalId"] = proposal_id
 
     out = {
         "status": "draft_opened",
@@ -1857,7 +1872,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     }
                 )
                 continue
-        if response.name in _MAIL_DRAFT_TOOLS:
+        if response.name in _MAIL_DRAFT_TOOLS or response.name == _TYPED_MAIL_SEND_TOOL:
             mail_draft = _mail_draft_tool_response(response.name, response.response)
             if mail_draft is not None:
                 call_id = (

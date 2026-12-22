@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -243,6 +243,26 @@ async def gmail_manage_labels(
             "status": "failed",
             "message": "Could not update Gmail labels right now. Try again.",
         }
+
+
+# A typed confirmation that must never be retried, and the state the app shows for it.
+_DRAFT_NOT_RESENDABLE = {
+    "EMAIL_ACTION_ALREADY_USED": "already_sent",
+    "EMAIL_ACTION_OUTCOME_UNKNOWN": "outcome_unknown",
+    "GMAIL_MAILBOX_OUTCOME_UNKNOWN": "outcome_unknown",
+}
+
+
+def _owner_local_time(tool_context: ToolContext, value: Any) -> str:
+    """The owner's own clock ("Today, 9:14 AM IST"), or "" when their time zone is unknown."""
+    from hushh_mcp.services.owner_time import format_schedule_echo  # noqa: PLC0415
+
+    zone = str(tool_context.state.get(_STATE_TIMEZONE) or "").strip()
+    try:
+        moment = datetime.fromisoformat(str(value))
+        return format_schedule_echo(moment, ZoneInfo(zone), now=datetime.now(timezone.utc))
+    except (ZoneInfoNotFoundError, ValueError):
+        return ""
 
 
 async def _attach_prepared_draft_proposal(
@@ -517,6 +537,17 @@ async def gmail_manage_drafts(
                         "message": "Invalid prepared email proposal reference.",
                     }
                 entry = prepared_entries.get(raw_pid)
+                if entry is None:
+                    # Sent already, or replaced by a revised draft: only the draft this chat
+                    # still holds can be sent by typing.
+                    return {
+                        "status": "failed",
+                        "code": "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
+                        "message": (
+                            "That draft was already sent or replaced. Nothing was sent now. "
+                            "Check Sent in Gmail, or open the draft again."
+                        ),
+                    }
                 if isinstance(entry, dict) and isinstance(entry.get("envelope_sha256"), str):
                     expected_digest = entry["envelope_sha256"]
             else:
@@ -539,33 +570,65 @@ async def gmail_manage_drafts(
                     only_entry.get("envelope_sha256"), str
                 ):
                     expected_digest = only_entry["envelope_sha256"]
+            from hushh_mcp.one_adk.pending_email_draft import screen_draft_digest  # noqa: PLC0415
+
+            on_screen = screen_draft_digest(tool_context.state.get)
+            if on_screen and expected_digest and on_screen != expected_digest:
+                return {
+                    "status": "failed",
+                    "code": "EMAIL_DRAFT_CHANGED",
+                    "message": (
+                        "The owner edited the draft on screen, so nothing was sent. Ask them to "
+                        "tap Send on the card, which sends exactly what they see."
+                    ),
+                }
             pod_actions = pod_mailbox_actions()
             if pod_actions is None:
                 return {
                     "status": "unavailable",
                     "message": "Sending prepared drafts directly requires your private agent.",
                 }
-            sent = await pod_actions.confirm_prepared_draft_send(
-                user_id=user_id,
-                proposal_id=raw_pid,
-                expected_envelope_sha256=expected_digest,
-            )
+            try:
+                sent = await pod_actions.confirm_prepared_draft_send(
+                    user_id=user_id,
+                    proposal_id=raw_pid,
+                    expected_envelope_sha256=expected_digest,
+                )
+            except GmailApiError as exc:
+                if exc.code not in _DRAFT_NOT_RESENDABLE:
+                    raise
+                # The app closes the card for this draft: it must not offer Send again.
+                return {
+                    "status": _DRAFT_NOT_RESENDABLE[exc.code],
+                    "code": exc.code,
+                    "proposal_id": raw_pid,
+                    "message": (
+                        "This draft was already sent. Nothing was sent again."
+                        if exc.code == "EMAIL_ACTION_ALREADY_USED"
+                        else "Gmail did not confirm this send, so it may have gone out. Tell the "
+                        "owner to check Sent in Gmail. Do not say it was sent or not sent, and "
+                        "do not try to send it again."
+                    ),
+                }
             if raw_pid in prepared_entries:
                 tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
                     k: v for k, v in prepared_entries.items() if k != raw_pid
                 }
-            send_result: dict[str, Any] = {
+            sent_at = _owner_local_time(tool_context, sent.get("sent_at"))
+            # Gmail's own ids and the UTC time stay out: One repeats what it is given.
+            return {
                 "status": "sent",
                 "sent": True,
                 "proposal_id": raw_pid,
-                "message_id": sent.get("message_id"),
-                "sent_at": sent.get("sent_at"),
                 "to": sent.get("to", ""),
                 "subject": sent.get("subject", ""),
+                **({"sent_at": sent_at} if sent_at else {}),
+                "message": (
+                    "The email was sent. Say who it went to"
+                    + (" and when" if sent_at else "")
+                    + " in one plain sentence. Never show an ID."
+                ),
             }
-            if sent.get("draft_id"):
-                send_result["draft_id"] = sent["draft_id"]
-            return send_result
 
         if act == "list_scheduled":
             from hushh_mcp.runtime_settings import pod_mode  # noqa: PLC0415

@@ -175,10 +175,17 @@ def _prepared_proposals_instruction(state_getter: Any) -> str:
         + "\nWhen the owner explicitly confirms sending without changing any field "
         "(for example 'Confirm and send' or 'Send it'), call "
         "gmail_manage_drafts(action='send_prepared', proposal_id='<Proposal ID>') "
-        "without passing to, cc, bcc, subject, body, or thread_id, then report the exact "
-        "sent_at, to, and message_id returned by the tool. If they ask to edit any field, "
+        "without passing to, cc, bcc, subject, body, or thread_id, then say in one plain "
+        "sentence who it went to and when. Never show an ID. If they ask to edit any field, "
         "update the draft first and ask for confirmation on a fresh reply."
     )
+
+
+def screen_draft_digest(state_getter: Any) -> str:
+    """Digest of the draft card on screen this turn, or "" when there is none to compare."""
+    raw = state_getter(STATE_PENDING_EMAIL_DRAFT) if callable(state_getter) else None
+    match = _SCREEN_DIGEST_RE.search(str(resolve_request_secret(raw) or "").split("\nBody:\n")[0])
+    return match.group(1) if match else ""
 
 
 def pending_email_draft_instruction(state_getter: Any) -> str:
@@ -212,8 +219,8 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
     send_prepared_guidance = (
         " If the owner explicitly says 'Confirm and send' or 'Send it' without changing "
         "any field, call gmail_manage_drafts(action='send_prepared', proposal_id='<Proposal ID above>') "
-        "without passing to, cc, bcc, subject, body, or thread_id, and report the exact "
-        "sent_at, to, and message_id returned by the tool."
+        "without passing to, cc, bcc, subject, body, or thread_id, and say in one plain "
+        "sentence who it went to and when. Never show an ID."
         if has_proposal_id
         else ""
     )
