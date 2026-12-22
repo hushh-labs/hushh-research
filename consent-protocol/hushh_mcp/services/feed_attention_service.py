@@ -16,6 +16,7 @@ from hushh_mcp.services.feed_attention_policy import (
     AttentionConfig,
     AttentionFeedback,
     group_cases,
+    price_breakdown,
     select_attention,
 )
 from hushh_mcp.services.feed_attention_sources import read_source_rows, source_event
@@ -56,6 +57,7 @@ class FeedAttentionService:
         self.reader = reader
         self.store = FeedAttentionStore(reader._get_db())
         self.config = AttentionConfig.from_contract(POLICY)
+        self.fee_bps = int(POLICY["attention_contract"]["commerce"]["hussh_fee_bps"])
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def capabilities(self, owner: str) -> dict:
@@ -191,6 +193,34 @@ class FeedAttentionService:
             "child_count": len(children),
             "children": children,
             "unread": self._unread(case, rows, states),
+            "proof": self._proof(case, people),
+        }
+
+    def _proof(self, case, people: set[str]) -> dict:
+        """Who, what, money, term and history, answerable from detail alone."""
+        facts: dict = {}
+        for event in sorted(case.events, key=lambda value: (value.occurred_at, value.source_id)):
+            facts.update(event.proof)
+        money = price_breakdown(
+            facts.get("price_cents"),
+            fee_bps=self.fee_bps,
+            owner_earning_cents=facts.get("owner_earning_cents"),
+        )
+        return {
+            "people_count": len(people),
+            "scope": case.latest.category,
+            "money": money,
+            "term_expires_at": facts.get("term_expires_at"),
+            "payout_state": facts.get("payout_state"),
+            "negotiation": facts.get("negotiation"),
+            "history": [
+                {"state": event.state, "at": event.occurred_at.isoformat()}
+                for event in sorted(
+                    case.events,
+                    key=lambda value: (value.occurred_at, value.source_id),
+                    reverse=True,
+                )[:20]
+            ],
         }
 
     @staticmethod
@@ -234,6 +264,11 @@ class FeedAttentionService:
             "view": view,
             "overflow_count": len(selection.digest),
             "needs_you_count": len(selection.needs_you),
+            # Persistent across every view: a pending decision never hides
+            # behind a tab, a load state or search.
+            "needs_you_preview": [
+                self._case(case, rows, states) for case in selection.needs_you[:3]
+            ],
             "unread_count": sum(self._unread(case, rows, states) for case in all_cases),
             "covered_operation_keys": sorted(
                 {rows[event.receipt_id]["thread_key"] for event in events}

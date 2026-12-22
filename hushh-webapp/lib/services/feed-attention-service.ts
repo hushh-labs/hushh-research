@@ -8,14 +8,21 @@ export type AttentionView = "for_you" | "needs_you" | "digest";
 export type AttentionFeedback = "seen" | "dismiss" | "mute_person" | "mute_category" | "not_interested" | "snooze";
 export type AttentionCapabilities = { enabled: boolean; admitted?: boolean; revision: string; policy_revision: string };
 export type AttentionChild = { source_id: string; receipt_id: string; operation_key: string; state: string; destination: string; item: FeedItem | null };
+export type AttentionMoney = { price_cents: number; hussh_fee_cents: number; hussh_fee_bps: number;
+  processing_fee_cents: number | null; net_cents: number | null; currency: "usd" };
+export type AttentionProof = { people_count: number; scope: string; money: AttentionMoney | null;
+  term_expires_at: string | null; payout_state: string | null; negotiation: string | null;
+  history: { state: string; at: string }[] };
 export type AttentionCase = {
   id: string; material_version: string; intent: string; object_id: string; session_id: string;
   agent: string; category: string; person_key: string | null; tier: number; why: string;
   state: string; needs_you: boolean; protected: boolean; at: string; expires_at: string | null;
   destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
+  proof?: AttentionProof;
 };
 export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; next_cursor: string | null;
   revision: string; view: AttentionView; overflow_count: number; needs_you_count: number; unread_count: number;
+  needs_you_preview?: AttentionCase[];
   covered_operation_keys: string[]; config: { snooze_days: number } };
 type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
 

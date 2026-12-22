@@ -77,6 +77,10 @@ class AttentionEvent:
     schedule_failure: bool = False
     person_key: str | None = None
     category: str = ""
+    # Closed, participant-scoped presentation facts for the proof detail
+    # (price cents, payout state, term end). Never names, content or values
+    # of the shared information. Excluded from identity and equality.
+    proof: dict = field(default_factory=dict, compare=False, hash=False)
 
     @property
     def parent_id(self) -> str:
@@ -100,6 +104,57 @@ class AttentionFeedback:
     key: str
     material_version: str | None = None
     until: datetime | None = None
+
+
+def price_breakdown(
+    gross_cents: int | None,
+    *,
+    fee_bps: int,
+    owner_earning_cents: int | None = None,
+) -> dict | None:
+    """Price, Hussh fee and net for a priced request, never an estimate.
+
+    The Hussh fee uses the same half-up basis-point rounding as the payout
+    ledger. The processor fee is only known after payment, so net is reported
+    only when the ledger has recorded the owner's actual earning.
+    """
+    if type(gross_cents) is not int or gross_cents <= 0:
+        return None
+    fee = (gross_cents * fee_bps + 5000) // 10000
+    net = owner_earning_cents if type(owner_earning_cents) is int else None
+    processing = gross_cents - fee - net if net is not None else None
+    return {
+        "price_cents": gross_cents,
+        "hussh_fee_cents": fee,
+        "hussh_fee_bps": fee_bps,
+        "processing_fee_cents": processing if processing is not None and processing >= 0 else None,
+        "net_cents": net,
+        "currency": "usd",
+    }
+
+
+def why_shown(case: "AttentionCase", now: datetime) -> str:
+    """One truthful line explaining why a case is in Feed."""
+    if case.tier == 3:
+        return "Stored in your history"
+    rows = [row for row in case.events if not row.exception or row.case_id == case.id]
+    if any(row.active_emergency for row in rows):
+        return "An emergency is active"
+    if any(row.schedule_failure for row in rows):
+        return "A scheduled task did not run"
+    if any(row.materiality == "blocker" for row in rows):
+        return "Important work is blocked"
+    deadlines = [row.urgency_deadline for row in rows if row.urgency_deadline]
+    soon = bool(deadlines) and min(deadlines) - now <= timedelta(days=1)
+    if any(row.actionability != "inform" for row in rows):
+        if any("price" in (row.next_action or "").lower() for row in rows):
+            return "A request needs your price"
+        return "This expires within a day" if soon else "A decision needs you"
+    if soon:
+        return "This expires within a day"
+    if any(row.materiality == "change" for row in rows):
+        return "Something you rely on changed"
+    return "Work you requested is confirmed"
 
 
 @dataclass
@@ -252,18 +307,9 @@ def group_cases(
         blocker = any(row.materiality == "blocker" for row in representatives)
         decision = any(row.actionability != "inform" for row in representatives)
         tier = 3 if not admitted else 0 if live or blocker else 1 if decision else 2
-        why = (
-            "Stored in your history"
-            if tier == 3
-            else "An emergency is active"
-            if live
-            else "Important work is blocked"
-            if blocker
-            else "A decision needs you"
-            if decision
-            else "Work you requested is confirmed"
-        )
-        result.append(AttentionCase(identity, rows, tier, material_version(rows, now, config), why))
+        case = AttentionCase(identity, rows, tier, material_version(rows, now, config), "")
+        case.why = why_shown(case, now)
+        result.append(case)
     return result
 
 
