@@ -2513,6 +2513,23 @@ describe("DirectMessagesPage", () => {
     expect(mocks.getConversationMessages).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("remembers the People target across lane changes without crossing owners (%s)", async changedOwner => {
+    const original = { kind: "person" as const, ref: "person-1" };
+    const clear = vi.fn(); const select = vi.fn();
+    const frame = (selection: typeof original | null) => <AgentDockProvider>
+      <AgentDockVoiceBoundary><AgentBarSurface data-testid="shared-chat-dock"><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+      <ProductionDirectMessagesPage selection={selection} onSelect={select} onClearSelection={clear} /></AgentDockProvider>;
+    const view = render(frame(original));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("tab", { name: /^Circles/ })[0]!);
+    expect(clear).toHaveBeenCalledOnce();
+    if (changedOwner) { mocks.user = { ...mocks.user, uid: "viewer-2" }; act(() => publishValidatedAuthSessionOwner("viewer-2")); }
+    view.rerender(frame(null));
+    fireEvent.click(screen.getAllByRole("tab", { name: /^People/ })[0]!);
+    if (changedOwner) expect(select).not.toHaveBeenCalled();
+    else expect(select).toHaveBeenCalledWith(original);
+  });
+
   it("does not re-admit the previous owner's messages when the new owner's same-route read fails", async () => {
     mocks.search = "conversation=conversation-1";
     mocks.getConversationMessages.mockResolvedValueOnce({

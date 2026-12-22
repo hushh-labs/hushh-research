@@ -230,9 +230,9 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   }, [initialCircleId]);
 
   useEffect(() => {
-    if (!active) { setSelectedId(null); setManagement(null); }
+    if (!active) setManagement(null);
   }, [active]);
-  useEffect(() => subscribeAuthSessionGeneration(() => setManagement(null)), []);
+  useEffect(() => subscribeAuthSessionGeneration(() => { setSelectedId(null); setManagement(null); }), []);
 
   useBackLayer(ROUTES.ONE_MESSAGES, active && selectedId ? 1 : 0, () => {
     closeThread();
@@ -395,6 +395,10 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   }, [scope, sessions]);
   const session = sessions.find(session => session.circleId === selectedCircleId) ?? null;
   const sessionCircleId = session?.circleId ?? null;
+
+  useEffect(() => {
+    if (active && sessionCircleId) writeLastMessagesSelection(ownerId, { lane: "circles", circleId: sessionCircleId });
+  }, [active, ownerId, sessionCircleId]);
 
   useEffect(() => {
     onThreadOpenChange?.(active && Boolean(sessionCircleId));
