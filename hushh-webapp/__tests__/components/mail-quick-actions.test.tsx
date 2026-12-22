@@ -38,8 +38,8 @@ describe("Mail shortcuts", () => {
     service.search.mockResolvedValue({ items: [] });
     render(<MailQuickActions mailbox={box} />);
     fireEvent.click(button(name));
-    expect(await screen.findByText("No messages found.")).toBeTruthy();
-    const query = name === "Inbox" ? expect.stringMatching(/^in:inbox after:\d+$/) : `in:${name.toLowerCase()}`;
+    expect(await screen.findByText(name === "Inbox" ? "No Inbox messages today." : "No messages found.")).toBeTruthy();
+    const query = name === "Inbox" ? expect.stringMatching(/^in:inbox after:\d+ before:\d+$/) : `in:${name.toLowerCase()}`;
     expect(service.search).toHaveBeenCalledWith(box, query, expect.any(AbortSignal));
     expect(external).not.toHaveBeenCalled();
   });
@@ -108,7 +108,12 @@ describe("Mail shortcuts", () => {
     render(<MailQuickActions accountEmail={box.address} onCompose={compose} />);
     for (const name of ["Inbox", "Sent", "Drafts"]) {
       fireEvent.click(button(name));
-      expect(external).toHaveBeenLastCalledWith(`${gmail}#${name.toLowerCase()}`);
+      const destination = String(external.mock.lastCall?.[0]);
+      if (name === "Inbox") {
+        expect(decodeURIComponent(destination)).toMatch(/^https:\/\/mail\.google\.com\/mail\/\?authuser=owner\+work@example\.test#search\/in:inbox after:\d+ before:\d+$/);
+      } else {
+        expect(destination).toBe(`${gmail}#${name.toLowerCase()}`);
+      }
     }
     fireEvent.click(button("Compose"));
     expect(compose).toHaveBeenCalledTimes(1);
@@ -132,8 +137,8 @@ describe("Mail shortcuts", () => {
     service.search.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [item] });
     service.open.mockResolvedValue({ ...item, body: "Read with the second grant.", body_truncated: false, files: [] });
     render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
-    expect(await screen.findByText("14")).toBeVisible();
-    expect(within(button("Drafts")).getByText("3")).toBeVisible();
+    expect(await within(button("Drafts")).findByText("3")).toBeVisible();
+    expect(button("Inbox")).toHaveTextContent(/^Inbox$/);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "proposal" } });
     fireEvent.submit(screen.getByRole("search"));
     fireEvent.click(await screen.findByText(item.subject));
@@ -157,18 +162,24 @@ describe("Mail shortcuts", () => {
     expect(screen.getByText(item.subject)).toBeVisible();
   });
 
-  it("queries each Inbox within its own proven history, keeping the badge unread-only", async () => {
-    const other = { ...box, account: "other", connection: "grant-b", historySince: 1700000000 };
-    service.folderCounts.mockResolvedValueOnce({ inbox: 1, drafts: 3, inbox_after: lastWeek, inbox_days: 7 })
-      .mockResolvedValueOnce({ inbox: 4, drafts: 1, inbox_after: 1700000000, inbox_days: null });
+  it("only requests today's Inbox and honors a mailbox connected after midnight", async () => {
+    const now = new Date(2026, 11, 22, 12);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const midnight = new Date(2026, 11, 22).getTime() / 1000;
+    const tomorrow = new Date(2026, 11, 23).getTime() / 1000;
+    const historySince = midnight + 3600;
+    const other = { ...box, account: "other", connection: "grant-b", historySince };
+    service.folderCounts.mockResolvedValueOnce({ inbox: 1024, drafts: 3 })
+      .mockResolvedValueOnce({ inbox: 4, drafts: 1 });
     service.search.mockResolvedValue({ items: [] });
     render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
-    expect(await screen.findByText("5")).toBeVisible();
-    expect(button("Inbox")).toHaveAccessibleDescription("5 unread messages within the selected history");
+    expect(await within(button("Drafts")).findByText("4")).toBeVisible();
+    expect(button("Inbox")).toHaveTextContent(/^Inbox$/);
     fireEvent.click(button("Inbox"));
-    expect(await screen.findByText("No messages found.")).toBeVisible();
-    expect(service.search).toHaveBeenCalledWith(box, `in:inbox after:${lastWeek}`, expect.any(AbortSignal));
-    expect(service.search).toHaveBeenCalledWith(other, "in:inbox after:1700000000", expect.any(AbortSignal));
+    expect(await screen.findByText("No Inbox messages today.")).toBeVisible();
+    expect(service.search).toHaveBeenCalledWith(box, `in:inbox after:${midnight - 1} before:${tomorrow}`, expect.any(AbortSignal));
+    expect(service.search).toHaveBeenCalledWith(other, `in:inbox after:${historySince} before:${tomorrow}`, expect.any(AbortSignal));
   });
 
   it.each([
@@ -187,18 +198,18 @@ describe("Mail shortcuts", () => {
 
   it("discards old ranges immediately and coalesces frames for the same sync minute", async () => {
     service.folderCounts.mockResolvedValueOnce({ inbox: 14, drafts: 2, inbox_after: lastWeek, inbox_days: 7 })
-      .mockResolvedValueOnce({ inbox: 93, drafts: 2, inbox_after: rolling(30), inbox_days: 30 });
+      .mockResolvedValueOnce({ inbox: 93, drafts: 5, inbox_after: rolling(30), inbox_days: 30 });
     const props = (windowDays: number, lastSyncedAt: number) =>
       <MailQuickActions mailbox={box} mailboxes={[{ ...box, windowDays, lastSyncedAt }]} />;
     const { rerender } = render(props(7, 120));
-    expect(await screen.findByText("14")).toBeVisible();
+    expect(await within(button("Drafts")).findByText("2")).toBeVisible();
     const signal = service.folderCounts.mock.calls[0]![1];
     rerender(props(7, 121));
     expect(service.folderCounts).toHaveBeenCalledTimes(1);
     rerender(props(30, 122));
     expect(signal.aborted).toBe(true);
-    expect(screen.queryByText("14")).toBeNull();
-    expect(await screen.findByText("93")).toBeVisible();
+    expect(within(button("Drafts")).queryByText("2")).toBeNull();
+    expect(await within(button("Drafts")).findByText("5")).toBeVisible();
   });
 
   it("shows the first mailbox immediately and marks partial results when another times out", async () => {

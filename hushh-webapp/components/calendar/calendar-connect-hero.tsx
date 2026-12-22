@@ -85,10 +85,10 @@ export function CalendarConnectHero({
 
       <Button
         type="button"
-        size={journeyVariant === "onboarding" ? "flow" : "prominent"}
+        size="prominent"
         disabled={busy}
         onClick={onConnect}
-        className="mx-auto mt-4 w-full max-w-[244px] shrink-0 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
+        className="mx-auto mt-4 w-full max-w-[244px] shrink-0 rounded-[9px] bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"
         data-voice-control-id="open_calendar_connector"
         data-voice-action-id={
           journeyVariant === "onboarding" ? "setup.connect_calendar" : undefined

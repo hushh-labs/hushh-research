@@ -895,9 +895,6 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     normalizedPathname !== ROUTES.CALENDAR && normalizedPathname !== ROUTES.ONE_SETUP_CALENDAR;
   const showOneHomeBrand =
     model.mode !== "hidden" && model.brand === "one" && !showOnboardingActions;
-  // Tab roots (Connect, Feed) have no back arrow; their parent is a peer tab.
-  // The parent stays for system Back. With no arrow and no brand, the nav slot
-  // is dropped so the title sits on the bar's leading edge like Dashboard's.
   const showBackArrow = showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb);
   const tabRootWithoutBack =
     Boolean(topShellBreadcrumb && !topShellBreadcrumb.hideBack) && !showBackArrow && !showOneHomeBrand;
@@ -1014,6 +1011,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
   return (
     <div
       data-app-top-bar
+      data-plain-top-title={
+        normalizedPathname === ROUTES.CONNECT || normalizedPathname === ROUTES.ONE_FEED ||
+        normalizedPathname === ROUTES.ONE_HOME || undefined
+      }
       ref={nativeRegionRef}
       data-ui-role="top-navigation"
       data-top-app-bar-tabs-only={tabsOnlyChrome || undefined}
@@ -1135,7 +1136,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       />
                       <span
                         aria-hidden
-                        className="whitespace-nowrap text-[20px] font-semibold leading-none tracking-[-0.035em] text-current"
+                        className="whitespace-nowrap text-[16px] font-semibold leading-none tracking-[-0.035em] text-current"
                       >
                         One
                         <span
