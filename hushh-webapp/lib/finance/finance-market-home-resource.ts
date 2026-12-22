@@ -18,8 +18,8 @@ import { withStableOverviewFromCache } from "./market-overview-stability";
 export { withStableOverviewFromCache } from "./market-overview-stability";
 
 const DEVICE_TTL_MS = 24 * 60 * 60 * 1000;
-// Retire snapshots whose session status was selected from the viewer's timezone.
-const MARKET_HOME_RESOURCE_VERSION = "v6";
+// Retire snapshots created before canonical per-symbol pick quote reconciliation (N5).
+const MARKET_HOME_RESOURCE_VERSION = "v7";
 const inflightRefreshes = new Map<string, Promise<KaiHomeInsightsV2 | null>>();
 
 const TICKER_CANDIDATE_RE = /^[A-Z][A-Z0-9.-]{0,5}$/;
