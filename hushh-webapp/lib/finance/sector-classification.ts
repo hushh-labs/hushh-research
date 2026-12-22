@@ -136,9 +136,22 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   // Consumer Staples
   WMT: "Consumer Staples",
   COST: "Consumer Staples",
-  PG: "Consumer Staples",
   KO: "Consumer Staples",
+  CCEP: "Consumer Staples",
+  COKE: "Consumer Staples",
   PEP: "Consumer Staples",
+  "BF.B": "Consumer Staples",
+  "BF-B": "Consumer Staples",
+  TSN: "Consumer Staples",
+  HRL: "Consumer Staples",
+  CPB: "Consumer Staples",
+  CAG: "Consumer Staples",
+  MKC: "Consumer Staples",
+  CHD: "Consumer Staples",
+  CLX: "Consumer Staples",
+  SJM: "Consumer Staples",
+  TAP: "Consumer Staples",
+  PG: "Consumer Staples",
   PM: "Consumer Staples",
   MO: "Consumer Staples",
   CL: "Consumer Staples",
@@ -172,6 +185,23 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   VRTX: "Health Care",
   CVS: "Health Care",
   BMY: "Health Care",
+  ZTS: "Health Care",
+  EW: "Health Care",
+  BSX: "Health Care",
+  GEHC: "Health Care",
+  A: "Health Care",
+  SYK: "Health Care",
+  MDT: "Health Care",
+  BDX: "Health Care",
+  CI: "Health Care",
+  ELV: "Health Care",
+  HUM: "Health Care",
+  REGN: "Health Care",
+  HCA: "Health Care",
+  MCK: "Health Care",
+  IDXX: "Health Care",
+  IQV: "Health Care",
+  DXCM: "Health Care",
   // Financials
   "BRK.B": "Financials",
   "BRK-B": "Financials",
@@ -270,6 +300,45 @@ const BROAD_ETF_OVERRIDES = new Set([
   "NIFTYBEES",
 ]);
 
+const CANONICAL_SECTOR_SYNONYMS: Record<string, string> = {
+  healthcare: "Health Care",
+  "health care": "Health Care",
+  "health-care": "Health Care",
+  "information technology": "Technology",
+  tech: "Technology",
+  technology: "Technology",
+  "financial services": "Financials",
+  financial: "Financials",
+  financials: "Financials",
+  "consumer cyclical": "Consumer Discretionary",
+  "consumer discretionary": "Consumer Discretionary",
+  "consumer defensive": "Consumer Staples",
+  "consumer staples": "Consumer Staples",
+  communication: "Communication Services",
+  communications: "Communication Services",
+  "communication services": "Communication Services",
+  telecommunications: "Communication Services",
+  "basic materials": "Materials",
+  materials: "Materials",
+  industrial: "Industrials",
+  industrials: "Industrials",
+  energy: "Energy",
+  utilities: "Utilities",
+  utility: "Utilities",
+  "real estate": "Real Estate",
+  reit: "Real Estate",
+  reits: "Real Estate",
+};
+
+/** Normalize provider sector synonyms (e.g. "Healthcare" -> "Health Care") so filter dropdowns never duplicate. */
+export function canonicalizeSectorLabel(value: string | null | undefined): string | null {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return null;
+  const lowered = trimmed.toLowerCase().replace(/\s+/g, " ");
+  if (GENERIC_SECTOR_LABELS.has(lowered)) return null;
+  return CANONICAL_SECTOR_SYNONYMS[lowered] ?? trimmed;
+}
+
 export function isSpecificSectorLabel(value: string | null | undefined): boolean {
   const normalized = String(value || "")
     .trim()
@@ -361,19 +430,19 @@ export function resolveEquitySector({
   }
 
   if (isSpecificSectorLabel(holdingSector)) {
-    return String(holdingSector).trim();
+    return canonicalizeSectorLabel(holdingSector) ?? String(holdingSector).trim();
   }
   if (isSpecificSectorLabel(tickerSector)) {
-    return String(tickerSector).trim();
+    return canonicalizeSectorLabel(tickerSector) ?? String(tickerSector).trim();
   }
 
   if (normalizedSymbol) {
     const universeSector = lookupTickerUniverseSector(normalizedSymbol);
-    if (universeSector) return universeSector;
+    if (universeSector) return canonicalizeSectorLabel(universeSector) ?? universeSector;
   }
 
   if (isSpecificSectorLabel(assetType)) {
-    return String(assetType).trim();
+    return canonicalizeSectorLabel(assetType) ?? String(assetType).trim();
   }
   return inferEquityTypeFromName(name);
 }

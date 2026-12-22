@@ -1,39 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 import { isNative } from "@/lib/capacitor/platform";
 import { localCompanyMark } from "@/lib/finance/company-mark";
 import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
 import { cn } from "@/lib/utils";
-
-const DARK_BACKING_LOGO_SYMBOLS = new Set([
-  "DIS",
-  "HSY",
-  "SONY",
-  "UBER",
-  "NKE",
-  "UA",
-  "UAA",
-  "PYPL",
-  "SBUX",
-  "ADBE",
-  "NFLX",
-  "MCD",
-  "BA",
-  "IBM",
-  "QQQ",
-  "QQQM",
-  "VOO",
-  "VTI",
-  "IVV",
-  "DIA",
-  "IWM",
-  "SCHD",
-  "BND",
-  "VNQ",
-  "GLD",
-]);
 
 
 type ArtworkState = "pending" | "loaded" | "fallback";
@@ -267,36 +239,34 @@ export function SymbolAvatar({
   const localMark = !isCash && localCompanyMark(normalizedSymbol);
   const lookupSymbol = /^(BRK|BF)\.[AB]$/.test(normalizedSymbol) ? normalizedSymbol.replace(".", "-") : normalizedSymbol;
   const source = logo ? localMark || getCompanyLogoUrl({ symbol: lookupSymbol, name, isCash }) : null;
+  const effectiveLoading: "lazy" | "eager" = localMark ? "eager" : loading;
   const state = useArtworkState(source);
+  const [readySource, setReadySource] = useState<string | null>(null);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
-  const isLoaded = Boolean(source && state === "loaded");
-
-  // Arm a stall timeout so slow or blocked artwork cleanly settles to the
-  // brand-colored initial without ever leaving an empty placeholder.
-  useEffect(() => {
-    if (!source || state !== "pending") return;
-    const timeoutMs = loading === "eager" ? 5_000 : 8_000;
-    const timer = window.setTimeout(() => settleArtwork(source, false), timeoutMs);
-    return () => window.clearTimeout(timer);
-  }, [loading, source, state]);
+  const imgReady = Boolean(source && readySource === source);
+  // Require both global loaded state and this mounted <img> instance to be decoded
+  // so modals/lazy lists never flash a blank white circle while artwork decodes.
+  const isLoaded = Boolean(source && state === "loaded" && imgReady);
 
   const handleImgRef = (node: HTMLImageElement | null) => {
-    if (node && node.complete && state === "pending" && source) {
-      settleArtwork(source, node.naturalWidth > 4);
+    if (!node || !source || !node.complete) return;
+    if (node.naturalWidth > 4) {
+      settleArtwork(source, true);
+      if (readySource !== source) setReadySource(source);
+    } else {
+      settleArtwork(source, false);
     }
   };
 
   return (
     <span
       data-symbol-avatar="true"
-      data-symbol-artwork={state}
+      data-symbol-artwork={isLoaded ? "loaded" : state === "fallback" ? "fallback" : "pending"}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
         isLoaded
-          ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
-            ? "border-slate-700/60 bg-slate-900"
-            : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
+          ? "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
@@ -314,15 +284,22 @@ export function SymbolAvatar({
           src={source}
           alt=""
           className={cn(
-            "object-contain transition-opacity duration-150",
-            !isLoaded && "pointer-events-none absolute inset-0 m-auto",
+            "object-contain",
+            !isLoaded && "pointer-events-none absolute inset-0 m-auto opacity-0",
             sizeClasses.image,
-            isLoaded ? "opacity-100" : "opacity-0",
+            isLoaded && "opacity-100",
           )}
-          loading={loading}
+          loading={effectiveLoading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 4)}
+          onLoad={event => {
+            if (event.currentTarget.naturalWidth > 4) {
+              settleArtwork(source, true);
+              setReadySource(source);
+            } else {
+              settleArtwork(source, false);
+            }
+          }}
           onError={() => settleArtwork(source, false)}
         />
       ) : null}

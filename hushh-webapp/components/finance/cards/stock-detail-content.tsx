@@ -102,7 +102,6 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       : hasEffectivePrice
         ? "preliminary"
         : null;
-  const peVal = typeof facts?.pe_ratio === "number" && Number.isFinite(facts.pe_ratio) && facts.pe_ratio > 0 ? facts.pe_ratio : null;
   const rawThesisFirstSentence = row.investment_thesis?.trim()
     ? row.investment_thesis.trim().split(/(?<=[.!?])\s+/)[0]
     : null;
@@ -122,14 +121,14 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
           ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
           : effectiveChangePct !== null
             ? effectiveChangePct >= 2
-              ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today${peVal ? ` at ${peVal.toFixed(1)}x earnings` : ""}; consider spacing out buys or run full analysis below.`
+              ? `${row.company_name || symbol} is up ${effectiveChangePct.toFixed(2)}% today; wait for a calmer entry or run full analysis below.`
               : effectiveChangePct <= -2
-                ? `${row.company_name || symbol} pulled back ${effectiveChangePct.toFixed(2)}% today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}; review fundamentals before adding.`
-                : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today${peVal ? `, ${peVal.toFixed(1)}x P/E` : ""}); run full analysis below for a deeper Buy/Sell call.`
+                ? `${row.company_name || symbol} is down ${Math.abs(effectiveChangePct).toFixed(2)}% today; review full analysis below before adding.`
+                : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today); run full analysis below for a full Buy, Hold, or Sell call.`
             : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
         : hasEffectivePrice
           ? effectiveChangePct !== null
-            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${effectiveChangePct.toFixed(2)}%`} today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
+            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up ${effectiveChangePct.toFixed(2)}%` : `down ${Math.abs(effectiveChangePct).toFixed(2)}%`} today. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
             : `Preliminary Hold view on ${row.company_name || symbol}; run full analysis below for a full Buy, Hold, or Sell call.`
           : null;
   const showHistoryWithDecision = Boolean(
