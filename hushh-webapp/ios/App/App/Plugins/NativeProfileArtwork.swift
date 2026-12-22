@@ -65,7 +65,7 @@ enum NativeProfileArtwork {
         case "account-mail": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
         case "account-phone": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
         case "account-wallet": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
-        case "account-reset": colorHex = "#ff3b30"; accentColorHex = "#ff3b30"; hasAccent = true; original = false
+        case "account-reset": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
         case "account-delete": colorHex = "#ff3b30"; accentColorHex = nil; hasAccent = false; original = false
         case "my-data": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
         case "appearance": colorHex = nil; accentColorHex = nil; hasAccent = true; original = false
