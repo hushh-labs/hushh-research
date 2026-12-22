@@ -23,6 +23,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 const PRIVATE_CHECK_IN_DURATIONS = [
+  { value: "0.25", label: "15 min" },
   { value: "0.5", label: "30 min" },
   { value: "1", label: "1 hour" },
   { value: "2", label: "2 hours" },
