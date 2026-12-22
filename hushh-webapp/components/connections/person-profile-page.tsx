@@ -267,6 +267,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       : initialProfile?.personRef === resolvedPersonRef ? initialProfile : null;
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
+  const [connectPrivacyDetailsOpen, setConnectPrivacyDetailsOpen] = useState(false);
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [blockingUser, setBlockingUser] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -1371,6 +1372,30 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 portfolio and private vault records are never shared unless you separately review
                 and approve sharing them.
               </p>
+              <button
+                type="button"
+                aria-expanded={connectPrivacyDetailsOpen}
+                data-testid="person-profile-privacy-answer-toggle"
+                onClick={() => setConnectPrivacyDetailsOpen((open) => !open)}
+                className="inline-flex min-h-11 items-center text-left text-[12px] font-medium text-[color:var(--app-accent)] underline underline-offset-4 hover:opacity-85"
+              >
+                What will {profile.displayName || "this person"} see?
+              </button>
+              {connectPrivacyDetailsOpen ? (
+                <p
+                  data-testid="person-profile-privacy-answer-body"
+                  className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground"
+                >
+                  {profile.displayName || "This person"} will see your display name, profile photo,
+                  and that you requested to connect. Nothing private (mail, calendar, location, or
+                  vault files) is shared unless you approve it later.
+                </p>
+              ) : null}
+              {relationshipBusy ? (
+                <p role="status" className="text-[12px] text-muted-foreground">
+                  Sending your connection request…
+                </p>
+              ) : null}
             </div>
             <DialogFooter className="gap-2 sm:gap-2">
               <Button
