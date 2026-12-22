@@ -1538,17 +1538,41 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
       setDraftMinutes(minutes);
       void run(async (isCurrent) => {
         const precheckCapturedMs = precheckGps?.point ? Date.parse(precheckGps.point.capturedAt) : NaN;
-        let canReusePrecheck = Boolean(
-          precheckGps?.point &&
-          Number.isFinite(precheckCapturedMs) &&
-          Date.now() - precheckCapturedMs <= 45_000,
-        );
-        if (canReusePrecheck && typeof OneLocationService.getPermissionState === "function") {
+        const precheckAgeMs = Number.isFinite(precheckCapturedMs) ? Date.now() - precheckCapturedMs : Infinity;
+        let permissionGranted = true;
+        if (precheckGps?.point && typeof OneLocationService.getPermissionState === "function") {
           const perm = await OneLocationService.getPermissionState().catch(() => null);
           if (!isCurrent()) return;
-          if (perm && perm.state !== "granted") canReusePrecheck = false;
+          if (perm && perm.state !== "granted") permissionGranted = false;
         }
-        const point = canReusePrecheck ? precheckGps!.point : await capturePoint();
+        const canReusePrecheck = Boolean(
+          precheckGps?.point &&
+          permissionGranted &&
+          precheckAgeMs >= 0 &&
+          precheckAgeMs <= 2 * 60_000,
+        );
+        let point: PlainLocationPoint;
+        if (canReusePrecheck) {
+          point = precheckGps!.point;
+        } else {
+          try {
+            point = await capturePoint();
+          } catch (captureError) {
+            const issue = chatLocationPermissionIssue(captureError);
+            const isDeniedOrBlocked = issue === "denied" || issue === "services-off";
+            if (
+              !isDeniedOrBlocked &&
+              permissionGranted &&
+              precheckGps?.point &&
+              precheckAgeMs >= 0 &&
+              precheckAgeMs <= 5 * 60_000
+            ) {
+              point = precheckGps.point;
+            } else {
+              throw captureError;
+            }
+          }
+        }
         if (!isCurrent()) return;
         const typedPlace = proposal.checkInPlace?.trim();
         if (!precheckGps?.mismatch && typedPlace && typeof OneLocationService.reverseGeocode === "function") {
