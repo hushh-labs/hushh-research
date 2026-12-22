@@ -19,9 +19,7 @@ if TYPE_CHECKING:
     from hushh_mcp.services.feed_activity_reader import FeedActivityReader
 
 
-_LABEL_COLLATION_CACHE: weakref.WeakKeyDictionary[Any, str | None] = (
-    weakref.WeakKeyDictionary()
-)
+_LABEL_COLLATION_CACHE: weakref.WeakKeyDictionary[Any, str | None] = weakref.WeakKeyDictionary()
 
 
 def _resolve_label_collation(db: Any) -> str | None:
