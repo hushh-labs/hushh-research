@@ -213,18 +213,14 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
   async function chooseTrusted() {
     if (busy || !currentOwner()) return;
     setBusy(true);
-    const opening = OneLocationService.ensureTrustedSystemCircle({ vaultOwnerToken, summaryOnly: true });
-    morphyToast.promise(opening, {
-      loading: "Opening Trusted…", success: "Choose your trusted people.",
-      error: "Could not open Trusted. Try again.",
-    });
     try {
-      const circle = await opening;
+      const circle = await OneLocationService.ensureTrustedSystemCircle({ vaultOwnerToken, summaryOnly: true });
       if (!currentOwner()) return;
       setTrustedCircle(circle);
       setPicker({ id: circle.id, name: circle.name });
     } catch {
-      // The branded toast owns feedback; Continue remains available.
+      // Only a failure speaks: the picker opening is the confirmation, and a toast covers its title.
+      if (currentOwner()) toast.error("Could not open Trusted. Try again.");
     } finally { if (currentOwner()) setBusy(false); }
   }
 
