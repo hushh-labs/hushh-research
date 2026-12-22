@@ -38,6 +38,7 @@ class _ContactAttendeeOffer(BaseModel):
     grant_binding: tuple[str, ...] = Field(min_length=4, max_length=64)
     emails: list[str] = Field(min_length=1, max_length=25)
     groups: list[tuple[int, int]] = Field(default_factory=list, max_length=5)
+    names: list[str] = Field(default_factory=list, max_length=5)
 
 
 def _conversation_id(tool_context: ToolContext) -> str:
@@ -124,6 +125,25 @@ async def resolve_calendar_contact_attendees(
     if offer.groups and len(emails) != len(offer.groups):
         return None
     return emails, offer.grant_binding
+
+
+def calendar_contact_names(tool_context: ToolContext, ordinals: list[int]) -> list[str]:
+    """The searched name behind each choice, in order. Call after the offer is verified."""
+    reference = tool_context.state.get(STATE_CONTACT_ATTENDEE_OFFER)
+    offer = _ContactAttendeeOffer.model_validate_json(resolve_request_secret(reference))
+    if not offer.names:
+        return ["" for _ in ordinals]
+    return [
+        next(
+            (
+                name
+                for name, (first, last) in zip(offer.names, offer.groups, strict=False)
+                if first <= ordinal <= last
+            ),
+            offer.names[0],
+        )
+        for ordinal in ordinals
+    ]
 
 
 def _near_match_prefix(name: str) -> str | None:
@@ -398,6 +418,7 @@ async def search_my_contacts(
         grant_binding=binding,
         emails=[choice["email"] for choice in choices],
         groups=groups if queries is not None else [],
+        names=names[:5],
     )
     tool_context.state[STATE_CONTACT_ATTENDEE_OFFER] = store_request_secret(
         offer.model_dump_json(), ttl_seconds=_OFFER_TTL_SECONDS
