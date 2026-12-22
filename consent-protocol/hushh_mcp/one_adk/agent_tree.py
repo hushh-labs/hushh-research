@@ -1862,8 +1862,11 @@ async def open_gmail_email_draft(
     from hushh_mcp.one_adk.email_draft_tool import (
         draft_envelope,
         draft_field_refusal,
+        draft_names,
         draft_opened_result,
+        with_people,
     )
+    from hushh_mcp.one_adk.person_lookup import owner_said
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -1908,7 +1911,10 @@ async def open_gmail_email_draft(
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
-        return envelope
+        names = draft_names(fields)
+        return await with_people(
+            user_id, envelope, names, directory_names=owner_said(tool_context, names)
+        )
     payload: dict[str, Any] = {"kind": "gmail_email_draft", "instruction": instruction[:12_000]}
     file_id = str(drive_file_id or "").strip()
     if file_id:
@@ -2897,12 +2903,12 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
     )
-    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools, load_tools
+    from hushh_mcp.one_adk.tool_scoping import build_load_tools, deduplicate_root_roster_tools
 
     tools.extend(
         [
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
-            load_tools,
+            build_load_tools(),
             CoreFilesToolset(),
             PersonalLedgerToolset(),
             PreferencesToolset(),

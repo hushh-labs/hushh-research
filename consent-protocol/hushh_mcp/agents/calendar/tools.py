@@ -1989,70 +1989,6 @@ async def calendar_free_slots(
     )
 
 
-_LOOKUP_UNAVAILABLE_NEXT_STEP = (
-    "Say in one plain sentence that connections could not be checked just now and offer to "
-    "try again. Keep the time, length and every attendee already named. If the person gives "
-    "an email address, use it. Never show a status or reason code."
-)
-_MISSING_ATTENDEE_NEXT_STEP = (
-    "Keep the attendees already found and the time. Ask only for the missing people's email "
-    "addresses in one short line, or offer to find them in Connect. Never ask again for "
-    "someone already found, and never show a status or reason code."
-)
-
-
-async def _attendee_follow_up(
-    user_id: str, spoken_names: list[str], resolved: dict[str, Any]
-) -> dict[str, Any]:
-    """What One asks when some named attendees could not be addressed.
-
-    One request names several people, and only some of them may be connections.
-    Each name is checked on its own so the people already found are kept and the
-    question covers only the rest (UAT-20, UAT-21).
-    """
-    from hushh_mcp.one_adk.email_draft_recipients import resolve_draft_recipients
-
-    status = str(resolved.get("status") or "recipient_address_required")
-    follow_up: dict[str, Any] = {
-        "status": "input_required",
-        "reason_code": status,
-        "message": str(
-            resolved.get("message")
-            or "Provide the attendee's email address to prepare this meeting."
-        ),
-        **{k: resolved[k] for k in ("name", "candidates", "choices") if k in resolved},
-    }
-    if status == "recipient_lookup_unavailable":
-        follow_up["message"] = "Connections couldn't be checked just now."
-        follow_up["next_step"] = _LOOKUP_UNAVAILABLE_NEXT_STEP
-        return follow_up
-    if len(spoken_names) < 2 or "choices" in resolved:
-        follow_up["next_step"] = _MISSING_ATTENDEE_NEXT_STEP
-        return follow_up
-    found: list[str] = []
-    missing: list[str] = []
-    for name in spoken_names:
-        one = await resolve_draft_recipients(user_id, recipient_names=name)
-        if one.get("status") == "recipient_lookup_unavailable":
-            follow_up["message"] = "Connections couldn't be checked just now."
-            follow_up["next_step"] = _LOOKUP_UNAVAILABLE_NEXT_STEP
-            return follow_up
-        people = one.get("recipients") if one.get("status") == "ok" else None
-        if people:
-            found.extend(str(person.get("name") or name) for person in people)
-        else:
-            missing.append(name)
-    if found:
-        follow_up["found_attendees"] = found
-        follow_up["missing_attendees"] = missing
-        follow_up["message"] = (
-            f"Found {', '.join(found)} in your connections. "
-            f"Still need an email address for {', '.join(missing)}."
-        )
-    follow_up["next_step"] = _MISSING_ATTENDEE_NEXT_STEP
-    return follow_up
-
-
 async def _resolve_calendar_connection_attendees(
     tool_context: ToolContext,
     raw_attendees: list[str] | None,
@@ -2089,14 +2025,16 @@ async def _resolve_calendar_connection_attendees(
             "reason_code": exc.reason_code or "google_not_connected",
             "message": str(exc),
         }
-    from hushh_mcp.one_adk.email_draft_recipients import resolve_draft_recipients
+    from hushh_mcp.agents.calendar.guest_resolution import guest_question
+    from hushh_mcp.one_adk.person_lookup import lookup_people, owner_said
+    from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
-    resolved = await resolve_draft_recipients(user_id, recipient_names=", ".join(spoken_names))
-    if resolved.get("status") != "ok":
-        return [], await _attendee_follow_up(user_id, spoken_names, resolved)
-    resolved_to = [
-        addr.strip() for addr in str(resolved.get("to") or "").split(",") if addr.strip()
-    ]
+    names = [part for name in spoken_names for part in split_spoken_names(name)]
+    people = await lookup_people(user_id, names, directory_names=owner_said(tool_context, names))
+    question = guest_question(people)
+    if question is not None:
+        return [], question
+    resolved_to = [person.address for person in people if person.address is not None]
     merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
     return merged, None
 
@@ -2148,10 +2086,10 @@ async def propose_calendar_event(
     briefly identify the inviter, date, time range, and timezone in the
     description. If the inviter's name is unavailable, do not guess one.
 
-    To invite someone by name, pass the name as said in attendee_names; the
-    server finds them in the owner's connections. Never ask for an email
-    address first: ask only for the people the result says it could not
-    match, or which person when several match.
+    To invite people by name, pass every name as said in attendee_names, all
+    in one call, even while the date or time is still open. The server checks
+    connections, then Hussh, and answers for each person in people. Never ask
+    for an email address first, and never leave out a name it could not match.
     Use contact_ordinals only for exact, numbered attendee choices from
     search_my_contacts(for_calendar=true) in this conversation. Pass literal
     addresses the owner supplied separately in attendees. Ask which person

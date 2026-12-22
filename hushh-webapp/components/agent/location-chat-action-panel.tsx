@@ -25,7 +25,9 @@ import {
 } from "@/lib/agent/location-chat-cache-store";
 import {
   formatPersonDisplayCase,
+  directoryMatchNote,
   resolveUnconnectedLocationPeople,
+  uncheckedPeopleNote,
   sendChatConnectionRequest,
   type DirectoryPersonMatch,
 } from "@/lib/agent/location-people-resolution";
@@ -585,6 +587,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [companionAskSummary, setCompanionAskSummary] = useState<string | null>(null);
   const [tier2Matches, setTier2Matches] = useState<DirectoryPersonMatch[]>([]);
   const [tier3NotOnHussh, setTier3NotOnHussh] = useState<string[]>([]);
+  const [uncheckedPeople, setUncheckedPeople] = useState<string[]>([]);
   const [sendingConnectId, setSendingConnectId] = useState<string | null>(null);
   const [sentConnectIds, setSentConnectIds] = useState<string[]>([]);
   const [copiedInviteNotice, setCopiedInviteNotice] = useState<string | null>(null);
@@ -2048,7 +2051,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         const tierNotes: string[] = [];
         if (tier2Matches.length > 0) {
           tierNotes.push(
-            `${tier2Matches.map((m) => m.displayName).join(", ")} ${tier2Matches.length === 1 ? "is" : "are"} on Hussh — tap below to send a connection request right here.`,
+            directoryMatchNote(tier2Matches, " — tap below to send a connection request right here."),
           );
         }
         if (tier3NotOnHussh.length > 0) {
@@ -2056,12 +2059,18 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             `${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link or create a temporary public link below.`,
           );
         }
+        if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
         question = tierNotes.length
           ? `${namesList} aren’t in your connections yet, so ${actionClause}. ${tierNotes.join(" ")}`
           : `${namesList} aren’t in your connections yet, so ${actionClause}. You can send a temporary public link, pick from your connections below, or share an invite link.`;
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
-        const singleTier2 = tier2Matches[0];
+        const singleTier2 =
+          tier2Matches.length === 1 && !tier2Matches[0]?.similar ? tier2Matches[0] : undefined;
+        const openTierNote =
+          tier2Matches.length > 0
+            ? directoryMatchNote(tier2Matches, "")
+            : uncheckedPeopleNote(uncheckedPeople);
         question = choicePage.text
           ? `${currentChoice.promptQuestion ?? `Which ${displayMissing} did you mean? Reply with the number.`}\n${choicePage.text}`
           : viewCanOfferAsk
@@ -2071,6 +2080,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 ? singleTier2.relationship === "pending_outgoing"
                   ? `You already sent a connection request to ${singleTier2.displayName} (waiting for them to accept). Once they accept, you can share right away, or create a temporary public link below.`
                   : `${singleTier2.displayName} is on Hussh (not connected yet). Tap below to send a connection request — once they accept, you can share right away, or send a temporary public link now.`
+                : openTierNote
+                  ? `${displayMissing} isn’t in your connections yet. ${openTierNote}`
                 : intent.action === "share_live" || intent.action === "share_pin"
                   ? `${displayMissing} isn’t in your connections yet. You can copy an invite link, create a temporary public link, or pick from your connections below.`
                   : intent.action === "ask"
@@ -2196,10 +2207,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         ? "so nothing was shared with or requested from them; we’re handling your connected recipient"
         : "so we’re continuing with your connected recipient";
       const tier2Text = tier2Matches.length
-        ? ` ${tier2Matches.map((m) => m.displayName).join(", ")} ${tier2Matches.length === 1 ? "is" : "are"} on Hussh — you can send a connection request right below.`
+        ? ` ${directoryMatchNote(tier2Matches, " — you can send a connection request right below.")}`
         : "";
       const tier3Text = tier3NotOnHussh.length
         ? ` ${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link below.`
+        : uncheckedPeople.length
+          ? ` ${uncheckedPeopleNote(uncheckedPeople)}`
         : tier2Matches.length === 0
           ? ` You can send ${missingList} a temporary public link or copy an invite link below.`
           : "";
@@ -2241,6 +2254,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     if (!ownerId || !names.length) {
       setTier2Matches([]);
       setTier3NotOnHussh([]);
+      setUncheckedPeople([]);
       return;
     }
     let active = true;
@@ -2249,11 +2263,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         if (!active) return;
         setTier2Matches(res.onHussh);
         setTier3NotOnHussh(res.notOnHussh);
+        setUncheckedPeople(res.unchecked);
       })
       .catch(() => {
         if (!active) return;
         setTier2Matches([]);
-        setTier3NotOnHussh(names.map(formatPersonDisplayCase));
+        setTier3NotOnHussh([]);
+        setUncheckedPeople(names.map(formatPersonDisplayCase));
       });
     return () => { active = false; };
   }, [ownerId, unresolvedTierNamesKey]);

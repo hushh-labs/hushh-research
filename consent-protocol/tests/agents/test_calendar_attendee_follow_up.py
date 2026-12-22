@@ -7,19 +7,7 @@ import pytest
 from hushh_mcp.agents.calendar import tools as calendar_tools
 from hushh_mcp.one_adk import email_draft_recipients
 
-CONNECTIONS = {"Asha": "asha@example.com"}
-
-
-async def _fake_resolve(user_id: str, *, recipient_names: str = "", **_: str) -> dict:
-    names = [name.strip() for name in recipient_names.split(",") if name.strip()]
-    for name in names:
-        if name not in CONNECTIONS:
-            return {"status": "recipient_not_found", "name": name, "message": "not found"}
-    return {
-        "status": "ok",
-        "to": ", ".join(CONNECTIONS[name] for name in names),
-        "recipients": [{"name": name, "role": "to"} for name in names],
-    }
+ROWS = [{"displayName": "Asha", "email": "asha@example.com", "publicPersonRef": "asha"}]
 
 
 def _context() -> SimpleNamespace:
@@ -27,38 +15,41 @@ def _context() -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
-async def test_keeps_found_attendees_and_asks_only_for_the_rest(monkeypatch):
-    monkeypatch.setattr(email_draft_recipients, "resolve_draft_recipients", _fake_resolve)
+async def test_keeps_found_attendees_and_reports_the_rest_in_one_result(monkeypatch):
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: ROWS)
     emails, follow_up = await calendar_tools._resolve_calendar_connection_attendees(
         _context(), None, ["Asha", "Bo", "Cy"]
     )
     assert emails == []
     assert follow_up is not None
-    assert follow_up["found_attendees"] == ["Asha"]
-    assert follow_up["missing_attendees"] == ["Bo", "Cy"]
-    assert follow_up["message"] == (
-        "Found Asha in your connections. Still need an email address for Bo, Cy."
-    )
-    assert "Never ask again for someone already found" in follow_up["next_step"]
+    assert [(person["name"], person["status"]) for person in follow_up["people"]] == [
+        ("Asha", "matched_unique"),
+        ("Bo", "not_found"),
+        ("Cy", "not_found"),
+    ]
+    assert follow_up["message"] == "Ready: Asha. Still to settle: Bo, Cy."
+    assert "Keep the time, length and every guest" in follow_up["next_step"]
 
 
 @pytest.mark.asyncio
 async def test_lookup_outage_offers_a_retry_without_a_code(monkeypatch):
-    async def unavailable(user_id: str, **_: str) -> dict:
-        return {"status": "recipient_lookup_unavailable", "message": "unavailable"}
+    def unavailable(_owner: str) -> list:
+        raise TimeoutError("synthetic")
 
-    monkeypatch.setattr(email_draft_recipients, "resolve_draft_recipients", unavailable)
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", unavailable)
     _, follow_up = await calendar_tools._resolve_calendar_connection_attendees(
         _context(), None, ["Asha"]
     )
     assert follow_up is not None
+    assert follow_up["reason_code"] == "recipient_lookup_unavailable"
+    assert follow_up["people"][0]["status"] == "search_unavailable_or_timeout"
     assert "recipient_lookup_unavailable" not in follow_up["message"]
     assert "try again" in follow_up["next_step"] and "Never show" in follow_up["next_step"]
 
 
 @pytest.mark.asyncio
 async def test_everyone_found_needs_no_question(monkeypatch):
-    monkeypatch.setattr(email_draft_recipients, "resolve_draft_recipients", _fake_resolve)
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: ROWS)
     emails, follow_up = await calendar_tools._resolve_calendar_connection_attendees(
         _context(), ["guest@example.org"], ["Asha"]
     )

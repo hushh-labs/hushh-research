@@ -50,7 +50,9 @@ import {
 } from "@/lib/agent/location-chat-cache-store";
 import {
   formatPersonDisplayCase,
+  directoryMatchNote,
   resolveUnconnectedLocationPeople,
+  uncheckedPeopleNote,
   sendChatConnectionRequest,
   type DirectoryPersonMatch,
 } from "@/lib/agent/location-people-resolution";
@@ -897,12 +899,17 @@ export function LocationChatE2eActions({
           const parts: string[] = [];
           if (tierRes.onHussh.length > 0) {
             parts.push(
-              `${tierRes.onHussh.map((m) => m.displayName).join(", ")} ${tierRes.onHussh.length === 1 ? "is" : "are"} already on Hussh — you can send a connection request right below.`,
+              directoryMatchNote(tierRes.onHussh, " already — you can send a connection request right below."),
             );
           }
           if (tierRes.notOnHussh.length > 0) {
             parts.push(
               `Your One invite link for ${tierRes.notOnHussh.join(", ")} is ready below. Share it via message or email so they can join One and connect with you.`,
+            );
+          }
+          if (tierRes.unchecked.length > 0) {
+            parts.push(
+              `${uncheckedPeopleNote(tierRes.unchecked)} Your One invite link is ready below if you need it.`,
             );
           }
           emitConversationText(
@@ -1211,11 +1218,13 @@ export function LocationChatE2eActions({
             // Resolve unmatched names against Connect -> Find people (Tier 2) vs Invite to One (Tier 3).
             let tier2Matches: DirectoryPersonMatch[] = [];
             let tier3Names: string[] = [];
+            let uncheckedNames: string[] = [];
             if (missingPeople.length > 0) {
               const tierRes = await resolveUnconnectedLocationPeople(ownerId, missingPeople);
               if (!active) return;
               tier2Matches = tierRes.onHussh;
               tier3Names = tierRes.notOnHussh;
+              uncheckedNames = tierRes.unchecked;
               setDirectoryMatches(tier2Matches);
               setNotOnHusshPeople(tier3Names);
             }
@@ -1412,7 +1421,9 @@ export function LocationChatE2eActions({
             if (op === "add" && orderedPeers.length === 0 && missingPeople.length > 0) {
               const hint =
                 tier2Matches.length > 0
-                  ? `${tier2Matches.map((m) => m.displayName).join(", ")} ${tier2Matches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below, and once they accept you can add them to ${fallback?.name || currentProposal.circles?.[0] || "your Circle"}.`
+                  ? `${directoryMatchNote(tier2Matches, " but not connected yet.")} Send a connection request below, and once they accept you can add them to ${fallback?.name || currentProposal.circles?.[0] || "your Circle"}.`
+                  : uncheckedNames.length > 0
+                    ? uncheckedPeopleNote(uncheckedNames)
                   : `${missingPeople.map(formatPersonDisplayCase).join(", ")} ${missingPeople.length === 1 ? "isn’t" : "aren’t"} on Hussh yet. Share an invite link below so they can join One first.`;
               emitConversationText(hint);
             }
