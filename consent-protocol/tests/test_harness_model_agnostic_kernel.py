@@ -55,6 +55,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
 )
+from hushh_mcp.one_adk.prompt_kernel import _LIFE_NEWS_FOLLOW_UP_RULE
 from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 from hushh_mcp.runtime_providers import adk_model, factory, owner_gemini
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
@@ -751,27 +752,15 @@ def _life_news_blocks(surface: str):
     return agent_tree.build_one_instruction_blocks(context, split_clock=True)
 
 
-@pytest.mark.parametrize(
-    "phrase",
-    (
-        "ask one question whose answer changes how you would help",
-        "any need or limit that matters for that activity",
-        "comfort first and make no offer",
-        "save it (a relative as family) and set one fitting reminder",
-        "its own short paragraph",
-        "suggest inviting known family",
-        "without a receipt",
-        "memory is locked or off",
-        "exactly one question about one thing per message, never a numbered list",
-        "repeats only what the owner said",
-    ),
-)
-def test_typed_chat_tail_carries_life_news_guidance(phrase: str) -> None:
-    blocks = _life_news_blocks("typed_chat")
+def test_life_news_rule_reaches_typed_chat_once_and_never_voice() -> None:
+    typed = _life_news_blocks("typed_chat")
 
-    assert phrase in blocks.volatile
-    assert phrase not in blocks.stable + blocks.context
+    assert typed.volatile.count(_LIFE_NEWS_FOLLOW_UP_RULE) == 1
+    # The stable prefix and the context layer have no budget left for it.
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in typed.stable + typed.context
+    assert _LIFE_NEWS_FOLLOW_UP_RULE not in _life_news_blocks("voice").instruction
 
 
-def test_life_news_guidance_stays_out_of_voice() -> None:
-    assert "LIFE NEWS" not in _life_news_blocks("voice").instruction
+def test_life_news_rule_stays_short() -> None:
+    # Every typed message pays for this text.
+    assert 0 < len(_LIFE_NEWS_FOLLOW_UP_RULE) <= 1_200
