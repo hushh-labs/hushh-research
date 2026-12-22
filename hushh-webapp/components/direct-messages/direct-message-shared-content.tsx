@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { Component, type ReactNode } from "react";
 import { FinanceShareMessage } from "@/components/finance/sharing/finance-share-message";
 import { financeReference } from "@/lib/finance-sharing/contract";
@@ -10,10 +9,7 @@ import { WalletSharedCardMessage } from "@/components/wallet/wallet-shared-card-
 import { WalletCardAccessMessage } from "@/components/wallet/wallet-card-access-message";
 import { cardAccessReference } from "@/lib/services/wallet-card-access-service";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
-import {
-  cardRequestReference,
-  walletCardRequestHref,
-} from "@/lib/wallet/card-request";
+import { cardRequestReference } from "@/lib/wallet/card-request";
 import {
   answerRequestReference,
   infoRequestReference,
@@ -23,6 +19,7 @@ import {
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
 import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
+import { DirectMessageCardRequestCard } from "./direct-message-card-request-card";
 import { messageSearchRanges } from "@/lib/direct-messages/message-search";
 
 /** Per-card crash isolation so a stale or malformed authorization card never crashes a conversation. */
@@ -160,12 +157,9 @@ export function DirectMessageSharedContent({
   const request = cardRequestReference(content);
   if (request)
     return (
-      <Link
-        className="underline underline-offset-4"
-        href={walletCardRequestHref(request)}
-      >
-        View card request
-      </Link>
+      <SharedCardErrorBoundary key={`card-request:${request}`} fallbackLabel="This card request">
+        <DirectMessageCardRequestCard requestId={request} senderIsViewer={senderIsViewer} />
+      </SharedCardErrorBoundary>
     );
   const card = cardAccessReference(content);
   if (card) {

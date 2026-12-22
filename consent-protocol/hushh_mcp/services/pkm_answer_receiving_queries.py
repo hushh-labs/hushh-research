@@ -5,7 +5,12 @@ queries together makes the public-key ownership and revocation predicates
 reviewable across participant status, preparation, checkout and settlement.
 """
 
-PARTICIPANT_STATE = """SELECT r.owner_user_id, r.status, r.question,
+PARTICIPANT_STATE = """SELECT r.owner_user_id, r.requester_user_id, r.status, r.question,
+                   r.created_at, r.expires_at, r.answered_at, r.cancelled_at, r.declined_at,
+                   owner_identity.display_name AS owner_display_name,
+                   owner_identity.email AS owner_email,
+                   requester_identity.display_name AS requester_display_name,
+                   requester_identity.email AS requester_email,
                    r.engagement_mode, r.format_preference, r.remind_monthly,
                    r.amount_cents, r.offered_amount_cents, r.agreed_amount_cents,
                    r.negotiation_state, r.negotiation_round, r.negotiation_history,
@@ -24,6 +29,8 @@ PARTICIPANT_STATE = """SELECT r.owner_user_id, r.status, r.question,
                        AND staged_key.status='active') AS delivery_recipient_key_active
                 FROM pkm_answer_requests r
                 LEFT JOIN pkm_answer_deliveries d ON d.request_id=r.request_id
+                LEFT JOIN actor_identity_cache owner_identity ON owner_identity.user_id=r.owner_user_id
+                LEFT JOIN actor_identity_cache requester_identity ON requester_identity.user_id=r.requester_user_id
                 WHERE r.request_id=:request
                 AND (r.owner_user_id=:user OR r.requester_user_id=:user)"""
 
