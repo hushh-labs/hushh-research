@@ -5,6 +5,7 @@ import { DirectCallTrigger } from "./direct-calling-provider";
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { formatMessageTime, formatMessageFeedMarker, formatConversationTime } from "@/lib/direct-messages/message-timestamps";
+import { formatAttachmentBytes } from "@/lib/direct-messages/media-links-docs";
 import { replaceMessageHistory } from "@/lib/direct-messages/message-history";
 import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-messages/reaction-mutation";
 import { VaultContext } from "@/lib/vault/vault-context";
@@ -122,6 +123,7 @@ import {
   Pin,
   PinOff,
   Play,
+  CameraIcon,
   RefreshCw,
   Search,
   Send,
@@ -382,7 +384,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
         </DialogContent>
       </Dialog>
     </> : <><div className={styles.fileMessageCard}>
-      {attachment.kind === "video" ? <Play className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
+      {attachment.kind === "video" ? <CameraIcon className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
         <span>{attachment.size < 1024 * 1024 ? `${(attachment.size / 1024).toFixed(1)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {typeLabel}</span></div>
       <button type="button" disabled={!admitted || opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
@@ -3702,7 +3704,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         // Selected encrypted media stays local until Send; blob URLs cannot use the image optimizer.
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={selectedPhotoUrl} alt="Photo ready to send" />
-                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name} · ${(attachment.size / 1024 / 1024).toFixed(1)} MB`}</span>}
+                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name} · ${formatAttachmentBytes(attachment.size)}`}</span>}
                       <button type="button" aria-label="Remove attachment" disabled={sending || hasUnconfirmedSend} onClick={() => {
                         if (sendingSelections.current.has(draftScope) || sendAttempts.current.get(draftScope)?.unconfirmed) return;
                         attachmentDrafts.current.delete(draftScope); setAttachment(null);

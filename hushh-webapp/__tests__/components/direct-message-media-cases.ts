@@ -140,6 +140,25 @@ export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderC
     view.unmount();
   });
 
+  it("shows a small file's real size before sending", async () => {
+    const view = renderConnectionThread();
+    await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const input = document.querySelector('input[accept*=".pdf"]')!;
+    fireEvent.change(input, { target: { files: [new File([new Uint8Array(2048)], "notes.pdf", { type: "application/pdf" })] } });
+    expect(await screen.findByText("notes.pdf · 2 KB")).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("gives a video card one play control", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, content: "", attachment: { kind: "video", name: "Clip.mp4", mimeType: "video/mp4", size: 24 } }] });
+    const view = renderConnectionThread();
+    const open = await screen.findByRole("button", { name: "Open video", exact: true });
+    const [typeIcon, actionIcon] = Array.from(open.parentElement!.querySelectorAll("svg"));
+    expect(typeIcon!.innerHTML).not.toBe(actionIcon!.innerHTML);
+    view.unmount();
+  });
+
   it("describes attachment-only replies without revealing deleted quote text", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const original = { ...visibleMessage, content: "", attachment: { kind: "document", name: "Notes.pdf", mimeType: "application/pdf", size: 24 } };
