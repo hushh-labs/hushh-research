@@ -742,3 +742,33 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         "second message",
         "peer reply",
     ]
+
+
+def _life_news_blocks(surface: str):
+    context = SimpleNamespace(
+        state={"temp:one_execution_surface": surface, agent_tree.STATE_USER_ID: "owner-1"}
+    )
+    return agent_tree.build_one_instruction_blocks(context, split_clock=True)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    (
+        "ask one related question",
+        "at most one offer",
+        "suggest inviting known family",
+        "without a receipt",
+        "memory is locked or off",
+        "one question per message, never a numbered list",
+        "repeats only what the owner said",
+    ),
+)
+def test_typed_chat_tail_carries_life_news_guidance(phrase: str) -> None:
+    blocks = _life_news_blocks("typed_chat")
+
+    assert phrase in blocks.volatile
+    assert phrase not in blocks.stable + blocks.context
+
+
+def test_life_news_guidance_stays_out_of_voice() -> None:
+    assert "LIFE NEWS" not in _life_news_blocks("voice").instruction

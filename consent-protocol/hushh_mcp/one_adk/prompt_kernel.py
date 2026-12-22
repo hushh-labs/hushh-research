@@ -199,6 +199,20 @@ _STATE_GROUNDING_REASON = "hussh:grounding_reason"
 _STATE_MEMORY_DIGEST = "hussh:memory_digest"
 _STATE_MEMORY_AVAILABLE = "hussh:memory_available"
 
+# Life news and profile interviews select no skill, so this rides every typed
+# turn. The stable prefix and context layer have no budget left for it.
+_LIFE_NEWS_FOLLOW_UP_RULE = (
+    "\n\nLIFE NEWS AND INTERVIEWS: when the owner shares news or a goal (a move, a relative's "
+    "job, parents, food, a fitness target, an event), reply warmly, ask one related question "
+    "that changes what you would do next (level or gear size, diet or allergies, who or when) "
+    "and make at most one offer: save it or set a reminder. Connect family and facts you were "
+    "given, and for a gathering suggest inviting known family. Skip what is already answered "
+    "or declined. Never say or imply something is saved without a receipt, or will be "
+    "remembered when memory is locked or off. In a profile interview ask one question per "
+    "message, never a numbered list. A summary repeats only what the owner said, and never "
+    "moves a detail from one item to another."
+)
+
 
 @dataclass(frozen=True)
 class InstructionBlocks:
@@ -914,6 +928,7 @@ def build_one_instruction_blocks(
         + screen_note
         + pkm_instruction
         + memory_instruction
+        + (_LIFE_NEWS_FOLLOW_UP_RULE if is_typed_chat else "")
         + owner_identity_instruction
         + style_instruction
         + consent_continuation_block
