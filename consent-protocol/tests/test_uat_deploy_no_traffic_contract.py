@@ -572,8 +572,11 @@ def test_azure_pwm_probe_loads_production_contracts_without_application_secrets(
 
 def test_uat_drive_worker_uses_the_evaluated_fleet_model() -> None:
     from hushh_mcp.constants import FLEET_TEXT_MODEL_DEFAULT
+    from hushh_mcp.runtime_providers.gemini_config import SUPPORTED_GEMINI_TEXT_MODELS
 
-    assert load_profile("uat")["text_model"] == FLEET_TEXT_MODEL_DEFAULT
+    assert load_profile("uat")["text_model"] == "gemini-helium"
+    assert load_profile("uat")["text_model"] in SUPPORTED_GEMINI_TEXT_MODELS
+    assert load_profile("production")["text_model"] == FLEET_TEXT_MODEL_DEFAULT
     for path in (".github/workflows/deploy-uat.yml", "deploy/drive/deploy_worker_service.sh"):
         source = _read(path)
         assert "scripts/ops/managed_ai_config.py --environment uat" in source
