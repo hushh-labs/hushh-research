@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import time
@@ -43,6 +44,59 @@ _OPTIMIZER_SURFACE_TTL_SECONDS = 30.0
 _OPTIMIZER_SURFACE_MAX_ENTRIES = 32
 _pending_optimizer_surfaces: dict[str, tuple[float, dict[str, Any]]] = {}
 _pending: dict[str, NativePortfolioContext] = {}
+# A repeat of the same read in the same conversation is answered from the last
+# validated device answer instead of asking the phone again. Live Dev 2026-12-22:
+# 3 of 3 reads went to the phone (in-pod mirror never written, #10829) and a repeat
+# in one conversation paid 1.8 s again. Statement basis only: live prices are applied
+# again on every answer. Short-lived so a new statement or sync is seen within minutes.
+_RECENT_READ_TTL_SECONDS = 300.0
+_RECENT_READ_MAX_ENTRIES = 64
+_recent_device_reads: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _recent_read_key(
+    owner: str, thread: str, request: dict[str, Any]
+) -> tuple[str, str, str] | None:
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread:
+        return None
+    return clean_owner, clean_thread, json.dumps(request, sort_keys=True, separators=(",", ":"))
+
+
+def remember_device_read(
+    owner: str, thread: str, request: dict[str, Any], value: dict[str, Any]
+) -> None:
+    """Keep a validated device answer for this owner, conversation and exact request."""
+    key = _recent_read_key(owner, thread, request)
+    if key is None or not isinstance(value, dict) or value.get("status") != "ok":
+        return
+    now = time.monotonic()
+    for stale in [
+        k for k, (ts, _) in _recent_device_reads.items() if now - ts > _RECENT_READ_TTL_SECONDS
+    ]:
+        _recent_device_reads.pop(stale, None)
+    if key not in _recent_device_reads and len(_recent_device_reads) >= _RECENT_READ_MAX_ENTRIES:
+        oldest = min(_recent_device_reads.items(), key=lambda item: item[1][0])[0]
+        _recent_device_reads.pop(oldest, None)
+    _recent_device_reads[key] = (now, copy.deepcopy(value))
+
+
+def recent_device_read(owner: str, thread: str, request: dict[str, Any]) -> dict[str, Any] | None:
+    """The last validated device answer to this exact request, if still fresh."""
+    key = _recent_read_key(owner, thread, request)
+    entry = _recent_device_reads.get(key) if key is not None else None
+    if entry is None:
+        return None
+    ts, value = entry
+    if time.monotonic() - ts > _RECENT_READ_TTL_SECONDS:
+        _recent_device_reads.pop(key, None)  # type: ignore[arg-type]
+        return None
+    return copy.deepcopy(value)
+
+
+def clear_recent_device_reads() -> None:
+    _recent_device_reads.clear()
 
 
 def stage_ephemeral_optimizer_surface(call_id: str, surface: dict[str, Any]) -> None:
@@ -152,6 +206,7 @@ class NativePortfolioContext:
         self._handoff: str | None = None
         self._bounce_started_at: float | None = None
         self._in_pod_calls: dict[str, dict[str, Any]] = {}
+        self._repeat_calls: dict[str, dict[str, Any]] = {}
 
     @property
     def has_in_pod_mirror_path(self) -> bool:
@@ -200,6 +255,27 @@ class NativePortfolioContext:
                 if request.get("detail") == "expanded" and self._can_serve_in_pod(request):
                     self._in_pod_calls[call.id] = request
                     return None
+
+        repeat_routed = False
+        for call in calls:
+            if call.name != PORTFOLIO_CONTEXT_TOOL or not call.id:
+                continue
+            try:
+                request = validate_portfolio_context_request(call.args)
+            except ValueError:
+                continue
+            if (
+                request.get("detail") == "expanded"
+                and not self._can_serve_in_pod(request)
+                and self._recent_read(request) is not None
+            ):
+                self._repeat_calls[call.id] = request
+                repeat_routed = True
+                logger.info(
+                    "finance.portfolio_read_route route=recent_read section=%s", request["section"]
+                )
+        if repeat_routed:
+            return None
 
         if self._request_id is not None:
             return None
@@ -251,6 +327,10 @@ class NativePortfolioContext:
         self._result = None
         self._request = None
         self._in_pod_calls.clear()
+        self._repeat_calls.clear()
+
+    def _recent_read(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        return recent_device_read(self.owner, self.thread, request)
 
     async def _resolve_in_pod_portfolio_result(
         self, request: dict[str, Any]
@@ -356,6 +436,59 @@ class NativePortfolioContext:
         validated["mirror_source"] = "pod_pkm_store"
         return validated
 
+    async def _answer_without_device(
+        self,
+        in_pod: dict[str, Any],
+        call_id: str,
+        section: Section,
+        tool_context: ToolContext,
+        *,
+        mirror_source: str,
+    ) -> dict:
+        """Deliver a portfolio answer the pod already holds, with live prices applied."""
+        if registry.stop_requested(self.owner, self.thread, self.run):
+            return {"status": "unavailable", "reason": "source_unavailable"}
+        in_pod = await mark_portfolio_read_live(in_pod)
+        self._handoff = store_request_secret(
+            json.dumps(
+                {
+                    "owner": self.owner,
+                    "conversation": self.thread,
+                    "results": [
+                        {
+                            "operation": PORTFOLIO_CONTEXT_TOOL,
+                            "call_id": call_id or "in_pod_mirror",
+                            "result": in_pod,
+                        }
+                    ],
+                }
+            ),
+            ttl_seconds=60,
+        )
+        tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+        optimizer_call_id: str | None = None
+        if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
+            cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
+            merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(in_pod)
+            tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+            # Tool call IDs can be absent or reused across simultaneous turns.
+            # Keep the receipt ID intact and give each live card its own lookup key.
+            optimizer_call_id = _maybe_stage_optimizer_surface(
+                tool_context, merged_mirror, token_hex(24)
+            )
+        record_finance_stage("portfolio_bounce", 0.0)
+        resp: dict[str, Any] = {
+            "status": "read_complete",
+            "content_redacted": True,
+            "section": section,
+            "mirror_source": mirror_source,
+            "observation_date": in_pod.get("observation_date"),
+            "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
+        }
+        if optimizer_call_id:
+            resp["optimizer_surface_call_id"] = optimizer_call_id
+        return resp
+
     async def read_portfolio_context(
         self,
         section: Section,
@@ -377,6 +510,18 @@ class NativePortfolioContext:
             return {"status": "unavailable", "reason": "source_unavailable"}
 
         call_id = tool_context.function_call_id or ""
+        if (
+            call_id != self._call_id
+            and (call_id in self._repeat_calls or self._result is None)
+            and not self._can_serve_in_pod(request)
+        ):
+            repeat = self._recent_read(request)
+            self._repeat_calls.pop(call_id, None)
+            if repeat is not None:
+                return await self._answer_without_device(
+                    repeat, call_id, section, tool_context, mirror_source="recent_device_read"
+                )
+
         if self._can_serve_in_pod(request) and (
             call_id in self._in_pod_calls or self._result is None
         ):
@@ -386,50 +531,9 @@ class NativePortfolioContext:
             except PermissionError:
                 return {"status": "unavailable", "reason": "source_unavailable"}
             if in_pod is not None:
-                if registry.stop_requested(self.owner, self.thread, self.run):
-                    return {"status": "unavailable", "reason": "source_unavailable"}
-                in_pod = await mark_portfolio_read_live(in_pod)
-                self._handoff = store_request_secret(
-                    json.dumps(
-                        {
-                            "owner": self.owner,
-                            "conversation": self.thread,
-                            "results": [
-                                {
-                                    "operation": PORTFOLIO_CONTEXT_TOOL,
-                                    "call_id": call_id or "in_pod_mirror",
-                                    "result": in_pod,
-                                }
-                            ],
-                        }
-                    ),
-                    ttl_seconds=60,
+                return await self._answer_without_device(
+                    in_pod, call_id, section, tool_context, mirror_source="pod_pkm_store"
                 )
-                tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
-                optimizer_call_id: str | None = None
-                if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
-                    cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
-                    merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
-                        in_pod
-                    )
-                    tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
-                    # Tool call IDs can be absent or reused across simultaneous turns.
-                    # Keep the receipt ID intact and give each live card its own lookup key.
-                    optimizer_call_id = _maybe_stage_optimizer_surface(
-                        tool_context, merged_mirror, token_hex(24)
-                    )
-                record_finance_stage("portfolio_bounce", 0.0)
-                resp: dict[str, Any] = {
-                    "status": "read_complete",
-                    "content_redacted": True,
-                    "section": section,
-                    "mirror_source": "pod_pkm_store",
-                    "observation_date": in_pod.get("observation_date"),
-                    "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
-                }
-                if optimizer_call_id:
-                    resp["optimizer_surface_call_id"] = optimizer_call_id
-                return resp
 
         if (
             self._result is None
@@ -543,6 +647,7 @@ def resolve_native_portfolio(
     value = validate_portfolio_context_result(
         read._request, result, allow_allocation_values=read._request["section"] == "allocation"
     )
+    remember_device_read(owner, thread, read._request, value)
     read._result.set_result(value)
     _pending.pop(request_id, None)
     return True

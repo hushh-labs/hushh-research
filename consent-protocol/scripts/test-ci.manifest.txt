@@ -691,6 +691,7 @@ tests/test_workspace_settle_prefetch.py
 tests/test_market_calendar_prewarm.py
 tests/test_portfolio_read_route_reason.py
 tests/test_boot_log_key_rewarm.py
+tests/test_portfolio_repeat_read.py
 tests/test_pod_agui_lifetime.py
 # Startup warmup: a worker's first chat turn imports nothing before its model call.
 tests/test_one_turn_warmup.py
