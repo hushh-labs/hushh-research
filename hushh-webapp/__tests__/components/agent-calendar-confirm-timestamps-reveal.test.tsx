@@ -10,17 +10,21 @@ import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { A2uiFollowUpsRetiredContext } from "@/components/a2ui/a2ui-input-primitives";
 import {
   isTrailingSpecialistLoadingMessage,
+  resolveConfirmedCalendarProposalFromToolEvent,
   settleCalendarProposalSurfacesInMessages,
   settledChatText,
+  shouldClearPendingCalendarProposalDirective,
 } from "@/components/agent/agent-chat-workspace";
 import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
 import type { AgentMessage } from "@/components/agent/workspace/agent-message-transforms";
 import {
   createSettledCalendarProposalSurface,
   dispatchA2uiSurfaceIntent,
+  isPendingCalendarProposalSurface,
   resetSettledCalendarProposalsForTests,
 } from "@/lib/a2ui/intent-registry";
 import { applyA2uiMessage, ONE_A2UI_CATALOG, type A2uiSurface } from "@/lib/a2ui/surface-store";
+import { parseSafeAdkTrace } from "@/lib/services/agent-chat-client";
 
 vi.mock("@/lib/auth/session-owner", () => ({
   getAuthSessionGeneration: () => 1,
@@ -257,6 +261,237 @@ describe("Fix 1: Calendar proposal A2UI settlement and durable confirmation wiri
     expect(
       settledChatText(emptyAssistant, undefined, false, false, "Added to your calendar."),
     ).toBe("Added to your calendar.");
+  });
+
+  it("settles ONLY the matching calendar proposal card and directive when two pending proposals exist", () => {
+    const dentistId = "gcal_dentist_1234567890abcdef";
+    const designId = "gcal_design_1234567890abcdef";
+    const dentistSurface = buildCalendarProposalSurface("cal_dentist", dentistId, "Dentist");
+    const designSurface = buildCalendarProposalSurface("cal_design", designId, "Design review");
+    const msgDentist: AgentMessage = {
+      id: "msg-dentist",
+      role: "assistant",
+      text: "Ready to book Dentist.",
+      timestamp: "3:00 PM",
+      status: "done",
+      nativeSurfaces: new Map([["cal_dentist", dentistSurface]]),
+    };
+    const msgDesign: AgentMessage = {
+      id: "msg-design",
+      role: "assistant",
+      text: "Ready to book Design review.",
+      timestamp: "3:05 PM",
+      status: "done",
+      nativeSurfaces: new Map([["cal_design", designSurface]]),
+    };
+
+    const trace = parseSafeAdkTrace({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "ok",
+      proposal_id: designId,
+    });
+    expect(trace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "ok",
+      proposal_id: designId,
+    });
+
+    const confirmed = resolveConfirmedCalendarProposalFromToolEvent({
+      adkTrace: trace ?? undefined,
+      raw: { protocol: "native-adk", toolName: "confirm_prepared_calendar_proposal" },
+    });
+    expect(confirmed?.proposalId).toBe(designId);
+
+    const settled = settleCalendarProposalSurfacesInMessages([msgDentist, msgDesign], {
+      proposalId: confirmed!.proposalId,
+      status: "confirmed",
+      confirmationMessage: "Added to your calendar: Design review.",
+    });
+    expect(settled.changed).toBe(true);
+    // Dentist stays untouched and pending.
+    expect(settled.messages[0]).toBe(msgDentist);
+    expect(
+      settled.messages[0]!.nativeSurfaces?.get("cal_dentist")?.dataModel.settledStatus,
+    ).toBeUndefined();
+    expect(isPendingCalendarProposalSurface(dentistSurface, dentistId)).toBe(true);
+    // Design review is settled.
+    expect(settled.messages[1]).not.toBe(msgDesign);
+    expect(settled.messages[1]!.nativeSurfaces?.get("cal_design")?.dataModel.settledStatus).toBe(
+      "confirmed",
+    );
+
+    // Pending specialist directive clearing is also strictly scoped by proposalId.
+    const dentistDirective = {
+      delegateAgentId: "agent_calendar",
+      directive: {
+        payload: {
+          type: "calendar.execute_proposal",
+          proposalId: dentistId,
+        },
+      },
+    };
+    const designDirective = {
+      delegateAgentId: "agent_calendar",
+      directive: {
+        payload: {
+          type: "calendar.execute_proposal",
+          proposalId: designId,
+        },
+      },
+    };
+    expect(shouldClearPendingCalendarProposalDirective(dentistDirective, designId)).toBe(false);
+    expect(shouldClearPendingCalendarProposalDirective(designDirective, designId)).toBe(true);
+  });
+
+  it("settles ZERO cards and synthesizes zero fallback text when proposal_id is missing or invalid", () => {
+    const dentistId = "gcal_dentist_1234567890abcdef";
+    const dentistSurface = buildCalendarProposalSurface("cal_dentist", dentistId, "Dentist");
+    const msgDentist: AgentMessage = {
+      id: "msg-dentist",
+      role: "assistant",
+      text: "Ready to book Dentist.",
+      timestamp: "3:00 PM",
+      status: "done",
+      nativeSurfaces: new Map([["cal_dentist", dentistSurface]]),
+    };
+
+    // Missing proposal_id on native adkTrace
+    expect(
+      resolveConfirmedCalendarProposalFromToolEvent({
+        adkTrace: {
+          tool: "confirm_prepared_calendar_proposal",
+          provider: "calendar",
+          status: "ok",
+        },
+        raw: { protocol: "native-adk", toolName: "confirm_prepared_calendar_proposal" },
+      }),
+    ).toBeNull();
+
+    // Invalid / non-gcal / short proposal_id is stripped by parseSafeAdkTrace and rejected by resolver
+    for (const badId of ["gcal_short", "Dentist meeting", "bad_12345678901234567890"]) {
+      const parsed = parseSafeAdkTrace({
+        tool: "confirm_prepared_calendar_proposal",
+        provider: "calendar",
+        status: "ok",
+        proposal_id: badId,
+      });
+      expect(parsed?.proposal_id).toBeUndefined();
+      expect(
+        resolveConfirmedCalendarProposalFromToolEvent({
+          adkTrace: {
+            tool: "confirm_prepared_calendar_proposal",
+            provider: "calendar",
+            status: "ok",
+            proposal_id: badId,
+          },
+          raw: {
+            toolName: "confirm_prepared_calendar_proposal",
+            result: { status: "confirmed", proposal_id: badId },
+          },
+        }),
+      ).toBeNull();
+    }
+
+    // Direct settlement helper also refuses to blanket-settle without a valid proposalId or surfaceId
+    expect(isPendingCalendarProposalSurface(dentistSurface, undefined)).toBe(false);
+    expect(isPendingCalendarProposalSurface(dentistSurface, "invalid_id")).toBe(false);
+    const noIdSettled = settleCalendarProposalSurfacesInMessages([msgDentist], {
+      proposalId: undefined,
+      status: "confirmed",
+      confirmationMessage: "Added to your calendar.",
+    });
+    expect(noIdSettled.changed).toBe(false);
+    expect(noIdSettled.messages[0]).toBe(msgDentist);
+    expect(
+      noIdSettled.messages[0]!.nativeSurfaces?.get("cal_dentist")?.dataModel.settledStatus,
+    ).toBeUndefined();
+
+    // Empty assistant message receives no synthetic "Added to your calendar" fallback text when confirmed is null.
+    const emptyAssistant: AgentMessage = {
+      id: "msg-no-fallback",
+      role: "assistant",
+      text: "",
+      timestamp: "4:02 PM",
+      status: "done",
+    };
+    expect(settledChatText(emptyAssistant, undefined, false, true, null)).toBe("");
+    expect(settledChatText(emptyAssistant, undefined, false, false, null)).not.toContain(
+      "Added to your calendar",
+    );
+    expect(
+      settledChatText(
+        { ...emptyAssistant, text: "That calendar proposal expired." },
+        undefined,
+        false,
+        false,
+        null,
+      ),
+    ).toBe("That calendar proposal expired.");
+  });
+
+  it("settles ZERO cards and synthesizes zero fallback text when confirm returns blocked (refused) or failed (conflict)", () => {
+    const proposalId = "gcal_design_1234567890abcdef";
+    const blockedTrace = parseSafeAdkTrace({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "blocked",
+      proposal_id: proposalId,
+    });
+    expect(blockedTrace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "blocked",
+    });
+    expect(
+      resolveConfirmedCalendarProposalFromToolEvent({
+        adkTrace: blockedTrace ?? undefined,
+        raw: {
+          toolName: "confirm_prepared_calendar_proposal",
+          result: { status: "refused", proposal_id: proposalId },
+        },
+      }),
+    ).toBeNull();
+
+    const failedTrace = parseSafeAdkTrace({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "failed",
+      proposal_id: proposalId,
+    });
+    expect(failedTrace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "failed",
+    });
+    expect(
+      resolveConfirmedCalendarProposalFromToolEvent({
+        adkTrace: failedTrace ?? undefined,
+        raw: {
+          toolName: "confirm_prepared_calendar_proposal",
+          result: { status: "conflict", proposal_id: proposalId },
+        },
+      }),
+    ).toBeNull();
+
+    // Legacy raw-result-only path also rejects refused and conflict.
+    expect(
+      resolveConfirmedCalendarProposalFromToolEvent({
+        raw: {
+          toolName: "confirm_prepared_calendar_proposal",
+          result: { status: "refused", proposal_id: proposalId },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      resolveConfirmedCalendarProposalFromToolEvent({
+        raw: {
+          toolName: "confirm_prepared_calendar_proposal",
+          result: { status: "conflict", proposal_id: proposalId },
+        },
+      }),
+    ).toBeNull();
   });
 });
 

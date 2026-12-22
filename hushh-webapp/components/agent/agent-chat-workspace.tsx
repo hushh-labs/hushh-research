@@ -723,6 +723,7 @@ import {
   createSettledCalendarProposalSurface,
   formatCalendarConfirmationMessage,
   isPendingCalendarProposalSurface,
+  normalizeValidatedCalendarProposalId,
 } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import {
@@ -1561,16 +1562,89 @@ type SettleSurfaceOptions = {
   confirmationMessage: string;
 };
 
+export function resolveConfirmedCalendarProposalFromToolEvent(
+  toolEvent: Pick<AgentChatToolEvent, "adkTrace" | "raw">,
+): {
+  proposalId: string;
+  action?: string;
+  parsedResult: Record<string, unknown> | null;
+} | null {
+  let parsedResult: Record<string, unknown> | null = null;
+  const rawRes = toolEvent.raw?.result;
+  if (rawRes && typeof rawRes === "object" && !Array.isArray(rawRes)) {
+    parsedResult = rawRes as Record<string, unknown>;
+  } else if (typeof rawRes === "string") {
+    try {
+      const candidate = JSON.parse(rawRes) as unknown;
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+        parsedResult = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsedResult = null;
+    }
+  }
+  const rawStatus =
+    typeof parsedResult?.status === "string" ? parsedResult.status.trim().toLowerCase() : "";
+  const confirmedOk = toolEvent.adkTrace
+    ? toolEvent.adkTrace.status === "ok"
+    : rawStatus === "confirmed";
+  if (!confirmedOk) return null;
+  const proposalId =
+    normalizeValidatedCalendarProposalId(toolEvent.adkTrace?.proposal_id) ??
+    normalizeValidatedCalendarProposalId(parsedResult?.proposal_id) ??
+    normalizeValidatedCalendarProposalId(parsedResult?.proposalId) ??
+    normalizeValidatedCalendarProposalId(parsedResult?.action_id);
+  if (!proposalId) return null;
+  const action =
+    typeof parsedResult?.action === "string" && parsedResult.action.trim()
+      ? parsedResult.action.trim().toLowerCase()
+      : undefined;
+  return { proposalId, action, parsedResult };
+}
+
+export function shouldClearPendingCalendarProposalDirective(
+  directive: { delegateAgentId: string; directive: { payload: Record<string, unknown> } } | null | undefined,
+  confirmedProposalId: string | undefined,
+): boolean {
+  if (
+    !directive ||
+    directive.delegateAgentId !== "agent_calendar" ||
+    directive.directive.payload.type !== "calendar.execute_proposal"
+  ) {
+    return false;
+  }
+  const targetId = normalizeValidatedCalendarProposalId(confirmedProposalId);
+  if (!targetId) return false;
+  const directiveProposalId =
+    normalizeValidatedCalendarProposalId(directive.directive.payload.proposalId) ??
+    normalizeValidatedCalendarProposalId(directive.directive.payload.proposal_id);
+  return directiveProposalId === targetId;
+}
+
 function settleSingleA2uiSurface(
   surfaceId: string,
   surface: A2uiSurface,
   options: SettleSurfaceOptions,
 ): A2uiSurface | null {
   const matchesById = Boolean(options.surfaceId && surfaceId === options.surfaceId);
+  const matchesByProposal = isPendingCalendarProposalSurface(surface, options.proposalId);
+  if (!matchesById && !matchesByProposal) {
+    return null;
+  }
+  const hasCalendarConfirmIntent = Array.from(surface.components.values()).some(
+    (comp) =>
+      comp.component === "ActionRow" &&
+      comp.actions.some(
+        (item) =>
+          item.intent.startsWith("calendar.confirm_proposal") ||
+          item.intent.startsWith("calendar.dismiss_proposal"),
+      ),
+  );
   const isCalendarProposal =
     surface.dataModel?.surfaceKind === "calendar_proposal" ||
-    isPendingCalendarProposalSurface(surface, options.proposalId);
-  if (isCalendarProposal && (matchesById || isPendingCalendarProposalSurface(surface, options.proposalId))) {
+    matchesByProposal ||
+    (matchesById && hasCalendarConfirmIntent);
+  if (isCalendarProposal) {
     return createSettledCalendarProposalSurface(surface, {
       status: options.status,
       calendarAction: options.calendarAction,
@@ -1595,6 +1669,10 @@ export function settleCalendarProposalSurfacesInMap(
   surfaces: ReadonlyMap<string, A2uiSurface>,
   options: SettleSurfaceOptions,
 ): { surfaces: Map<string, A2uiSurface>; changed: boolean; matchedSurface?: A2uiSurface } {
+  const hasValidProposalId = Boolean(normalizeValidatedCalendarProposalId(options.proposalId));
+  if (!options.surfaceId && !hasValidProposalId) {
+    return { surfaces: new Map(surfaces), changed: false };
+  }
   let changed = false;
   let matchedSurface: A2uiSurface | undefined;
   let nextMap: Map<string, A2uiSurface> | null = null;
@@ -1618,10 +1696,14 @@ export function settleCalendarProposalSurfacesInMessages(
   messages: readonly AgentMessage[],
   options: SettleSurfaceOptions,
 ): { messages: AgentMessage[]; changed: boolean; matchedSurface?: A2uiSurface } {
+  const hasValidProposalId = Boolean(normalizeValidatedCalendarProposalId(options.proposalId));
+  if (!options.surfaceId && !hasValidProposalId) {
+    return { messages: [...messages], changed: false };
+  }
   let changed = false;
   let matchedSurface: A2uiSurface | undefined;
   const nextMessages = messages.map((message) => {
-    if (options.messageId && message.id !== options.messageId && !options.proposalId) {
+    if (options.messageId && message.id !== options.messageId && !hasValidProposalId) {
       return message;
     }
     let messageChanged = false;
@@ -4878,10 +4960,7 @@ export function AgentChatWorkspace({
       });
       if (input.proposalId) {
         setPendingSpecialistDirective((current) =>
-          current?.delegateAgentId === "agent_calendar" &&
-          current.directive.payload.type === "calendar.execute_proposal"
-            ? null
-            : current,
+          shouldClearPendingCalendarProposalDirective(current, input.proposalId) ? null : current,
         );
       }
     },
@@ -11572,43 +11651,18 @@ export function AgentChatWorkspace({
               setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
             }
             if (rawToolName === "confirm_prepared_calendar_proposal") {
-              let parsedResult: Record<string, unknown> | null = null;
-              const rawRes = toolEvent.raw?.result;
-              if (rawRes && typeof rawRes === "object" && !Array.isArray(rawRes)) {
-                parsedResult = rawRes as Record<string, unknown>;
-              } else if (typeof rawRes === "string") {
-                try {
-                  const candidate = JSON.parse(rawRes) as unknown;
-                  if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-                    parsedResult = candidate as Record<string, unknown>;
-                  }
-                } catch {
-                  parsedResult = null;
-                }
-              }
-              const rawStatus =
-                typeof parsedResult?.status === "string"
-                  ? parsedResult.status.trim().toLowerCase()
-                  : "";
-              const confirmedOk =
-                toolEvent.adkTrace?.status === "ok" ||
-                rawStatus === "confirmed" ||
-                rawStatus === "ok";
-              if (confirmedOk) {
+              const confirmed = resolveConfirmedCalendarProposalFromToolEvent(toolEvent);
+              if (confirmed) {
+                const {
+                  proposalId: confirmedProposalId,
+                  action: confirmedAction,
+                  parsedResult,
+                } = confirmed;
                 setPendingSpecialistDirective((current) =>
-                  current?.delegateAgentId === "agent_calendar" &&
-                  current.directive.payload.type === "calendar.execute_proposal"
+                  shouldClearPendingCalendarProposalDirective(current, confirmedProposalId)
                     ? null
                     : current,
                 );
-                const confirmedProposalId =
-                  (typeof parsedResult?.proposal_id === "string" && parsedResult.proposal_id.trim()) ||
-                  (typeof parsedResult?.proposalId === "string" && parsedResult.proposalId.trim()) ||
-                  undefined;
-                const confirmedAction =
-                  typeof parsedResult?.action === "string" && parsedResult.action.trim()
-                    ? parsedResult.action.trim().toLowerCase()
-                    : undefined;
                 let matchedSurface: A2uiSurface | undefined;
                 for (let idx = messagesRef.current.length - 1; idx >= 0 && !matchedSurface; idx -= 1) {
                   const msg = messagesRef.current[idx];
