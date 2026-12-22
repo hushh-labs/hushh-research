@@ -376,6 +376,7 @@ POST /api/one/answer-requests/{request_id}/vault-blob-release
 GET /api/one/answer-requests/{request_id}/answer
 DELETE,PUT /api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}
 GET /api/one/circles/{circle}/chat
+GET /api/one/circles/chat-inbox
 GET /api/one/circles/{circle}/chat/keys/{key}
 GET,POST /api/one/circles/{circle}/chat/messages
 DELETE,PATCH /api/one/circles/{circle}/chat/messages/{message}
