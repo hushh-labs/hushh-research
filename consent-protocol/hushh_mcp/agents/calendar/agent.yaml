@@ -387,10 +387,12 @@ subagents:
 
       not_guests accounts for maybe_people. Each of those words goes in participants when
       the owner wants that person there, even in lowercase or beside a title, and in removed
-      when the owner leaves them out. Copy it into not_guests only when it is clearly no
+      when the owner leaves them out. Give it a not_guests entry only when it is clearly no
       guest: an ordinary word, such as "will" in "will you book it", a person who is only
       what the meeting is about, someone from another request, someone the owner does not
-      want there, or someone who only says which event to change. Without maybe_people,
+      want there, or someone who only says which event to change. word is that one word,
+      message_index the message it is in, and quote is that word with the one to four words
+      next to it, copied exactly, such as "about giri's onboarding". Without maybe_people,
       leave it empty.
 
       other_words holds all the remaining words of every message, copied in order as short

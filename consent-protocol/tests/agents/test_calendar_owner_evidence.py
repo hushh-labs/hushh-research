@@ -563,8 +563,121 @@ async def test_a_person_this_chat_found_earlier_is_known_too(monkeypatch):
 def test_only_words_that_match_a_known_person_need_an_answer(text, people, known, words):
     assert participant_intake._known_words([text], known, []) == words
     rest = [w for w in participant_intake._words(text) if w not in people]
-    not_guests = [w for w in words if w not in people]
+    not_guests = [{"word": w, "quote": text, "message_index": 0} for w in words if w not in people]
     said = intake(people, messages=rest, not_guests=not_guests)
     assert participant_intake._problem(said, [text], [], words) == ""
     silent = intake(people, messages=rest)
     assert bool(participant_intake._problem(silent, [text], [], words)) == bool(not_guests)
+
+
+# --- Setting a known person aside as "no guest" -----------------------------------------
+
+JHUMMA = "schedule a meet with giri, jhumma at 5"
+ROOP = "call roop about Hussh Launch tomorrow"
+
+
+def _aside(text, people, word, quote):
+    """A reading that says ``word`` is no guest, quoting the words around it."""
+    one = {"word": word, "quote": quote, "message_index": 0}
+    rest = [w for w in participant_intake._words(text) if w not in [*people, word]]
+    return intake(people, messages=rest, not_guests=[one]).model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "word", "quote", "passed"),
+    [
+        (JHUMMA, ["giri"], "jhumma", "notes about jhumma", ["Giri"]),
+        (JHUMMA, ["giri"], "jhumma", "jhumma", ["Giri"]),  # No context at all.
+        (JHUMMA, ["giri"], "jhumma", "giri, Jhumma at 5", ["Giri"]),  # Not copied exactly.
+        (JHUMMA, ["giri"], "jhumma", "a meet with giri", ["Giri"]),  # Not about this word.
+        (ROOP, [], "roop", "a note about roop", []),
+        (ROOP, [], "roop", "roop", []),
+    ],
+)
+async def test_a_no_guest_answer_needs_the_owners_exact_words(
+    chat, turns, text, people, word, quote, passed
+):
+    reading = _aside(text, people, word, quote)
+    results, model = await turns(text, {"attendee_names": passed}, reading=reading)
+    assert results[0]["reason_code"] == "calendar_request_unread"
+    assert not results[0].get("directive") and model._asked == 2
+    chat.service.propose.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "word", "quote", "passed"),
+    [
+        (JHUMMA, ["giri"], "jhumma", "giri, jhumma at 5", ["Giri"]),
+        (JHUMMA, ["giri"], "jhumma", "jhumma at 5", ["Giri"]),
+        (ROOP, [], "roop", "call roop about", []),
+        (ROOP, [], "roop", "roop about Hussh Launch", []),
+    ],
+)
+async def test_a_known_person_in_a_guests_place_is_never_set_aside_quietly(
+    chat, turns, text, people, word, quote, passed
+):
+    reading = _aside(text, people, word, quote)
+    calls = [{"attendee_names": passed}, {}, {"attendee_names": passed}]
+    results, _model = await turns(text, *calls, reading=reading)
+    assert {result["status"] for result in results} == {"input_required"}
+    assert results[0]["reason_code"] == "calendar_guest_mentioned"
+    assert [n.casefold() for n in results[0]["unlisted_names"]] == [word]
+    assert not any(result.get("directive") for result in results)
+    # A later time-only message doesn't lose them either.
+    [later], _model = await turns("make it 6 PM", {"attendee_names": passed})
+    assert later["status"] == "input_required"
+    chat.service.propose.assert_not_awaited()
+
+
+async def test_the_owner_can_say_a_known_person_was_only_mentioned(chat, turns):
+    reading = _aside(JHUMMA, ["giri"], "jhumma", "giri, jhumma at 5")
+    await turns(JHUMMA, {"attendee_names": ["Giri"]}, reading=reading)
+    [done], _model = await turns("no", {"attendee_names": ["Giri"]})
+    assert done["status"] == "confirmation_required" and chat.invited() == ["giri@example.com"]
+
+
+@pytest.mark.parametrize(
+    ("text", "people", "word", "quote", "known"),
+    [
+        ("will you book it", [], "will", "will you book it", "Will Hart"),
+        ("will you book giri at 5", ["giri"], "will", "will you book", "Will Hart"),
+        ("meet giri about jhumma's onboarding", ["giri"], "jhumma", "about jhumma's", "Jhumma K"),
+        ("meet giri in may 5", ["giri"], "may", "in may 5", "May Lin"),
+    ],
+)
+def test_ordinary_words_that_match_a_known_name_still_pass(text, people, word, quote, known):
+    one = {"word": word, "quote": quote, "message_index": 0}
+    rest = [w for w in participant_intake._words(text) if w not in [*people, word]]
+    said = intake(people, messages=rest, not_guests=[one])
+    assert participant_intake._problem(said, [text], [], [word]) == ""
+    unsure = participant_intake.left_unsure(
+        said, [text], known=[known], on_list=[], change="create"
+    )
+    assert unsure == []
+
+
+async def test_will_you_book_it_makes_a_card_although_will_is_a_connection(monkeypatch, turns):
+    will = {**ROWS[0], "displayName": "Will Hart", "email": "will@example.com"}
+    chat = Chat(monkeypatch, [*ROWS, will])
+    monkeypatch.setattr(participant_intake, "_ask", REAL_ASK)
+    text = "will you book it"
+    reading = _aside(text, [], "will", "will you book")
+    [done], _model = await turns(text, {"attendee_names": []}, reading=reading)
+    assert done["status"] == "confirmation_required" and chat.invited() == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "catch up with giri, Design Sync at 5",
+        "meet giri about R&D",
+        "schedule a call with Microsoft Teams with giri",
+        "meet giri, Review Budget, 5 PM",
+    ],
+)
+async def test_casual_titles_and_apps_pass_on_the_first_call(chat, turns, text):
+    rest = [w for w in participant_intake._words(text) if w != "giri"]
+    reading = intake(["giri"], messages=rest).model_dump(mode="json")
+    [done], model = await turns(text, {"attendee_names": ["Giri"]}, reading=reading)
+    assert done["status"] == "confirmation_required" and model._asked == 1
+    assert chat.invited() == ["giri@example.com"]

@@ -9,7 +9,8 @@ and each offered choice the owner takes. This module only checks the answer:
 - every quote is the owner's own words in the message it cites;
 - every word of a message is accounted for, so a name it skipped is noticed;
 - a word that matches someone the owner knows is never just another word. The reading must
-  say it is a guest, someone left out, or knowingly not a guest.
+  say it is a guest, someone left out, or knowingly not a guest, quoting the words around it;
+- a name set aside that way where a guest would stand is still raised (``left_unsure``).
 
 One's tool arguments are never an input, so a guest One forgot is still found.
 Provider content, tool results and One's replies are never sent. If the reading
@@ -19,6 +20,7 @@ fails its checks there is no answer, and Calendar prepares no review.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import json
 import logging
 import re
@@ -82,6 +84,16 @@ class Chosen(BaseModel):
     message_index: int
 
 
+class NotGuest(BaseModel):
+    """A word that matches someone the owner knows and is no guest here, with its context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    word: str
+    quote: str
+    message_index: int
+
+
 class ParticipantIntake(BaseModel):
     """One reading. No field has a default: an incomplete answer is not an answer."""
 
@@ -92,7 +104,7 @@ class ParticipantIntake(BaseModel):
     participants: list[Participant]
     removed: list[Removed]
     chosen: list[Chosen]
-    not_guests: list[str]
+    not_guests: list[NotGuest]
     other_words: list[str]
 
 
@@ -168,7 +180,10 @@ def _known_words(messages: list[str], known: list[str], on_list: list[str]) -> l
 
 def _placed_words(intake: ParticipantIntake) -> set[str]:
     """The words the reading gave a meaning, not the ones it only listed as the rest."""
-    pieces = [*(one.phrase for one in _quotes(intake)), *intake.not_guests]
+    pieces = [
+        *(one.phrase for one in _quotes(intake)),
+        *(one.word for one in intake.not_guests),
+    ]
     return {word for piece in pieces for word in _words(piece)}
 
 
@@ -177,6 +192,102 @@ def _unread_words(intake: ParticipantIntake, messages: list[str]) -> list[str]:
     covered = _placed_words(intake) | {w for piece in intake.other_words for w in _words(piece)}
     spoken = [words for text in messages if len(words := _words(text)) <= _MAX_ACCOUNTED_WORDS]
     return list(dict.fromkeys(w for words in spoken for w in words if w not in covered))
+
+
+def _in_context(one: NotGuest, messages: list[str]) -> bool:
+    """Whether the quote is the owner's own words, holds this word and shows what is around it."""
+    if not 0 <= one.message_index < len(messages) or len(one.quote) > _MAX_PHRASE:
+        return False
+    text, quote = messages[one.message_index], one.quote.strip()
+    word, around = _words(one.word), _words(quote)
+    return (
+        len(word) == 1
+        and word[0] in around
+        and quote in text
+        and (len(around) > 1 or len(_words(text)) == 1)
+    )
+
+
+# Where a guest stands in a request. These never find a guest and never decide that someone is
+# one. They only stop a person the owner knows from being set aside in such a place unasked.
+_INVITING = frozenset({"invite", "add", "include"})
+_MEETING = frozenset({"with", "w", "meet", "call"})
+_REFUSING = frozenset({"not", "no", "dont", "never", "without"})
+_JOINING = frozenset({",", "&", "+", "/", "and", "aur", "n", "plus", "or", "और"})
+_AFTER = (("ke", "saath"), ("ke", "sath"), ("ko",), ("के", "साथ"), ("को",))
+_DATE_WORDS = frozenset(
+    name.casefold()
+    for names in (calendar.month_name, calendar.month_abbr, calendar.day_name, calendar.day_abbr)
+    for name in names
+    if name
+)
+
+
+def _stands_as_guest(tokens: list[str], at: int, people: set[str], cues: frozenset[str]) -> bool:
+    """Whether the word at ``at`` is in the place of a guest: "with giri, jhumma", "call roop"."""
+    here = tokens[at]
+    beside = tokens[max(at - 1, 0) : at] + tokens[at + 1 : at + 2]
+    if here in _DATE_WORDS and any(one[:1].isdigit() for one in beside):
+        return False
+    if any(tuple(tokens[at + 1 : at + 1 + len(after)]) == after for after in _AFTER):
+        return True
+    left = at - 1
+    joined = False
+    while left >= 0 and tokens[left] not in cues:
+        if tokens[left] not in _JOINING and tokens[left] not in people:
+            break
+        joined = joined or (tokens[left] in people and tokens[left + 1] in _JOINING)
+        left -= 1
+    else:
+        return left >= 0 and tokens[max(left - 1, 0)] not in _REFUSING
+    right = at + 1
+    while right < len(tokens) and tokens[right] in _JOINING:
+        right += 1
+    return joined or (at + 1 < right < len(tokens) and tokens[right] in people)
+
+
+def _tokens(text: str) -> list[str]:
+    """Words and joining marks in order. A possessive keeps its mark, so it is not the person."""
+    plain = unicodedata.normalize("NFKC", text).casefold().replace("’", "'").replace("n't", "nt")
+    return [
+        one if len(one) == 1 or "'" in one.strip("'") else one.strip("'\"“”*_")
+        for one in re.findall(r"[^\s,;&+/.!?:()]+|[,;&+/.!?:()]", plain)
+    ]
+
+
+def left_unsure(
+    intake: ParticipantIntake,
+    messages: list[str],
+    *,
+    known: list[str],
+    on_list: list[str],
+    change: Literal["create", "edit"],
+) -> list[str]:
+    """People the owner knows whom the reading set aside although they stand as a guest.
+
+    Every place the word appears counts, whatever part the reading quoted. An older message
+    counts only when this event's people come from it, or when nobody was found at all. In an
+    edit "my sync with Ari" says which event it is, so only words that add someone count.
+    """
+    quoted = {word for one in _quotes(intake) for word in _words(one.phrase)}
+    aside = {word for one in intake.not_guests for word in _words(one.word)} - quoted
+    guests = {word for one in intake.participants for word in _words(one.phrase)}
+    cues = _INVITING if change == "edit" else _INVITING | _MEETING
+    mine = {one.message_index for one in intake.participants} | {len(messages) - 1}
+    nobody = not intake.participants and intake.attendance != "only_owner"
+    found = []
+    for index, text in enumerate(messages):
+        if index not in mine and not nobody:
+            continue
+        tokens = _tokens(text)
+        known_here = set(_known_words([text], known, on_list))
+        people = guests | known_here
+        found += [
+            word
+            for at, word in enumerate(tokens)
+            if word in aside & known_here and _stands_as_guest(tokens, at, people, cues)
+        ]
+    return list(dict.fromkeys(found))
 
 
 def _problem(
@@ -203,6 +314,11 @@ def _problem(
         return "removed.names may only hold names from already_on_list."
     if (intake.attendance == "named") != bool(intake.participants):
         return "attendance must be named exactly when participants lists someone."
+    if not all(_in_context(one, messages) for one in intake.not_guests):
+        return (
+            "Each not_guests entry needs one word and, in quote, that word with the words next "
+            "to it, copied exactly from the message it cites."
+        )
     placed = _placed_words(intake)
     if unplaced := [word for word in known_words if word not in placed]:
         return (
@@ -287,9 +403,11 @@ async def read_participants(
 
 __all__ = [
     "Chosen",
+    "NotGuest",
     "Participant",
     "ParticipantIntake",
     "Removed",
+    "left_unsure",
     "nobody_said",
     "read_participants",
     "typed_addresses",

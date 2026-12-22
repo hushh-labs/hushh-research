@@ -24,6 +24,9 @@ _YES = _phrase(
 )
 _NO = _phrase("no|nope|nah|not|dont|do not|never|wait|stop|nahi|nahin|mat|नहीं|मत")
 _KEEP = _phrase("keep|kept|include|included|stays?|everyone|everybody|same|rakho|sabko|रखो|सबको")
+_ALL = _phrase("both|all|everyone|everybody|dono|donon|sab|sabhi|sabko|दोनों|सब|सभी|सबको")
+# Numbers read out together, such as "1 and 2" or "1, 2", but not the "1" and "2" of "1, at 2 pm".
+_NUMBER_RUN = re.compile(r"(?<!\S)\d+(?: (?:(?:and|aur|plus) )?\d+)+(?!\S)")
 _SEPARATE = _phrase("separate|another|new|different|second|alag|अलग")
 _ORDINALS = (
     ("first", "1st", "pehla", "pehle", "पहला"),
@@ -57,6 +60,12 @@ def accepts(text: str) -> bool:
     """An explicit yes with nothing taking it back."""
     plain = _plain(text)
     return bool(_YES.search(plain)) and not _NO.search(plain)
+
+
+def declines(text: str) -> bool:
+    """A plain no, with nobody asked for in the same breath."""
+    plain = _plain(text)
+    return bool(_NO.search(plain)) and not _KEEP.search(plain)
 
 
 def agrees_to_remove(text: str) -> bool:
@@ -98,6 +107,19 @@ def picks(quote: str, number: int, *, position: int = 0, last: bool = False) -> 
     )
 
 
+def takes_all(text: str) -> bool:
+    """Whether the owner asks for every choice, with nothing taking it back."""
+    plain = _plain(text)
+    return bool(_ALL.search(plain)) and not _NO.search(plain)
+
+
+def takes_several(text: str, numbers: set[int]) -> bool:
+    """Whether the owner asks for these numbers together, not for one of them."""
+    plain = _plain(text)
+    runs = [{int(n) for n in re.findall(r"\d+", run)} for run in _NUMBER_RUN.findall(plain)]
+    return takes_all(text) or (not _NO.search(plain) and any(numbers <= run for run in runs))
+
+
 def withdraws(text: str, *, card_just_shown: bool) -> bool:
     """Whether the whole message only withdraws the prepared card."""
     plain = _plain(text)
@@ -107,9 +129,12 @@ def withdraws(text: str, *, card_just_shown: bool) -> bool:
 __all__ = [
     "accepts",
     "agrees_to_remove",
+    "declines",
     "holds",
     "picks",
     "sets_aside",
     "starts_another",
+    "takes_all",
+    "takes_several",
     "withdraws",
 ]
