@@ -87,6 +87,9 @@ class FeedAttentionService:
                 by_source[event.receipt_id] = row
         states = self.store.states(owner)
         feedback = self.store.feedback(owner, states)
+        preferences = self.store.load_preferences(
+            owner, default_digest_times=self.config.digest_times
+        )
         # Opening a confirmed informational result collapses that material
         # revision. Unresolved decisions remain available in Needs you.
         for case in group_cases(events, now, self.config):
@@ -98,8 +101,8 @@ class FeedAttentionService:
                 or (case.id not in states and legacy_read)
             ):
                 feedback.append(AttentionFeedback("dismiss", case.id, case.material_version))
-        selection = select_attention(events, feedback, now, self.config)
-        return now, events, by_source, states, selection
+        selection = select_attention(events, feedback, now, self.config, preferences=preferences)
+        return now, events, by_source, states, preferences, selection
 
     def _sign_cursor(self, owner: str, view: str, offset: int, revision: str) -> str:
         payload = {
@@ -144,9 +147,17 @@ class FeedAttentionService:
         except (ValueError, TypeError, KeyError):
             raise AttentionChanged("Feed changed. Refresh this view.") from None
 
-    def _case(self, case, rows: dict, states: dict) -> dict:
+    def _case(self, case, rows: dict, states: dict, preferences=None) -> dict:
         latest = case.latest
         people = {event.person_key for event in case.events if event.person_key}
+        single_person = next(iter(people)) if len(people) == 1 else None
+        is_favourite = bool(
+            preferences
+            and (
+                (single_person and single_person in preferences.favourite_people)
+                or any(event.object_id in preferences.favourite_circles for event in case.events)
+            )
+        )
         children = []
         for event in sorted(
             case.events, key=lambda value: (value.occurred_at, value.source_id), reverse=True
@@ -180,7 +191,8 @@ class FeedAttentionService:
             "session_id": latest.session_id,
             "agent": latest.subagent,
             "category": latest.category,
-            "person_key": next(iter(people)) if len(people) == 1 else None,
+            "person_key": single_person,
+            "is_favourite": is_favourite,
             "tier": case.tier,
             "why": case.why,
             "state": state,
@@ -231,11 +243,12 @@ class FeedAttentionService:
 
     @legacy_on_missing_schema
     def page(self, owner: str, *, view="for_you", cursor=None, limit=20) -> dict:
-        if view not in {"for_you", "needs_you", "digest"}:
+        if view not in {"for_you", "following", "needs_you", "digest"}:
             raise ValueError("Unknown attention view")
-        _, events, rows, states, selection = self._snapshot(owner)
+        _, events, rows, states, preferences, selection = self._snapshot(owner)
         cases = {
             "for_you": selection.visible,
+            "following": selection.following,
             "needs_you": selection.needs_you,
             "digest": selection.digest,
         }[view]
@@ -255,19 +268,20 @@ class FeedAttentionService:
         page = cases[offset : offset + size]
         all_cases = [*selection.live, *selection.visible, *selection.digest]
         result = {
-            "items": [self._case(case, rows, states) for case in page],
-            "live": [self._case(case, rows, states) for case in selection.live],
+            "items": [self._case(case, rows, states, preferences) for case in page],
+            "live": [self._case(case, rows, states, preferences) for case in selection.live],
             "next_cursor": self._sign_cursor(owner, view, offset + size, revision)
             if offset + size < len(cases)
             else None,
             "revision": revision,
             "view": view,
             "overflow_count": len(selection.digest),
+            "following_count": len(selection.following),
             "needs_you_count": len(selection.needs_you),
             # Persistent across every view: a pending decision never hides
             # behind a tab, a load state or search.
             "needs_you_preview": [
-                self._case(case, rows, states) for case in selection.needs_you[:3]
+                self._case(case, rows, states, preferences) for case in selection.needs_you[:3]
             ],
             "unread_count": sum(self._unread(case, rows, states) for case in all_cases),
             "covered_operation_keys": sorted(
@@ -278,6 +292,54 @@ class FeedAttentionService:
 
         self._require_enabled(owner)
         return result
+
+    @legacy_on_missing_schema
+    def preferences(self, owner: str) -> dict:
+        self._require_enabled(owner)
+        prefs = self.store.load_preferences(owner, default_digest_times=self.config.digest_times)
+        muted = self.store.list_muted(owner)
+        self._require_enabled(owner)
+        return {
+            "digest_times": list(prefs.digest_times),
+            "quiet_hours_start": prefs.quiet_hours_start,
+            "quiet_hours_end": prefs.quiet_hours_end,
+            "focus_mode": prefs.focus_mode,
+            "subagent_tiers": dict(prefs.subagent_tiers),
+            "favourite_people": sorted(prefs.favourite_people),
+            "favourite_circles": sorted(prefs.favourite_circles),
+            "muted": muted,
+        }
+
+    @legacy_on_missing_schema
+    def update_preferences(
+        self,
+        owner: str,
+        *,
+        digest_times: list[str] | None = None,
+        quiet_hours_start: str | None = None,
+        quiet_hours_end: str | None = None,
+        clear_quiet_hours: bool = False,
+        focus_mode: bool | None = None,
+        subagent_tiers: dict[str, str] | None = None,
+    ) -> dict:
+        self._require_enabled(owner)
+        self.store.update_settings(
+            owner,
+            digest_times=digest_times,
+            quiet_hours_start=quiet_hours_start,
+            quiet_hours_end=quiet_hours_end,
+            clear_quiet_hours=clear_quiet_hours,
+            focus_mode=focus_mode,
+            subagent_tiers=subagent_tiers,
+            default_digest_times=self.config.digest_times,
+        )
+        return self.preferences(owner)
+
+    @legacy_on_missing_schema
+    def delete_preference(self, owner: str, kind: str, scope_key: str) -> dict:
+        self._require_enabled(owner)
+        self.store.delete_preference(owner, kind, scope_key)
+        return {"status": "deleted", "kind": kind, "scope_key": scope_key}
 
     @legacy_on_missing_schema
     def search_proof(self, owner: str, **criteria) -> dict:
@@ -294,7 +356,7 @@ class FeedAttentionService:
 
     @legacy_on_missing_schema
     def detail(self, owner: str, case_id: str) -> dict | None:
-        now, events, rows, states, _ = self._snapshot(owner)
+        now, events, rows, states, preferences, _ = self._snapshot(owner)
         case = next(
             (
                 case
@@ -303,19 +365,19 @@ class FeedAttentionService:
             ),
             None,
         )
-        result = self._case(case, rows, states) if case else None
+        result = self._case(case, rows, states, preferences) if case else None
         self._require_enabled(owner)
         return result
 
     @legacy_on_missing_schema
     def feedback(self, owner: str, case_id: str, version: str, operation: str) -> dict:
-        now, events, _, _, _ = self._snapshot(owner)
+        now, events, _, _, _, _ = self._snapshot(owner)
         case = next(
             (case for case in group_cases(events, now, self.config) if case.id == case_id), None
         )
         if case is None or case.material_version != version:
             raise AttentionChanged("This case changed. Review its current state.")
-        if case.protected and operation != "seen":
+        if case.protected and operation not in {"seen", "favourite_person", "unfavourite_person"}:
             raise AttentionChanged("This live alert or blocking failure must stay visible.")
         if operation in {"seen", "dismiss", "snooze"}:
             until = now + timedelta(days=self.config.snooze_days) if operation == "snooze" else None
@@ -332,6 +394,14 @@ class FeedAttentionService:
             if not key:
                 raise AttentionChanged("Choose a person from the case detail.")
             self.store.set_preference(owner, operation, key)
+        elif operation in {"favourite_person", "unfavourite_person"}:
+            people = {event.person_key for event in case.events if event.person_key}
+            key = next(iter(people)) if len(people) == 1 else None
+            if not key:
+                raise AttentionChanged("Choose a person from the case detail.")
+            self.store.set_favourite(
+                owner, "person", key, enabled=(operation == "favourite_person")
+            )
         else:
             raise ValueError("Unknown attention feedback")
         return {"status": "updated", "case_id": case.id}
