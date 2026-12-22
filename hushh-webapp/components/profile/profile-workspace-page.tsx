@@ -4664,9 +4664,11 @@ function ProfilePageContent({
           >
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
-              onRevokeAccess={async (scope) => {
+              onRevokeAccess={async (scope, requestId) => {
                 const grant = selectedConnection.grants.find(
-                  (candidate) => candidate.scope === scope,
+                  (candidate) =>
+                    candidate.scope === scope &&
+                    (!requestId || candidate.requestId === requestId),
                 );
                 setPendingAccessStop({
                   scope,
