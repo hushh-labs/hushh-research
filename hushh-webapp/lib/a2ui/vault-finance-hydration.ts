@@ -19,7 +19,7 @@ import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
 import {
   repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
+  usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
@@ -519,10 +519,11 @@ export function useA2uiVaultFinanceHydration(
     };
   }, [needsMarket, userId]);
 
-  const portfolioLiveQuotes = usePortfolioLiveQuotes(
-    financialData?.activePortfolio?.holdings,
-    needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
-  );
+  const { quotes: portfolioLiveQuotes, isSettling: isLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      financialData?.activePortfolio?.holdings,
+      needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
+    );
   const effectiveFinancialData = useMemo<KaiFinancialResource | null | undefined>(() => {
     if (!financialData || !financialData.activePortfolio) return financialData;
     const repriced = repricePortfolioWithLiveQuotes(
@@ -535,19 +536,35 @@ export function useA2uiVaultFinanceHydration(
       activePortfolio: repriced.portfolio,
     };
   }, [financialData, portfolioLiveQuotes]);
+  const hasLivePricing = Boolean(
+    effectiveFinancialData?.activePortfolio?.holdings?.some(
+      (holding) => holding.price_basis === "live",
+    ),
+  );
+  const waitingForLiveVaultQuotes = Boolean(
+    needsVault && isUnlocked && effectiveFinancialData?.activePortfolio && isLiveQuotesSettling && !hasLivePricing,
+  );
 
   return useMemo(() => {
     if (!needsHydration) return surface;
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))) {
+    if (
+      needsVault &&
+      !waitingForLiveVaultQuotes &&
+      (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))
+    ) {
       nextDataModel.portfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
       if (surfaceKind === "plaid_cashflow") {
         nextDataModel.plaid = buildPlaidDataModel(effectiveFinancialData ?? null, isUnlocked);
       }
       mutated = true;
-    } else if (needsVault && isVaultFlagUnlocked && effectiveFinancialData === undefined) {
+    } else if (
+      needsVault &&
+      isVaultFlagUnlocked &&
+      (effectiveFinancialData === undefined || waitingForLiveVaultQuotes)
+    ) {
       nextDataModel.portfolio = {
         ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
           ? (nextDataModel.portfolio as A2uiJsonObject)
@@ -620,5 +637,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [effectiveFinancialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
+  }, [effectiveFinancialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind, waitingForLiveVaultQuotes]);
 }
