@@ -26,7 +26,6 @@ import mailStyles from "./mail-workspace.module.css";
 type Rows = z.infer<typeof sourceListSchema>["items"];
 type Row = Rows[number];
 
-/** The messages of one conversation together, in the order the mailbox returned them. */
 function conversations(rows: Rows): Rows[] {
   const threads = new Map<string, Rows>();
   for (const row of rows) {
@@ -44,7 +43,6 @@ function received(row: Row) {
   });
 }
 
-/** Sender on the left, date on the right: what tells two emails with one subject apart. */
 function Byline({ row }: { row: Row }) {
   return (
     <span className={styles.byline}>
