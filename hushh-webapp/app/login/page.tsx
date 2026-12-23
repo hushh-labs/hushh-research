@@ -15,7 +15,8 @@ import {
   loginRouteWithoutAuthSessionNotice,
   readAuthSessionLandingNotice,
 } from "@/lib/auth/session-invalidation";
-import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
+import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
+import { captureInboundReferralAttribution } from "@/lib/referral/attribution-handoff";
 
 function useSafeAuth() {
   try {
@@ -60,6 +61,13 @@ function LoginContent() {
   // capability/persona routing after authentication. Reject external URLs
   // at the login entry boundary (CASA AL2 5.1.2).
   const redirectPath = normalizeInternalRouteHref(searchParams.get("redirect")) ?? "";
+
+  useEffect(() => {
+    void captureInboundReferralAttribution(
+      ROUTES.LOGIN,
+      searchParamsString ? `?${searchParamsString}` : "",
+    );
+  }, [searchParamsString]);
 
   useEffect(() => {
     const rawNotice = searchParams.get(AUTH_SESSION_NOTICE_QUERY_PARAM);
