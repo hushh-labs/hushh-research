@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes
 from email.policy import default
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -21,6 +23,7 @@ from hushh_mcp.services.gmail_delivery_service import (
     get_owner_send_action,
     normalize_draft,
 )
+from hushh_mcp.services.gmail_owner_html import sanitize_gmail_owner_html
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.google_drive_blob_attachment_service import (
     DriveBlobDescriptor,
@@ -2286,3 +2289,14 @@ async def test_gmail_reveal_ephemeral_offloads_blocking_storage_off_event_loop(m
     result = await reveal_task
     assert result["codes"] == ["123456"]
     assert hb_elapsed < 0.10, f"event loop stalled for {hb_elapsed:.3f}s"
+
+
+def test_owner_html_the_app_delivers_is_returned_unchanged():
+    """The app compares the prepared HTML with the reviewed HTML character for character."""
+    cases = json.loads(
+        (Path(__file__).parents[1] / "fixtures" / "gmail_owner_html_cases.json").read_text()
+    )
+    for case in cases:
+        assert (sanitize_gmail_owner_html(case["delivered"]) or "") == case["delivered"], case[
+            "name"
+        ]

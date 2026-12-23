@@ -80,9 +80,10 @@ export class FrameAccumulator {
   }
 }
 
-// 80 is a real panel mode (the Galaxy S24 Ultra offers 120/80/60); without
-// it an 80 Hz reading snapped to 90 and judged frames against 11.1 ms.
-const NOMINAL_RATES = [30, 60, 80, 90, 120] as const;
+// Real panel modes span 30 through 240+ Hz (including 80 Hz on Galaxy S24
+// Ultra and 144/165/240 Hz high-refresh panels). Never clamp high-refresh
+// displays down to 120 Hz.
+const NOMINAL_RATES = [30, 60, 80, 90, 120, 144, 165, 240] as const;
 export type NominalHz = (typeof NOMINAL_RATES)[number];
 
 /** Snap a measured requestAnimationFrame rate to the display rate it is running at. */
@@ -118,7 +119,8 @@ export function bootRateHz(intervalsMs: readonly number[]): number | null {
   return 1000 / median;
 }
 
-export function frameBudgetMs(hz: NominalHz): number {
+export function frameBudgetMs(hz: number): number {
+  if (!Number.isFinite(hz) || hz <= 0) return round(1000 / 60);
   return round(1000 / hz);
 }
 
