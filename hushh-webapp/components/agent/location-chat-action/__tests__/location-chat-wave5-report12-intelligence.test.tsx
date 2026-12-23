@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 
 const getPermissionStateMock = vi.fn();
 const captureCurrentPositionMock = vi.fn();
 const nearbyPlacesMock = vi.fn();
 const checkInNearbyMock = vi.fn();
+const checkoutNearbyMock = vi.fn();
 const reverseGeocodeMock = vi.fn();
 const getNearbyPresenceMock = vi.fn();
 
@@ -15,6 +17,7 @@ vi.mock("@/lib/one-location/service", () => ({
     captureCurrentPosition: (...args: unknown[]) => captureCurrentPositionMock(...args),
     nearbyPlaces: (...args: unknown[]) => nearbyPlacesMock(...args),
     checkInNearby: (...args: unknown[]) => checkInNearbyMock(...args),
+    checkoutNearby: (...args: unknown[]) => checkoutNearbyMock(...args),
     reverseGeocode: (...args: unknown[]) => reverseGeocodeMock(...args),
     getNearbyPresence: (...args: unknown[]) => getNearbyPresenceMock(...args),
   },
@@ -91,6 +94,7 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
       sourcePlatform: "web",
     });
     checkInNearbyMock.mockResolvedValue({ active: true });
+    checkoutNearbyMock.mockResolvedValue({ active: false });
   });
 
   it("validates typed check-in place names against reverse-geocoded GPS addresses", () => {
@@ -191,6 +195,120 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
       expect.objectContaining({
         placeId: "place-sukhdham",
         durationMinutes: 30,
+      }),
+    );
+  });
+
+  it("ignores short or address-substring chat replies ('hi', 'road', 'pune') while allowing exact venue or ordinal check-in and unregisters after checkout", async () => {
+    nearbyPlacesMock.mockResolvedValue([
+      {
+        placeId: "place-baner-cafe",
+        name: "Third Wave Baner",
+        text: "Third Wave Baner",
+        address: "Baner Road, Pune",
+        distanceMeters: 45,
+      },
+      {
+        placeId: "place-second",
+        name: "City Central Library",
+        text: "City Central Library",
+        address: "Baner Road, Pune",
+        distanceMeters: 120,
+      },
+    ]);
+
+    let latestReplyHandler: LocationConversationReply | null = null;
+    render(
+      <LocationChatCheckIn
+        proposal={{
+          id: "checkin-reply-guard",
+          action: "nearby_check_in",
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={vi.fn()}
+        onConversationReply={(handler) => {
+          latestReplyHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("Third Wave Baner")).toBeTruthy();
+    expect(latestReplyHandler).not.toBeNull();
+
+    // Casual/short/address-substring replies must NOT publish a public check-in.
+    expect(latestReplyHandler!("hi")).toBe(false);
+    expect(latestReplyHandler!("road")).toBe(false);
+    expect(latestReplyHandler!("pune")).toBe(false);
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // Intentional exact venue name checks in cleanly.
+    await act(async () => {
+      expect(latestReplyHandler!("Third Wave Baner")).toBe(true);
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-baner-cafe",
+        durationMinutes: 60,
+      }),
+    );
+
+    // Checking out unregisters the reply handler so stale places can never re-trigger.
+    await act(async () => {
+      expect(latestReplyHandler!("check out")).toBe(true);
+    });
+    await waitFor(() => expect(checkoutNearbyMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(latestReplyHandler).toBeNull());
+  });
+
+  it("supports ordinal selection ('2') via conversational reply", async () => {
+    nearbyPlacesMock.mockResolvedValue([
+      {
+        placeId: "place-first",
+        name: "Third Wave Baner",
+        text: "Third Wave Baner",
+        address: "Baner Road, Pune",
+        distanceMeters: 45,
+      },
+      {
+        placeId: "place-second",
+        name: "City Central Library",
+        text: "City Central Library",
+        address: "Baner Road, Pune",
+        distanceMeters: 120,
+      },
+    ]);
+
+    let latestReplyHandler: LocationConversationReply | null = null;
+    render(
+      <LocationChatCheckIn
+        proposal={{
+          id: "checkin-ordinal-reply",
+          action: "nearby_check_in",
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={vi.fn()}
+        onConversationReply={(handler) => {
+          latestReplyHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("City Central Library")).toBeTruthy();
+    await act(async () => {
+      expect(latestReplyHandler!("2")).toBe(true);
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-second",
+        durationMinutes: 60,
       }),
     );
   });
