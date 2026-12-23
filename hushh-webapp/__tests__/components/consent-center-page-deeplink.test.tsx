@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   listEntries: vi.fn(),
   listConnectionsPage: vi.fn(),
   clearSystemLogs: vi.fn(),
+  clearHistory: vi.fn(),
   lookupPendingRequests: vi.fn(),
   handleApprove: vi.fn(),
   handleDeny: vi.fn(),
@@ -297,6 +298,7 @@ vi.mock("@/lib/services/consent-center-service", () => ({
     getCenter: mocks.getCenter,
     listEntries: mocks.listEntries,
     clearSystemLogs: mocks.clearSystemLogs,
+    clearHistory: mocks.clearHistory,
     lookupPendingRequests: mocks.lookupPendingRequests,
     // Only ever called by HandshakeTimeline, which must NOT render for
     // active_grant entries (see the "does not render a Consent timeline"
@@ -2186,6 +2188,68 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(mocks.clearSystemLogs).toHaveBeenCalledTimes(2);
     expect(mocks.handleRevoke).not.toHaveBeenCalled();
   });
+
+  it("clears history only after confirming, and a failure hides nothing", async () => {
+    mocks.search = "tab=history";
+    mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+    mocks.clearHistory
+      .mockRejectedValueOnce(new Error("internal service failure"))
+      .mockResolvedValueOnce(undefined);
+
+    render(<ConsentCenterPage />);
+    const openConfirmation = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Clear history" }));
+      return screen.findByRole("alertdialog", { name: "Clear history?" });
+    };
+    const first = await openConfirmation();
+    expect(first).toHaveTextContent("Hussh keeps the records for safety.");
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    expect(mocks.clearHistory).not.toHaveBeenCalled();
+
+    const dialog = await openConfirmation();
+    const confirm = () => within(dialog).getByRole("button", { name: "Clear history" });
+    fireEvent.click(confirm());
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Couldn't clear history. Try again.",
+    );
+    expect(screen.getByText("Macy's CRM")).toBeInTheDocument();
+
+    mocks.listEntries.mockResolvedValue({
+      ...groupedHistoryListResponse(), items: [], total: 0,
+    });
+    fireEvent.click(confirm());
+    expect(await screen.findByText("No history to show.")).toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
+    expect(mocks.clearHistory).toHaveBeenLastCalledWith({ idToken: "id-token", userId: "user-1" });
+    expect(screen.queryByText("Macy's CRM")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear history" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "History" })).toHaveFocus();
+    expect(mocks.handleRevoke).not.toHaveBeenCalled();
+  });
+
+  it("opens the same confirmation from the native History list", async () => {
+    mocks.pathname = "/one/consent/";
+    mocks.nativeEnabled = true;
+    mocks.search = "tab=history";
+    mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+    render(<ConsentCenterPage />);
+    const row = () => mocks.nativeOptions?.content.sections[0]?.rows.find((item) => item.label === "Clear history");
+    await waitFor(() => expect(row()).toBeTruthy());
+    act(() => { void mocks.nativeOptions!.actions.get(row()!.id)!(); });
+    expect(await screen.findByRole("alertdialog", { name: "Clear history?" })).toBeInTheDocument();
+    expect(mocks.nativeOptions?.active).toBe(false);
+  });
+
+  it.each(["tab=history&actor=ria&view=outgoing", "tab=history&q=macy"])(
+    "does not offer to clear history for %s",
+    async (search) => {
+      mocks.search = search;
+      mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+      render(<ConsentCenterPage />);
+      expect(await screen.findByText("Macy's CRM")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Clear history" })).toBeNull();
+    },
+  );
 
   function renderDinnerAccess(native = false) {
     mocks.search = "tab=active";
