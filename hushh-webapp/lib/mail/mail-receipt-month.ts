@@ -14,8 +14,6 @@ const receiptRowSchema = z.object({
   sender: z.string(),
   subject: z.string(),
   received_at: z.string(),
-  unread: z.boolean(),
-  starred: z.boolean(),
   refund: z.boolean(),
   amount: amountSchema.nullable(),
   currency: z.string().min(1).max(3).nullable(),
@@ -25,7 +23,7 @@ const receiptRowSchema = z.object({
   not_counted: z.enum(["amount", "repeat", "cancelled"]).nullable(),
 });
 
-/** What the owner's receipts add up to since a day, and the emails it is the sum of. Kept in memory only. */
+/** What the owner's receipts add up to over some days, and the emails it is the sum of. Kept in memory only. */
 export const receiptMonthSchema = z.object({
   /** Payments less refunds, one row per currency. "$" is a dollar no email named the country of. */
   net: z.array(z.object({ currency: z.string().min(1).max(3), amount: amountSchema })).max(200),
@@ -34,7 +32,9 @@ export const receiptMonthSchema = z.object({
   not_counted: z.number().int().nonnegative(),
   /** There were more receipts than could be read. */
   partial: z.boolean(),
-  rows: z.array(receiptRowSchema).max(200),
+  /** Emails left for the next read, so Gmail is not asked for too much at once. */
+  pending: z.number().int().nonnegative().optional(),
+  rows: z.array(receiptRowSchema).max(2500),
 });
 export type ReceiptMonth = z.infer<typeof receiptMonthSchema>;
 
@@ -71,6 +71,7 @@ export function addMailboxes(read: readonly { box: FollowupMailbox; month: Recei
     counted: months.reduce((sum, month) => sum + month.counted, 0),
     not_counted: months.reduce((sum, month) => sum + month.not_counted, 0),
     partial: months.some((month) => month.partial),
+    pending: months.reduce((sum, month) => sum + (month.pending ?? 0), 0),
     rows: read.flatMap(({ box, month }) => month.rows.map(({ amount, currency, ...row }) => ({ ...row, box, money: amount && currency ? inCents(currency, amount) : null }))),
   };
 }

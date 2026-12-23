@@ -199,7 +199,7 @@ class NativeReceiptTool(BaseTool):
             ACCOUNT_CONTEXT_DESCRIPTION
             if name == ACCOUNT_CONTEXT_TOOL
             else RECEIPT_FUNCTION_DESCRIPTIONS[name]
-            + " Updated clients use the Inbox receipt calculation for dates within the last 12 months, including owner-confirmed amounts and refunds. Use merchant grouping for totals and request the entire range in one call. Flag partial coverage; category, product and attention details may be unavailable."
+            + " Updated clients use the Inbox receipt calculation for dates within the last 12 months, including owner-confirmed amounts and refunds. Use merchant grouping for totals and request the entire range in one call. Say when coverage is partial. If still_reading is true, older receipts are still being read: say the total is not complete yet and to ask again in a while. Category, product and attention details may be unavailable."
         )
         super().__init__(name=name, description=description)
         self._context = context

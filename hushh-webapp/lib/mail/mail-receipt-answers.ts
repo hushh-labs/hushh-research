@@ -25,13 +25,12 @@ export type ReceiptAnswerStore = {
 };
 
 const KEEP_MS = 367 * 86_400_000;
-const MAX_ANSWERS = 500;
 
-/** The answers with one changed, without those too old to matter. */
+/** The answers with one changed, without those too old to matter. A record too large to save is refused, never cut. */
 export function withAnswer(answers: ReceiptAnswers, source: string, answer: ReceiptAnswer | null, now = Date.now()): ReceiptAnswers {
   const next = Object.entries(answers).filter(([key, { at }]) => key !== source && !(now - Date.parse(at) > KEEP_MS));
   if (answer) next.push([source, answer]);
-  return Object.fromEntries(next.slice(-MAX_ANSWERS));
+  return Object.fromEntries(next);
 }
 
 /** Kept by the owner's private agent, one record per mailbox, sealed with the vault key before it leaves here. */

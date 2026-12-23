@@ -16,7 +16,7 @@ const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
 const query = { from_date: "2026-12-01", to_date: "2027-01-01", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, group_by: "merchant" as const, limit: 1 };
 const row = (source: string, amount: string, not_counted: "amount" | null = null, currency = "USD") => ({
   source, thread_ref: "sealed-thread", shop: "Shop", sender: "secret@example.com", subject: "private email body",
-  received_at: "2026-12-06T12:00:00Z", unread: false, starred: false, refund: amount.startsWith("-"),
+  received_at: "2026-12-06T12:00:00Z", refund: amount.startsWith("-"),
   amount, currency, emails: 1, not_counted,
 });
 const month: ReceiptMonth = { counted: 3, not_counted: 3, partial: false,
@@ -47,7 +47,7 @@ describe("Inbox receipt chat", () => {
       run("list_recent_receipts", { ...query, group_by: undefined, limit: 10 }),
     ]);
     expect(mocks.read).toHaveBeenCalledOnce();
-    expect(mocks.read).toHaveBeenCalledWith({ account: "account", connection: "credential", address: account.email }, monthStart(new Date()), expect.any(AbortSignal));
+    expect(mocks.read).toHaveBeenCalledWith({ account: "account", connection: "credential", address: account.email }, monthStart(new Date()), expect.any(AbortSignal), undefined);
     expect(mocks.answers).toHaveBeenCalledOnce();
     expect(spending).toMatchObject({ status: "ok", counted: 4, unclear: 1, excluded: 1, currency_totals: [
       { currency: "USD", paid_amount: "115.00", refund_amount: "10.00", net_amount: "105.00", transaction_count: 3 },
@@ -64,35 +64,63 @@ describe("Inbox receipt chat", () => {
     }
   });
 
-  it("reads 12 calendar months once across overlapping requests and totals before truncation", async () => {
+  it("asks for a whole range at once, so the agent matches emails across a month end", async () => {
     const run = setup();
-    mocks.read.mockImplementation(async (_box, first: Date) => {
-      if (first.getMonth() === 11) return month;
-      const payment = { ...row("old", "2.00"), shop: "Cafe", received_at: new Date(2026, first.getMonth(), 1, 12).toISOString() };
-      return { counted: 1, not_counted: 0, rows: [payment], net: [{ currency: "USD", amount: "2.00" }], partial: first.getMonth() === 4 };
-    });
-    const [year, march] = await Promise.all([
-      run("receipt_spending", { ...query, from_date: "2026-01-01" }),
-      run("receipt_spending", { ...query, from_date: "2026-03-01", to_date: "2026-04-01" }),
-    ]);
-    expect(mocks.read).toHaveBeenCalledTimes(12);
-    expect(mocks.answers).toHaveBeenCalledOnce();
-    expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2026, 2, 1), expect.any(AbortSignal), new Date(2026, 3, 1));
-    expect(year).toMatchObject({ counted: 15, partial: true, truncated: true, currency_totals: [
-      { currency: "USD", net_amount: "127.00" }, { currency: "EUR", net_amount: "7.00" },
+    const payment = { ...row("old", "2.00", null, "$"), shop: "Cafe", received_at: new Date(2026, 2, 1, 12).toISOString() };
+    mocks.read.mockResolvedValue({ ...month, counted: 4, rows: [...month.rows, payment], net: [...month.net, { currency: "$", amount: "2.00" }] });
+    const year = { ...query, from_date: "2026-01-15" };
+    const [spending, again] = await Promise.all([run("receipt_spending", year), run("highest_receipt_spend", { ...year, group_by: undefined })]);
+    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2026, 0, 1), expect.any(AbortSignal), undefined);
+    // A bare "$" in one month and US dollars in another are one total.
+    expect(spending).toMatchObject({ counted: 5, partial: false, still_reading: false, truncated: true, currency_totals: [
+      { currency: "USD", net_amount: "107.00" }, { currency: "EUR", net_amount: "7.00" },
     ] });
-    expect(march).toMatchObject({ counted: 1, partial: false, currency_totals: [{ net_amount: "2.00" }] });
+    expect(again).toMatchObject({ status: "ok" });
+    await run("receipt_spending", { ...query, from_date: "2026-02-10", to_date: "2026-03-05" });
+    expect(mocks.read).toHaveBeenLastCalledWith(expect.anything(), new Date(2026, 1, 1), expect.any(AbortSignal), new Date(2026, 3, 1));
   });
 
-  it("filters the oldest month to the requested days and refuses a failed month", async () => {
+  it("starts the oldest month on the first day that can be asked for, and refuses a failed read", async () => {
     const run = setup();
     const payment = { ...row("prior", "2.00"), received_at: new Date(2025, 11, 23, 12).toISOString() };
     const earlier = { ...payment, received_at: new Date(2025, 11, 22, 12).toISOString() };
     mocks.read.mockResolvedValueOnce({ counted: 2, not_counted: 0, rows: [earlier, payment], net: [{ currency: "USD", amount: "4.00" }], partial: false });
     expect(await run("receipt_spending", { ...query, from_date: "2025-12-23", to_date: "2026-01-01" }))
       .toMatchObject({ counted: 1, currency_totals: [{ net_amount: "2.00" }] });
-    mocks.read.mockResolvedValueOnce(month).mockRejectedValueOnce(new Error("Gmail failed"));
+    expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2025, 11, 23), expect.any(AbortSignal), new Date(2026, 0, 1));
+    mocks.read.mockRejectedValueOnce(new Error("Gmail failed"));
     expect(await run("receipt_spending", { ...query, from_date: "2026-11-01" })).toMatchObject({ status: "unavailable" });
+  });
+
+  it("says when older receipts are still being read, and reads on until done or locked", async () => {
+    const run = setup();
+    const left = (pending: number) => ({ ...month, partial: pending > 0, pending });
+    mocks.read.mockResolvedValueOnce(left(110)).mockResolvedValueOnce(left(20)).mockResolvedValueOnce(left(0));
+    expect(await run("receipt_spending", { ...query, from_date: "2026-01-01" })).toMatchObject({ status: "ok", partial: true, still_reading: true });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(mocks.read).toHaveBeenCalledTimes(3);
+
+    // It stops when nothing more can be read, and when the vault is locked.
+    for (const [stop, reads] of [[() => undefined, 5], [() => mocks.guard.mockReturnValue(false), 1]] as const) {
+      const next = setup();
+      mocks.read.mockReset().mockResolvedValue(left(40));
+      await next("receipt_spending", { ...query, from_date: "2026-01-01" });
+      stop();
+      await vi.advanceTimersByTimeAsync(1_200_000);
+      expect(mocks.read).toHaveBeenCalledTimes(reads);
+    }
+  });
+
+  it("reads on over the widest range asked for, past a busy Gmail", async () => {
+    const run = setup();
+    mocks.read.mockResolvedValue({ ...month, partial: true, pending: 30 });
+    await run("receipt_spending", query);
+    await run("receipt_spending", { ...query, from_date: "2026-01-01" });
+    mocks.read.mockClear().mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce({ ...month, pending: 20 }).mockResolvedValueOnce(month);
+    await vi.advanceTimersByTimeAsync(1_200_000);
+    expect(mocks.read).toHaveBeenCalledTimes(3);
+    expect(mocks.read).toHaveBeenLastCalledWith(expect.anything(), new Date(2026, 0, 1), expect.any(AbortSignal), undefined);
   });
 
   it("reports unsupported ranges and failed answer storage without a scanner", async () => {

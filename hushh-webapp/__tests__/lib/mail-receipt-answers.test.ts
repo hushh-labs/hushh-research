@@ -62,3 +62,8 @@ it("retains owner decisions across a leap year", () => {
   const prior = paid("2023-03-01T00:00:00Z");
   expect(withAnswer({ prior }, "other", null, Date.parse("2024-03-01T12:00:00Z"))).toEqual({ prior });
 });
+
+it("never drops an answer to make room for another", () => {
+  const many = Object.fromEntries(Array.from({ length: 600 }, (_, n) => [`email-${n}`, paid()]));
+  expect(Object.keys(withAnswer(many, "new", paid()))).toHaveLength(601);
+});

@@ -27,6 +27,7 @@ from hushh_mcp.operons.mail.receipt_rules import (
     settle_order,
     settle_text,
 )
+from hushh_mcp.services import mail_receipt_readings
 from hushh_mcp.services.gmail_live_receipts_service import (
     GmailLiveReceiptsService,
     ReceiptReadSession,
@@ -48,11 +49,17 @@ from hushh_mcp.services.mail_receipt_forms import (
 
 _logger = logging.getLogger(__name__)
 
-# ponytail: a month with more receipt emails than this says it is partial. Page on if owners hit it.
-_MAX_EMAILS = 200
-_BATCH = 40
-# Stop here, so what was read is answered before the route's own limit.
-_READ_SECONDS = 40.0
+# More receipt emails than this in the days asked for, and the answer says it is partial.
+_MAX_EMAILS = 2500
+# Gmail allows an owner 6,000 units a minute and one full email costs 60.
+# This leaves some for the Inbox.
+_MAX_OPENED = 90
+_BATCH = 10
+# A PDF that could not be read is tried this often. Then the answer says it is partial.
+_TRIES = 3
+# Stop here, so what was read of two mailboxes is answered before the app stops waiting.
+_READ_SECONDS = 15.0
+_BROKEN = "broken"
 _SAME_PURCHASE_SECONDS = 2 * 86400
 _SAME_REFUND_SECONDS = 10 * 86400
 _HELD_SECONDS = 7 * 86400
@@ -258,8 +265,6 @@ def read_receipt(message: dict[str, Any]) -> Reading | None:
                 "shop": (shop or evidence["from_name"] or evidence["sender_domain"] or "")[:200],
                 "sender": (evidence["from_name"] or evidence["sender_domain"] or "")[:200],
                 "subject": subject[:300],
-                "unread": "UNREAD" in (message.get("labelIds") or []),
-                "starred": "STARRED" in (message.get("labelIds") or []),
             },
         )
 
@@ -622,31 +627,86 @@ def add_up(readings: list[Reading]) -> dict[str, Any]:
     }
 
 
+def _keep(reading: Reading) -> dict[str, Any]:
+    """The reading as plain data, for the sealed cache."""
+    amount, likely = reading.amount, reading.likely
+    return {
+        **{name: getattr(reading, name) for name in Reading.__dataclass_fields__},
+        "amount": None if amount is None else str(amount),
+        "numbers": sorted(reading.numbers),
+        "likely": likely and [str(likely[0]), likely[1]],
+    }
+
+
+def _kept(saved: dict[str, Any]) -> Reading:
+    amount, likely = saved["amount"], saved["likely"]
+    return Reading(
+        **{
+            **saved,
+            "amount": None if amount is None else Decimal(amount),
+            "numbers": frozenset((kind, value) for kind, value in saved["numbers"]),
+            "likely": likely and (Decimal(likely[0]), likely[1]),
+        }
+    )
+
+
+def _look(message: dict[str, Any], tries: int = 0) -> list[Any]:
+    """When the email came, what it says (a reading, nothing, or that it cannot be read), and how
+    often its PDF could not be read. That is 0 when there is nothing left to read."""
+    at = int(message.get("internalDate") or 0) / 1000
+    try:
+        reading = read_receipt(message)
+    except (GmailApiError, ValueError):
+        return [at, _BROKEN, 0]
+    unread = tries + 1 if message.get("_receipt_document_unread") else 0
+    return [at, reading and _keep(reading), unread]
+
+
+def _settled(seen: list[Any] | None) -> bool:
+    return seen is not None and (seen[2] == 0 or seen[2] >= _TRIES)
+
+
 async def _read(
-    session: ReceiptReadSession, since: int, before: int | None = None
-) -> tuple[list[Reading], bool]:
+    session: ReceiptReadSession,
+    held: mail_receipt_readings.Held,
+    since: int,
+    before: int | None = None,
+) -> tuple[mail_receipt_readings.Held, bool, int]:
+    """Every receipt email of the days asked for: those read before, and as many new ones as fit.
+
+    Also says whether some cannot be read, and how many are left for the next question.
+    """
     # Gmail's after is exclusive. Recheck bounds before grouping purchases and refunds.
     query = f"{RECEIPTS_QUERY} after:{max(0, since - 1)}"
     if before is not None:
         query += f" before:{before}"
-    ids = await session.list_ids(query, _MAX_EMAILS)
-    readings: list[Reading] = []
-    partial = len(ids) == _MAX_EMAILS
+    ids, more = await session.list_all(query, _MAX_EMAILS)
+    read = {key: held[key] for key in ids if key in held}
+    waiting = [key for key in ids if not _settled(held.get(key))]
+    left = set(waiting)
     try:
         async with asyncio.timeout(_READ_SECONDS):
-            for start in range(0, len(ids), _BATCH):
-                batch = ids[start : start + _BATCH]
+            for start in range(0, min(len(waiting), _MAX_OPENED), _BATCH):
+                batch = waiting[start : min(start + _BATCH, _MAX_OPENED)]
                 for message in await session.fetch(batch, fresh_budget=True):
-                    try:
-                        reading = await asyncio.to_thread(read_receipt, message)
-                    except (GmailApiError, ValueError):
-                        partial = True  # One broken email must not hide the rest.
-                        continue
-                    if reading and since <= reading.at and (before is None or reading.at < before):
-                        readings.append(reading)
+                    key = message["id"]
+                    tries = held[key][2] if key in held else 0
+                    read[key] = await asyncio.to_thread(_look, message, tries)
+                # One that is gone from Gmail is not waited for.
+                left -= {key for key in batch if key not in read or _settled(read[key])}
     except TimeoutError:
-        partial = True
-    return readings, partial
+        pass
+    except GmailApiError as exc:
+        # Gmail asks to slow down. What was read is still true; the rest is read next time.
+        if exc.code != "GMAIL_PROVIDER_UNAVAILABLE" or not read:
+            raise
+    inside = {
+        key: seen
+        for key, seen in read.items()
+        if since <= seen[0] and (before is None or seen[0] < before)
+    }
+    unread = any(seen[1] == _BROKEN or seen[2] for seen in inside.values())
+    return inside, more or unread, len(left)
 
 
 async def receipts_since(
@@ -654,23 +714,41 @@ async def receipts_since(
     *,
     user_id: str,
     account_id: str,
+    mailbox: str,
     since: datetime,
     before: datetime | None = None,
     require_access: RequireAccess,
 ) -> dict[str, Any]:
+    """All the days asked for are matched together, so a month end never splits a purchase."""
     async with service.read_session(
         user_id=user_id, require_access=require_access, expected_account=account_id
     ) as session:
-        readings, partial = await _read(
-            session, int(since.timestamp()), int(before.timestamp()) if before else None
+        held = await mail_receipt_readings.load(user_id, mailbox)
+        read, partial, pending = await _read(
+            session, held, int(since.timestamp()), int(before.timestamp()) if before else None
         )
         await session.require_current()
-    result = {**add_up(readings), "partial": partial}
+        if found := {key: seen for key, seen in read.items() if seen is not held.get(key)}:
+            await mail_receipt_readings.add(user_id, mailbox, found)
+            try:
+                await session.require_current()
+            except Exception:
+                # Disconnected while this was being kept, so it must not stay.
+                await mail_receipt_readings.forget(user_id, mailbox)
+                raise
+    kept = [_kept(seen[1]) for seen in read.values() if isinstance(seen[1], dict)]
+    result = {
+        **await asyncio.to_thread(add_up, kept),
+        "partial": partial or pending > 0,
+        "pending": pending,
+    }
     _logger.info(
-        "mail_receipts_added_by_rules counted=%d not_counted=%d partial=%s",
+        "mail_receipts_added_by_rules counted=%d not_counted=%d partial=%s opened=%d pending=%d",
         result["counted"],
         result["not_counted"],
-        partial,
+        result["partial"],
+        len(found),
+        pending,
     )
     return result
 

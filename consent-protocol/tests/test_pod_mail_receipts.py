@@ -745,13 +745,15 @@ def test_a_month_is_added_up_for_the_selected_mailbox_only(mail, monkeypatch):
 
     now = int(time.time())
     # No start, one too far back to read, and one in the future are refused before anything is read.
-    for body in ({}, {"since": now - 40 * 86400}, {"since": now + 3 * 86400}, {"since": 2**32}):
+    for body in ({}, {"since": now - 370 * 86400}, {"since": now + 3 * 86400}, {"since": 2**32}):
         assert post(**body).status_code == 422
-    for start, end in [(368, 338), (80, 40), (50, 51), (50, 50), (10, -5)]:
+    for start, end in [(370, 338), (50, 51), (50, 50)]:
         assert post(since=now - start * 86400, before=now - end * 86400).status_code == 422
     assert post(before=now).status_code == 422
     asked.assert_not_awaited()
     monkeypatch.setattr(byoc_key_custody, "resolve_pod_log_key", lambda: b"k" * 32)
+    assert post(since=now - 365 * 86400).status_code == 200
+    assert asked.await_args.kwargs["mailbox"] == mail.second.gmail_mailbox_id
     assert post(since=now - 365 * 86400, before=now - 335 * 86400).status_code == 200
     assert asked.await_args.kwargs["before"].timestamp() == now - 335 * 86400
     answer = post(since=now - 20 * 86400)

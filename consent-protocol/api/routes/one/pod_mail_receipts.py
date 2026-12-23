@@ -79,7 +79,7 @@ class ReceiptRead(BaseModel):
     prior: list[PriorNotice] = Field(default_factory=list, max_length=12)
     source_id: str | None = Field(default=None, max_length=1024)
     invoice_index: int | None = Field(default=None, ge=0, le=1)
-    # When the month began where the owner is. Only "month" reads it.
+    # The days to add up, where the owner is: from here, and up to but not including "before".
     since: int | None = Field(default=None, ge=0, le=2**32)
     before: int | None = Field(default=None, ge=0, le=2**32)
     owner_category_vocabulary: list[str] = Field(
@@ -282,20 +282,11 @@ async def receipt_read(
     now = datetime.now(timezone.utc)
     since = datetime.fromtimestamp(body.since, timezone.utc) if body.since is not None else None
     before = datetime.fromtimestamp(body.before, timezone.utc) if body.before is not None else None
-    # Historical reads have an exclusive end. Never turn a lookback into an unbounded scan.
+    # A year back, and the hours a time zone can add.
     if (
         (operation == "month") != (since is not None)
-        or (
-            before is not None
-            and (since is None or before <= since or before > now + timedelta(days=1))
-        )
-        or (
-            since is not None
-            and (
-                not timedelta(days=-1) <= now - since <= timedelta(days=367)
-                or (before or now) - since > timedelta(days=33)
-            )
-        )
+        or (since is not None and not timedelta(days=-1) <= now - since <= timedelta(days=369))
+        or (before is not None and (since is None or before <= since))
     ):
         raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
     if operation == "scan" and _SCANS.locked():
@@ -365,6 +356,7 @@ async def receipt_read(
                             service,
                             user_id=claims["user_id"],
                             account_id=account_id,
+                            mailbox=connection.current().gmail_mailbox_id,
                             since=since,
                             before=before,
                             require_access=current,

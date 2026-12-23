@@ -1,4 +1,5 @@
 import { applyAnswers, receiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
+import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { addMailboxes, monthStart, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
 import { formatMinorBigInt } from "@/lib/mail/receipt-money";
 import type { ReceiptAnalysisRequest, ReceiptFunction } from "@/lib/mail/receipt-analysis";
@@ -42,7 +43,7 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
     !Number.isSafeInteger(minor) || totals.find(item => item.currency === currency)?.net_amount !== formatMinorBigInt(BigInt(minor), currency)))) {
     throw new Error("Inbox receipt total does not match its rows.");
   }
-  const common = { ...base(operation, request), status: "ok", partial: month.partial, through: today,
+  const common = { ...base(operation, request), status: "ok", partial: month.partial, still_reading: Boolean(month.pending), through: today,
     counted: counted.length, unclear: rows.filter(({ row }) => row.not_counted && row.answer !== "left_out").length,
     excluded: rows.filter(({ row }) => row.answer === "left_out").length, currency_totals: totals };
   if (operation === "list_recent_receipts") {
@@ -74,37 +75,48 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
 }
 
 /** Month boundaries follow the device calendar, including DST and February 29. */
-function shifted(start: Date, months: number) {
-  return new Date(start.getFullYear(), start.getMonth() + months, 1);
-}
+const shifted = (start: Date, months: number) => new Date(start.getFullYear(), start.getMonth() + months, 1);
 
-function combineMonths(months: ReceiptMonthTotal[]): ReceiptMonthTotal {
-  const net = new Map<string, number>();
-  for (const month of months) {
-    for (const { currency, minor } of month.net) {
-      net.set(currency, (net.get(currency) ?? 0) + minor);
-    }
+/** Two minutes apart, so Gmail's limit still leaves room for the Inbox. */
+const FILL_EVERY_MS = 120_000;
+type Fill = { first: Date; end?: Date; allowed: () => boolean };
+const filling = new Map<string, Fill>();
+
+/** Keep reading older receipts while the app is open and the vault unlocked. The agent keeps what it read. */
+async function fill(box: FollowupMailbox, asked: Fill) {
+  const held = filling.get(box.connection);
+  // One loop per mailbox, over everything asked for so far.
+  filling.set(box.connection, held ? {
+    first: held.first < asked.first ? held.first : asked.first,
+    end: held.end && asked.end && (held.end > asked.end ? held.end : asked.end),
+    allowed: asked.allowed,
+  } : asked);
+  if (held) return;
+  let want: Fill | undefined;
+  // New mail, a wider range or a busy Gmail can stop it from shrinking for a while.
+  for (let left = Infinity, stalled = 0; stalled < 3 && (left > 0 || want !== filling.get(box.connection));) {
+    await new Promise(resolve => setTimeout(resolve, FILL_EVERY_MS));
+    want = filling.get(box.connection)!;
+    if (!want.allowed()) break;
+    const before = left;
+    left = await MailInboxService.receiptsSince(box, want.first, new AbortController().signal, want.end)
+      .then(month => month.pending ?? 0, () => before);
+    stalled = left < before ? 0 : stalled + 1;
   }
-  return {
-    net: [...net].map(([currency, minor]) => ({ currency, minor })),
-    counted: months.reduce((n, month) => n + month.counted, 0),
-    not_counted: months.reduce((n, month) => n + month.not_counted, 0),
-    partial: months.some(month => month.partial),
-    rows: months.flatMap(month => month.rows),
-  };
+  filling.delete(box.connection);
 }
 
-/** Share only within this private turn. Never persist raw mail or start a background scan. */
+/** Each range is read once in this private turn, and matched as a whole by the agent. */
 export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: AbortSignal) {
   const guard = receiptStoreGuard(session);
+  const unlocked = receiptStoreGuard({ ...session, isCurrent: undefined });
   const now = new Date();
   const start = monthStart(now);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const date = calendar(zone);
   const oldest = shifted(start, -12);
   oldest.setDate(Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
-  const cache = new Map<number, Promise<ReceiptMonthTotal>>();
-  let queue = Promise.resolve();
+  const cache = new Map<string, Promise<ReceiptMonthTotal>>();
   let deadline = 0;
 
   async function inventory(abort: AbortSignal) {
@@ -118,21 +130,17 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
   }
   let mail: ReturnType<typeof inventory> | undefined;
 
-  async function load(first: Date) {
-    const remaining = deadline - Date.now();
-    if (!guard() || signal.aborted || remaining <= 0) throw new Error("Receipt read expired.");
-    const timeout = createTimeoutSignal(remaining);
-    const stop = new AbortController();
-    const budget = combineAbortSignals([signal, timeout.signal, stop.signal]);
+  async function load(first: Date, before?: Date) {
+    const timeout = createTimeoutSignal(deadline - Date.now());
+    const budget = combineAbortSignals([signal, timeout.signal]);
     try {
       const { boxes, answers, partial } = await (mail ??= inventory(budget.signal));
       const read = [];
       for (const box of boxes) {
         budget.signal.throwIfAborted();
         if (!guard()) throw new Error("Receipt authority changed.");
-        const month = first < start
-          ? await MailInboxService.receiptsSince(box, first < oldest ? oldest : first, budget.signal, shifted(first, 1))
-          : await MailInboxService.receiptsSince(box, first, budget.signal);
+        const month = await MailInboxService.receiptsSince(box, first, budget.signal, before);
+        if (month.pending) void fill(box, { first, end: before, allowed: unlocked });
         read.push({ box, month });
       }
       budget.signal.throwIfAborted();
@@ -140,21 +148,9 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
       const month = applyAnswers(addMailboxes(read), answers);
       return { ...month, partial: month.partial || partial };
     } finally {
-      stop.abort();
       budget.cleanup();
       timeout.cleanup();
     }
-  }
-
-  function readMonth(first: Date) {
-    const key = first.getTime();
-    const existing = cache.get(key);
-    if (existing) return existing;
-    // The private pod serializes Gmail reads. A failed month invalidates the requested total.
-    const pending = queue.then(() => load(first));
-    queue = pending.then(() => undefined, () => undefined);
-    cache.set(key, pending);
-    return pending;
   }
 
   return async (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => {
@@ -165,12 +161,17 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
         request.to_date > date.format(shifted(start, 1))) return unsupported("range_unavailable");
     try {
       deadline ||= Date.now() + 45_000;
-      const months = [];
-      for (let first = start; date.format(shifted(first, 1)) > request.from_date; first = shifted(first, -1)) {
-        if (date.format(first) < request.to_date) months.push(await readMonth(first));
-      }
+      // Whole months, so this month's total is the one the Inbox shows.
+      let first = start;
+      while (date.format(first) > request.from_date) first = shifted(first, -1);
+      let end = shifted(start, 1);
+      while (date.format(shifted(end, -1)) >= request.to_date) end = shifted(end, -1);
+      const key = `${first.getTime()}:${end.getTime()}`;
+      const month = cache.get(key) ?? load(first < oldest ? oldest : first, end > start ? undefined : end);
+      cache.set(key, month);
+      const total = await month;
       if (!guard() || signal.aborted) throw new Error("Receipt authority changed.");
-      return inboxReceiptResult(operation, request, combineMonths(months), date.format(now));
+      return inboxReceiptResult(operation, request, total, date.format(now));
     } catch {
       return { ...base(operation, request), status: "unavailable", reason: "mail_unavailable" };
     }

@@ -54,7 +54,8 @@ answers pass the same validators as the model's.
 ### Declared: the month's receipts added up by rules
 
 `hushh_mcp/services/mail_receipt_month.py` answers what the owner spent this month, above
-the Receipts list in Mail. No model is asked, so this too "decides instead" and its limits
+the Receipts list in Mail, and over up to a year in chat. All the days asked for are matched
+together, so a month end never splits a purchase. No model is asked, so this too "decides instead" and its limits
 are strict. A payment or refund is added only when the email states one total and says, in
 its own words, that the owner paid it or got it back. A purchase that is not clear is
 counted apart, shown as not counted, and never guessed. Card bills, transfers, invoices,
