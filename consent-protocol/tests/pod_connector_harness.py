@@ -65,7 +65,7 @@ class FakeTokens:
             raise pod_connector_tokens.ConnectorTokenError(self.refuse[service])
         return f"ya29.{service}.{level}"
 
-    def forget(self, connector_id: str) -> None:
+    def forget(self, connector_id: str, *, account_id: str = "") -> None:
         self.forgotten.append(connector_id)
 
 

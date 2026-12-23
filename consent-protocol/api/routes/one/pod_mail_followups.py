@@ -23,6 +23,7 @@ from hushh_mcp.services.pod_mail_followups import (
     BriefSelection,
     Document,
     Draft,
+    InboxPage,
     OpenMessage,
     Reconcile,
     Search,
@@ -39,6 +40,7 @@ router = APIRouter(prefix="/api/one/pod/gmail/followups", route_class=PrivateNoS
 MailOperation = Literal[
     "brief",
     "recent",
+    "inbox",
     "account",
     "search",
     "overview-search",
@@ -53,6 +55,7 @@ MailOperation = Literal[
 REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
     "brief": BriefSelection,
     "recent": Selection,
+    "inbox": InboxPage,
     "account": AccountSelection,
     "search": Search,
     "overview-search": Search,
