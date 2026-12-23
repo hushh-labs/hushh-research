@@ -165,10 +165,11 @@ for (const [width, height] of [
       const art = screenEl.locator("img");
 
       // Step 1 (Page 1)
+      await expect(page.getByTestId("global-top-bar")).toBeVisible();
       await expect(screenEl).toHaveAttribute("data-step", "0");
       await expect(skip).toBeVisible();
-      await expect(heading).toContainText("You don’t have to stay online.");
-      await expect(heading).toContainText("One submits and tracks your KYC.");
+      await expect(heading).toContainText("Stripe verifies your identity.");
+      await expect(heading).toContainText("One shows your status.");
       await expect(page.getByRole("img", { name: "Step 1 of 2" })).toBeVisible();
       const showMeHow = page.getByRole("button", { name: "Show me how", exact: true });
       await expect(showMeHow).toBeVisible();
@@ -198,19 +199,20 @@ for (const [width, height] of [
       await expect(screenEl).toHaveAttribute("data-step", "1");
       await waitForImages(page);
 
+      const shellBack = page.getByTestId("shell-back-button");
       const back = page.getByRole("button", { name: "Previous screen", exact: true });
-      const uploadCta = page.getByRole("button", { name: "Upload documents", exact: true });
+      const nextCta = page.getByRole("button", { name: "See what you’ll need", exact: true });
       await expect(back).toHaveText("Back");
       await expect(skip).toBeVisible();
-      await expect(heading).toContainText("We verify your documents, then One");
-      await expect(heading).toContainText("submits your KYC with your consent.");
+      await expect(heading).toContainText("Review what you’ll need,");
+      await expect(heading).toContainText("then finish verification on Stripe.");
       await expect(page.getByRole("img", { name: "Step 2 of 2" })).toBeVisible();
-      await expect(uploadCta).toBeVisible();
+      await expect(nextCta).toBeVisible();
 
       const [backBox2, skipBox2, ctaBox2, headingBox2, artBox2] = await Promise.all([
         back.boundingBox(),
         skip.boundingBox(),
-        uploadCta.boundingBox(),
+        nextCta.boundingBox(),
         heading.boundingBox(),
         art.boundingBox(),
       ]);
@@ -237,12 +239,18 @@ for (const [width, height] of [
         ),
       });
 
-      // Back returns cleanly to Page 1, then forward & finish via Upload documents
+      // Shared shell Back unwinds Step 2 -> Step 1 identically to local Back
+      await shellBack.click();
+      await expect(screenEl).toHaveAttribute("data-step", "0");
+
+      // Local Back also unwinds Step 2 -> Step 1, then CTA advances to checklist
+      await showMeHow.click();
+      await expect(screenEl).toHaveAttribute("data-step", "1");
       await back.click();
       await expect(screenEl).toHaveAttribute("data-step", "0");
       await showMeHow.click();
       await expect(screenEl).toHaveAttribute("data-step", "1");
-      await uploadCta.click();
+      await nextCta.click();
       await expect(page.getByTestId("kyc-next-stage")).toHaveText("continued");
       expect(errors).toEqual([]);
     });

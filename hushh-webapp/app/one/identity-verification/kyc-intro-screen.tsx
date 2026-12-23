@@ -3,31 +3,35 @@
 import { useId, useState } from "react";
 
 import { ArrowRight } from "@/components/icons";
+import { useBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
 import styles from "./kyc-intro-screen.module.css";
 
 const KYC_INTRO_SESSION_PREFIX = "one_kyc_intro_seen_v1";
 
 type IntroStep = 0 | 1;
 
-const INTRO_STEPS: ReadonlyArray<{
+interface IntroStepContent {
   artSrc: string;
   lineOne: string;
   lineTwo: string;
   ctaLabel: string;
   stepLabel: string;
-}> = [
+}
+
+const INTRO_STEPS: readonly [IntroStepContent, IntroStepContent] = [
   {
     artSrc: "/one-kyc/kyc-intro-pocket.webp",
-    lineOne: "You don’t have to stay online.",
-    lineTwo: "One submits and tracks your KYC.",
+    lineOne: "Stripe verifies your identity.",
+    lineTwo: "One shows your status.",
     ctaLabel: "Show me how",
     stepLabel: "Step 1 of 2",
   },
   {
     artSrc: "/one-kyc/kyc-intro-document-review.webp",
-    lineOne: "We verify your documents, then One",
-    lineTwo: "submits your KYC with your consent.",
-    ctaLabel: "Upload documents",
+    lineOne: "Review what you’ll need,",
+    lineTwo: "then finish verification on Stripe.",
+    ctaLabel: "See what you’ll need",
     stepLabel: "Step 2 of 2",
   },
 ];
@@ -68,6 +72,11 @@ export function KycIntroScreen({
   const titleId = useId();
   const [step, setStep] = useState<IntroStep>(initialStep);
   const activeStep = INTRO_STEPS[step];
+
+  useBackLayer(ROUTES.ONE_IDENTITY_VERIFICATION, step === 1 ? 1 : 0, () => {
+    setStep(0);
+    return true;
+  });
 
   function handlePrimary() {
     if (step === 0) {
