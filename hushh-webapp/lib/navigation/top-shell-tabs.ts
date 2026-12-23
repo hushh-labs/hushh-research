@@ -162,7 +162,7 @@ export const TOP_SHELL_TAB_REGISTRY = {
   },
   consent: {
     id: "consent",
-    label: "Consent Center",
+    label: "Access",
     queryParam: "tab",
     defaultValue: "requests",
     tabs: [
@@ -173,7 +173,7 @@ export const TOP_SHELL_TAB_REGISTRY = {
       },
       {
         value: "active",
-        label: "Active",
+        label: "Shared",
         href: `${ROUTES.CONSENTS}?tab=active`,
       },
       {

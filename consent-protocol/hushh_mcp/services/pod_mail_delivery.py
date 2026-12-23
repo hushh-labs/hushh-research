@@ -32,6 +32,17 @@ def held_mailbox(box: dict[str, str]) -> credentials.ConnectorCredential:
     return held
 
 
+def _default_mailbox(credential_id: str) -> credentials.ConnectorCredential:
+    held = credentials.active_connector_credential("gmail")
+    if (
+        not held
+        or held.status != credentials.STATUS_CONNECTED
+        or held.credential_id != credential_id
+    ):
+        raise changed()
+    return held
+
+
 async def verified_mailbox(
     owner: str, box: dict[str, str]
 ) -> tuple[credentials.ConnectorCredential, PodGmailConnection]:
@@ -88,13 +99,29 @@ def bind_review(
 async def sent_copy(owner: str, proposal: dict, require_access: Any) -> dict | None:
     """Only an exact unique Sent copy can resolve a lost response. Absence proves nothing."""
     box = proposal["mailbox"]
-    held, connection = await verified_mailbox(owner, box)
+    if box:
+        held, connection = await verified_mailbox(owner, box)
+        address = box["address"]
+    else:
+        # An ordinary send goes from the default mailbox, so that is where its copy is.
+        await credentials.ensure_loaded()
+        held = await credentials.read_login(_default_mailbox, proposal["credential_id"])
+        connection = PodGmailConnection(owner, local_grant=held)
+        address = ""
+
+    def still_held() -> None:
+        if box:
+            held_mailbox(box)
+        else:
+            _default_mailbox(proposal["credential_id"])
+
     if held.account_subject != proposal["google_sub"]:
         raise changed()
     await require_access()
-    token, _ = await connection._ensure_access_token(user_id=owner)
+    token, row = await connection._ensure_access_token(user_id=owner)
+    address = address or held.account_email or row["google_email"]
     await require_access()
-    held_mailbox(box)
+    still_held()
     base = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
     listing = await connection._http_get_json(
         base,
@@ -112,20 +139,20 @@ async def sent_copy(owner: str, proposal: dict, require_access: Any) -> dict | N
     if not isinstance(identity, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", identity):
         return None
     await require_access()
-    held_mailbox(box)
+    still_held()
     item = await connection._http_get_json(
         f"{base}/{identity}",
         token=token,
         params={"format": "metadata", "metadataHeaders": ["Message-ID", "From"]},
     )
     await require_access()
-    held_mailbox(box)
+    still_held()
     headers = {row["name"].lower(): row["value"] for row in item["payload"]["headers"]}
     if (
         item.get("id") != identity
         or "SENT" not in item.get("labelIds", [])
         or headers.get("message-id") != proposal["rfc_id"]
-        or parseaddr(headers.get("from", ""))[1].casefold() != box["address"].casefold()
+        or parseaddr(headers.get("from", ""))[1].casefold() != address.casefold()
         or (proposal["thread_id"] and item.get("threadId") != proposal["thread_id"])
     ):
         return None

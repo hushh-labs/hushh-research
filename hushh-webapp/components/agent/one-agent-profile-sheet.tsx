@@ -1025,7 +1025,7 @@ function OneApprovalsWorkspace({
               onClick={onNavigate}
               className="ui-text-trailing-action inline-flex min-h-11 items-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Consent Center
+              Access
             </Link>
           }
           testId="one-approvals-group"

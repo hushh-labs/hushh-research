@@ -47,6 +47,9 @@ _MAX_REPLAY_BYTES = 2 * 1024 * 1024
 _MAX_OBSERVER_FRAMES = 512
 _MAX_OBSERVER_BYTES = 2 * 1024 * 1024
 _MAX_OBSERVERS_PER_TURN = 8
+# A connection can die without telling the server. Once another reader follows
+# the turn, one that takes nothing for this long is dropped instead of blocking it.
+_STALLED_PRIMARY_SECONDS = 5.0
 _MAX_OWNER_EVENT_SUBSCRIBERS = 16
 _OWNER_EVENT_KEEPALIVE_SECONDS = 25.0
 # GKE Spot gives a preempted pod about 25 s and Cloud Run 10 s after SIGTERM;
@@ -258,7 +261,7 @@ class _SubscriberQueue:
         self.max_bytes = max_bytes
         self.wake, self.room = asyncio.Event(), asyncio.Event()
 
-    async def publish_primary(self, frame: bytes) -> None:
+    async def publish_primary(self, frame: bytes, *, has_other_reader: Callable[[], bool]) -> None:
         if not self.attached:
             return
         if len(frame) > self.max_bytes:
@@ -267,7 +270,11 @@ class _SubscriberQueue:
             len(self.frames) >= self.max_frames or self.bytes + len(frame) > self.max_bytes
         ):
             self.room.clear()
-            await self.room.wait()
+            try:
+                await asyncio.wait_for(self.room.wait(), timeout=_STALLED_PRIMARY_SECONDS)
+            except TimeoutError:
+                if has_other_reader():
+                    self.drop()
         if self.attached:
             self.frames.append(frame)
             self.bytes += len(frame)
@@ -298,6 +305,13 @@ class _SubscriberQueue:
         self.frames.append(frame)
         self.bytes += len(frame)
         self.wake.set()
+
+    def drop(self) -> None:
+        """End a reader that stopped reading. If it is alive, it can rejoin from the replay."""
+        self.attached = False
+        self.frames.clear()
+        self.bytes = 0
+        self.finish()
 
     def finish(self) -> None:
         self.finished = True
@@ -389,13 +403,13 @@ class _ActiveTurnHub:
             return
         if not primary_only:
             self._record_replay(frame)
+            # Before waiting on the primary: a reader that joins during that wait
+            # already has this frame in its replay and must not get it twice.
+            for observer in list(self.observers):
+                if not observer.push_observer(frame):
+                    self.observers.discard(observer)
         if self.primary.attached:
-            await self.primary.publish_primary(frame)
-        if primary_only:
-            return
-        for observer in list(self.observers):
-            if not observer.push_observer(frame):
-                self.observers.discard(observer)
+            await self.primary.publish_primary(frame, has_other_reader=lambda: bool(self.observers))
 
     def fail(self, frame: bytes) -> None:
         if self.terminated:
@@ -438,7 +452,9 @@ class _ActiveTurnHub:
         self.observers.clear()
 
     def attach_observer(self, subject_id: str = "") -> AsyncGenerator[bytes, None] | None:
-        if self.finished or len(self.observers) >= _MAX_OBSERVERS_PER_TURN:
+        # A truncated replay would show an answer with a hole in it. The reader
+        # waits for the saved answer instead.
+        if self.finished or self.replay_truncated or len(self.observers) >= _MAX_OBSERVERS_PER_TURN:
             return None
         observer = _SubscriberQueue(
             is_primary=False,
