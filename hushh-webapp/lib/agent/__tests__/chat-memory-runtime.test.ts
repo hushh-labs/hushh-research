@@ -58,6 +58,19 @@ beforeEach(() => {
 afterEach(() => { advanceVaultSessionEpoch(); runtimes.splice(0).forEach(runtime => runtime.clear()); vi.useRealTimers(); });
 
 describe("incremental owner chat memory", () => {
+  it("pays for one rewrite per request, not one for every later message", async () => {
+    const { runtime, rewrite } = create();
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("a"));
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke")] });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke"), source("d", "Forget my old job")] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledTimes(2));
+  });
   it("keeps one owner writer across navigation and cancels it immediately on lock", async () => {
     const owner = { ...session, token: session.vaultOwnerToken, vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken };
     const first = ownerChatMemory(owner);
