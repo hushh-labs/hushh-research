@@ -41835,6 +41835,155 @@
     },
     {
       "aliases": [
+        "Open Chat",
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.one_chat",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "execution": {
+        "binding_ref": "route:/",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/"
+        }
+      },
+      "goal_id": "goal.route.one_chat",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Chat",
+      "navigation": {
+        "fallback": "/",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Switch to Puppy One",
         "switch to puppy",
         "switch to puppy one",
@@ -60199,7 +60348,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "659922c384e013710c9fc1772dd2657aa8fb2c9c207deb0c091663b6b71129c7",
+      "projection_digest": "3313efe0bb173418b0baaf53c16e2e12fcca27737b78371d718e09a5d9af4bcc",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60218,7 +60367,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "ef1ff22b441e02b3",
+      "source_revision": "f6675dc5cd437bad",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61736,7 +61885,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "ef1ff22b441e02b3",
+    "source_revision": "f6675dc5cd437bad",
     "web": {
       "actions": [
         {
@@ -61779,7 +61928,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "085209172c71968f640d896575caea1f73992f8b1ec45200a876c0ae9a149c7b",
+      "projection_digest": "33a5994af17174d7b09166f22769dff298ec5bc0d6b5617f2b05022c1adeacbb",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61798,7 +61947,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "ef1ff22b441e02b3",
+      "source_revision": "f6675dc5cd437bad",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -63355,7 +63504,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "ef1ff22b441e02b3",
+  "revision": "f6675dc5cd437bad",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65598,7 +65747,8 @@
     "added": [
       "actions:chat.switch_model",
       "actions:chat.switch_to_one",
-      "actions:chat.switch_to_puppy"
+      "actions:chat.switch_to_puppy",
+      "actions:route.one_chat"
     ],
     "breaking": [],
     "changed": [
@@ -67990,7 +68140,7 @@
     "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "2a49ba9967478e6e13577edfdfcb785e854f151685ba34635da0c8209dd8dd64",
+    "kai_action_gateway": "f6e80a6d636bede3ce171230dac05a98130b3385e885657af763aeb432e14624",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
@@ -67999,9 +68149,9 @@
     "route_orchestration_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "ef1ff22b441e02b3",
+  "source_revision": "f6675dc5cd437bad",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "ef1ff22b441e02b3",
+    "current_graph_revision": "f6675dc5cd437bad",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -68730,6 +68880,7 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -69275,6 +69426,7 @@
           "ebddcf5afa07b6bb",
           "ed663d3d6a6d82c5",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -69653,6 +69805,7 @@
           "e96f2692148658c9",
           "e9c6dab34863c985",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -70711,6 +70864,7 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -71151,6 +71305,7 @@
           "e9c6dab34863c985",
           "eb1373a534d44b22",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -72340,6 +72495,7 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -73120,6 +73276,7 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -73902,6 +74059,7 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",

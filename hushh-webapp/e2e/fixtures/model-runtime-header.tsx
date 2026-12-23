@@ -60,6 +60,7 @@ function HeaderFixture() {
               className={`inline-flex items-center justify-center ${header.centered.profileTriggerClass}`}
             >
               <div className={artwork.containerClass}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- test fixture needs the plain element it measures. */}
                 <img data-testid="one-artwork" alt="" width="64" height="64" className={artwork.className} />
               </div>
             </button>

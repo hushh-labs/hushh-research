@@ -5372,6 +5372,49 @@ class TestSettledActionJourneys:
         assert select["trustedActivationRequired"] is False
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("action_id", "slots"),
+        [
+            ("chat.switch_model", {"model": "Gemini Helium"}),
+            ("chat.switch_to_one", {}),
+            ("chat.switch_to_puppy", {}),
+        ],
+    )
+    async def test_chat_model_controls_open_chat_then_run_from_feed(self, action_id, slots):
+        """Chat is ``/``. ``/one`` is the dashboard, which has no model picker."""
+        state = {
+            _STATE_SCREEN: "one_feed",
+            "hussh:voice_context": {
+                "route_pattern": "/one/feed",
+                "screen": "one_feed",
+                "context_revision": "source-1",
+                "available_action_ids": ["route.profile"],
+            },
+        }
+
+        started = await start_app_goal(action_id, slots, _tool_context(state))
+
+        assert started["status"] == "navigation_started"
+        escort = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}"]["payload"]
+        assert escort["actionId"] == "route.one_chat"
+        assert get_action_gateway_action("route.one_chat")["execution_target"]["target"] == "/"
+
+        state[_STATE_SCREEN] = "chat"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/",
+            "screen": "chat",
+            "context_revision": "chat-2",
+            "available_action_ids": [action_id],
+        }
+        continued = await continue_app_goal(_tool_context(state))
+
+        assert continued["status"] == "preview_started"
+        step = state[f"{_STATE_PENDING_DIRECTIVE}:goal:{started['goal_id']}:preview"]["payload"]
+        assert step["actionId"] == action_id
+        assert step["slots"] == slots
+        assert step["needsConfirmation"] is False
+
+    @pytest.mark.asyncio
     async def test_connect_spoken_search_navigates_then_runs_hands_free(self):
         """A spoken name remains attached through the fresh Connect context."""
         state = {

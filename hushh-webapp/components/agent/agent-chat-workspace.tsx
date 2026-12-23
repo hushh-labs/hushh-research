@@ -92,7 +92,7 @@ import {
 import { useSettings } from "@/lib/services/settings-service";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
-import { runModelRuntimeAction } from "@/components/agent/model-runtime-actions";
+import { runModelRuntimeAction, runModelSwitchWhenReady } from "@/components/agent/model-runtime-actions";
 import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
@@ -8289,6 +8289,10 @@ export function AgentChatWorkspace({
     onSurfaceChange: changeChatRuntime,
     onModelChange: handleOneModelChange,
   };
+  const runtimeControlsRef = useRef(runtimeControls);
+  useEffect(() => {
+    runtimeControlsRef.current = runtimeControls;
+  });
   useLocalOnboardingActionHandler(
     "chat.switch_to_puppy",
     (slots) => runModelRuntimeAction("chat.switch_to_puppy", slots, runtimeControls),
@@ -8301,7 +8305,7 @@ export function AgentChatWorkspace({
   );
   useLocalOnboardingActionHandler(
     "chat.switch_model",
-    (slots) => runModelRuntimeAction("chat.switch_model", slots, runtimeControls),
+    (slots, context) => runModelSwitchWhenReady(slots, () => runtimeControlsRef.current, context?.signal),
     { enabled: runtimeEnabled },
   );
 

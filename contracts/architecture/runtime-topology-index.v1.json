@@ -8050,12 +8050,12 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "2a49ba9967478e6e13577edfdfcb785e854f151685ba34635da0c8209dd8dd64",
+    "action_gateway": "f6e80a6d636bede3ce171230dac05a98130b3385e885657af763aeb432e14624",
     "agent_registry": "91aafb558d869163b6a9cc9ff753158b2b92405aaee0106ba9ffa26321b5c09c",
     "cache_manifest": "581207e54bb816e38dc7b7dd5404a0f27e70226e0cf5601643fcb66c59783b3e",
     "data_plane": "d1624b38e383ff33638794b04d6bd9c08f5bcdba8814154703c78991c33c72a4",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "d26f94ab2994208a2958686533373facb513c3656309cae492ecd7eef81b5a1f",
+    "one_specialist_tools": "5946071fa741bb208fde2f636a08de1536e7c9f00decb0e20879b3e4be5c5d67",
     "route_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
     "route_layout": "2758aa18376caa8dbed9be84e50ddd7fbe21041b98f14f70a6dc450f60d2c34d",
     "surface_map": "aa5826b1ed6f20f1036d7f597623449c1b9a1f3ab89ecac4c6716cf212e599c2",
@@ -8064,7 +8064,7 @@
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 377,
+    "actions": 378,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
