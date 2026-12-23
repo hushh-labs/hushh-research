@@ -24,7 +24,7 @@ export type ReceiptAnswerStore = {
   save: (box: FollowupMailbox, source: string, answer: ReceiptAnswer | null) => Promise<void>;
 };
 
-const KEEP_MS = 93 * 86_400_000;
+const KEEP_MS = 367 * 86_400_000;
 const MAX_ANSWERS = 500;
 
 /** The answers with one changed, without those too old to matter. */

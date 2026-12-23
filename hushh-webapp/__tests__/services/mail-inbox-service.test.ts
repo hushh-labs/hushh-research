@@ -147,3 +147,15 @@ it("may reach both routes on the owner's own agent", () => {
   expect(isOwnerPodRoute("gmail/followups/inbox")).toBe(true);
   expect(isOwnerPodRoute("actions/gmail/mailbox")).toBe(true);
 });
+
+it("bounds historical receipt reads by the next local midnight in epoch seconds", async () => {
+  pod.mockResolvedValueOnce(Response.json({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] }));
+  const start = new Date("2026-03-01T00:00:00-05:00");
+  const end = new Date("2026-04-01T00:00:00-04:00");
+  await MailInboxService.receiptsSince(box, start, signal(), end);
+  const [path, init] = pod.mock.calls[0]!;
+  expect(path).toBe(`connectors/gmail/accounts/${box.account}/receipts/month`);
+  expect(JSON.parse(String(init?.body))).toEqual({
+    credential_id: box.connection, since: start.getTime() / 1000, before: end.getTime() / 1000,
+  });
+});

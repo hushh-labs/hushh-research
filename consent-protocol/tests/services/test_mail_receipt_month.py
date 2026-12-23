@@ -510,9 +510,26 @@ async def test_the_mailbox_is_read_in_bounded_batches(monkeypatch):
 
     count = 90
     assert await month._read(Session(), 1_700_000_000) == ([], False)
-    assert asked == [(f"{month.RECEIPTS_QUERY} after:1700000000", 200), 40, 40, 10]
+    assert asked == [(f"{month.RECEIPTS_QUERY} after:1699999999", 200), 40, 40, 10]
     count = 200
     assert (await month._read(Session(), 0))[1] is True
+
+
+async def test_history_includes_start_and_excludes_next_month():
+    class Session:
+        async def list_ids(self, query, limit):
+            assert query == f"{month.RECEIPTS_QUERY} after:1699999999 before:1700000010"
+            return ["before", "first", "last", "next"]
+
+        async def fetch(self, ids, *, fresh_budget):
+            return [
+                {**_mail(*AWKWARD[0][1:]), "internalDate": str(at * 1000)}
+                for at in (1699999999, 1700000000, 1700000009, 1700000010)
+            ]
+
+    readings, partial = await month._read(Session(), 1700000000, 1700000010)
+    assert not partial
+    assert [r.at for r in readings] == [1700000000, 1700000009]
 
 
 async def test_a_slow_or_broken_mailbox_still_says_what_was_read(monkeypatch):
@@ -553,7 +570,7 @@ async def test_the_whole_read_answers_with_sums_only():
         service,
         user_id="owner",
         account_id="synthetic-account",
-        since=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        since=datetime(2026, 10, 1, tzinfo=timezone.utc),
         require_access=allowed,
     )
     [row] = result.pop("rows")

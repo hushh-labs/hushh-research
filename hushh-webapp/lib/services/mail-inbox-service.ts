@@ -97,9 +97,10 @@ const outcomeUnknown = () =>
 
 export const MailInboxService = {
   /** What this mailbox's receipts add up to since a day. The agent reads them by fixed rules and says which ones it added. */
-  async receiptsSince(box: FollowupMailbox, since: Date, signal: AbortSignal): Promise<ReceiptMonth> {
+  async receiptsSince(box: FollowupMailbox, since: Date, signal: AbortSignal, before?: Date): Promise<ReceiptMonth> {
     signal.throwIfAborted();
-    const body = { credential_id: box.connection, since: Math.floor(since.getTime() / 1000) };
+    const body = { credential_id: box.connection, since: Math.floor(since.getTime() / 1000),
+      ...(before && { before: Math.floor(before.getTime() / 1000) }) };
     const response = await readOwnerConnectorWithWake(
       () => post(`connectors/gmail/accounts/${box.account}/receipts/month`, body, signal, () => !signal.aborted),
       signal,
