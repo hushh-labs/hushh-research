@@ -15,12 +15,22 @@ const newest = (n: number) => email(n, {
   files: ["Lease for the second floor, signed by both parties, final.pdf"],
   body: "Hi Sam,\n\nThe signed copy is attached. https://example.test/a/very/long/address/that/should/never/widen/the/page\n\nThanks,\nDaniel\n\nOn Thu, 6 Nov, Sam Rivera wrote:\n> Could you send the signed copy?",
 });
-const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="120"><rect width="600" height="120" fill="#0b5c4a"/></svg>')}`;
+/** The sender's server. Only the agent may ask it for anything. */
+const sender = "https://img.fern.test";
+const painted = (width: number, height: number, color: string) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const brush = canvas.getContext("2d")!;
+  brush.fillStyle = color;
+  brush.fillRect(0, 0, width, height);
+  return canvas.toDataURL("image/png");
+};
 /** A newsletter as they are written: a table 600px wide, with colours, a button and a picture. */
-const formatted = `<style>.button{background:#0b5c4a;color:#fff;padding:14px 40px;border-radius:6px;text-decoration:none}</style>
+const formatted = `<style>@media all{.hero{background-image:url('//img.fern.test/hero(1).png')}} .unused{background:url(${sender}/opened.png)}
+  body{background:URL(${sender}/page.png)} ul{list-style-image:url(${sender}/bullet.png)} .button{background:#0b5c4a;color:#fff;padding:14px 40px;border-radius:6px;text-decoration:none}</style>
   <script>document.body.dataset.ran = "yes"</script>
-  <table width="600" align="center" cellpadding="0" cellspacing="0" bgcolor="#e8f1ee"><tr><td><img src="${picture}" width="600" height="120" alt="Fern Coffee"></td></tr>
-  <tr><td align="center" style="padding:32px"><h1 id="title">Your card is ready</h1><p>${long}</p><a class="button" href="https://example.test/card">See your card</a></td></tr></table>`;
+  <table width="600" align="center" cellpadding="0" cellspacing="0" bgcolor="#e8f1ee"><tr><td><img src="${sender}/top.png?u=1" width="600" height="120" alt="Fern Coffee"></td></tr>
+  <tr><td><img src="${sender}/tall.png" alt="A cup of coffee"><img src="${sender}/gone.png" alt="Not found"></td></tr>
+  <tr><td class="hero" align="center" style="padding:32px;"><h1 id="title">Your card is ready</h1><p>${long}</p><a class="button" href="https://example.test/card">See your card</a></td></tr></table>`;
 const pages: Record<string, MailConversationPage> = {
   "one email": { truncated: false, earlier: [], items: [newest(1)] },
   "formatted": { truncated: false, earlier: [], items: [email(1, { html: formatted })] },
@@ -52,6 +62,12 @@ MailFollowupsService.conversation = async () => {
 MailFollowupsService.open = async (_box, source) => {
   if (source === "m2") throw new Error("offline");
   return email(Number(source.slice(1)));
+};
+
+MailFollowupsService.images = async (urls, arrived) => {
+  Object.assign(window, { askedFor: urls });
+  setTimeout(() => arrived(Object.fromEntries(urls.filter((url) => !url.endsWith("gone.png")).map((url) => [url,
+    url.includes("opened") || url.includes("bullet") ? "" : url.includes("top") ? painted(600, 120, "#0b5c4a") : url.includes("tall") ? painted(300, 400, "#c98a3d") : painted(8, 8, "#f4ead9")]))), 300);
 };
 
 createRoot(document.getElementById("root")!).render(

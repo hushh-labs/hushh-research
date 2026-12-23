@@ -985,6 +985,7 @@ tests/services/test_external_mcp_safe_logging.py
 tests/services/test_mcp_catalog_cache.py
 tests/services/test_mcp_connector_probe.py
 tests/services/test_mcp_public_http.py
+tests/services/test_mail_email_images.py
 tests/services/test_google_calendar_mcp_service.py
 tests/services/test_google_gmail_mcp_service.py
 tests/test_registered_connector_keys.py
