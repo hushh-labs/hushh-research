@@ -423,11 +423,11 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
         "context_revision": bounded_text(payload.get("context_revision"), 128) or None,
         "signed_in": payload.get("signed_in") is True,
         "persona": bounded_text(payload.get("persona")),
-        "investor_persona": (
-            bounded_text(payload.get("investor_persona"), 24).lower()
-            if bounded_text(payload.get("investor_persona"), 24).lower()
+        **(
+            {"investor_persona": investor_persona}
+            if (investor_persona := bounded_text(payload.get("investor_persona"), 24).lower())
             in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive"}
-            else None
+            else {}
         ),
         "voice_state": bounded_text(payload.get("voice_state"), 32),
         "available_action_ids": submitted_action_ids,
