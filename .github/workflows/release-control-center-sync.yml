@@ -1,0 +1,176 @@
+name: "Sync Release Control Center"
+
+# Keeps the pinned Release Control Center (issue #10174) in step with live
+# state: the Cloud Run revisions receiving traffic in each lane, the stage tag,
+# branch heads, the canonical version and the schema watermark at each serving
+# commit, plus the private agent image, standby count, text model and payment
+# modes. Deploy, TestFlight and Google Play workflows call it at their end; the
+# schedule catches anything changed outside them.
+#
+# Contract:
+# - Read-only. Cloud Run and the sandbox cluster are only read
+#   (scripts/ci/release_control_center_sync.py collect); no database is touched. The only write is the issue body, and only
+#   when the rendered state differs.
+# - It can never fail a caller. `continue-on-error` is not allowed on a job that
+#   calls a reusable workflow, so every job and every step here carries it.
+# - Callers must grant exactly: contents: read, id-token: write, issues: write.
+
+on:
+  workflow_call:
+    inputs:
+      testflight_version:
+        description: "Marketing version just uploaded to TestFlight (blank leaves the row unchanged)"
+        required: false
+        default: ""
+        type: string
+      testflight_build:
+        description: "Build number just uploaded to TestFlight (blank leaves the row unchanged)"
+        required: false
+        default: ""
+        type: string
+      play_track:
+        description: "Google Play track that just received an upload (blank leaves the rows unchanged)"
+        required: false
+        default: ""
+        type: string
+      play_version:
+        description: "Marketing version just uploaded to Google Play"
+        required: false
+        default: ""
+        type: string
+      play_version_code:
+        description: "Version code just uploaded to Google Play"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Render and report drift without writing the issue"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+env:
+  CONTROL_CENTER_ISSUE: "10174"
+
+jobs:
+  collect:
+    name: "Read ${{ matrix.lane }} serving state"
+    if: github.repository == 'hushh-labs/hushh-research' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [dev, uat, production]
+    environment:
+      name: ${{ matrix.lane }}
+      deployment: false
+    steps:
+      - name: Checkout code
+        continue-on-error: true
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud SDK
+        if: steps.auth.outcome == 'success'
+        continue-on-error: true
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Describe serving revisions (read-only)
+        if: steps.auth.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_control_center_sync.py collect \
+            --lane "$LANE" \
+            --output "${RUNNER_TEMP}/release-control-center/${LANE}.json"
+
+      - name: Upload lane facts
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-control-center-lane-${{ matrix.lane }}
+          path: ${{ runner.temp }}/release-control-center/${{ matrix.lane }}.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    name: "Update Control Center on drift"
+    needs: collect
+    if: always() && github.repository == 'hushh-labs/hushh-research' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout code with branch history
+        continue-on-error: true
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Download lane facts
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-control-center-lane-*
+          path: ${{ runner.temp }}/release-control-center
+          merge-multiple: true
+
+      - name: Render and publish on drift
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          TESTFLIGHT_VERSION: ${{ inputs.testflight_version || '' }}
+          TESTFLIGHT_BUILD: ${{ inputs.testflight_build || '' }}
+          PLAY_TRACK: ${{ inputs.play_track || '' }}
+          PLAY_VERSION: ${{ inputs.play_version || '' }}
+          PLAY_VERSION_CODE: ${{ inputs.play_version_code || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          args=(
+            publish
+            --lane-dir "${RUNNER_TEMP}/release-control-center"
+            --repo "$GITHUB_REPOSITORY"
+            --issue "$CONTROL_CENTER_ISSUE"
+            --testflight-version "$TESTFLIGHT_VERSION"
+            --testflight-build "$TESTFLIGHT_BUILD"
+            --play-track "$PLAY_TRACK"
+            --play-version "$PLAY_VERSION"
+            --play-version-code "$PLAY_VERSION_CODE"
+            --run-url "$RUN_URL"
+          )
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/ci/release_control_center_sync.py "${args[@]}"
