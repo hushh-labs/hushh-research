@@ -79,7 +79,7 @@ export function ConnectPersonRow({
 }) {
   const IdentityControl = leadingInteractive || supplement ? PersonSelectionSurface : "button";
   const secondaryText = description ? (
-    <span data-slot="settings-row-description" className="block w-fit min-w-0 max-w-full truncate">
+    <span data-slot="settings-row-description" className="block w-fit min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere]">
       {description}
     </span>
   ) : null;
