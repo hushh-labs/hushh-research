@@ -311,6 +311,34 @@ describe("supported connector catalog", () => {
     }
   );
 
+  it.each([
+    ["one healthy", "connected", ["ok"], "Connected as main@example.test · can make changes you approve"],
+    ["main lapsed, second healthy", "needs_reauth", ["lapsed", "ok"], "Connected · main@example.test needs reconnecting"],
+    ["main healthy, second lapsed", "connected", ["ok", "lapsed"], "Connected · second@example.test needs reconnecting"],
+    ["main unreadable, second healthy", "connected", ["unread", "ok"], "Connected · main@example.test needs reconnecting"],
+    ["main removed, second healthy", "absent", [null, "ok"], "second@example.test · can make changes you approve"],
+    ["all lapsed", "needs_reauth", ["lapsed", "lapsed"], "Reconnect needed"],
+    ["no read access", "connected", ["unread"], "Reconnect needed"],
+    ["nothing connected", "absent", [], "Not connected"],
+  ] as const)("private Calendar status with %s", async (_name, summary, logins, expected) => {
+    state.privatePlacement.mockResolvedValue(true);
+    const mainReads = logins[0] === "ok";
+    const accounts = logins.flatMap((login, index) => login ? [{
+      accountId: String(index + 1).repeat(32), credentialId: `${index + 1}2345678-1234-4abc-8abc-123456789abc`,
+      provider: "google", isDefault: index === 0, email: index ? "second@example.test" : "main@example.test",
+      status: login === "lapsed" ? "needs_reauth" : "connected",
+      capabilities: { read: login === "ok", manage: login === "ok" },
+    }] : []);
+    state.ownerPodRequest.mockImplementation(async (path: string) => Response.json(
+      path === "connectors/calendar/accounts" ? { accounts }
+        : path === "connectors/calendar" ? { connectorId: "calendar", status: summary, capabilities: { read: mainReads, manage: mainReads } }
+          : { connectorId: path.split("/")[1], status: "absent", capabilities: {} }));
+    render(<ConnectorsPanel open surface="profile" {...callbacks} />);
+    const row = await screen.findByTestId("private-connector-row-calendar");
+    await waitFor(() => expect(row).toHaveTextContent(expected.replace("Connected as ", "")));
+    if (expected !== "Reconnect needed") expect(row).not.toHaveTextContent("Reconnect needed");
+  });
+
   it("keeps the retained Calendar row neutral while Gmail defers its inventory", async () => {
     state.privatePlacement.mockResolvedValue(true);
     state.ownerPodRequest.mockImplementation(async (path: string) => {
@@ -597,7 +625,8 @@ describe("supported connector catalog", () => {
     // Strict 1-row progressive disclosure: root list keeps action buttons and bank sub-rows inside detail views.
     expect(screen.queryByRole('button', { name: 'Allow changes' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('private-plaid-bank-item_1')).not.toBeInTheDocument();
-    expect(state.ownerPodRequest).toHaveBeenCalledTimes(4);
+    // Four connection summaries, plus the Calendar accounts the primary summary cannot describe.
+    expect(state.ownerPodRequest).toHaveBeenCalledTimes(5);
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
 
@@ -1680,6 +1709,25 @@ describe("supported connector catalog", () => {
     expect(screen.getByText("Reconnect needed · schedule@example.invalid")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Google Calendar", exact: true }));
     expect(within(screen.getByRole("region", { name: "Calendar details" })).getByText("Reconnect needed · schedule@example.invalid")).toBeInTheDocument();
+  });
+
+  it("stays connected and names the lapsed account while another Calendar account works", async () => {
+    const account = (account_id: string, google_email: string, works: boolean) => ({ account_id, google_email,
+      connected: works, status: works ? "connected" : "needs_reauth", access_level: works ? "manage" : null, calendar_list_access: works });
+    state.calendar = { connected: false, loaded: true, error: null, status: {
+      connected: false, status: "needs_reauth", google_email: "main@example.invalid", scope_csv: "",
+      accounts: [account("default", "main@example.invalid", false), account("second", "second@example.invalid", true)],
+    } };
+    render(panel());
+    expect(await screen.findByText("Connected · main@example.invalid needs reconnecting")).toBeInTheDocument();
+    // The row never offers to disconnect or reconnect the integration as a whole.
+    expect(screen.queryByRole("button", { name: /^(Disconnect|Reconnect|Connect) Google Calendar$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Google Calendar", exact: true }));
+    const details = within(screen.getByRole("region", { name: "Calendar details" }));
+    expect(details.getByText("Reconnect needed · main@example.invalid")).toBeInTheDocument();
+    expect(details.getByRole("button", { name: "Reconnect Google Calendar" })).toBeInTheDocument();
+    expect(details.getByRole("button", { name: "Disconnect second@example.invalid" })).toBeInTheDocument();
+    expect(details.queryByRole("button", { name: "Use another account" })).not.toBeInTheDocument();
   });
 
   it("keeps the recovery cue when sign-in is needed but an email is missing", async () => {

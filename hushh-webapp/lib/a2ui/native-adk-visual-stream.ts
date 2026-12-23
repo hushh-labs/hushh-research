@@ -22,12 +22,16 @@ const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_reply_draft",
   "open_gmail_forward_draft",
   "open_gmail_information_request_reply",
+  "gmail_manage_drafts",
 ]);
+// "draft_opened" opens the card. The others say that draft was sent, or saved in Gmail, by typing.
+const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown", "draft_saved"]);
 export type NativeMailDraftToolName =
   | "open_gmail_email_draft"
   | "open_gmail_reply_draft"
   | "open_gmail_forward_draft"
-  | "open_gmail_information_request_reply";
+  | "open_gmail_information_request_reply"
+  | "gmail_manage_drafts";
 export type NativeMailDraftToolEvent = {
   id: string;
   callId: string;
@@ -82,7 +86,11 @@ export type NativeAdkTurnOutput = {
   /** The runner has closed, but session persistence can still fail. */
   settling?: boolean;
   errorCode?: NativeErrorCode;
+  /** The stream closed after settled text without saying the turn was done. */
+  endedEarly?: true;
   sessionId?: string;
+  /** Names this one run, so a reader that rejoins knows the turn is its own. */
+  turnId?: string;
   serverMessageId?: string;
   activity?: string[];
   openToolCalls?: string[];
@@ -174,7 +182,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       MAIL_DRAFT_TOOLS.has(response.name)
     ) {
       const payload = object(response.response);
-      if (payload && payload.status === "draft_opened") {
+      if (payload && MAIL_DRAFT_STATUSES.has(String(payload.status))) {
         const toolName = response.name as NativeMailDraftToolName;
         const entryId = `${rawEventId}:${toolName}:${partIdx}`;
         const callId =
@@ -348,7 +356,9 @@ export function consumeNativeAdkFrames(
     }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
-      next = { ...next, sessionId: payload.sessionId };
+      const turnId = typeof payload.turnId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(payload.turnId)
+        ? payload.turnId : undefined;
+      next = { ...next, sessionId: payload.sessionId, ...(turnId ? { turnId } : {}) };
     } else if (event === "activity" && typeof payload.label === "string" &&
         /^[A-Za-z0-9_. -]{1,80}$/.test(payload.label) && (next.activity?.length ?? 0) < 32) {
       next = { ...next, activity: [...(next.activity ?? []), payload.label] };
@@ -454,7 +464,7 @@ export async function readNativeAdkTurn(
           output.surfaces.size > 0 ||
           output.settling === true);
       if (hasSettledAnswer) {
-        output = { ...output, settling: false, status: "complete" };
+        output = { ...output, settling: false, status: "complete", endedEarly: true };
         onOutput(output);
         return output;
       }

@@ -48,7 +48,10 @@ describe("120fps blur budget, unified motion physics, dock symmetry, and icon co
     expect(read("components/ui/dropdown-menu.tsx")).toContain("--motion-popover-enter-duration");
     expect(read("components/ui/sheet.tsx")).toContain("--motion-sheet-enter-duration");
     expect(read("components/ui/dialog.tsx")).toContain("--motion-popover-enter-duration");
-    expect(read("components/profile/profile-stack-navigator.tsx")).toContain("--motion-stack-duration");
+    for (const file of ["components/profile/profile-stack-navigator.tsx", "components/ui/sheet.tsx", "components/ui/drawer.tsx"]) {
+      expect(read(file), file).toContain("--morphy-spring-route-pop-duration");
+      expect(read(file), file).not.toContain("cubic-bezier(");
+    }
     expect(read("components/agent/agent-chat-workspace.tsx")).toContain("--motion-stack-duration");
   });
 

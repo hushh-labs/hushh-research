@@ -93,6 +93,7 @@
 .identityTop { position: relative; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .avatar { width: 76px; height: 76px; margin-top: -30px; align-self: flex-start; border: 5px solid var(--app-card-surface-default-solid); }
 .avatar .avatarFallback { background: var(--muted); color: var(--foreground); font-size: 24px !important; font-weight: 600 !important; line-height: 1; }
+.connectionMenu { min-height: 44px; }
 .identityStatus { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .status { --type-helper-text-size: 11px; --type-helper-text-line: 17px; padding: 4px 9px; }
 .status svg { width: 12px; height: 12px; }
@@ -110,7 +111,7 @@
 .primaryActions button { padding: 10px 18px; }
 .primaryActions button > span:first-child { gap: 8px; }
 .primaryActions svg { width: 16px; height: 16px; }
-.share { border: 1px solid var(--border); color: var(--foreground); background: var(--muted); }
+.share { min-height: 44px; border: 1px solid var(--border); color: var(--foreground); background: var(--muted); }
 .primaryActions[data-share-only="true"] .share { width: 100%; }
 .actionCards {
   --type-button-label-size: 12px;
