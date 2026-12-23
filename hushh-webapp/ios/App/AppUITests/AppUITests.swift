@@ -9345,6 +9345,27 @@ final class AppUITests: XCTestCase {
             if hosts.count == 1 && navigation.exists && oneTab.exists && oneTab.isHittable && !vaultField.exists && !privacyCover.exists {
                 return
             }
+            // Fresh installs can present post-unlock onboarding prompts
+            // ("Enable quicker unlock?" or "Allow notifications?") before the
+            // signed-in bottom bar becomes hittable. Dismiss them explicitly
+            // without touching generic Continue/Skip product actions.
+            let continueWithPassword = host.buttons["Not now, continue with password"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && continueWithPassword.exists && continueWithPassword.isHittable {
+                continueWithPassword.tap()
+                NSLog("PERF_UNLOCK dismissed=quicker-unlock-prompt")
+                perfSettle(0.8)
+                continue
+            }
+            let allowNotificationsHeading = host.staticTexts["Allow notifications?"].firstMatch
+            if hosts.count == 1 && !privacyCover.exists && allowNotificationsHeading.exists {
+                let notNow = host.buttons["Not now"].firstMatch
+                if notNow.exists && notNow.isHittable {
+                    notNow.tap()
+                    NSLog("PERF_UNLOCK dismissed=notifications-prompt")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
             if !failHard {
                 let signIn = app.webViews.buttons.matching(NSPredicate(
                     format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Continue with Apple", "Continue with Google"
