@@ -650,6 +650,8 @@ async def test_hydrate_pod_goals_grounding_times_out_and_logs_class_name_without
         raise RuntimeError(f"boom for {secret_owner}")
 
     monkeypatch.setattr(goals_store, "read_pod_goals_projection", failing_read)
+    # The slow read above is still running for its log; this case needs its own.
+    context.log = object()
 
     with caplog.at_level(logging.WARNING, logger=pod_chat_memory.logger.name):
         failed = await _hydrate_pod_goals_grounding(context)
