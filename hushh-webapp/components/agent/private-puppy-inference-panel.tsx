@@ -259,7 +259,7 @@ export function PrivatePuppyInferencePanel({
     <>
       {onReturnToCloud && (
         <button type="button" onClick={onReturnToCloud}
-          className="min-h-11 font-medium text-primary active:scale-[0.97] active:duration-0">
+          className="min-h-11 font-medium text-primary">
           Back to One
         </button>
       )}
