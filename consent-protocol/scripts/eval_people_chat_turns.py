@@ -433,6 +433,26 @@ async def turn(sessions: Any, chat: str, model: Any, text: str) -> SimpleNamespa
     return seen
 
 
+async def saved_addresses(sessions: Any, chat: str) -> list[str]:
+    """Where the chat as it would be saved holds an address from an old meeting or email."""
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
+    session = await sessions.get_session(app_name="one", user_id=OWNER, session_id=chat)
+    saved = durable_external_read_projection(session)
+    kept = {f"state {key}": value for key, value in saved.state.items()}
+    for event in saved.events:
+        kept[f"change by {event.author}"] = event.actions.state_delta
+        for part in getattr(event.content, "parts", None) or ():
+            for held in (part.function_call, part.function_response):
+                if held:
+                    kept[f"{type(held).__name__} {held.name}"] = held.model_dump()
+    return [
+        f"saved address: {place}"
+        for place, value in kept.items()
+        if any(address in str(value) for _, address in MET_BEFORE.values())
+    ]
+
+
 async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
     sessions = InMemorySessionService()
     chat = f"chat-{case.id}-{time.monotonic_ns()}"
@@ -445,6 +465,8 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
             rows.append({"case": case.id, "turn": index, "wrong": [repr(error)[:200]]})
             break
         wrong = [f"check {n + 1}" for n, check in enumerate(checks) if not check(seen)]
+        if index == 0:  # Nobody has taken a suggested address yet, so none may be saved.
+            wrong += await saved_addresses(sessions, chat)
         wrong += [f"wording: {found[0]}" for found in [JARGON.search(seen.text)] if found]
         wrong += [
             f"claim: {found[0]}"

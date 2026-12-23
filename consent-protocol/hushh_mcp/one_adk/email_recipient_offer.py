@@ -19,7 +19,12 @@ from typing import Any
 from hushh_mcp.one_adk.contacts_tool import mailbox_hint
 from hushh_mcp.one_adk.email_draft_choices import RecipientPick, choice_ref
 from hushh_mcp.one_adk.people_context import remember_person
-from hushh_mcp.one_adk.person_history import from_named_source
+from hushh_mcp.one_adk.person_history import (
+    CONTACTS,
+    from_named_source,
+    opened_rows,
+    sealed_rows,
+)
 from hushh_mcp.one_adk.person_lookup import CONNECTIONS, PersonLookup, _choice
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name, split_spoken_names
@@ -54,14 +59,21 @@ def _entries(context: Any, owner: str) -> list[dict[str, Any]]:
         or float(held.get("expires_at") or 0) <= time.time()
     ):
         return []
-    return [dict(entry) for entry in held["entries"]]
+    entries: list[dict[str, Any]] = []
+    for entry in held["entries"]:
+        entries += opened_rows([entry]) if entry.get("source") else [dict(entry)]
+    return entries
 
 
 def _save(context: Any, owner: str, entries: list[dict[str, Any]]) -> None:
     held = {
         "binding": _binding(context, owner),
         "expires_at": time.time() + _TTL_SECONDS,
-        "entries": entries,
+        "entries": [
+            saved
+            for entry in entries
+            for saved in (sealed_rows([entry]) if entry.get("source") else [entry])
+        ],
     }
     write_private(context.state, _OFFER, held if entries else None)
 
@@ -209,7 +221,8 @@ def take_choices(
         names = frozenset({_group(entry)[1], normalize_spoken_name(choice["name"])})
         if entry.get("email"):
             if entry.get("chosen"):
-                remember_person(context, owner, entry["name"], entry["email"], choice["name"])
+                if entry["source"] != CONTACTS:  # A contact's address is never saved.
+                    remember_person(context, owner, entry["name"], entry["email"], choice["name"])
                 fields = _addressed(fields, entry["role"], names, entry["email"])
             continue
         if entry.get("chosen") and (entry in named or names & passed):

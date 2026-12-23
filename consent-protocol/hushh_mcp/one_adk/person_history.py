@@ -8,11 +8,16 @@ not used.
 An address found here is a suggestion. It becomes a recipient only after the owner takes it
 in a later message (``guest_review`` for Calendar, ``email_recipient_offer`` for Email), so
 which model is answering cannot change who is invited or emailed.
+
+Until then the saved chat holds only a reference to it (``sealed_rows``). The address stays in
+this process for minutes, as a chosen Google contact already does. When it is gone, the
+person is simply looked up and asked about again.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import Iterable
@@ -20,6 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
+from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
@@ -43,6 +49,7 @@ _LOOK_BACK = timedelta(days=180)
 _EVENTS = 100
 _MESSAGES = 10
 _TIMEOUT_SECONDS = 4
+_REF = "address_ref"
 
 
 def _fits(name: str, shown: str, address: str) -> bool:
@@ -173,6 +180,56 @@ async def _each(names: list[str], one: Any) -> dict[str, list[dict[str, str]]]:
     return dict(zip(names, found, strict=True))
 
 
+def contacts_grant() -> tuple[str, ...]:
+    """The Google Contacts grant in force now, or nothing."""
+    try:
+        from hushh_mcp.pod_connectors import google_people
+
+        return tuple(google_people.contacts_grant_binding())
+    except Exception:  # noqa: BLE001 - no readable grant means there is none to use
+        return ()
+
+
+def sealed_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows as they may be saved with the chat: a reference in place of each address."""
+    sealed = []
+    for row in rows:
+        grant = contacts_grant() if row.get("source") == CONTACTS else ()
+        kept = {key: value for key, value in row.items() if key != "email"}
+        kept[_REF] = store_request_secret(json.dumps([row["email"], grant]))
+        sealed.append(kept)
+    return sealed
+
+
+def opened_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows with their addresses, without any this process no longer holds.
+
+    A Google Contacts address opens only while the grant it was read under is in force.
+    """
+    opened = []
+    for row in rows:
+        held = resolve_request_secret(row[_REF]) if row.get(_REF) else ""
+        if not held:
+            continue
+        address, grant = json.loads(held)
+        if row.get("source") == CONTACTS and (not grant or tuple(grant) != contacts_grant()):
+            continue
+        opened.append({**{k: v for k, v in row.items() if k != _REF}, "email": address})
+    return opened
+
+
+def shown_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows as One may read them. A Google contact's address is only ever hinted at."""
+    from hushh_mcp.one_adk.contacts_tool import mailbox_hint
+
+    return [
+        {**{k: v for k, v in row.items() if k != "email"}, "mailbox_hint": mailbox_hint(address)}
+        if row.get("source") == CONTACTS and (address := row.get("email"))
+        else dict(row)
+        for row in rows
+    ]
+
+
 def _once(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
     """One row per mailbox, from the first source that has it."""
     kept: dict[str, dict[str, str]] = {}
@@ -223,6 +280,10 @@ __all__ = [
     "HISTORY_SOURCES",
     "PAST_EMAIL",
     "PAST_MEETING",
+    "contacts_grant",
     "from_named_source",
+    "opened_rows",
     "past_addresses",
+    "sealed_rows",
+    "shown_rows",
 ]

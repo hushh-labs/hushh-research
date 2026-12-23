@@ -62,7 +62,13 @@ from hushh_mcp.one_adk.contacts_tool import (
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
 from hushh_mcp.one_adk.people_context import reach, remember_person
 from hushh_mcp.one_adk.people_offers import note_people, offer_cards
-from hushh_mcp.one_adk.person_history import from_named_source
+from hushh_mcp.one_adk.person_history import (
+    CONTACTS,
+    contacts_grant,
+    from_named_source,
+    opened_rows,
+    sealed_rows,
+)
 from hushh_mcp.one_adk.person_lookup import (
     THIS_CHAT,
     PersonLookup,
@@ -218,12 +224,33 @@ def _key(action: str, target: str) -> str:
     return f"{action}:{target}" if target else action
 
 
+def with_past_addresses(guest: dict[str, Any], change: Any) -> dict[str, Any]:
+    """A saved guest whose suggested addresses are sealed for saving, or opened for use."""
+    lookup = guest.get("lookup") or {}
+    if not lookup.get("past_addresses"):
+        return guest
+    rows = change(lookup["past_addresses"])
+    rest = {key: value for key, value in lookup.items() if key != "past_addresses"}
+    return {**guest, "lookup": {**rest, **({"past_addresses": rows} if rows else {})}}
+
+
+def _each_guest(raw: dict[str, Any], change: Any) -> dict[str, Any]:
+    return {
+        **raw,
+        **{
+            key: [with_past_addresses(guest, change) for guest in raw[key]]
+            for key in ("guests", "removed_history")
+            if raw.get(key)
+        },
+    }
+
+
 def _load(context: Any, key: str) -> GuestRoster | None:
     raw = stored_rosters(context.state.get).get(key)
     if not isinstance(raw, dict):
         return None
     try:
-        roster = GuestRoster.model_validate(raw)
+        roster = GuestRoster.model_validate(_each_guest(raw, opened_rows))
     except ValidationError:
         return None
     if (
@@ -251,7 +278,8 @@ def _store(context: Any, key: str, value: dict[str, Any] | None) -> None:
 
 def save_roster(context: Any, roster: GuestRoster) -> None:
     roster.expires_at = time.time() + _ROSTER_TTL_SECONDS
-    _store(context, _key(roster.action, roster.target), roster.model_dump(mode="json"))
+    saved = _each_guest(roster.model_dump(mode="json"), sealed_rows)
+    _store(context, _key(roster.action, roster.target), saved)
 
 
 def _reviewed_by(context: Any, proposal_id: str) -> GuestRoster | None:
@@ -1093,8 +1121,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             **({"title": roster.draft["title"]} if "title" in roster.draft else {}),
             **draft_time,
         }
+    # A title One made up may hold words from a private calendar. Only the owner's is saved.
     if title:
-        roster.draft = {**roster.draft, "title": title[:_MAX_TITLE]}
+        roster.draft.pop("title", None)
+        if words.said(title):
+            roster.draft = {**roster.draft, "title": title[:_MAX_TITLE]}
 
     def just_asked(kind: str, subjects: list[str]) -> bool:
         """Whether this message is the reply right after One asked exactly this."""
@@ -1279,7 +1310,15 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     open_lists = [g for g in guests if g.open and g.offered and _offers(g.lookup)]
     for guest in with_history:
         alone = all(one is guest for one in open_lists)
-        if address := _took_past_address(guest, words, evidence, alone=alone):
+        address = _took_past_address(guest, words, evidence, alone=alone)
+        rows_of = guest.lookup["past_addresses"]
+        if any(r["email"] == address and r.get("source") == CONTACTS for r in rows_of):
+            # Kept by reference under the same grant, like any other chosen contact.
+            held_binding = contacts_grant()
+            _settle(guest, "", "contact")
+            guest.contact_ref = hold_contact_guest(context, address, held_binding)
+            opened[guest.contact_ref] = address
+        elif address:
             _settle(guest, address, "history")
     claimed: set[int] = set()
     added: set[int] = set()
@@ -1651,4 +1690,5 @@ __all__ = [
     "open_review_by_id",
     "review_guests",
     "stored_rosters",
+    "with_past_addresses",
 ]
