@@ -192,6 +192,8 @@ export function createChatMemoryRuntime(deps: {
   let backsOff = false;
   // Removals not to report as failed: saved already, or reported once and still being retried.
   const settledRemovals = new Set<string>();
+  /** Told "will try again", so they are owed the outcome. */
+  const promisedRetries = new Set<string>();
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
   let runningReason: ChatMemoryTrigger = "idle";
@@ -474,7 +476,10 @@ export function createChatMemoryRuntime(deps: {
     // The owner was told it would be tried again, so giving up is news.
     const untold = messages.filter(message => asksToForget(message) && !(retrying && settledRemovals.has(key(message))));
     if (!untold.length || !backsOff || !current()) return false;
-    for (const message of untold) settledRemovals.add(key(message));
+    for (const message of untold) {
+      settledRemovals.add(key(message));
+      if (retrying) promisedRetries.add(key(message)); else promisedRetries.delete(key(message));
+    }
     for (const asks of byConversation(untold))
       void deps.onV2Removal?.({ conversationId: asks[0]!.conversationId, clear: asks.some(clearlyAsksToForget), request: "",
         removalPages: [], previousMarkdown: "", markdown: null, failure: { code, retrying } }).catch(() => undefined);
@@ -634,7 +639,7 @@ export function createChatMemoryRuntime(deps: {
         // Not awaited: the next message must not wait for the private agent to answer.
         const chats = byConversation(snapshot.messages.filter(asksToForget));
         if (!dropped) for (const asks of chats)
-          void deps.onV2Removal?.({ conversationId: asks[0]!.conversationId, clear: asks.some(clearlyAsksToForget),
+          void deps.onV2Removal?.({ conversationId: asks[0]!.conversationId, clear: asks.some(message => promisedRetries.delete(key(message)) || clearlyAsksToForget(message)),
             // The rewrite does not say which chat a page was about, so with two chats it vouches for neither.
             request: asks.map(message => message.content).join("\n"), removalPages: chats.length === 1 ? removalPages : [],
             previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
