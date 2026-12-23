@@ -838,3 +838,38 @@ async def test_a_slow_read_does_not_undo_a_newer_save(log, monkeypatch, saved_be
     fence = await store.current_deletion_fence("owner-1", hushh_id="hid-1", log=log)
     assert fence.matches_text("I am allergic to peanuts") is saved_before
     assert await store.has_memory_document("owner-1", hushh_id="hid-1", log=log)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_digest_of_older_turns_finds_deletions_when_the_chat_is_keyed_by_the_pod(
+    monkeypatch, known
+):
+    """A relayed turn keys its chat by the pod's id, and deletions are kept by the person's."""
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import chat_memory, rolling_horizon
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    if known:
+        fence = store._compute_next_deletion_fence(
+            hushh_id="hid-1",
+            owner_user_id="owner-1",
+            previous_record={"markdown": "- Allergic to peanuts"},
+            next_markdown="- Sings",
+        )
+        store._cache_deletion_fence(fence)
+    contents = [
+        genai_types.Content(role="user", parts=[genai_types.Part.from_text(text=text)])
+        for text in ["I am allergic to peanuts", *(f"Normal turn {n}" for n in range(1, 28))]
+    ]
+    state = {"hussh:user_id": "owner-1"}
+    session = SimpleNamespace(user_id="hid-1", state=state, events=[])
+    rolling_horizon.compact_horizon_before_model(
+        SimpleNamespace(state=state, session=session), SimpleNamespace(contents=contents)
+    )
+    rendered = " ".join(part.text or "" for c in contents for part in c.parts)
+    assert "peanuts" not in rendered and "Normal turn 27" in rendered
+    # Not knowing what was deleted leaves the older turns out.
+    assert ("Normal turn 1\n" in rendered) is known
+    _, fence = chat_memory._active_deletion_fence(session, state)
+    assert fence.matches_text("Owner is allergic to peanuts")
