@@ -75,7 +75,6 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
 }
 
 /** Month boundaries follow the device calendar, including DST and February 29. */
-const shifted = (start: Date, months: number) => new Date(start.getFullYear(), start.getMonth() + months, 1);
 
 /** Two minutes apart, so Gmail's limit still leaves room for the Inbox. */
 const FILL_EVERY_MS = 120_000;
@@ -114,7 +113,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
   const start = monthStart(now);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const date = calendar(zone);
-  const oldest = shifted(start, -12);
+  const oldest = monthStart(start, -12);
   oldest.setDate(Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
   const cache = new Map<string, Promise<ReceiptMonthTotal>>();
   let deadline = 0;
@@ -158,14 +157,14 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
     if (request.group_by === "category" || request.group_by === "product" || request.attention || operation === "most_frequently_purchased_products") return unsupported("detail_unavailable");
     if (calendar(request.timezone).resolvedOptions().timeZone !== zone ||
         request.from_date < date.format(oldest) || request.from_date > date.format(now) ||
-        request.to_date > date.format(shifted(start, 1))) return unsupported("range_unavailable");
+        request.to_date > date.format(monthStart(start, 1))) return unsupported("range_unavailable");
     try {
       deadline ||= Date.now() + 45_000;
       // Whole months, so this month's total is the one the Inbox shows.
       let first = start;
-      while (date.format(first) > request.from_date) first = shifted(first, -1);
-      let end = shifted(start, 1);
-      while (date.format(shifted(end, -1)) >= request.to_date) end = shifted(end, -1);
+      while (date.format(first) > request.from_date) first = monthStart(first, -1);
+      let end = monthStart(start, 1);
+      while (date.format(monthStart(end, -1)) >= request.to_date) end = monthStart(end, -1);
       const key = `${first.getTime()}:${end.getTime()}`;
       const month = cache.get(key) ?? load(first < oldest ? oldest : first, end > start ? undefined : end);
       cache.set(key, month);

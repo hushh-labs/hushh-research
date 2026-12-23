@@ -207,6 +207,25 @@ describe("Places in Mail", () => {
       expect(mail.receiptsSince).toHaveBeenCalledTimes(1);
     });
 
+    it("goes back a month at a time for a year, asks for each once, and has no month after this one", async () => {
+      mail.receiptsSince.mockImplementation(async (_box, _since, _signal, before) => ({ net: before ? [] : [{ currency: "USD", amount: "412.60" }], counted: before ? 0 : 14, not_counted: 0, partial: false, rows: [] }));
+      render(<Sections start="receipts" />);
+      await waitFor(() => expect(total()).toHaveTextContent("$412.60"));
+      const go = (name: string) => screen.getByRole("button", { name });
+      expect(go("Next month")).toBeDisabled();
+      const now = new Date();
+      for (let back = 1; back <= 11; back++) {
+        fireEvent.click(go("Previous month"));
+        await waitFor(() => expect(total()).toHaveTextContent(/spendingNothing$/));
+        const [, since, , before] = mail.receiptsSince.mock.lastCall!;
+        expect([since, before]).toEqual([new Date(now.getFullYear(), now.getMonth() - back, 1), new Date(now.getFullYear(), now.getMonth() - back + 1, 1)]);
+      }
+      expect(go("Previous month")).toBeDisabled();
+      for (let back = 0; back < 11; back++) fireEvent.click(go("Next month"));
+      expect(total()).toHaveTextContent(`${month} spending$412.60`);
+      expect(mail.receiptsSince).toHaveBeenCalledTimes(12);
+    });
+
     it("adds mailboxes together by currency, and a refund is taken off", async () => {
       mail.receiptsSince.mockImplementation(async (box) => box === work
         ? { net: [{ currency: "USD", amount: "10.10" }, { currency: "EUR", amount: "-3.50" }], counted: 2, not_counted: 0, partial: true, rows: [] }

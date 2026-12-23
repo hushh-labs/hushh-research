@@ -38,7 +38,10 @@ export const receiptMonthSchema = z.object({
 });
 export type ReceiptMonth = z.infer<typeof receiptMonthSchema>;
 
-export const monthStart = (now: Date) => new Date(now.getFullYear(), now.getMonth(), 1);
+/** The first moment of this month, or of one so many months away. */
+export const monthStart = (now: Date, away = 0) => new Date(now.getFullYear(), now.getMonth() + away, 1);
+/** "November", with its year when that is not this year. */
+export const monthName = (start: Date) => start.toLocaleDateString(undefined, { month: "long", ...(start.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
 
 export type Money = { currency: string; minor: number };
 export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "currency"> & {
