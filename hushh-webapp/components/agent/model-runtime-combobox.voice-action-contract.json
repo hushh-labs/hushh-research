@@ -1,0 +1,62 @@
+{
+  "schema_version": "kai.local_action_contract.v1",
+  "surface_id": "chat_model_runtime",
+  "surface_title": "Chat model and runtime",
+  "defaults": {
+    "reachability": {
+      "routes": ["/"],
+      "screens": ["app", "chat"],
+      "hidden_navigable": false,
+      "navigation_prerequisites": ["Open Chat with an unlocked vault."]
+    },
+    "speaker_persona": "one"
+  },
+  "actions": [
+    {
+      "action_id": "chat.switch_to_puppy",
+      "label": "Switch to Puppy One",
+      "meaning": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
+      "aliases": ["switch to puppy", "switch to puppy one", "use on-device chat"],
+      "search_keywords": ["puppy", "on-device"],
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": { "status": "wired", "path": "local_handler", "target": "chat.switch_to_puppy" },
+      "control_ids": ["agent-chat-model-picker"],
+      "state_exposure": []
+    },
+    {
+      "action_id": "chat.switch_to_one",
+      "label": "Switch to One",
+      "meaning": "Returns to cloud chat with the current model preference.",
+      "aliases": ["switch to one", "switch to cloud", "return to cloud chat"],
+      "search_keywords": ["one", "cloud"],
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": { "status": "wired", "path": "local_handler", "target": "chat.switch_to_one" },
+      "control_ids": ["agent-chat-model-picker"],
+      "state_exposure": []
+    },
+    {
+      "action_id": "chat.switch_model",
+      "label": "Change cloud model",
+      "meaning": "Switches Chat to One and requests the cloud model named by the owner. Supply the full model label or exact ID in model.",
+      "aliases": ["switch model", "switch to Gemini Helium", "switch to Gemini 4 Hydrogen"],
+      "search_keywords": ["cloud", "model", "gemini"],
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": { "status": "wired", "path": "local_handler", "target": "chat.switch_model" },
+      "control_ids": ["agent-chat-model-picker"],
+      "state_exposure": [],
+      "goal": {
+        "slot_schema": { "model": "spoken_free_text" },
+        "required_inputs": [
+          { "name": "model", "slot": "model", "resolver": "spoken_free_text", "prompt": "Which cloud model should I use?", "required": true }
+        ]
+      }
+    }
+  ],
+  "search": {}
+}
