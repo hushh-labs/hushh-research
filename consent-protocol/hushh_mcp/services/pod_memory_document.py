@@ -355,7 +355,7 @@ def _written_tokens(text: str) -> set[str]:
         # Fingerprints saved before this rule hold only the ASCII pieces of a word.
         words.update(_TOKEN_RE.findall(text.lower()))
         words.update([stem for word in tuple(words) for stem in _indic_stems(word)])
-    return {word for word in words if len(word) >= 2 or word.isdigit()}
+    return {word for word in words if len(word) >= 2 or word.isdigit() or word == "i"}
 
 
 def _extract_all_tokens(text: str) -> set[str]:
@@ -364,7 +364,7 @@ def _extract_all_tokens(text: str) -> set[str]:
     if not text.isascii():
         words.update([pair for word in tuple(words) for pair in _pairs(word)])
     words.update([_stem(word) for word in words])
-    return {word for word in words if len(word) >= 2 or word.isdigit()}
+    return {word for word in words if len(word) >= 2 or word.isdigit() or word == "i"}
 
 
 def _meaningful_tokens(text: str, *, as_written: bool = False) -> list[str]:
@@ -547,7 +547,11 @@ def _compute_next_deletion_fence(
             if not old:
                 continue
             # One each, so a value the owner goes back to is shown again on its own.
-            entries += [fingerprint([word], [], 1, about[:12]) for word in old]
+            # "Health: asthma" is also "I have asthma". Only a value of one word that is specific
+            # enough: rewording a sentence must not hide its verbs wherever the owner says "I".
+            value = _meaningful_tokens(line.replace("\uff1a", ":").partition(":")[2])
+            owner = ["i"] if len(old) == 1 and old == value and len(old[0]) >= 4 else []
+            entries += [fingerprint([word], [], 1, about[:12] + owner) for word in old]
         changed = True
         # As written, like the release before this one, which knows no word endings. Then without.
         for as_written, known in ((True, written), (False, said)):

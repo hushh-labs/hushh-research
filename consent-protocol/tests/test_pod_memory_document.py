@@ -586,7 +586,12 @@ async def _damage(log, key, content=b"x" * 64):
             ["Daughter Rowan age 7 likes chess", "Rowan turned 7"],
             ["Daughter Rowan age 8 likes chess", "Bus 7 is late"],
         ),
-        ("Dog Biscuit is 3", "Dog Biscuit is 4", ["Biscuit is 3"], ["Meeting moved to room 3"]),
+        (
+            "Dog Biscuit is 3",
+            "Dog Biscuit is 4",
+            ["Biscuit is 3"],
+            ["Meeting moved to room 3", "I land at 3"],
+        ),
         (
             "Favorite city: Seattle",
             "Favorite city: Portland",
@@ -659,6 +664,11 @@ async def test_what_a_correction_and_a_deletion_hide(log, before, after, gone, k
             ["Works at Globex as an engineer"],
             "Acme Robotics gave me a raise",
         ),
+        # A one-word value is hidden where the owner speaks about themselves.
+        (["Health: asthma"], ["Health: runs daily"], "I have asthma"),
+        (["Employer: Globex"], ["Employer: Acme"], "I work at Globex"),
+        (["Salary: 95000"], ["Salary: 120000"], "I make 95000"),
+        (["Favorite city: Seattle"], ["Favorite city: Portland"], "I'm moving to Seattle"),
         # A deletion is not a correction because a similar fact was added or stayed.
         (
             ["Health: asthma", "Health: wears glasses"],
@@ -685,6 +695,30 @@ async def test_nothing_deleted_is_shown_because_other_facts_look_like_it(log, be
     # Putting the old facts back shows them again.
     await _save(log, _page(*before, "Sings"), "2026-01-19T12:00:00Z")
     assert not store.get_cached_deletion_fence(owner_user_id="owner-1").matches_text(gone)
+
+
+@pytest.mark.asyncio
+async def test_rewording_facts_over_time_does_not_hide_ordinary_chat(log):
+    edits = [
+        ("Car needs a service before winter", "Car had its service before winter"),
+        ("Daughter Mia starts school in September", "Daughter Mia started school in September"),
+        ("Planning a trip to Japan with friends", "Planning a trip to Japan with family"),
+        ("Wants a new laptop", "Bought a new laptop"),
+        ("Pets: wants another dog", "Pets: found another dog"),
+    ]
+    facts = [before for before, _ in edits]
+    await _save(log, _page(*facts), "2026-01-19T10:00:00Z")
+    for at, (_, after) in enumerate(edits):
+        facts[at] = after
+        await _save(log, _page(*facts), f"2026-01-19T1{at + 1}:00:00Z")
+    fence = store.get_cached_deletion_fence(owner_user_id="owner-1")
+    ordinary = [
+        "I need a hand with the report",
+        "When does the film start? I forgot",
+        "I met some friends for lunch",
+        "I want to see today's calendar",
+    ]
+    assert fence.epoch and [text for text in ordinary if fence.matches_text(text)] == []
 
 
 @pytest.mark.asyncio
