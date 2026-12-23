@@ -114,3 +114,14 @@ test("an email sized by the window cannot make its frame grow", async ({ page })
   await page.waitForTimeout(500);
   expect(await page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) => element.offsetHeight)).toBeLessThan(200);
 });
+
+test("an email written to break the view still shows its pictures and cannot fill the memory", async ({ page }) => {
+  const errors: string[] = [];
+  // A size settled one frame later is a notice in WebKit, not a fault.
+  page.on("pageerror", (error) => { if (!error.message.startsWith("ResizeObserver loop")) errors.push(error.message); });
+  await open(page, 390, "light", "state=hostile");
+  const frame = page.frameLocator('iframe[title="Email"]');
+  await expect.poll(() => frame.getByAltText("Fern Coffee").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(600);
+  expect(await frame.locator("div").evaluateAll((all) => all.filter((node) => (node as HTMLElement).style.backgroundImage.startsWith('url("data:')).length)).toBe(7);
+  expect(errors).toEqual([]);
+});
