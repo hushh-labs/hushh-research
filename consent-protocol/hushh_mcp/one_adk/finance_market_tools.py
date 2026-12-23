@@ -574,7 +574,8 @@ async def _load_market_movers_inner(
     losers = [row for row in (_mover_row(item) for item in losers_raw) if row is not None][:5]
     active = [row for row in (_mover_row(item) for item in active_raw) if row is not None][:5]
 
-    if not gainers and not losers:
+    fallback_only = not gainers and not losers
+    if fallback_only:
         quote_bundle = await asyncio.wait_for(
             get_market_quotes(list(_MOVERS_FALLBACK_TICKERS)),
             timeout=_MOVERS_TIMEOUT_SECONDS,
@@ -627,8 +628,15 @@ async def _load_market_movers_inner(
         "active": active,
         "as_of": as_of,
         "source": source,
+        **({"movers_available": False} if fallback_only else {}),
         "grounding_rule": (
-            "Cite ONLY tickers listed in gainers, losers, or active. "
+            (
+                "The market-wide movers list could not be loaded. These are only a few large "
+                "benchmark names: say so, and never call them today's top gainers or losers. "
+                if fallback_only
+                else ""
+            )
+            + "Cite ONLY tickers listed in gainers, losers, or active. "
             "Never invent tickers or fall back to google_search for market movers."
         ),
     }
@@ -705,7 +713,15 @@ async def get_ticker_news(ticker: str) -> dict[str, Any]:
         )
     except Exception:  # noqa: BLE001 - never surface provider errors to the model
         logger.info("one.finance.news_unavailable ticker=%s", symbol)
-        return {"status": "unavailable", "ticker": symbol, "articles": []}
+        return {
+            "status": "unavailable",
+            "ticker": symbol,
+            "articles": [],
+            "message": (
+                "News could not be loaded just now. Offer to try again. This does not mean "
+                "there is no news."
+            ),
+        }
     rows = [row for row in map(_article_row, articles or []) if row is not None]
     return {
         "status": "ok" if rows else "unavailable",
