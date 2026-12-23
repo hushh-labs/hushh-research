@@ -705,6 +705,19 @@ describe("a reply asked for on a card", () => {
     expect(mail.sendReply).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["files", { attachments: [{ id: `att_${"a".repeat(24)}`, name: "plan.pdf", mime: "application/pdf", size: 12, sha256: "0".repeat(64) }] }],
+    ["another recipient", { delegate: true }],
+  ])("cannot go later with %s, which would be lost, and can still go now", async (_name, over) => {
+    const later = vi.fn(async () => "Follow-up scheduled.");
+    show(asked({ draft: { ...kept, ...over }, schedule: { at: "2099-01-05T09:30", send: later } }));
+    await waitFor(() => expect(button("Send now instead")).toBeEnabled());
+    expect(button("Schedule send")).toBeDisabled();
+    fireEvent.click(button("Send now instead"));
+    await ready();
+    expect(later).not.toHaveBeenCalled();
+  });
+
   it("offers short replies that fill the message, and asks before replacing the owner's words", async () => {
     notes({ missing: ["Which hall?"], suggestions: [{ label: "Accept", body: "Yes." }] });
     show(asked(null));
