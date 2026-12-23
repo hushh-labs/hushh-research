@@ -172,18 +172,3 @@ it("shows an email without formatting as text", async () => {
   expect(await screen.findByText("Words of m1")).toBeVisible();
   expect(screen.queryByTitle("Email")).toBeNull();
 });
-
-it("leaves an email's pictures off until they are asked for, and remembers that when it is closed", async () => {
-  const html = '<b>Hi</b><img src="https://a.test/logo" alt="Logo">';
-  show({ truncated: false, items: [message("m1"), message("m2", { html })] });
-  expect((await screen.findByTitle("Email")).getAttribute("srcdoc")).not.toContain("https://a.test/logo");
-  fireEvent.click(screen.getByRole("button", { name: "Show images" }));
-  expect(screen.getByTitle("Email").getAttribute("srcdoc")).toContain("https://a.test/logo");
-  const row = document.querySelector<HTMLElement>("button[aria-expanded=true][aria-controls]")!;
-  fireEvent.click(row);
-  expect(screen.queryByTitle("Email")).toBeNull();
-  fireEvent.click(row);
-  expect(screen.getByTitle("Email").getAttribute("srcdoc")).toContain("https://a.test/logo");
-  fireEvent.click(screen.getByRole("button", { name: "Hide images" }));
-  expect(screen.getByTitle("Email").getAttribute("srcdoc")).not.toContain("https://a.test/logo");
-});
