@@ -53,6 +53,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from hushh_mcp.services.pod_commit_log import ObjectStore, PodCommitLog, object_key_segments
 from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
+from hushh_mcp.services.pod_memory_document import clear_deletion_fence_cache
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion
 
 #: Plaintext on purpose: it must stay readable after the key is gone. It holds an
@@ -361,7 +362,7 @@ async def _close_fences(store: ObjectStore) -> None:
         LEDGER_KEY as MAIL_SYNC_PROJECTION,  # noqa: PLC0415
     )
     from hushh_mcp.services.pod_memory_bank import MEMORY_BANK_RECORD_KEY  # noqa: PLC0415
-    from hushh_mcp.services.pod_memory_document import MEMORY_DOCUMENT_KEY
+    from hushh_mcp.services.pod_memory_document import MEMORY_DELETIONS_KEY, MEMORY_DOCUMENT_KEY
     from hushh_mcp.services.pod_recovery_projection import KEY as OWNER_PROJECTION
     from hushh_mcp.services.pod_recovery_projection import LEGACY_KEY as LEGACY_OWNER_PROJECTION
 
@@ -385,6 +386,7 @@ async def _close_fences(store: ObjectStore) -> None:
         GMAIL_WATCH_PROJECTION,
         PROPOSALS_PROJECTION,
         MEMORY_DOCUMENT_KEY,
+        MEMORY_DELETIONS_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
     for key in (COMMANDS_OBJECT, MCP_OBJECT):
@@ -458,6 +460,8 @@ async def crypto_erase(
     finally:
         clear_pod_log_key_cache()
     await _close_fences(store)
+    # A fresh start counts deletions from zero.
+    clear_deletion_fence_cache()
     return {
         "deleted": deleted,
         "alreadyAbsent": len(targets) - deleted,

@@ -4,6 +4,26 @@ Current reconciliation: fetched `origin/main` at `163ddb96a33e05cae95d3329f396e6
 
 Source baseline: `6e6563f32ed2360bdb008cc6daaf82e180b7e598` (fetched `origin/main`, 24 October 2026). Reference supplied for comparison: `dcc4f611e39c80a0001df0ada3f47e85b445421e`. The Consent owners listed below have no source diff between those revisions; the governance tree moved from `.codex` to `.agents` on current main. The presentation branch was rebased onto `origin/main` `689b4c9d35afb8c478a75641b247bd657d013341` and then merged `4f1dd4a4aea16c103a8395b1c04758f9ff9ec30a`, retaining the newer Drive packet, Mail and Calendar presentation work. This ledger was recorded before presentation code changes. It describes mounted source and conditions; browser-computed values and device acceptance require separate evidence.
 
+## Current Access behavior
+
+Profile and Dashboard put **Access** first and show pending requests when the
+count is known. The three tabs are **Requests**, **Shared** and **History**.
+The stored route keys and legacy deep links remain compatible. Memory sharing
+is a separate settings panel. The primary four navigation tabs stay unchanged.
+
+Shared rows, groups, individual items, details and History confirm the person
+and information before **Stop sharing**. Confirmation begins a five-second
+**Undo** window. A group has one Undo action. No revoke is sent during the
+window. Undo restores the items. A different signed-in owner cannot execute a
+previous decision. After dispatch only confirmed grants leave Shared. Failed
+items return for review. Closing the browser before dispatch can leave access
+active. Check Shared again after returning.
+
+**Hide routine check-ins** asks for confirmation, leaves consent records intact
+and shows an inline retry on failure. No full page reload is required.
+
+The dated inventory below describes the earlier baseline.
+
 ## Visual Map
 
 | Placement | Visible composition | Presentation owner |
@@ -107,7 +127,7 @@ The following are literal English copies or explicit templates at the current so
 | State / host | Exact copy, template or accessibility text | Source owner |
 | --- | --- | --- |
 | Route entry and redirect | “Loading access manager…”; “Opening access manager…” | `app/one/consent/page.tsx`; `app/consents/page.tsx` |
-| Shell and tabs | “Consent Center”; “Requests”; “Active”; “History”; “Connections” | `lib/navigation/back-navigation-graph.ts`; `lib/navigation/top-shell-tabs.ts` |
+| Shell and tabs | “Access”, “Requests”, “Shared”, “History” | `lib/navigation/back-navigation-graph.ts`; `lib/navigation/top-shell-tabs.ts` |
 | Search and refresh | “Search requests”; “Search active access”; “Search history”; “Search connections”; refresh aria “Refresh consent entries” | `components/consent/consent-center-page.tsx` toolbar |
 | List and paging | “Loading consent entries”; “No requests need your review.”; “No document requests are waiting for a response.”; “No one currently has active access.”; “No consent activity has been recorded yet.”; “No connections are available yet.”; “Page {page} of {count}”; “Previous”; “Next” | `ConsentSurfaceListSection`, root pane projections |
 | Recovery and live announcements | “Showing saved consent information”; “Consent service is unavailable”; “Session expired”; “Sign in again”; “Could not check connections”; “Retry”; live “Consent entries are loading.” / “Consent entries are refreshing.” / “Consent entries failed to refresh.” | `consent-center-page.tsx` resource and connection branches |
@@ -137,7 +157,7 @@ Payout copy stays separately mapped in `components/consent/payouts/payout-copy.t
 | Allow → unlock → cancel | A locked eligible decision opens `OwnerConsentUnlockPrompt`. Closing unlock cancels the waiting decision and sends no approval; successful unlock resumes only the bound action. | Vault key stays client-memory only; export preparation and owner token stay in existing service hooks. |
 | Partial bundle Allow | Chosen members approve, unselected members decline independently, with bounded concurrency three. Zero chosen disables Allow; partial failure retains independently settled results. | No invented atomic rollback, generic fallback, or replay of settled members. |
 | Share → unknown acknowledgement → retry | Drive/answer/commerce preparation and provider handoff retain exact request/revision/digest/idempotency guards. Unknown outcome triggers authoritative reread before any retry. | A successful local click or hosted return alone is not a confirmed grant/payment. |
-| Active Stop sharing → Keep sharing | First tap opens the existing AlertDialog. “Keep sharing” or Escape dismisses with no direct revoke. Outside interaction is prevented; this dialog has no X. Confirm invokes exact-scope revoke and rereads access. | History Stop active access retains its separate direct exact-scope action. |
+| Shared or History → Stop sharing | Keep sharing or Escape cancels. Confirm offers five seconds to Undo. | The existing owner sends the exact revoke after the deadline and rereads access. |
 | Hosted payment → return | Opening a secure Stripe session is a separate owner action; close returns to One without claiming cancellation. Authenticated return reconciles payment, preparation and receipt status. | Quote, preview token, idempotency key, live/test state and pending/unknown outcomes retain financial service authority. |
 | Tab, selection, Back and local controls | No new direct API for tab, search typing, selection, first confirmation tap, preview, Show/Hide or dismiss. Deferred search and visited-pane changes may trigger existing shared reads; selected request may trigger lookup/opened audit. | Tab change drops list/search/selection but retains supported RIA/from context. Detail close drops only owned selection. Feature layer and overlay Back precede route parent. |
 

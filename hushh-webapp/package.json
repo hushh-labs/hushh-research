@@ -315,7 +315,8 @@
       ".": "14.0.6",
       "minimatch": "11.0.10"
     },
-    "websocket-driver": "0.8.3"
+    "websocket-driver": "0.8.3",
+    "es-toolkit": "1.53.1"
   },
   "engines": {
     "node": ">=22.12.0"

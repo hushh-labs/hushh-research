@@ -20,6 +20,7 @@ import type { AgentMessage } from "@/components/agent/workspace/agent-message-tr
 import {
   createSettledCalendarProposalSurface,
   dispatchA2uiSurfaceIntent,
+  formatCalendarConfirmationMessage,
   isPendingCalendarProposalSurface,
   resetSettledCalendarProposalsForTests,
 } from "@/lib/a2ui/intent-registry";
@@ -635,4 +636,13 @@ describe("Fix 3: Actionable A2UI ActionRow latest-controls tagging and workspace
     expect(source).toContain("computeSettledTurnRevealScrollTop(");
     expect(source).toContain("lastRevealedSpecialistPortalKeyRef");
   });
+});
+
+it("never says an event was added when the calendar action is unknown", () => {
+  expect(formatCalendarConfirmationMessage({}, undefined)).toBe("Calendar change confirmed.");
+  expect(formatCalendarConfirmationMessage({ event: { title: "Design Review" } }, undefined)).toBe(
+    "Calendar change confirmed: Design Review.",
+  );
+  expect(formatCalendarConfirmationMessage({ action: "create" }, undefined)).toBe("Added to your calendar.");
+  expect(formatCalendarConfirmationMessage({ action: "cancel" }, undefined)).toBe("Calendar event cancelled.");
 });

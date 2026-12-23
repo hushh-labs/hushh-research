@@ -9,6 +9,7 @@ import {
   resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
+import { requestInfinityScrollScan } from "@hushh/morphy/ui/infinity-scroll-edge";
 import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
@@ -20,6 +21,7 @@ const mountCounts = vi.hoisted(() => ({
   connectMounts: 0,
   feedMounts: 0,
   throwFeed: false,
+  pendingConnect: null as Promise<void> | null,
 }));
 
 vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
@@ -91,6 +93,7 @@ vi.mock("@/app/one/page", () => ({
 
 vi.mock("@/app/connect/page-client", () => ({
   default: () => {
+    if (mountCounts.pendingConnect) throw mountCounts.pendingConnect;
     mountCounts.connectMounts += 1;
     return <div data-testid="retained-connect-surface">Connect Workspace</div>;
   },
@@ -106,8 +109,49 @@ vi.mock("@/components/feed/feed-funding-detail", () => ({
   },
 }));
 
+vi.mock("@hushh/morphy/ui/infinity-scroll-edge", () => ({
+  requestInfinityScrollScan: vi.fn(),
+}));
+
 describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
-  it("stacks inert peers without collapsing them and yields the viewport to other routes", () => {
+  it("keeps the active shell switchable while a cold workspace suspends", async () => {
+    const deck = (activeSlot: "connect" | "chat") => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />
+    );
+    let release!: () => void;
+    mountCounts.pendingConnect = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      const view = render(deck("connect"));
+      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      expect(view.container.querySelector('[data-app-scroll-root="true"]'))
+        .toHaveAttribute("data-app-scroll-mode", "standard");
+      view.rerender(deck("chat"));
+      expect(await screen.findByTestId("retained-chat-surface")).toBeVisible();
+      expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
+      view.rerender(deck("connect"));
+      expect(screen.getByText("Loading Connect…")).toBeVisible();
+      vi.mocked(requestInfinityScrollScan).mockClear();
+      await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
+      vi.mocked(requestInfinityScrollScan).mockClear();
+      await act(async () => {
+        mountCounts.pendingConnect = null;
+        release();
+      });
+      expect(await screen.findByTestId("retained-connect-surface")).toBeVisible();
+      expect(screen.queryByText("Loading Connect…")).toBeNull();
+      await waitFor(() => expect(requestInfinityScrollScan).toHaveBeenCalled());
+    } finally {
+      mountCounts.pendingConnect = null;
+      release();
+    }
+  });
+
+  it("stacks inert peers without collapsing them and yields the viewport to other routes", async () => {
     const deck = (activeSlot: "chat" | "feed" | null) => (
       <RetainedPrimaryTabDeck
         enabled
@@ -117,9 +161,9 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       />
     );
     const view = render(deck("chat"));
-    const chat = screen.getByTestId("retained-chat-surface").closest("[data-retained-tab-pane]");
+    const chat = (await screen.findByTestId("retained-chat-surface")).closest("[data-retained-tab-pane]");
     view.rerender(deck("feed"));
-    const feed = screen.getByTestId("retained-feed-surface").closest("[data-retained-tab-pane]");
+    const feed = (await screen.findByTestId("retained-feed-surface")).closest("[data-retained-tab-pane]");
     expect(chat).toHaveStyle({
       position: "absolute",
       display: "flex",
@@ -149,7 +193,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
   });
 
-  it("updates only the active prompt without re-rendering warmed workspaces on Android", () => {
+  it("updates only the active prompt without re-rendering warmed workspaces on Android", async () => {
     const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (
       <RetainedPrimaryTabDeck
         enabled
@@ -161,10 +205,12 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     document.documentElement.classList.add("native-android");
     try {
       const view = render(deck("dashboard"));
+      await screen.findByTestId("retained-one-surface");
       const dashboardRenders = mountCounts.oneMounts;
       expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
       view.rerender(deck("feed"));
       expect(view.container.querySelector("[data-retained-tab-glide]")).toBeNull();
+      await screen.findByTestId("retained-feed-surface");
       expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "true");
       const feedRenders = mountCounts.feedMounts;
       view.rerender(deck("dashboard"));
@@ -421,8 +467,9 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       );
 
       // Initial quiet delay fires while navigation is in flight: prewarm defers.
-      act(() => {
-        vi.advanceTimersByTime(600);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1200);
+        await vi.dynamicImportSettled();
       });
       expect(screen.queryByTestId("retained-one-surface")).toBeNull();
 
@@ -433,8 +480,9 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
           activeIntentId = null;
         }
       });
-      act(() => {
-        vi.advanceTimersByTime(600);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1200);
+        await vi.dynamicImportSettled();
       });
       expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
 
@@ -546,6 +594,7 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
           showNotificationPermissionDialog={false}
         />,
       );
+      await screen.findByTestId(`retained-${slot === "dashboard" ? "one" : slot}-surface`);
     }
     expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
     expect(screen.getByTestId("retained-connect-surface")).toBeInTheDocument();
