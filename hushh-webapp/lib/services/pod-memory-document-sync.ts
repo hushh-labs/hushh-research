@@ -21,7 +21,8 @@ type Sync = {
   current: () => boolean;
   running: Promise<void> | null;
   wanted: Copy | null;
-  stored: string | null;
+  /** The last copy the sandbox said it stored. */
+  stored: Copy | null;
   /** The sandbox confirmed that the last text sent is what it now holds. */
   confirmed: boolean;
   retryTimer: ReturnType<typeof setTimeout> | null;
@@ -105,25 +106,35 @@ function scheduleDeferredRetry(state: Sync, copy: Copy): void {
   }, DEFERRED_RETRY_MS);
 }
 
+/** Only the sandbox's own word counts: an unreadable answer or a kept newer copy is not a save. */
+async function saysStored(response: Response): Promise<boolean> {
+  const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
+  return answer?.stored === true;
+}
+
 async function drain(state: Sync): Promise<void> {
   clearDeferredRetry(state);
   while (state.wanted && state.current()) {
     const copy = state.wanted;
     state.wanted = null;
-    if (copy.markdown === state.stored) { state.confirmed = true; continue; }
+    // Same rule as the sandbox. A later save of an old text is sent again: another
+    // device may have stored something else in between.
+    if (copy.markdown === state.stored?.markdown && Date.parse(copy.updatedAt) <= Date.parse(state.stored.updatedAt)) {
+      state.confirmed = true;
+      continue;
+    }
     state.confirmed = false;
+    state.stored = null;
     const { response, superseded } = await putWithRetry(state, copy, { stopOnSupersede: true });
     if (superseded) continue;
     if (response?.ok) {
-      // A newer copy is already there: not this text, so a later save still sends it.
-      const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
-      if (answer?.stored !== false) state.stored = copy.markdown;
-      state.confirmed = answer?.stored === true;
+      state.confirmed = await saysStored(response);
+      if (state.confirmed) state.stored = copy;
     } else if (response?.status === 422 && state.current()) {
       // The sandbox refused this text (it looks like it holds a secret). An older
       // copy could still name something the owner has removed, so clear it with retries.
       const cleared = await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
-      state.confirmed = cleared.response?.ok === true;
+      state.confirmed = cleared.response?.ok === true && await saysStored(cleared.response);
     } else if (isRetryableFailure(response) && state.current()) {
       // Pod stayed unavailable across bounded retries (e.g. cold restart): re-enqueue
       // so the latest save or delete durably converges once the pod comes back.
