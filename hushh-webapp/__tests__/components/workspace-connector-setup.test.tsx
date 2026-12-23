@@ -127,24 +127,27 @@ describe("Workspace connector setup card", () => {
   it("offers Gmail disconnect only after current status, with app confirmation", async () => {
     gmailState.connected = true;
     gmailState.disconnect.mockClear();
-    const card = (allowAction: boolean) => <WorkspaceConnectorSetupCard allowAction={allowAction}
-      experience={{ type: "one.workspace_connector_setup.v1", provider: "gmail", status: "manage_available" }} />;
-    const { rerender } = render(card(true));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Gmail" }));
-    expect(gmailState.disconnect).not.toHaveBeenCalled();
-    rerender(card(false));
-    expect(screen.getByRole("status")).toHaveTextContent("Gmail · Connected");
-    expect(screen.queryByRole("button", { name: "Disconnect Gmail" })).not.toBeInTheDocument();
-    rerender(card(true));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect Gmail" }));
-    const confirmButton = screen.getAllByRole("button", { name: "Disconnect Gmail" }).at(-1)!;
-    expect(confirmButton).toHaveTextContent("Disconnect");
-    expect(confirmButton).toHaveClass("min-w-0", "w-full");
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("min-w-0", "w-full");
-    fireEvent.click(confirmButton);
-    await waitFor(() => expect(gmailState.disconnect).toHaveBeenCalledOnce());
-    gmailState.connected = false;
+    try {
+      const card = (allowAction: boolean) => <WorkspaceConnectorSetupCard allowAction={allowAction}
+        experience={{ type: "one.workspace_connector_setup.v1", provider: "gmail", status: "manage_available" }} />;
+      const { rerender } = render(card(true));
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect Gmail" }));
+      expect(gmailState.disconnect).not.toHaveBeenCalled();
+      rerender(card(false));
+      expect(screen.getByRole("status")).toHaveTextContent("Gmail connected");
+      expect(screen.queryByRole("button", { name: "Disconnect Gmail" })).not.toBeInTheDocument();
+      rerender(card(true));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect Gmail" }));
+      const confirmButton = screen.getAllByRole("button", { name: "Disconnect Gmail" }).at(-1)!;
+      expect(confirmButton).toHaveTextContent("Disconnect");
+      expect(confirmButton).toHaveClass("min-w-0", "w-full");
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("min-w-0", "w-full");
+      fireEvent.click(confirmButton);
+      await waitFor(() => expect(gmailState.disconnect).toHaveBeenCalledOnce());
+    } finally {
+      gmailState.connected = false;
+    }
   });
   it.each<WorkspaceConnectorProvider>(["drive", "gmail", "calendar"])(
     "offers an explicit in-app %s connection action",
@@ -166,7 +169,7 @@ describe("Workspace connector setup card", () => {
       expect(button).toHaveAttribute("data-connector-action", "connect");
       fireEvent.click(button);
       expect(onOpenConnections).toHaveBeenCalledWith(provider, expect.any(HTMLButtonElement));
-      expect(screen.getByText(/Connecting does not share information with anyone/)).toBeInTheDocument();
+      expect(screen.getByText(/you can stop it anytime|Nothing is shared without your approval/i)).toBeInTheDocument();
     },
   );
 
@@ -210,28 +213,34 @@ describe("Workspace connector setup card", () => {
 
   it("shows a restored Calendar prompt as connected once the owner has connected it", () => {
     calendarState.connected = true;
-    const onOpenConnections = vi.fn();
-    const card = (allowAction: boolean) => <WorkspaceConnectorSetupCard allowAction={allowAction}
-      experience={{ type: "one.workspace_connector_setup.v1", provider: "calendar", status: "connect_required" }}
-      onOpenConnections={onOpenConnections} />;
-    const { rerender } = render(card(false));
-    expect(screen.getByRole("status")).toHaveTextContent("Calendar · Connected");
-    expect(screen.queryByText("Connect Calendar to continue")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Continue in chat" })).not.toBeInTheDocument();
-    rerender(card(true));
-    const continueButton = screen.getByRole("button", { name: "Continue in chat" });
-    expect(continueButton).toHaveAttribute("data-connector-action", "continue");
-    fireEvent.click(continueButton);
-    expect(onOpenConnections).toHaveBeenCalledWith("calendar", expect.any(HTMLButtonElement));
-    calendarState.connected = false;
+    try {
+      const onOpenConnections = vi.fn();
+      const card = (allowAction: boolean) => <WorkspaceConnectorSetupCard allowAction={allowAction}
+        experience={{ type: "one.workspace_connector_setup.v1", provider: "calendar", status: "connect_required" }}
+        onOpenConnections={onOpenConnections} />;
+      const { rerender } = render(card(false));
+      expect(screen.getByRole("status")).toHaveTextContent("Calendar connected");
+      expect(screen.queryByText("Connect Calendar to continue")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "What is on today?" })).not.toBeInTheDocument();
+      rerender(card(true));
+      const continueButton = screen.getByRole("button", { name: "What is on today?" });
+      expect(continueButton).toHaveAttribute("data-connector-action", "continue");
+      fireEvent.click(continueButton);
+      expect(onOpenConnections).toHaveBeenCalledWith("calendar", expect.any(HTMLButtonElement));
+    } finally {
+      calendarState.connected = false;
+    }
   });
 
   it("asks to reconnect a Calendar grant that needs reauthorization", () => {
     calendarState.reauth = true;
-    render(<WorkspaceConnectorSetupCard experience={{ type: "one.workspace_connector_setup.v1", provider: "calendar", status: "connect_required" }} onOpenConnections={vi.fn()} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Reconnect Calendar to continue");
-    expect(screen.getByRole("button", { name: "Reconnect Calendar" })).toBeEnabled();
-    calendarState.reauth = false;
+    try {
+      render(<WorkspaceConnectorSetupCard experience={{ type: "one.workspace_connector_setup.v1", provider: "calendar", status: "connect_required" }} onOpenConnections={vi.fn()} />);
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnect Calendar");
+      expect(screen.getByRole("button", { name: "Reconnect Calendar" })).toBeEnabled();
+    } finally {
+      calendarState.reauth = false;
+    }
   });
 
   it("shows a restored Drive prompt as connected from the owner's current connector overview", async () => {
@@ -241,9 +250,9 @@ describe("Workspace connector setup card", () => {
         <WorkspaceConnectorSetupCard experience={{ type: "one.workspace_connector_setup.v1", provider: "drive", status: "connect_required" }} onOpenConnections={vi.fn()} />
       </VaultContext.Provider>,
     );
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Drive · Connected"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Drive connected"));
     expect(driveOverview).toHaveBeenCalledWith("synthetic-vault-owner-token");
-    expect(screen.getByRole("button", { name: "Manage Drive" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manage" })).toBeInTheDocument();
   });
 
   it("renders inline Plaid and Stripe cards with official SVGs and completes inline Plaid connect -> Wiki -> Chat continuation", async () => {
@@ -373,7 +382,7 @@ describe("Workspace connector setup card", () => {
       </AgentConnectorConnectingContext.Provider>,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Gmail · Signing in…");
+    expect(screen.getByRole("status")).toHaveTextContent("Signing in to Gmail…");
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     expect(cancelBtn).toHaveAttribute("data-connector-action", "cancel");
     fireEvent.click(cancelBtn);
