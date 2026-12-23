@@ -1661,6 +1661,41 @@ class TestGmailEmailDraftDirective:
         }
 
     @pytest.mark.asyncio
+    async def test_a_removed_field_is_cleared_and_a_forgotten_one_is_reported(self):
+        """#11657 B6: "take Priya off Cc" left Priya on the card while One said it was done."""
+        from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+        from hushh_mcp.one_adk.pending_email_draft import (
+            STATE_PENDING_EMAIL_DRAFT,
+            admit_pending_email_draft,
+        )
+
+        on_card = {"to": "pat@example.com", "cc": "priya@example.com", "subject": "Launch"}
+        on_card |= {"body": "Notes attached.\n\nBcc: not a header", "driveFileId": "drive-file-1"}
+        state = {
+            STATE_USER_ID: "u1",
+            STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft({"pendingEmailDraft": on_card}),
+        }
+
+        async def revise(**fields):
+            fields = {"to": "pat@example.com", "subject": "Launch", "body": "Notes."} | fields
+            result = await open_gmail_email_draft("Take Priya off", _tool_context(state), **fields)
+            assert result["status"] == "draft_opened"
+            live = _mail_draft_tool_response("open_gmail_email_draft", result)
+            assert live.get("cleared") == result.get("cleared")
+            return result.get("cleared"), result["message"]
+
+        cleared, message = await revise(cc="", drive_file_id="drive-file-1")
+        assert cleared == ["cc"] and "Still on the open draft" not in message
+        cleared, message = await revise(cc="", drive_file_id="")
+        assert cleared == ["cc", "drive_file_id"] and "Still on the open draft" not in message
+        # Not mentioned: the app keeps both, so One is told instead of claiming a removal.
+        cleared, message = await revise()
+        assert cleared is None and "Still on the open draft: Cc, attached file." in message
+        # A whole new email to someone else starts clean.
+        cleared, message = await revise(to="alex@example.com")
+        assert cleared is None and "Still on the open draft" not in message
+
+    @pytest.mark.asyncio
     async def test_opens_only_an_editable_draft_directive(self):
         state = {STATE_USER_ID: "u1"}
 
@@ -5515,6 +5550,50 @@ class TestSettledActionJourneys:
             "needsConfirmation": True,
             "trustedActivationRequired": True,
         }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("offered", "status", "choices"),
+        [
+            (["google", "apple", "microsoft"], "confirm_pending", None),
+            (["google", "apple"], "choice_needed", ["auth.sign_in_apple", "auth.sign_in_google"]),
+            ([], "journey_interrupted", None),
+        ],
+    )
+    async def test_carried_microsoft_choice_runs_only_where_the_screen_offers_it(
+        self, offered, status, choices
+    ):
+        state = {
+            _STATE_SCREEN: "one_intro",
+            "hussh:voice_context": {
+                "route_pattern": "/",
+                "screen": "one_intro",
+                "context_revision": "root-1",
+                "available_action_ids": ["onboarding.claim_one"],
+            },
+        }
+        started = await start_app_goal(
+            "onboarding.claim_one",
+            {"deferred_action_id": "auth.sign_in_microsoft"},
+            _tool_context(state),
+        )
+        assert started["status"] == "journey_started"
+        state[_STATE_SCREEN] = "login"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/login",
+            "screen": "login",
+            "context_revision": "login-2",
+            "available_action_ids": [f"auth.sign_in_{name}" for name in offered],
+        }
+
+        result = await continue_app_goal(_tool_context(state))
+
+        assert result["status"] == status
+        assert result.get("action_ids") == choices
+        assert state[_STATE_GOAL_RUN] is None
+        assert (f"{_STATE_PENDING_DIRECTIVE}:auth.sign_in_microsoft" in state) is (
+            status == "confirm_pending"
+        )
 
     @pytest.mark.asyncio
     async def test_destination_mismatch_clears_a_carried_choice(self):

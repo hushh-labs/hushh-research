@@ -43,6 +43,9 @@ if (surface) {
     HUSHH_UI_TEST_SURFACE_DEVICE: identity.device,
     HUSHH_UI_TEST_SURFACE_ORIGIN: identity.origin,
   });
+  if (identity.email) {
+    assignments.HUSHH_UI_TEST_REVIEWER_EMAIL = identity.email;
+  }
 }
 
 // This output is a private shell pipe, never a diagnostic. JSON double quotes

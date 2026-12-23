@@ -845,6 +845,26 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { state: "still writing", history: { messages: [], turn: { pending: true } }, kept: true },
+    { state: "already answered", history: { messages: [
+      { role: "user", content: input.message }, { role: "assistant", content: "Done." }] }, kept: true },
+    { state: "never answered", history: { messages: [{ role: "user", content: input.message }] }, kept: false },
+  ])("after a lost connection, a turn the agent has $state loads by itself: $kept", async ({ history, kept }) => {
+    clearWatchedAgentTurns();
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify(history)));
+    const turn = streamAgentChat({ ...input, vaultKey: TEST_VAULT_KEY });
+    if (kept) await expect(turn).resolves.toMatchObject({ detached: true, conversationId: "native-thread" });
+    else await expect(turn).rejects.toMatchObject({ name: "AgentChatStreamLostError" });
+    expect(isAgentTurnWatched(input.userId, "native-thread")).toBe(kept);
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat")).toHaveLength(1);
+    clearWatchedAgentTurns();
+  });
+
   // The pod accepted the POST and the network then fails mid-body (a TypeError
   // from fetch's reader), not a clean end of stream.
   const brokenStream = (frames: string) => {
