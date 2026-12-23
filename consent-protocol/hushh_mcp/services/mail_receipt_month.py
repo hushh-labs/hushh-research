@@ -505,7 +505,9 @@ def _written(amount: Decimal, currency: str) -> str:
     return f"{sign}{format_canonical_decimal(abs(amount), currency) or format(abs(amount), 'f')}"
 
 
-def _row(reading: Reading, emails: int, currency: str | None, why: str | None) -> dict[str, Any]:
+def _row(
+    reading: Reading, told: list[Reading], currency: str | None, why: str | None
+) -> dict[str, Any]:
     """One line of the sum, or one email that is not in it and why."""
     amount, stated = None, reading.amount
     if stated is None and reading.likely:
@@ -518,7 +520,10 @@ def _row(reading: Reading, emails: int, currency: str | None, why: str | None) -
         "refund": reading.kind == "refund",
         "amount": amount,
         "currency": currency if amount else None,
-        "emails": emails,
+        "emails": len(told),
+        # The order, invoice, receipt and transaction numbers, so the app can tell that another
+        # mailbox was sent the same purchase.
+        "numbers": sorted({value for r in told for value in r.values}),
         "not_counted": why,
     }
 
@@ -613,9 +618,9 @@ def add_up(readings: list[Reading]) -> dict[str, Any]:
         amount = last.amount or Decimal(0)
         signed = -amount if last.kind == "refund" else amount
         net[currency] = net.get(currency, Decimal(0)) + signed
-        rows.append(_row(last, len(told), currency, None))
+        rows.append(_row(last, told, currency, None))
     for why, left in (("repeat", unclear), ("cancelled", ended), ("amount", unread)):
-        rows += [_row(reading, 1, reading.currency, why) for reading in left]
+        rows += [_row(reading, [reading], reading.currency, why) for reading in left]
     return {
         "net": [
             {"currency": currency, "amount": _written(amount, currency)}

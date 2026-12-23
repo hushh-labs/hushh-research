@@ -19,6 +19,8 @@ const receiptRowSchema = z.object({
   currency: z.string().min(1).max(3).nullable(),
   /** How many emails told of it. They count once. */
   emails: z.number().int().positive(),
+  /** The order, invoice, receipt and transaction numbers they give. An older agent sends none. */
+  numbers: z.array(z.string()).optional(),
   /** Why it is not in the sum. Its amount is then only what the email says, not what was paid. */
   not_counted: z.enum(["amount", "repeat", "cancelled"]).nullable(),
 });
@@ -54,7 +56,46 @@ export type MonthReceipt = Omit<ReceiptMonth["rows"][number], "amount" | "curren
 /** The owner's whole month, in whole cents. */
 export type ReceiptMonthTotal = Omit<ReceiptMonth, "net" | "rows"> & { net: Money[]; rows: MonthReceipt[] };
 
-/** One or several mailboxes as one. Currencies are never added together. */
+/** One email sent on to another mailbox arrives there within this. */
+const SENT_ON_MS = 10 * 60_000;
+
+/** Two mailboxes were told of one purchase: the same amount, with the same number or in the same email. */
+function samePurchase(a: MonthReceipt, b: MonthReceipt) {
+  if (a.box.connection === b.box.connection || a.refund !== b.refund) return false;
+  if (a.money?.minor !== b.money?.minor || a.money?.currency !== b.money?.currency) return false;
+  // Two that both give numbers are told apart by them, however alike the emails look.
+  if (a.numbers?.length && b.numbers?.length) return a.numbers.some((number) => b.numbers!.includes(number));
+  return a.shop === b.shop && a.subject === b.subject && Math.abs(Date.parse(a.received_at) - Date.parse(b.received_at)) <= SENT_ON_MS;
+}
+
+/** The same rows with each purchase once. What another mailbox had already told of goes to `again`. */
+function mergeRows(rows: readonly MonthReceipt[], again: MonthReceipt[]) {
+  const kept: { row: MonthReceipt; boxes: Set<string> }[] = [];
+  for (const row of rows) {
+    // Two equal payments in one mailbox are two, so each of them stands for only one in another.
+    const same = kept.find((each) => !each.boxes.has(row.box.connection) && each.row.not_counted === row.not_counted && samePurchase(each.row, row));
+    if (!same) { kept.push({ row, boxes: new Set([row.box.connection]) }); continue; }
+    same.boxes.add(row.box.connection);
+    same.row = { ...same.row, emails: same.row.emails + row.emails, numbers: [...same.row.numbers ?? [], ...row.numbers ?? []] };
+    again.push(row);
+  }
+  return kept.map(({ row }) => row);
+}
+
+function countOnce(rows: readonly MonthReceipt[]) {
+  const again: MonthReceipt[] = [];
+  const counted = mergeRows(rows.filter((row) => !row.not_counted), again);
+  // An unclear email about a purchase that is counted needs no answer. One that was cancelled is still said.
+  const unclear = rows.filter((row) => {
+    if (!row.not_counted) return false;
+    const told = row.not_counted !== "cancelled" && counted.some((each) => samePurchase(each, row));
+    if (told) again.push(row);
+    return !told;
+  });
+  return { rows: [...counted, ...mergeRows(unclear, again)], again };
+}
+
+/** One or several mailboxes as one. A purchase that reached two of them counts once. Currencies are never added together. */
 export function addMailboxes(read: readonly { box: FollowupMailbox; month: ReceiptMonth }[]): ReceiptMonthTotal {
   const months = read.map(({ month }) => month);
   const sums = months.flatMap((month) => month.net);
@@ -69,13 +110,16 @@ export function addMailboxes(read: readonly { box: FollowupMailbox; month: Recei
     const { currency, minor } = inCents(row.currency, row.amount);
     net.set(currency, (net.get(currency) ?? 0) + minor);
   }
+  const { rows, again } = countOnce(read.flatMap(({ box, month }) => month.rows.map(({ amount, currency, ...row }) => ({ ...row, box, money: amount && currency ? inCents(currency, amount) : null }))));
+  const repeated = again.filter((row) => !row.not_counted);
+  for (const { money } of repeated) net.set(money!.currency, net.get(money!.currency)! - money!.minor);
   return {
     net: [...net].map(([currency, minor]) => ({ currency, minor })),
-    counted: months.reduce((sum, month) => sum + month.counted, 0),
-    not_counted: months.reduce((sum, month) => sum + month.not_counted, 0),
+    counted: months.reduce((sum, month) => sum + month.counted, 0) - repeated.length,
+    not_counted: months.reduce((sum, month) => sum + month.not_counted, 0) - (again.length - repeated.length),
     partial: months.some((month) => month.partial),
     pending: months.reduce((sum, month) => sum + (month.pending ?? 0), 0),
-    rows: read.flatMap(({ box, month }) => month.rows.map(({ amount, currency, ...row }) => ({ ...row, box, money: amount && currency ? inCents(currency, amount) : null }))),
+    rows,
   };
 }
 
