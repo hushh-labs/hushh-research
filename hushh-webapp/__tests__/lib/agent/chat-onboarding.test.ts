@@ -159,7 +159,7 @@ describe("custom name and tone saving", () => {
 describe("legacy focus & durable progress compatibility", () => {
   it("retains legacy focus action definitions without write scopes", () => {
     expect(CHAT_ONBOARDING_FOCUS_PLAN.email.action).toEqual({ kind: "connector", provider: "gmail", label: "Connect Gmail" });
-    expect(CHAT_ONBOARDING_FOCUS_PLAN.calendar.action).toEqual({ kind: "connector", provider: "calendar", label: "Connect Calendar" });
+    expect(CHAT_ONBOARDING_FOCUS_PLAN.calendar.action).toEqual({ kind: "connector", provider: "calendar", label: "Connect Google Calendar" });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.money.action).toMatchObject({ kind: "route", href: ROUTES.KAI_PORTFOLIO_SOURCES });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.memory.action).toMatchObject({ kind: "route", href: ROUTES.PKM });
     expect(CHAT_ONBOARDING_FOCUS_PLAN.location.action).toMatchObject({ kind: "route", href: ROUTES.ONE_SETUP_LOCATION });

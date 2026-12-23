@@ -34,8 +34,8 @@ export type ConnectorConfirmCopy = {
 export function connectorConfirmCopy(target: string): ConnectorConfirmCopy {
   if (target === "mail")
     return {
-      title: "Disconnect Mail?",
-      description: "Other connections stay active.",
+      title: "Disconnect Gmail?",
+      description: "Your other connections are unchanged.",
       action: "Disconnect",
     };
   if (target === "drive")
@@ -47,15 +47,15 @@ export function connectorConfirmCopy(target: string): ConnectorConfirmCopy {
     };
   if (target === "calendar")
     return {
-      title: "Disconnect Calendar?",
-      description: "Other connections stay active.",
+      title: "Disconnect Google Calendar?",
+      description: "Your other connections are unchanged.",
       action: "Disconnect",
     };
   if (target.startsWith("calendar:"))
     return {
       title: "Disconnect Google account?",
       description:
-        "Only this additional Google account is disconnected. Your primary account and other connections stay active.",
+        "Only this additional Google account is disconnected. Your primary account and other connections are unchanged.",
       action: "Disconnect",
     };
   if (target.startsWith("curated:"))

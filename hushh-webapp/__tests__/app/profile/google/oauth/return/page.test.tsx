@@ -51,6 +51,7 @@ vi.mock("@/components/app-ui/hushh-loader", () => ({
   HushhLoader: ({ label }: { label: string }) => <div>{label}</div>,
 }));
 import GoogleOAuthReturnPage from "@/app/profile/google/oauth/return/page";
+import { ApiService } from "@/lib/services/api-service";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 const connected = (service = "calendar") => ({
@@ -474,5 +475,25 @@ describe("GoogleOAuthReturnPage", () => {
       token.resolve("synthetic-token");
     });
     expect(mocks.completeConnect).not.toHaveBeenCalled();
+  });
+});
+
+describe("cloud setup return", () => {
+  it.each([
+    ["TypeError: Failed to fetch at https://internal.example", "We could not finish setting up your cloud. Try again."],
+    ["BYOC_AUTHORIZE_FAILED", "We could not finish setting up your cloud. Try again."],
+    ["Request timed out after 60000ms", "This is taking longer than expected"],
+  ])("never shows the technical error: %s", async (thrown, shown) => {
+    mocks.searchGet.mockImplementation((key: string) => ({ code: "synthetic-code", state: "byoc.synthetic" })[key] ?? null);
+    const complete = vi.spyOn(ApiService, "completeByocAuthorize").mockRejectedValue(new Error(thrown));
+    try {
+      render(<GoogleOAuthReturnPage />);
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalled());
+      const target = decodeURIComponent(String(mocks.replace.mock.calls.at(-1)?.[0]));
+      expect(target).toContain(`authorize_error=${shown}`);
+      expect(target).not.toContain(thrown);
+    } finally {
+      complete.mockRestore();
+    }
   });
 });
