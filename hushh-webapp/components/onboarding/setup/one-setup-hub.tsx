@@ -1,5 +1,6 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_SETUP_REMINDER } from "@/lib/vault/vault-copy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -1051,7 +1052,7 @@ export function OneSetupHub() {
         setVaultDialogOpen(true);
         return {
           status: "succeeded" as const,
-          summary: "One step left: set a lock.",
+          summary: VAULT_SETUP_REMINDER,
         };
       }
 
@@ -1211,7 +1212,7 @@ export function OneSetupHub() {
           onOpenChange={setVaultDialogOpen}
           dismissible={false}
           enableGeneratedDefault
-          title="Set a lock"
+          title={VAULT_CREATE_TITLE}
           description="This password keeps your private information locked. Only you can open it. Not even we can read it."
           onSuccess={() => undefined}
         />

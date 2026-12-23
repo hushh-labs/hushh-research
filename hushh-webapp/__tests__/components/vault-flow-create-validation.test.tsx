@@ -415,12 +415,12 @@ describe("VaultFlow create validation", () => {
   it("opens fresh vault creation directly in the canonical credential layout", async () => {
     render(<VaultFlow user={user} onSuccess={vi.fn()} />);
 
-    // "Set a lock", not "Create your passphrase": the heading names the job,
+    // "Create your vault", not "Create your passphrase": the heading names the job,
     // not the mechanism, and it is the same phrase one-setup-hub already passes
     // as this dialog's accessible title — the screen used to announce one name
     // and show another. "Password" still labels the fields, where it belongs.
     expect(
-      await screen.findByRole("heading", { name: "Set a lock" }),
+      await screen.findByRole("heading", { name: "Create your vault" }),
     ).toBeTruthy();
     expect(screen.getByLabelText("Password")).toBeTruthy();
     expect(screen.getByLabelText("Confirm password")).toBeTruthy();

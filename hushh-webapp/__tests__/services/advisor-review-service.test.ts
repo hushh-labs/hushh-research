@@ -134,7 +134,7 @@ it("refuses a recipient without a registered secure key before encryption", asyn
       snapshot,
       "",
     ),
-  ).rejects.toThrow(/unlock One/);
+  ).rejects.toThrow(/unlock their vault/);
   expect(mocks.bootstrap).not.toHaveBeenCalled();
   expect(mocks.seal).not.toHaveBeenCalled();
 });

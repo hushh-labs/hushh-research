@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type {
   LocalActionPreparation,
   LocalActionResources,
@@ -36,7 +37,7 @@ export async function prepareNearbyCheckout(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to end your Nearby check-in.",
+      summary: vaultUnlockPrompt("to end your Nearby check-in."),
     };
   const state = await input.read();
   const presence = state.presence;
@@ -114,7 +115,7 @@ export async function prepareNearbyCommand(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to check in nearby.",
+      summary: vaultUnlockPrompt("to check in nearby."),
     };
   let choice: Choice = {};
   if (input.choice?.startsWith("nearby-choice:")) {

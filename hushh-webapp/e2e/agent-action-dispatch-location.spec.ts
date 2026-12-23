@@ -158,7 +158,7 @@ test.describe("Location voice action dispatch (real backend, no audio/STT)", () 
     });
     expect(["blocked", "succeeded"], miss.resultSummary).toContain(miss.status);
     if (miss.status === "blocked") {
-      expect(miss.resultSummary.toLowerCase()).not.toMatch(/unlock one first/);
+      expect(miss.resultSummary.toLowerCase()).not.toMatch(/unlock your vault first/);
     }
   });
 });

@@ -645,7 +645,7 @@ Sources: [tab registry:79](../../lib/navigation/top-shell-tabs.ts#L79), [tab cha
 
 The switch is a local privacy preference that flips immediately. On: clears previous error, increments intent, optimistically clears pause/enables preview unless known platform refusal, then `ensureForegroundLocationReady` requires a new measurement. Older completion cannot override a later tap. Failure rolls back only its own intent and uses **Location is off for Hussh.** or **Couldn't find you. Try again.**; success **Your live location preview is ready.** `myLocationError` is supplied in the view model but is not rendered by the active hub itself; do not invent an inline error paragraph for this field. Permission recovery below remains independently mounted.
 
-Off: synchronously stops automatic private publishing, sets local `paused=true`, `selfPreviewEnabled=false`, clears local Nearby indicator and self-preview, disables background sharing. Existing grant consent/expiry survives; stopping updates is not revoking every grant. If Nearby is available it then performs idempotent Nearby DELETE, skipping a recently confirmed checkout via dedupe window; it does not first GET presence. With locked vault: **Location updates are paused on this device, but I could not check you out of nearby presence -- unlock One and pause again to finish that.** Remote failure: **Location updates are paused on this device, but I could not check you out of nearby presence -- you may still be visible to people around you.** Success: **Location updates are paused on this device.** A newer On intent suppresses the older pause announcement. [On/off handlers:11205–11439](../../app/one/location/page.tsx#L11051).
+Off: synchronously stops automatic private publishing, sets local `paused=true`, `selfPreviewEnabled=false`, clears local Nearby indicator and self-preview, disables background sharing. Existing grant consent/expiry survives; stopping updates is not revoking every grant. If Nearby is available it then performs idempotent Nearby DELETE, skipping a recently confirmed checkout via dedupe window; it does not first GET presence. With locked vault: **Location updates are paused on this device, but I could not check you out of nearby presence. Unlock your vault and pause again to finish that.** Remote failure: **Location updates are paused on this device, but I could not check you out of nearby presence -- you may still be visible to people around you.** Success: **Location updates are paused on this device.** A newer On intent suppresses the older pause announcement. [On/off handlers:11205-11439](../../app/one/location/page.tsx#L11051).
 
 #### Permission recovery
 
@@ -1347,7 +1347,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | No one in this Circle can receive it yet. | [L311](../../components/one-location/redesign/check-in-flow.tsx#L311) |
 | Could not load this Circle. | [L318](../../components/one-location/redesign/check-in-flow.tsx#L318) |
 | Until I stop | [L413](../../components/one-location/redesign/check-in-flow.tsx#L413) |
-| Unlock One before sending this check-in. | [L521](../../components/one-location/redesign/check-in-flow.tsx#L521) |
+| Unlock your vault before sending this check-in. | [L521](../../components/one-location/redesign/check-in-flow.tsx#L521) |
 | The original private check-in has expired or is unavailable. Review this screen; earlier deliveries will not be repeated. | [L527](../../components/one-location/redesign/check-in-flow.tsx#L527) |
 | Unlock the original account to resume this check-in. | [L531](../../components/one-location/redesign/check-in-flow.tsx#L531) |
 | A different private check-in draft is open. Review it before continuing the unfinished task. | [L543](../../components/one-location/redesign/check-in-flow.tsx#L543) |
@@ -1762,7 +1762,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 
 | Exact text/template | Source line(s) |
 |---|---|
-| Unlock One before sharing your location. | [L5386](../../app/one/location/page.tsx#L5216) |
+| Unlock your vault before sharing your location. | [L5386](../../app/one/location/page.tsx#L5216) |
 | Your current location share is still being sent. | [L5392](../../app/one/location/page.tsx#L5222) |
 | Wait for your Circle selection to finish loading. | [L5402](../../app/one/location/page.tsx#L5232) |
 | Nobody is selected yet. Pick who you want to share with, then say share again. | [L5431](../../app/one/location/page.tsx#L5261), [L5513](../../app/one/location/page.tsx#L5343) |
@@ -1833,7 +1833,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Couldn't ask {ownerLabel} for more time. Try again. | [L7396](../../app/one/location/page.tsx#L7243) |
 | Time updated. | [L7500](../../app/one/location/page.tsx#L7347) |
 | Couldn't change the time. Try again. | [L7507](../../app/one/location/page.tsx#L7354) |
-| Unlock One and review the active SOS first. | [L7546](../../app/one/location/page.tsx#L7393) |
+| Unlock your vault and review the active SMS first. | [L7546](../../app/one/location/page.tsx#L7393) |
 | Sign in to review the active SOS. | [L7547](../../app/one/location/page.tsx#L7394) |
 | An SOS operation is still finishing. Review its result first. | [L7549](../../app/one/location/page.tsx#L7396) |
 | {result.revoked.length} shares stopped; {result.unresolved.length} still need review. | [L7575](../../app/one/location/page.tsx#L7422) |
@@ -1846,7 +1846,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 | Refresh your session before sending a location request. | [L8253](../../app/one/location/page.tsx#L8100) |
 | The selected people changed. Review who you want to ask. | [L8280](../../app/one/location/page.tsx#L8127) |
 | Location Request sent | [Ask for location](../../app/one/location/page.tsx#L8269), [direct Ask flow](../../components/location/ask/ask-for-location-flow.tsx#L269) |
-| Unlock One to create a public link. | [L8414](../../app/one/location/page.tsx#L8261) |
+| Unlock your vault to create a public link. | [L8414](../../app/one/location/page.tsx#L8261) |
 | Review this public link again. | [L8418](../../app/one/location/page.tsx#L8265), [L9736](../../app/one/location/page.tsx#L9582) |
 | A public-link operation is still finishing. Review its result first. | [L8420](../../app/one/location/page.tsx#L8267), [L9738](../../app/one/location/page.tsx#L9584) |
 | Location is not ready. Review the Location controls, then retry. | [L8433](../../app/one/location/page.tsx#L8280) |
@@ -1888,7 +1888,7 @@ Verbatim English literals, errors, accessible names and compact dynamic template
 
 | Exact text/template | Source line(s) |
 |---|---|
-| Unlock One to revoke the public link. | [L9731](../../app/one/location/page.tsx#L9577) |
+| Unlock your vault to revoke the public link. | [L9731](../../app/one/location/page.tsx#L9577) |
 | The command was canceled. | [L9734](../../app/one/location/page.tsx#L9580) |
 | The command changed. Review the link after unlocking. | [L9747](../../app/one/location/page.tsx#L9593) |
 | The service did not confirm revocation. | [L9748](../../app/one/location/page.tsx#L9594) |
@@ -2700,11 +2700,11 @@ Primary sources: [rename/add/code UI and destructive branches](../../components/
 [batch contract](../../lib/one-location/circle-invite-contract.ts#L1).
 
 All listed ordinary Circle calls require V; local missing-authority fallbacks
-are exact strings: `Unlock One before opening a Circle.`,
-`Unlock One before creating a Circle.`, `Unlock One before joining a Circle.`,
-`Unlock One before changing a Circle.`, `Unlock One before inviting people.`,
-`Unlock One before changing a Circle invitation.`,
-`Unlock One before leaving a Circle.`, `Unlock One before deleting a Circle.`.
+are exact strings: `Unlock your vault before opening a Circle.`,
+`Unlock your vault before creating a Circle.`, `Unlock your vault before joining a Circle.`,
+`Unlock your vault before changing a Circle.`, `Unlock your vault before inviting people.`,
+`Unlock your vault before changing a Circle invitation.`,
+`Unlock your vault before leaving a Circle.`, `Unlock your vault before deleting a Circle.`.
 These are separate from the Firebase-only onboarding bootstrap/preview paths.
 [Page guards](../../app/one/location/page.tsx#L8636).
 

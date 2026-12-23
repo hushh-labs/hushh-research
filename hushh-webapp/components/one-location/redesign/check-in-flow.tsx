@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { QUIET_FLOW_ACTION_CLASSNAME } from "@/components/app-ui/flow-actions";
@@ -429,7 +430,7 @@ export function CheckInFlow({
     continuation?: LocalActionContinuation, savedDraft?: PrivateCheckInDraft): Promise<LocalActionPreparation> => {
     const review = (summary: string): LocalActionPreparation => ({status:"blocked",gate:"navigation",waitForUser:true,
       route:"/one/location?action=check-in",summary});
-    if (!vm.userId) return {status:"blocked",gate:"input",summary:"Unlock One before sending this check-in."};
+    if (!vm.userId) return {status:"blocked",gate:"input",summary:vaultUnlockPrompt("before sending this check-in.")};
     let selectedIds = checkedIds, currentContacts = contacts, currentCircle = circleSelection;
     let reviewedPoint = confirmedPoint ?? point, draftNote = message.trim() || DEFAULT_CHECK_IN_MESSAGE;
     let duration = effectiveDuration, reviewTime = confirmedAt;

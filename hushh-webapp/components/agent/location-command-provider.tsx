@@ -193,7 +193,7 @@ function useCommandController(enabled = true) {
             latest.current.userId !== ownerId ||
             !latest.current.isVaultUnlocked
           )
-            throw new Error("Your session changed. Unlock to continue.");
+            throw new Error("Your session changed. Unlock your vault to continue.");
           if (connection.mode === "byok" && !connection.credential)
             throw new Error(
               "Reconnect your model key before using this command.",
