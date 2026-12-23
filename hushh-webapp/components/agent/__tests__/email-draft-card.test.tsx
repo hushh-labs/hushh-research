@@ -476,6 +476,49 @@ describe("EmailDraftCard", () => {
     expect(onDraftingChange).not.toHaveBeenCalledWith(true);
   });
 
+  it("keeps Save usable when the draft was refused before Gmail was asked", async () => {
+    vi.mocked(EmailDeliveryService.saveGmailDraft).mockRejectedValueOnce(
+      new EmailDeliveryError("The prepared message differs.", 409, "PRIVATE_EMAIL_REVIEW_REQUIRED"),
+    );
+    const onSaveStateChange = vi.fn();
+    render(
+      <EmailDraftCard
+        initialInstruction="Write a note"
+        onSaveStateChange={onSaveStateChange}
+        initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Hello", body: "Reviewed body" }}
+        getAuth={getAuth}
+        onRequireVault={vi.fn()}
+        onDismiss={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("one-email-draft-save-gmail"));
+    await waitFor(() => expect(onSaveStateChange).toHaveBeenLastCalledWith("idle", expect.any(String)));
+    fireEvent.click(screen.getByTestId("one-email-draft-save-gmail"));
+    await waitFor(() => expect(EmailDeliveryService.saveGmailDraft).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps typed text as typed when the editor was emptied first", async () => {
+    const onDraftChange = vi.fn();
+    render(
+      <EmailDraftCard
+        initialInstruction="Write a note"
+        onDraftChange={onDraftChange}
+        initialDraft={{ to: "pat@example.com", cc: "", bcc: "", subject: "Hello", body: "Old" }}
+        getAuth={getAuth}
+        onRequireVault={vi.fn()}
+        onDismiss={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    const editor = screen.getByTestId("one-email-draft-message");
+    editor.innerHTML = "Tom &amp; Jerry<div>Bye</div>";
+    fireEvent.input(editor);
+    await waitFor(() => expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      htmlBody: "<div>Tom &amp; Jerry<div>Bye</div></div>",
+    })));
+  });
+
   it("shows the resolved Drive file and recipient before a separate Send click", async () => {
     vi.mocked(EmailDeliveryService.prepare).mockResolvedValue({
       actionId: "action-drive",
