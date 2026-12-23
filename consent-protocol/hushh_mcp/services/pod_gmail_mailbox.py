@@ -1067,7 +1067,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
         except GmailApiError as exc:
             current()
-            if exc.code != "GMAIL_MODIFY_PERMISSION_REQUIRED":
+            if exc.code not in {"GMAIL_MODIFY_PERMISSION_REQUIRED", "GMAIL_PROVIDER_UNAVAILABLE"}:
                 raise
             # The permission is still held, so Google could not be reached. Asking the owner to
             # allow changes again would not help, and nothing was changed.
