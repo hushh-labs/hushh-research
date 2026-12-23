@@ -278,7 +278,7 @@ function ensureNativeTestBuildEnv() {
 
 function buildApp() {
   ensureNativeTestBuildEnv();
-  syncNativeFirebaseConfigs({ appRoot: repoRoot, monorepoRoot });
+  syncNativeFirebaseConfigs({ appRoot: repoRoot, monorepoRoot, platform: "android" });
 
   if (!googleServicesCandidates.some((candidate) => fs.existsSync(candidate))) {
     throw new Error(
