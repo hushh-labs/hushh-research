@@ -11,7 +11,7 @@ import { MailInboxChanges, type ChangeOutcome } from "@/lib/mail/mail-inbox-chan
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
 import { MailInboxList, type InboxItem } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
-import { savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
+import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
 import { MailPeople, mailSearchQuery, type MailSearch } from "@/lib/mail/mail-search-model";
@@ -195,7 +195,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const inside = !search && inInbox(section);
   const hidden = (item: InboxItem) => {
     const snooze = inside ? snoozes.get(snoozeKey(item)) : null;
-    return Boolean(snooze && snooze.item.source === item.source && snooze.until > now);
+    return Boolean(snooze && snooze.item.source === inboxSource(item) && snooze.until > now);
   };
   const visible = (rows: readonly InboxItem[] = []) => rows.flatMap((item) => (hidden(item) ? [] : changes.view(item, kind !== "mail") ?? []));
   const snoozed = [...snoozes.values()].filter((row): row is Snoozed => Boolean(row && row.until > now)).sort((a, b) => +a.until - +b.until);
@@ -236,7 +236,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const snooze = useCallback((row: InboxItem, until: Date | null) => {
     if (!onSnooze) return;
     // The Inbox is where it hides, so it is tied to the message the Inbox shows, wherever it was snoozed.
-    const item = { ...row, source: row.inbox_source ?? row.source };
+    const item = { ...row, source: inboxSource(row) };
     const key = snoozeKey(item);
     const id = `mail-snooze-${key}`;
     const put = (value: Snoozed | null | undefined) => setSnoozedHere((old) => {
@@ -268,7 +268,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (!inside || !onSnooze) return;
     for (const item of pages[page] ?? []) {
       const held = saved.get(snoozeKey(item));
-      if (!held || held.item.source === item.source || held.until <= now || woken.current.has(held.item.source)) continue;
+      if (!held || held.item.source === inboxSource(item) || held.until <= now || woken.current.has(held.item.source)) continue;
       woken.current.add(held.item.source);
       setSnoozedHere((old) => (old.get(snoozeKey(item)) ? old : new Map(old).set(snoozeKey(item), null)));
       void onSnooze(held.item, null).catch(() => undefined);

@@ -11,6 +11,9 @@ export type Snoozed = { item: InboxItem; until: Date };
 
 export const snoozeKey = ({ thread_ref }: Pick<InboxItem, "thread_ref">) => `thread:${thread_ref}`.slice(0, 64);
 
+/** The newest message in the Inbox itself. A part of it, such as Important, can show an older one. */
+export const inboxSource = (item: InboxItem) => item.inbox_source ?? item.source;
+
 export function snoozeMeta(item: InboxItem, state: "snoozed" | "dismissed"): MailReminder {
   return { account: item.box.account, connection: item.box.connection, subject: "conversation", item: snoozeKey(item), state, stamp: item.source, source: item.source };
 }

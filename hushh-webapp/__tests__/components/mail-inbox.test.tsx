@@ -584,6 +584,17 @@ describe("Inbox actions", () => {
     expect(subjects()[1]).toBe("work subject 2");
   });
 
+  it("takes back both of two quick changes when neither reached Gmail", async () => {
+    mail.act.mockImplementation(async () => { throw new Error("synthetic"); });
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(row(/^Star work subject 2$/));
+    fireEvent.click(tool("work subject 2", "Archive"));
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(subjects()[1]).toBe("work subject 2"));
+    expect(row(/^Star work subject 2$/)).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("reads the page again after a lost answer and never repeats the change", async () => {
     mail.act.mockImplementationOnce(async () => { throw new MailOutcomeUnknownError(); });
     show();

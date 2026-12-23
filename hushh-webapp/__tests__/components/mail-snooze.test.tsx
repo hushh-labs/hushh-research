@@ -88,6 +88,14 @@ it("keeps a saved snooze hidden until its time, lists it, and brings it back", a
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ source: mailOf("lunch").source }), null);
 });
 
+it("stays snoozed in a part of the Inbox that shows an older message of it", async () => {
+  mail.page.mockResolvedValue({ items: [{ ...mailOf("lunch"), inbox_source: mailOf("lunch", 2).source }, mailOf("lease")], next_cursor: null, total: 2 });
+  show([taskOf(mailOf("lunch", 2), later())]);
+  expect(await screen.findByText("lease subject")).toBeVisible();
+  expect(listed()).toEqual(["lease subject"]);
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("brings the email back early when a new message arrives, and cancels its reminder", async () => {
   mail.page.mockResolvedValue({ items: [mailOf("lunch", 2)], next_cursor: null, total: 1 });
   show([taskOf(mailOf("lunch"), later())]);
