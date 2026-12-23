@@ -440,6 +440,64 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it("resets warmed peer slots after vault lock so re-unlock mounts only the active tab first", async () => {
+    mountCounts.chatMounts = 0;
+    mountCounts.oneMounts = 0;
+    mountCounts.connectMounts = 0;
+    mountCounts.feedMounts = 0;
+
+    const view = render(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    await screen.findByTestId("retained-chat-surface");
+
+    // Visit Dashboard, Connect, and Feed so all four slots are warmed.
+    for (const slot of ["dashboard", "connect", "feed", "chat"] as const) {
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot={slot}
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+    }
+    expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-connect-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-feed-surface")).toBeInTheDocument();
+
+    // Actual vault lock tears down the admitted inner deck.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled={false}
+        activeSlot={null}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+
+    // Re-unlock on Chat: ONLY Chat may mount on the first unlocked render
+    // (zero four-tab simultaneous recreation storm).
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    expect(screen.getByTestId("retained-chat-surface")).toBeInTheDocument();
+    expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-feed-surface")).toBeNull();
+    view.unmount();
+  });
 });
 
 describe("retained deck admission across a session recheck", () => {
