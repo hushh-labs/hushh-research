@@ -2265,6 +2265,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "api_dependencies": [],
@@ -9614,9 +9615,9 @@
           "playbook_id": "route.one.setup",
           "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
           "screen": "one_setup_hub",
-          "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
           "proactivity": "on_entry",
-          "primary_action_id": "setup.open_cloud",
+          "primary_action_id": "setup.hub_continue",
           "happy_path_action_ids": [
             "setup.open_cloud",
             "setup.open_gmail",
@@ -12677,5 +12678,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "bbbd31e480a6a5e33e911a99125266485f464287f2ba4713dea0a938cfff3277"
+  "content_sha256": "7b56d70b79e6769285c8184c5892ce478aa9ef8d18903f0838dc1d5d4d31211a"
 }

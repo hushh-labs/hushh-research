@@ -9,6 +9,10 @@ import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => null,
+}));
+
 const schedule = vi.hoisted(() => ({
   owner: "owner",
   hosting: vi.fn(),
@@ -315,13 +319,13 @@ describe("OneDashboardPage", () => {
       financeSetupFromOne,
     );
     const rosterOrder = [
+      "consent",
       "location",
       "gmail",
       "calendar",
       "finance",
       "ria",
       "wallet",
-      "consent",
       "pkm",
       "files",
       "messages",
@@ -393,13 +397,13 @@ describe("OneDashboardPage", () => {
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
-    // and Consent remain direct workspaces and do not inflate setup progress.
+    // and Access remain direct workspaces and do not inflate setup progress.
     expect(container.querySelectorAll('a[aria-label^="Open "]').length).toBe(12);
     expect(
       screen.getByRole("link", { name: "Open Memory" }).getAttribute("href"),
     ).toBe(ROUTES.PKM);
     expect(
-      screen.getByRole("link", { name: "Open Consent" }).getAttribute("href"),
+      screen.getByRole("link", { name: "Open Access" }).getAttribute("href"),
     ).toContain(ROUTES.CONSENTS);
     expect(
       screen.queryByRole("link", { name: "Open Information Marketplace" }),
@@ -524,6 +528,7 @@ describe("OneDashboardPage", () => {
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
     const list = within(screen.getByTestId("one-agents-list"));
+    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Access" }));
     expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);
