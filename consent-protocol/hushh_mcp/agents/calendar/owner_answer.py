@@ -48,6 +48,21 @@ _WITHDRAW_NEXT = re.compile(
     r"(?:meeting|event|booking|invite)|nahi|nahin|नहीं"
 )
 
+# Every word a pure change of time can hold. It is a closed list on purpose: one word outside
+# it, such as a name, a yes, a no or "everyone", means the message says something more.
+_CLOCK = re.compile(r"\d{1,4}(?:am|pm|h|hr|hrs|m|min|mins|st|nd|rd|th)?")
+_WHEN = frozenset(
+    "today tomorrow tmrw tmr tmw tonight noon midnight morning afternoon evening earlier later "
+    "monday tuesday wednesday thursday friday saturday sunday aaj kal parso subah shaam baje "
+    "आज कल परसों बजे".split()
+)
+_ABOUT_TIME = _WHEN | frozenset(
+    "a an am and at by change for from half hour hours hr hrs instead it its just lets make "
+    "meeting min mins minute minutes move of ok okay on only please pls pm push reschedule set "
+    "shift start starting the then time timing till to until actually karo kar do ko pe par "
+    "करो कर दो को पर".split()
+)
+
 
 def _plain(text: str) -> str:
     """Casefolded words. Letters, digits, their marks and ``@`` stay; the rest separates."""
@@ -120,6 +135,14 @@ def takes_several(text: str, numbers: set[int]) -> bool:
     return takes_all(text) or (not _NO.search(plain) and any(numbers <= run for run in runs))
 
 
+def only_sets_time(text: str) -> bool:
+    """Whether every word is about when, so the message says nothing about who comes."""
+    words = _plain(text).split()
+    clocks = {word for word in words if _CLOCK.fullmatch(word)}
+    says_when = bool(clocks or _WHEN & set(words))
+    return says_when and all(word in clocks or word in _ABOUT_TIME for word in words)
+
+
 def withdraws(text: str, *, card_just_shown: bool) -> bool:
     """Whether the whole message only withdraws the prepared card."""
     plain = _plain(text)
@@ -131,6 +154,7 @@ __all__ = [
     "agrees_to_remove",
     "declines",
     "holds",
+    "only_sets_time",
     "picks",
     "sets_aside",
     "starts_another",

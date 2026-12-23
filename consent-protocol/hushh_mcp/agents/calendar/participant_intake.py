@@ -423,9 +423,12 @@ async def read_participants(
     known_words = _known_words(messages, known or [], [*names, *(left_out or ())])
     if known_words:
         request["maybe_people"] = known_words
-    intake = await _first_good_reading(
-        context, request, messages, names, known_words, left_out or []
-    )
+    from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
+    with turn_stage("people_reading"):
+        intake = await _first_good_reading(
+            context, request, messages, names, known_words, left_out or []
+        )
     if intake is None:
         context.state[STATE_UNREAD] = turn
         logger.info("calendar.participant_intake outcome=unread")

@@ -572,8 +572,10 @@ def _evidence(context: Any, turn: str) -> _Evidence:
     return _Evidence(turn=turn)
 
 
-def _exact_answer(context: Any, messages: list[str], held: list[Guest]) -> ParticipantIntake | None:
-    """A reply that is only an offered number or one mailbox needs no second reading."""
+def _exact_answer(
+    context: Any, messages: list[str], held: list[Guest], known: Collection[str] = ()
+) -> ParticipantIntake | None:
+    """A reply that is only an offered number, one mailbox or a new time needs no reading."""
     if len(messages) != 1:
         return None
     text = messages[0].strip()
@@ -581,6 +583,15 @@ def _exact_answer(context: Any, messages: list[str], held: list[Guest]) -> Parti
     offered = {row.get("number") for g in held if g.open for row in _offers(g.lookup)}
     if text.isdecimal() and int(text) in offered:
         reading.chosen.append(Chosen(phrase=text, message_index=0))
+        return reading
+    # "make it 2" could take choice 2, and "move it to May" could mean May. Those are read.
+    names = {word for name in known for word in normalize_spoken_name(name).split()}
+    if (
+        held
+        and not offered
+        and owner_answer.only_sets_time(text)
+        and not names & set(normalize_spoken_name(text).split())
+    ):
         return reading
     if _usable_address(text) != text.casefold():
         return None
@@ -620,7 +631,7 @@ async def _read_request(
     """The intake for these messages, read once however many calls this turn makes."""
     if not messages:
         return nobody_said()
-    if (exact := _exact_answer(context, messages, held)) is not None:
+    if (exact := _exact_answer(context, messages, held, known)) is not None:
         return exact
     on_list = [
         *({"name": guest.name, "settled": not guest.open} for guest in held),
@@ -950,7 +961,16 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     known = _known_names(context, rows)
     waiting_names = basis.unplaced if basis else []
     left_out = [guest.name for guest in history]
-    intake = await _read_request(context, action, messages, held, waiting_names, known, left_out)
+    limited = connections_only(context)
+    # Everyone in this call is looked up whatever the reading says, so both start at once.
+    # The owner's own limits on where to look come from their words and apply the same.
+    sooner = list(dict.fromkeys([*(guest.name for guest in held if guest.open), *names]))
+    limits = reach(context, user_id, sooner)
+    intake, early = await asyncio.gather(
+        _read_request(context, action, messages, held, waiting_names, known, left_out),
+        lookup_people(user_id, sooner, rows=rows, **limits),
+    )
+    searched = {normalize_spoken_name(name) for name in limits["directory_names"]}
     unsure = (
         left_unsure(
             intake,
@@ -1017,17 +1037,26 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         [*(basis.unplaced if basis else ()), *(one.phrase for one in wanted)], held
     )
     first = [guest.name for guest in held if guest.open] + [n for n in asked_for if "@" not in n]
-    limited = connections_only(context)
     look = reach(context, user_id, [*first, *names])
     may_search = {normalize_spoken_name(name) for name in look.pop("directory_names")}
     if not limited:
         may_search |= {g.said for g in held if g.said and g.said == normalize_spoken_name(g.name)}
-    lookups = {
-        normalize_spoken_name(person.name): person
-        for person in await lookup_people(
-            user_id, first, directory_names=may_search, rows=rows, **look
-        )
-    }
+
+    async def looked_up(wanted: list[str], allowed: set[str]) -> dict[str, PersonLookup]:
+        """The early answers, and a new lookup for anyone who may now be searched further."""
+        ready = {
+            key: person
+            for person in early
+            if (key := normalize_spoken_name(person.name)) not in allowed - searched
+        }
+        keys = {normalize_spoken_name(name) for name in wanted}
+        missing = [name for name in wanted if normalize_spoken_name(name) not in ready]
+        found = await lookup_people(user_id, missing, directory_names=allowed, rows=rows, **look)
+        return {key: one for key, one in ready.items() if key in keys} | {
+            normalize_spoken_name(person.name): person for person in found
+        }
+
+    lookups = await looked_up(first, may_search)
     waiting = [
         *(_Asked(g.name, g.lookup, g.offered) for g in held if g.open),
         *(
@@ -1043,15 +1072,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     chosen_names = {normalize_spoken_name(form) for form, chosen in forms.values() if chosen}
     rest = [name for name in names if normalize_spoken_name(name) not in lookups]
     if rest:
-        found = await lookup_people(
-            user_id,
-            rest,
-            # Taking a suggestion One read out is the owner's own word for that name.
-            directory_names=may_search | (set() if limited else chosen_names),
-            rows=rows,
-            **look,
-        )
-        lookups |= {normalize_spoken_name(person.name): person for person in found}
+        # Taking a suggestion One read out is the owner's own word for that name.
+        lookups |= await looked_up(rest, may_search | (set() if limited else chosen_names))
     note_people(context, user_id, list(lookups.values()))
 
     roster = load_roster(context, action, target) or GuestRoster(
