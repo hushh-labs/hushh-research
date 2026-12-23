@@ -15,20 +15,28 @@ vi.mock("@/lib/services/secure-durable-resource-service", () => ({
 }));
 
 import { createChatMemoryRuntime } from "../chat-memory-runtime";
-import { reportMemoryRemoval } from "../memory-removal-receipt";
+import { memoryRemovalForAgent, reportMemoryRemoval, sayMemoryRemovalsInChat, type MemoryRemovalNote } from "../memory-removal-receipt";
 import { emptyMemoryV2, type MemoryV2OwnerRequest } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
+const failed = (why: string, retry = "I'll try again soon. ") =>
+  `I couldn't remove that from your memory. ${why} ${retry}You can also remove it yourself in Memory.`;
+const UNSAFE = "The update didn't pass the safety check that protects your other facts, so nothing was changed.";
+const REMOVED = "I removed that from your memory.";
 const FACT = "- Favourite flower is marigold";
 let markdown: string;
 let checkpoint: unknown;
 let unlocked: boolean;
+let openConversation: string | null;
+let said: MemoryRemovalNote[];
+let closeChat: () => void;
 let dropped: ReturnType<typeof vi.fn>;
 let runtime: ReturnType<typeof createChatMemoryRuntime> | null = null;
 const pages = (...facts: string[]) => emptyMemoryV2().replace("## Facts", `## Facts\n\n${facts.join("\n")}`);
-const heard = () => [mocks.toast, mocks.toast.success, mocks.toast.warning, mocks.toast.error]
+const toasts = () => [mocks.toast, mocks.toast.success, mocks.toast.warning, mocks.toast.error]
   .flatMap((toast) => toast.mock.calls.map(([text]) => text as string));
+const heard = () => [...said.map(({ text }) => text), ...toasts()];
 
 /** One owner message, through the real chat memory run, the real report and the real sandbox copy. */
 async function say(content: string, rewrite: (current: string) => string | Promise<string>,
@@ -48,6 +56,13 @@ async function say(content: string, rewrite: (current: string) => string | Promi
 beforeEach(() => {
   vi.clearAllMocks();
   unlocked = true;
+  said = [];
+  openConversation = "chat";
+  closeChat = sayMemoryRemovalsInChat((note) => {
+    if (note.conversationId !== openConversation) return false;
+    said.push(note);
+    return true;
+  });
   dropped = vi.fn();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 1 });
@@ -61,7 +76,7 @@ beforeEach(() => {
   });
   mocks.pod.mockImplementation(async () => new Response('{"stored":true}'));
 });
-afterEach(() => { runtime?.clear(); runtime = null; advanceVaultSessionEpoch(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { closeChat(); runtime?.clear(); runtime = null; advanceVaultSessionEpoch(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("what the app says after One is asked to forget something", () => {
   const forget = (current: string) => current.replace(`${FACT}\n`, "");
@@ -74,7 +89,9 @@ describe("what the app says after One is asked to forget something", () => {
     expect(JSON.parse(mocks.pod.mock.calls[0]![1].body).markdown).not.toContain("marigold");
     expect(heard()).toEqual([]);
     answer(new Response('{"stored":true}'));
-    await vi.waitFor(() => expect(heard()).toEqual(["Removed from your memory."]));
+    await vi.waitFor(() => expect(heard()).toEqual([REMOVED]));
+    expect(memoryRemovalForAgent("chat")).toContain(REMOVED);
+    expect(memoryRemovalForAgent("other")).toBe("");
   });
 
   it.each([
@@ -84,35 +101,43 @@ describe("what the app says after One is asked to forget something", () => {
   ])("does not confirm when the private agent %s", async (_case, reply) => {
     mocks.pod.mockImplementation(reply);
     await say("Forget my favourite flower", forget);
-    await vi.waitFor(() => expect(mocks.toast.warning).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(said).toHaveLength(1));
     expect(mocks.pod).toHaveBeenCalled();
-    expect(heard()[0]).toContain("not confirmed yet");
-    expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(heard()[0]).toContain("hasn't confirmed it");
+    expect(toasts()).toEqual([]);
   });
 
   it("says so once when the removal could not be saved", async () => {
     await say("Forget my favourite flower", () => { throw new Error("offline"); });
-    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(said).toHaveLength(1));
     await runtime!.trigger("remember").catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve));
-    expect(heard()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]);
+    expect(heard()).toEqual([failed("Something went wrong on my side.")]);
+    expect(said[0]!.failed).toBe(true);
     expect(mocks.pod).not.toHaveBeenCalled();
     // A second request that fails is news, even while the first still waits.
     await runtime!.registerSnapshot({ conversationId: "chat",
       messages: [{ id: "later", conversationId: "chat", role: "user", content: "Drop my address from what you know" }] });
     await runtime!.trigger("remember").catch(() => undefined);
-    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(said).toHaveLength(2));
   });
+
+  it.each([["another conversation is open", "other"], ["no chat is open", null]])(
+    "uses a toast when %s", async (_case, open) => {
+      if (open) openConversation = open; else closeChat();
+      await say("Forget my favourite flower", () => { throw new Error("offline"); });
+      await vi.waitFor(() => expect(toasts()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]));
+      expect(said).toEqual([]);
+    });
 
   it("says nothing was removed when the memory still holds every fact", async () => {
     await say("Forget my shoe size", (current) => current);
     await vi.waitFor(() => expect(heard()).toHaveLength(1));
-    expect(heard()[0]).toContain("No saved fact was removed.");
+    expect(heard()[0]).toContain("I didn't remove any saved fact.");
   });
 
-  const UPDATED = "Your memory was updated. You can check what is saved in Memory.";
-  const NOTHING = "No saved fact was removed. You can check what is saved in Memory.";
-  const REMOVED = "Removed from your memory.";
+  const UPDATED = "I updated your memory. You can check what is saved in Memory.";
+  const NOTHING = "I didn't remove any saved fact. You can check what is saved in Memory.";
   it.each([
     ["part of a line", "Forget that I like marigold", ["Likes roses, lilies and marigold"], ["Likes roses and lilies"], REMOVED],
     ["a line cut and reworded", "Forget my street", ["Lives at 12 Main Street, Pune"], ["Lives in Pune"], REMOVED],
@@ -154,7 +179,7 @@ describe("what the app says after One is asked to forget something", () => {
       return load();
     });
     await say("Forget my favourite flower", forget);
-    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
+    await vi.waitFor(() => expect(said).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(heard()).toEqual([REMOVED]);
   });
@@ -163,7 +188,42 @@ describe("what the app says after One is asked to forget something", () => {
     await say("Forget my favourite flower. I also moved to Goa.", () => "not a memory document");
     for (let run = 0; run < 2; run += 1) await runtime!.trigger("remember").catch(() => undefined);
     await vi.waitFor(() => expect(dropped).toHaveBeenCalledOnce());
-    expect(heard()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]);
+    expect(heard()).toEqual([failed(UNSAFE), failed(UNSAFE, "")]);
+  });
+
+  it.each([
+    ["POD_DEVICE_OFFLINE", "This device couldn't reach your private agent. Check your internet connection."],
+    ["Failed to fetch", "Your private agent didn't answer."],
+    ["OWNER_AI_KEY_REFUSED", "Your AI provider refused your key. Check it in your AI settings."],
+    ["OWNER_AI_QUOTA_EXCEEDED", "Your AI provider says your key is out of quota for now."],
+    ["MEMORY_REWRITE_UNAVAILABLE", "The AI that updates your memory didn't answer."],
+    ["MEMORY_REWRITE_FAILED_503", "The AI that updates your memory didn't answer."],
+    ["secret detail from a server", "Something went wrong on my side."],
+  ])("gives the reason for %s", async (code, why) => {
+    await say("Forget my favourite flower", () => { throw new Error(code); });
+    await vi.waitFor(() => expect(heard()).toEqual([failed(why)]));
+    expect(memoryRemovalForAgent("chat")).toContain(why);
+  });
+
+  it("says the memory could not be saved, then that a later try worked", async () => {
+    mocks.replace.mockImplementationOnce(async () => ({ success: false }));
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(heard()).toEqual([failed("The change couldn't be saved.")]));
+    await runtime!.trigger("remember");
+    await vi.waitFor(() => expect(said.at(-1)!.text).toBe(REMOVED));
+    expect(memoryRemovalForAgent("chat")).not.toContain("couldn't");
+  });
+
+  it("says when the memory kept changing somewhere else", async () => {
+    mocks.replace.mockImplementation(async () => ({ success: false, conflict: true }));
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(heard()).toEqual([failed("Your memory was being changed somewhere else at the same time.")]));
+  });
+
+  it("follows up on a request our phrases miss when the rewrite names it", async () => {
+    const ask = "My favourite flower is nobody's business, lose it";
+    await say(ask, forget, [{ page: "memory", action: "remove", quote: ask }]);
+    await vi.waitFor(() => expect(heard()).toEqual([REMOVED]));
   });
 
   it.each(["Delete that", "Delete my subscription"])("does not answer %j with what memory holds", async (ask) => {

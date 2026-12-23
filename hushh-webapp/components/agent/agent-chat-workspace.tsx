@@ -17,6 +17,7 @@ import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-c
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import { useChatMemory } from "@/lib/agent/use-chat-memory";
+import { memoryRemovalForAgent, sayMemoryRemovalsInChat, toastMemoryRemoval, type MemoryRemovalNote } from "@/lib/agent/memory-removal-receipt";
 import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
@@ -3110,6 +3111,21 @@ export function AgentChatWorkspace({
     userId: applicationOwnerId, vaultKey, vaultEpoch: vaultSessionEpoch,
     getToken: getVaultOwnerToken, vaultOwnerToken, conversationId, messages,
   });
+  const [memoryRemovalNotes, setMemoryRemovalNotes] = useState<MemoryRemovalNote[]>([]);
+  useEffect(() => sayMemoryRemovalsInChat((note) => {
+    if (note.conversationId !== conversationIdRef.current) return false;
+    setMemoryRemovalNotes((current) => [...current, note]);
+    return true;
+  }), []);
+  // One follows up after its reply, never in the middle of it.
+  useEffect(() => {
+    if (isStreaming || !memoryRemovalNotes.length) return;
+    setMemoryRemovalNotes([]);
+    const here = memoryRemovalNotes.filter((note) => note.conversationId === conversationId);
+    for (const note of memoryRemovalNotes) if (!here.includes(note)) void toastMemoryRemoval(note);
+    setMessages((current) => [...current, ...here.map(({ text, failed }) => ({ id: `memory-removal-${crypto.randomUUID()}`,
+      role: "assistant" as const, text, ...stampNow(), status: failed ? "error" as const : "done" as const, ephemeral: true, renderAsPlainAssistantMessage: true }))]);
+  }, [conversationId, isStreaming, memoryRemovalNotes]);
   // The prompt the queue is running now: dequeued, its turn not yet ended.
   const runningPromptIdRef = useRef<string | null>(null);
   const operationQueueRef = useRef(
@@ -11271,7 +11287,8 @@ export function AgentChatWorkspace({
         loadConnectorConfigurations,
         // Receipt, Soul.md (or the memory-unavailable status), today's activity, then the Live Mirror block, last.
         pkmContext: composeAgentPkmContext({
-          receipt: latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+          receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+            memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
           memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
           // v2 owners: raw unsaved turns from other chats are not injected; the
           // single memory.md is the only long-term memory a fresh chat reads.

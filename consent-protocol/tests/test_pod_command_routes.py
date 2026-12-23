@@ -86,7 +86,7 @@ async def test_queued_command_deadline_releases_drain_permit_without_model_work(
 
 @pytest.mark.parametrize("operation", ["proposals", "rewrite"])
 async def test_memory_preparation_refuses_wrong_owner_and_device_before_generation(
-    tmp_path, hub_key, monkeypatch, operation
+    tmp_path, hub_key, monkeypatch, caplog, operation
 ):
     from api.routes.one import pod_pkm_preparation as preparation
     from tests.test_pod_session_authority import USER
@@ -201,6 +201,16 @@ async def test_memory_preparation_refuses_wrong_owner_and_device_before_generati
             )
             assert response.status_code == 503
             assert response.json() == {"detail": {"code": "MEMORY_REWRITE_UNAVAILABLE"}}
+            assert "pod_memory.rewrite_failed error=RuntimeError" in caplog.text
+            assert "Private model details" not in caplog.text
+            refusal = {"code": "OWNER_AI_QUOTA_EXCEEDED", "provider": "gemini"}
+            monkeypatch.setattr(preparation, "owner_ai_refusal", lambda *_: refusal)
+            response = client.post(
+                "/api/one/pod/memory/rewrite",
+                json=body(USER),
+                headers={"Authorization": "Bearer " + app_token},
+            )
+            assert (response.status_code, response.json()) == (503, {"detail": refusal})
 
 
 async def test_private_memory_model_port_never_builds_managed_fallback(monkeypatch):
