@@ -78,6 +78,11 @@ export function ConnectPersonRow({
   className?: string;
 }) {
   const IdentityControl = leadingInteractive || supplement ? PersonSelectionSurface : "button";
+  const secondaryText = description ? (
+    <span data-slot="settings-row-description" className="block w-fit min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere]">
+      {description}
+    </span>
+  ) : null;
   const identity = (
     <>
       {/* Centered on the text block, as in Feed's rows: pinned to the top it sat above
@@ -86,25 +91,18 @@ export function ConnectPersonRow({
         {leading}
       </span>
       <span data-slot="settings-row-identity" className="min-w-0">
-        <span className="flex min-w-0 items-center gap-x-1.5">
-          <span data-slot="settings-row-title" className="min-w-0 whitespace-normal [overflow-wrap:anywhere] group-hover/connect-person:text-[color:var(--app-accent)]">
-            {title}
-          </span>
+        <span data-slot="settings-row-title" className="block w-fit min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] group-hover/connect-person:text-[color:var(--app-accent)]">
+          {title}
         </span>
-        {description || supplement ? (
+        {supplement ? (
           <span className="flex min-w-0 items-center gap-x-1.5">
-            {description ? (
-              <span data-slot="settings-row-description" className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-                {description}
-              </span>
-            ) : null}
+            {secondaryText}
             {supplement}
           </span>
-        ) : null}
+        ) : secondaryText}
       </span>
     </>
   );
-  const identityClassName = PERSON_ROW_IDENTITY_CLASSNAME;
 
   return (
     <div
@@ -113,23 +111,22 @@ export function ConnectPersonRow({
       data-voice-label={voiceLabel}
       className={cn(PERSON_ROW_CLASSNAME, className)}
     >
-      <div className="min-w-0">
-        {onOpen ? (
-          <IdentityControl
-            type="button"
-            onClick={onOpen}
-            aria-label={openLabel}
-            className={cn(
-              identityClassName,
-              "group/connect-person rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] active:opacity-80",
-            )}
-          >
-            {identity}
-          </IdentityControl>
-        ) : (
-          <div className={identityClassName}>{identity}</div>
-        )}
-      </div>
+      {onOpen ? (
+        <IdentityControl
+          data-slot="person-row-identity"
+          type="button"
+          onClick={onOpen}
+          aria-label={openLabel}
+          className={cn(
+            PERSON_ROW_IDENTITY_CLASSNAME,
+            "group/connect-person rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] active:opacity-80",
+          )}
+        >
+          {identity}
+        </IdentityControl>
+      ) : (
+        <div data-slot="person-row-identity" className={PERSON_ROW_IDENTITY_CLASSNAME}>{identity}</div>
+      )}
       {trailing ? (
         <div
           data-slot="settings-row-trailing"

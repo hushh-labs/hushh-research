@@ -593,19 +593,26 @@ export async function loadAgentChatConversationHistory(input: {
   if (existing) return existing;
 
   const generation = generationFor(input.userId);
+  // A direct transcript open can beat drawer hydration after a reload. Join
+  // the device read before publishing so a partial entry cannot shadow the list.
+  const hydration = !entry && canSealOwnerUiCache(input.vaultKey)
+    ? hydrateAgentChatHistoryFromEncryptedCache(input).catch(() => null)
+    : null;
   const request = getAgentChatHistory({
     conversationId: input.conversationId,
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
     limit: MESSAGE_LIMIT,
   })
-    .then((messages: AgentChatHistoryList) => {
+    .then(async (messages: AgentChatHistoryList) => {
+      if (hydration) await hydration;
       assertCurrentGeneration(input.userId, generation);
       const current = entriesByUser.get(input.userId) || {
         conversations: [],
         messagesByConversation: new Map<string, AgentChatMessage[]>(),
         paginationByConversation: new Map<string, ConversationPaginationState>(),
-        cachedAt: Date.now(),
+        // Only a list response can establish an authoritative empty list.
+        cachedAt: 0,
       };
       const overlays = current.locationRepliesByConversation ?? new Map<string, AgentChatMessage[]>();
       const local = discardRedactedLocationReplies(collectLocationReplies(input.conversationId,

@@ -154,6 +154,10 @@ const FEED_VOICE_ACTIONS = listKaiActionsForSurface({ screen: "one_feed" })
     purpose: action.meaning.split(/(?<=[.!?])\s/)[0] || action.meaning,
   }));
 
+function notifyItemKept() {
+  toast.success("Kept in Feed");
+}
+
 export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
   attentionCaseId?: string | null; onAttentionCaseClose?: () => void;
 } = {}) {
@@ -1181,7 +1185,7 @@ function FeedPageSession({
                           }
                           onOpen={openItem}
                           onRemove={removeItem}
-                          onKeep={() => toast.success("Kept in Feed")}
+                          onKeep={notifyItemKept}
                           removing={removingItemId === item.id}
                         />
                       ))}
