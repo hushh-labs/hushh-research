@@ -1407,7 +1407,7 @@ describe("ProfileReceiptsPage", () => {
         "Mail needs to be reconnected before it can sync your receipts.",
       ),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Reconnect Mail" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByText("Couldn’t finish scanning your receipts.")).toBeNull();
     // Read once, never retried; the real connection state is re-read.
@@ -1921,8 +1921,8 @@ describe("ProfileReceiptsPage", () => {
         "aria-busy", "true",
       );
       expect(panel.getByRole("heading", { name: /checking your gmail status/i })).toBeVisible();
-      expect(panel.getByText(/your mail connection details will appear here when ready/i)).toBeVisible();
-      expect(panel.queryByRole("button", { name: /^connect mail$/i })).toBeNull();
+      expect(panel.getByText(/your gmail connection details will appear here when ready/i)).toBeVisible();
+      expect(panel.queryByRole("button", { name: /^connect gmail$/i })).toBeNull();
     }
   });
 
@@ -1963,9 +1963,9 @@ describe("ProfileReceiptsPage", () => {
 
     expect(screen.queryByText("Stored Shop")).toBeNull();
     expect(
-      screen.getByRole("heading", { name: /reconnect mail/i }),
+      screen.getByRole("heading", { name: /reconnect gmail/i }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: /connect mail/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /connect gmail/i })).toBeTruthy();
     expect(screen.queryByText(/mail is currently disconnected/i)).toBeNull();
     expect(screen.queryByText(/shopping summary/i)).toBeNull();
     expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
@@ -2000,7 +2000,7 @@ describe("ProfileReceiptsPage", () => {
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
     expect(
-      screen.getByRole("heading", { name: /mail not connected/i }),
+      screen.getByRole("heading", { name: /gmail not connected/i }),
     ).toBeTruthy();
     expect(
       within(screen.getByRole("tabpanel", { name: "Receipts" })).getByText(
@@ -2009,10 +2009,10 @@ describe("ProfileReceiptsPage", () => {
     ).toBeTruthy();
     expect(screen.queryByText("0 receipts")).toBeNull();
     expect(
-      screen.getAllByRole("button", { name: /connect mail/i }),
+      screen.getAllByRole("button", { name: /connect gmail/i }),
     ).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
     await waitFor(() => {
       expect(mocks.gmailOAuthPopup.open).toHaveBeenCalledWith(
         mocks.gmailOAuthPopup.attempt,
@@ -2060,7 +2060,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
     await waitFor(() => {
       expect(mocks.gmailOAuthPopup.navigate).toHaveBeenCalled();
     });
@@ -2114,7 +2114,7 @@ describe("ProfileReceiptsPage", () => {
     });
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
     await waitFor(() => expect(mocks.gmailOAuthPopup.navigate).toHaveBeenCalled());
     mocks.gmailOAuthPopup.popup.closed = true;
 
@@ -2124,7 +2124,7 @@ describe("ProfileReceiptsPage", () => {
       ),
     );
     expect(mocks.toast.success).not.toHaveBeenCalledWith(
-      "Mail connected. You can finish setup when ready.",
+      "Gmail connected. You can finish setup when ready.",
     );
   });
 
@@ -2155,7 +2155,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
     await waitFor(() => {
       expect(mocks.gmailOAuthPopup.navigate).toHaveBeenCalled();
     });
@@ -2232,13 +2232,13 @@ describe("ProfileReceiptsPage", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
     expect(
-      await screen.findByRole("button", { name: /connect mail/i }),
+      await screen.findByRole("button", { name: /connect gmail/i }),
     ).toBeVisible();
 
     // Follow-ups uses the same connection recovery as the other Mail tabs.
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
     expect(
-      screen.getByRole("button", { name: /^connect mail$/i }),
+      screen.getByRole("button", { name: /^connect gmail$/i }),
     ).toBeVisible();
   });
 
@@ -2275,7 +2275,7 @@ describe("ProfileReceiptsPage", () => {
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByTestId("mail-followups")).toBeNull();
     expect(screen.queryByRole("region", { name: "Mail tools" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Mail not connected" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Gmail not connected" })).toBeNull();
   });
 
   it("never lets a stale KYC value select a Mail tab", async () => {
@@ -2290,12 +2290,12 @@ describe("ProfileReceiptsPage", () => {
     render(<ProfileReceiptsPage surface="kyc" />);
 
     expect(screen.queryByRole("tab")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Mail not connected" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Gmail not connected" })).toBeVisible();
     // One accessible connection action.
     expect(screen.queryByText("KYC requests")).toBeNull();
     expect(screen.getAllByRole("button", { name: /connect (g)?mail/i })).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /^connect mail$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^connect gmail$/i }));
     await waitFor(() =>
       expect(GmailReceiptsService.startConnect).toHaveBeenCalledWith(
         expect.objectContaining({ userId: "user-123", purpose: "full" }),
@@ -2310,9 +2310,9 @@ describe("ProfileReceiptsPage", () => {
       makeGmailView({ ...view, status: { ...view.status, revoked: true } }),
     );
     render(<ProfileReceiptsPage surface="kyc" />);
-    expect(screen.getByRole("heading", { name: "Reconnect Mail" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Reconnect Mail" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Connect Mail" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Reconnect Gmail" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect Gmail" })).toBeNull();
   });
 
   it("keeps the status card and its retry on the KYC screen when Gmail status fails", () => {
@@ -2332,7 +2332,7 @@ describe("ProfileReceiptsPage", () => {
     }));
     const { rerender } = render(<ProfileReceiptsPage />);
     expect(
-      await screen.findByRole("button", { name: /connect mail/i }),
+      await screen.findByRole("button", { name: /connect gmail/i }),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: /disconnect/i }),
@@ -2439,7 +2439,7 @@ describe("ProfileReceiptsPage", () => {
     try {
       render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-      fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+      fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
 
       await waitFor(() => {
         expect(GmailReceiptsService.startConnect).toHaveBeenCalledWith({
@@ -2472,7 +2472,7 @@ describe("ProfileReceiptsPage", () => {
     (mocks.gmailOAuthPopup as { popup: typeof retainedPopup | null }).popup = null;
     try {
       render(ui);
-      fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+      fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
       await waitFor(() =>
         expect(assignWindowLocation).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth"),
       );
@@ -2531,7 +2531,7 @@ describe("ProfileReceiptsPage", () => {
     (mocks.gmailOAuthPopup as { popup: typeof retainedPopup | null }).popup = null;
     try {
       render(<ProfileReceiptsPage surface="kyc" />);
-      fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+      fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
       await waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
     } finally {
       (mocks.gmailOAuthPopup as { popup: typeof retainedPopup | null }).popup = retainedPopup;
@@ -2569,7 +2569,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage journeyVariant="onboarding" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
 
     await waitFor(() => {
       expect(GmailReceiptsService.startNativeConnect).toHaveBeenCalledWith({
@@ -2590,7 +2590,7 @@ describe("ProfileReceiptsPage", () => {
       });
     });
     await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith(
-      "Mail connected. You can read and send after reviewing each email.",
+      "Gmail connected. You can read and send after reviewing each email.",
     ));
     expect(mocks.toast.error).not.toHaveBeenCalled();
     expect(mocks.gmailOAuthPopup.open).not.toHaveBeenCalled();
@@ -2631,7 +2631,7 @@ describe("ProfileReceiptsPage", () => {
     mocks.hushhAuth.connectGmail.mockRejectedValueOnce(cancellation);
 
     render(<ProfileReceiptsPage journeyVariant="onboarding" />);
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
 
     await waitFor(() => {
       expect(
@@ -2682,7 +2682,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage journeyVariant="onboarding" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /connect mail/i }));
+    fireEvent.click(screen.getByRole("button", { name: /connect gmail/i }));
 
     await waitFor(() => {
       expect(
@@ -3003,10 +3003,10 @@ describe("ProfileReceiptsPage", () => {
     await waitFor(() => {
       expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1);
     });
-    expect(mocks.toast.promise).toHaveBeenCalledWith(expect.any(Promise), expect.objectContaining({ loading: "Disconnecting Mail..." }));
+    expect(mocks.toast.promise).toHaveBeenCalledWith(expect.any(Promise), expect.objectContaining({ loading: "Disconnecting Gmail..." }));
     // Whether saved receipts remain is read after the disconnect stopped every receipt sync.
     const [disconnected, toastOptions] = mocks.toast.promise.mock.calls.at(-1)!;
-    expect(toastOptions.success(await disconnected)).toBe("Mail disconnected. Saved receipts stay; reconnect to open the originals.");
+    expect(toastOptions.success(await disconnected)).toBe("Gmail disconnected. Saved receipts stay; reconnect to open the originals.");
     await waitFor(() => {
       expect(screen.queryByText("Stored Shop")).toBeNull();
     });

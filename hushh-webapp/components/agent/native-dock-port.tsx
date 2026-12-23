@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { DockEvent, DockProjection, DockLayout } from "@/lib/capacitor/native-dock";
 
 export type NativeDockPort = {
@@ -10,6 +10,26 @@ export type NativeDockPort = {
   onAction: (event: DockEvent) => void | Promise<void>;
 };
 type Family = "text" | "voice";
+// Voice creates an inline projection on every render. Compare its values
+// without serializing the private draft or allocating two JSON strings.
+function sameProjection(a: DockProjection, b: DockProjection): boolean {
+  if (a === b) return true;
+  for (const field in a) {
+    const key = field as keyof DockProjection;
+    if (key !== "attachments" && a[key] !== b[key]) return false;
+  }
+  for (const field in b) {
+    if (!(field in a)) return false;
+  }
+  return a.attachments === b.attachments || (
+    a.attachments.length === b.attachments.length &&
+    a.attachments.every((item, i) => {
+      const next = b.attachments[i]!;
+      return item.id === next.id && item.label === next.label && item.editable === next.editable;
+    })
+  );
+}
+
 class DockPorts {
   private ports = new Map<Family, { id: symbol; port: NativeDockPort }>();
   private listeners = new Set<() => void>();
@@ -29,8 +49,15 @@ class DockPorts {
   get(family: Family) { return this.ports.get(family)?.port; }
   publish(family: Family, id: symbol, port: NativeDockPort) {
     const previous = this.ports.get(family);
-    this.ports.set(family, { id, port });
-    if (previous?.id !== id || JSON.stringify(previous.port.projection) !== JSON.stringify(port.projection)) this.emit();
+    if (previous?.id === id) {
+      const changed = !sameProjection(previous.port.projection, port.projection);
+      // Event delivery reads the latest committed callbacks even without a repaint.
+      previous.port = port;
+      if (!changed) return;
+    } else {
+      this.ports.set(family, { id, port });
+    }
+    this.emit();
   }
   release(family: Family, id: symbol) {
     if (this.ports.get(family)?.id !== id) return;
@@ -56,10 +83,15 @@ export function useNativeDockPorts() {
 /** Publishes current feature callbacks, not a second draft or operation store. */
 export function useNativeDockPort(family: Family, port: NativeDockPort | null) {
   const ports = useContext(Context);
-  const id = useRef(Symbol(family));
+  const id = useMemo(() => Symbol(family), [family]);
+  const projection = port?.projection;
+  const onAction = port?.onAction;
+  const onEdit = port?.onEdit;
+  const onPaste = port?.onPaste;
   useLayoutEffect(() => {
-    if (port) ports?.publish(family, id.current, port);
-    else ports?.release(family, id.current);
-  });
-  useLayoutEffect(() => { const identity = id.current; return () => ports?.release(family, identity); }, [ports, family]);
+    if (!ports) return;
+    if (projection && onAction) ports.publish(family, id, { projection, onAction, onEdit, onPaste });
+    else ports.release(family, id);
+  }, [ports, family, id, projection, onAction, onEdit, onPaste]);
+  useLayoutEffect(() => () => ports?.release(family, id), [ports, family, id]);
 }

@@ -1101,6 +1101,92 @@ test("signed-in history restores only the selected chat's unsent draft after New
     Object.values(store).some(text => String(text).includes(value))), draft)).toBe(false);
 });
 
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`a tapped chat shows its placeholder on the next frame at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    // WebKit reports each request this fixture blocks as a page error.
+    page.on("pageerror", error => { if (!error.message.includes("access control checks")) errors.push(error.message); });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.route("**/*", route => route.abort());
+    await openNativeChat(page, () => frame("done", {}), width);
+    const chats = ["Travel plans", "Reading list"].map((title, index) => ({
+      id: "saved-" + index, title, status: "active", is_main_chat: false,
+      message_count: 60, updated_at: new Date().toISOString(),
+    }));
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/one/agent-chat/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.includes("/conversations/")) return route.fulfill({ json: { conversations: chats } });
+      const chat = chats.find(row => path.endsWith("/history/" + row.id));
+      if (!chat) return route.fallback();
+      if (chat === chats[1]) await gate;
+      return route.fulfill({ json: { conversation_id: chat.id, messages: Array.from({ length: 60 }, (_, index) => ({
+        id: `${chat.id}-${index}`, role: index % 2 ? "assistant" : "user", conversation_id: chat.id, status: "complete",
+        content: `${chat.title} message ${index}`,
+      })) } });
+    });
+    await page.reload();
+    await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    const history = page.getByRole("button", { name: "Open chat history", exact: true });
+    await history.click();
+    await page.getByRole("button", { name: /^Travel plans/ }).click();
+    await expect(page.getByText("Travel plans message 59", { exact: true })).toBeVisible();
+    await history.click();
+    const target = page.getByRole("button", { name: /^Reading list/ });
+    await expect(target).toBeVisible();
+    // What the first frame after the tap holds, read inside the page.
+    const first = await target.evaluate(element => new Promise<Record<string, unknown>>(resolve => {
+      const from = performance.now();
+      (element as HTMLElement).click();
+      requestAnimationFrame(() => {
+        const cover = document.querySelector('[data-testid="agent-chat-opening"]');
+        const old = document.querySelector("[aria-label='Agent conversation history']");
+        resolve({
+          label: cover?.getAttribute("aria-label"),
+          old: old && getComputedStyle(old).visibility,
+          shown: old ? [...old.querySelectorAll("*")].filter(node => getComputedStyle(node).visibility === "visible").length : -1,
+          ms: performance.now() - from,
+        });
+      });
+    }));
+    expect(first).toMatchObject({ label: "Opening Reading list", old: "hidden", shown: 0 });
+    testInfo.annotations.push({ type: "first frame ms", description: String(first.ms) });
+    const cover = page.getByTestId("agent-chat-opening");
+    const lines = cover.locator('[data-slot="skeleton"]');
+    await expect(lines).toHaveCount(8);
+    // Readable against the canvas in both themes, not the same tone as it.
+    const contrast = await lines.first().evaluate(element => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      const layers: string[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+      const tones = ["#fff", ...layers].map(color => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return context.getImageData(0, 0, 1, 1).data[0]!;
+      });
+      return Math.abs(tones.at(-1)! - tones.at(-2)!);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(12);
+    const composer = page.getByRole("textbox", { name: "Message One" });
+    const box = async (locator: typeof cover) => (await locator.boundingBox())!;
+    await expect.poll(async () => (await box(lines.last())).y + (await box(lines.last())).height).toBeLessThan((await box(composer)).y);
+    const column = await box(lines.nth(1));
+    await expect(page.getByRole("button", { name: "Close chat history" })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("opening.png"), animations: "disabled" });
+    release();
+    const last = page.getByText("Reading list message 59", { exact: true });
+    await expect(last).toBeInViewport();
+    await expect(cover).toHaveCount(0);
+    // The messages take the placeholder's place: same left edge.
+    expect(Math.abs((await box(last)).x - column.x)).toBeLessThanOrEqual(16);
+    await page.screenshot({ path: testInfo.outputPath("opened.png"), animations: "disabled" });
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rename"] as const) {
   test(`native history review: ${scenario}`, async ({ page }) => {
     const target = "trip-2026";

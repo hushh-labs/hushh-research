@@ -1276,9 +1276,9 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: CalendarAgentIcon,
         domainLabel: "Calendar",
-        label: "Reconnect Calendar",
+        label: "Reconnect Google Calendar",
         recovery: { href: ROUTES.CALENDAR, label: "Reconnect" },
-        description: "Reconnect Calendar to keep using it in One.",
+        description: "Reconnect Google Calendar to keep using it in One.",
         href: ROUTES.CALENDAR,
       };
     case "calendar_disconnected":
@@ -1308,15 +1308,15 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Mail connected",
-        description: "Your Mail connection is ready in One.",
+        label: "Gmail connected",
+        description: "Your Gmail connection is ready in One.",
         href: ROUTES.GMAIL,
       };
     case "mail_reconnect_required":
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Reconnect Mail",
+        label: "Reconnect Gmail",
         recovery: { href: ROUTES.GMAIL, label: "Reconnect" },
         description: "Open Mail to check your connection.",
         href: ROUTES.GMAIL,
@@ -1325,7 +1325,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Mail disconnected",
+        label: "Gmail disconnected",
         description: "One no longer has access to your mailbox.",
         href: ROUTES.GMAIL,
       };

@@ -158,6 +158,6 @@ export function followupErrorText(error: unknown): string {
   if (error instanceof Error && error.message === "FOLLOWUPS_SESSION_UNAVAILABLE") return "Your secure connection could not be restored. Try again.";
   if (error instanceof Error && error.message.startsWith("Unlock One")) return error.message;
   if (error instanceof Error && error.message === "FOLLOWUPS_DISABLED") return "Follow-ups are not available yet. Try again later.";
-  if (error instanceof Error && error.message === "selected_mail_permission_required") return "Reconnect Mail for this account.";
+  if (error instanceof Error && error.message === "selected_mail_permission_required") return "Reconnect Gmail for this account.";
   return "Follow-ups could not be checked. Try again.";
 }
