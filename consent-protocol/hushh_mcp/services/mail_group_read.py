@@ -31,8 +31,8 @@ def owner_replied(entry: list | None, members: list[dict]) -> bool:
 async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
     """Changed conversations found after the first read.
 
-    The owner's own reply clears what waited on them, rules settle what they are sure of, and the
-    rest waits for a group read. No model call.
+    The owner's own reply clears what waited on them, and the rest waits for a group read. No model
+    call.
     """
     if not _on(run):
         async for _ in run._assess(stale):
@@ -41,8 +41,6 @@ async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
     ledger = run.ledger
     if not stale:
         return
-    from hushh_mcp.services.private_mail_brief_batches import SIFT_MESSAGES, _entry
-
     rest = []
     for row in stale:
         thread, members, signature = row
@@ -60,14 +58,7 @@ async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
             if waited:
                 ledger.waiting[thread] = waited
         rest.append(row)
-    ruled: set[str] = set()
-    for group in run._packed([_entry(row) for row in rest], SIFT_MESSAGES, SIFT_MESSAGES):
-        settled, found = await run._settle(group)
-        if settled:
-            await run._keep(settled, (found, {}))
-            ruled.update(found)
-    run._bodies = {}
-    run._hold([row for row in rest if row[0] not in ruled])
+    run._hold(rest)
     yield
 
 
@@ -128,6 +119,8 @@ async def read_waiting(run: Any) -> AsyncIterator[None]:
             async for _ in _read_left_over(run):
                 yield
         return
+    if ledger.backfill:
+        return  # Older mail is still being listed: nothing is asked until all of it is here.
     record = await run.store.update_group(
         run.credential, run.subject, lambda held, others: (None, held)
     )
