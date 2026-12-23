@@ -193,6 +193,16 @@ export function describeDirectiveForOwner(
       const who = text(resolved.displayName);
       return who ? `Withdraw your request to ${who}.` : "Withdraw your request.";
     }
+    case "connect.accept_request":
+      return `Accept the connection request from ${text(resolved.person) || "this person"}.`;
+    case "connect.cancel_request":
+      return `Cancel your connection request to ${text(resolved.person) || "this person"}.`;
+    case "connect.reject_request":
+      return `Decline the connection request from ${text(resolved.person) || "this person"}.`;
+    case "connect.remove_connection":
+      return `Remove your connection with ${text(resolved.person) || "this person"}.`;
+    case "tasks.remove":
+      return text(resolved.title) ? `Remove the task "${text(resolved.title)}".` : "Remove this task.";
     case "connect.send_request": {
       const who = text(
         resolved.person ??
@@ -482,6 +492,12 @@ export function reconcileUnverifiedActionMessage(
   return [...keptParagraphs, fallback].filter(Boolean).join("\n\n");
 }
 
+/** Actions one sentence describes completely, for when they need the owner's answer. */
+const ONE_LINE_REVIEWS: ReadonlySet<string> = new Set([
+  "connect.accept_request", "connect.cancel_request", "connect.reject_request", "connect.remove_connection",
+  "consent.deny", "consent.revoke", "consent.cancel_request", "tasks.remove",
+]);
+
 /** A label alone cannot authorize a write from a completed native turn. */
 export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
   const connectNavigation = resolveConnectNavigationProposal(actionId, slots);
@@ -603,6 +619,9 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
         : `Send your enquiry to ${resolved.advisorName}?`,
       details,
     };
+  }
+  if (ONE_LINE_REVIEWS.has(actionId)) {
+    return { summary: describeDirectiveForOwner(actionId, "do this", slots, { requiresConfirmation: true }), details: [] };
   }
   return null;
 }

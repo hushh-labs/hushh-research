@@ -25,6 +25,7 @@ import re
 from typing import Any, cast
 
 from hushh_mcp.onboarding_contract import SETUP_CAPABILITY_IDS
+from hushh_mcp.one_adk.approval_policy import ALWAYS_ALLOW_CATEGORIES
 from hushh_mcp.services.action_gateway import (
     AVAILABLE_ACTION_IDS_CAP,
     get_action_gateway_action,
@@ -748,9 +749,18 @@ def sanitize_voice_settings(value: Any) -> dict[str, Any]:
     domain gate, _directive_flags' tap-confirmation gate) independently
     re-derive their own decision from these same bounded values, never from
     payload passed straight through.
+
+    ``always_allow`` is the one field that can remove a question. It is held to the kinds of
+    request that may ever be allowed every time, and approval_policy checks each action again.
     """
     payload = value if isinstance(value, dict) else {}
+    allowed = [
+        kind
+        for kind in bounded_text_list(payload.get("always_allow"), AGENT_MODULE_CAP)
+        if kind in ALWAYS_ALLOW_CATEGORIES
+    ]
     return {
+        **({"always_allow": allowed} if allowed else {}),
         "voice_enabled": payload.get("voice_enabled") is not False,
         "require_tap_confirmation": payload.get("require_tap_confirmation") is True,
         "disabled_domains": [

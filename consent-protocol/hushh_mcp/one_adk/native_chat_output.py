@@ -15,6 +15,7 @@ from google.adk.events import Event
 from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
@@ -113,8 +114,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
-        # Only this one connection action: a profile card the owner taps (people_offers).
+        "consent.deny",
+        "consent.revoke",
         "connect.send_request",
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -125,7 +128,10 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "consent.deny",
+        "consent.revoke",
         "connect.send_request",
+        *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
