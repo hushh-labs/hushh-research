@@ -195,7 +195,7 @@ export const CONSENT_FLOW_STEPS: ConsentFlowStep[] = [
   {
     title: "Approve",
     detail:
-      "The person reviews the request in the Hussh Consent Center, where your app identity, purpose, and policy links are shown.",
+      "The person reviews the request in Access, where your app identity, purpose, and policy links are shown.",
   },
   {
     title: "Read",
@@ -289,7 +289,7 @@ export const FAQ_ITEMS: DeveloperFaqItem[] = [
   {
     question: "Does developer login grant information access?",
     answer:
-      "No. Login enables your developer workspace and app token. Personal information still requires a separate consent decision in the Hussh Consent Center.",
+      "No. Login enables your developer workspace and app token. Personal information still requires a separate consent decision in Access.",
   },
   {
     question: "What is the one scalable read path?",
@@ -306,12 +306,12 @@ export const FAQ_ITEMS: DeveloperFaqItem[] = [
     question:
       "What happens if I ask for a broader scope while I already have a narrower one?",
     answer:
-      "That is a privilege increase, so it still requires fresh user approval in the Consent Center. After approval, the broader token becomes canonical and the older narrower token is superseded in the audit trail.",
+      "That is a privilege increase, so it still requires fresh user approval in Access. After approval, the broader token becomes canonical and the older narrower token is superseded in the audit trail.",
   },
   {
     question: "Where does consent approval happen?",
     answer:
-      "In the Hussh Consent Center. Your external agent requests consent, but the person approves or denies it in the Hussh product surface.",
+      "In Access. The person chooses whether to allow your external agent’s request.",
   },
   {
     question: "When is a connector key required?",
