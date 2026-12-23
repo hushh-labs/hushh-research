@@ -199,7 +199,7 @@ for (const { width, height, label } of [
       await expect(page.getByText(/Choose your AI/i)).toHaveCount(0);
       await expect(page.getByText(/Choose where Agent One works/i)).toHaveCount(0);
       await expect(page.locator("select")).toHaveCount(0);
-      await expect(page.getByTestId("one-setup-advanced-hosting-link")).toBeVisible();
+      await expect(page.getByText(/hosting/i)).toHaveCount(0);
       // Verify shared start line between PageHeader and conversational A2UI card
       const headingBox = (await heading.boundingBox())!;
       const cardBox = (await page.locator('[data-a2ui-capability="neutral"]').first().boundingBox())!;
@@ -207,23 +207,29 @@ for (const { width, height, label } of [
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       await saveShot("step1-name");
 
-      // Advance to Step 2 — Conversation Style
+      // Advance to Step 2: what One can do, with real connections
       await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await expect(page.getByText("Conversation style")).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Warm and balanced" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Direct and concise" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Deep and thorough" })).toBeVisible();
-      await expect(page.getByRole("radio", { name: "Custom style" })).toBeVisible();
+      await expect(page.getByText("What I can help with")).toBeVisible();
+      for (const connectorId of ["gmail", "calendar", "finance", "contacts"]) {
+        const connect = page.locator(`[data-a2ui-intent="onboarding.connect:${connectorId}"]`);
+        await expect(connect).toBeVisible();
+        // The action stays on the trailing edge, level with its own words.
+        const row = connect.locator('xpath=ancestor::*[@data-slot="a2ui-section-stack"][1]');
+        const [connectBox, rowBox] = [(await connect.boundingBox())!, (await row.boundingBox())!];
+        expect(Math.abs(connectBox.x + connectBox.width - (rowBox.x + rowBox.width))).toBeLessThanOrEqual(1);
+        expect(rowBox.height).toBeLessThanOrEqual(90);
+      }
       await expect(page.locator("select")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await saveShot("step2-style");
+      await saveShot("step2-connect");
 
-      // Advance to Step 3 — Set Up Your Connectors
+      // Advance to Step 3: conversation style, then finish
       await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await expect(page.getByText("Set up your connectors")).toBeVisible();
-      for (const connectorId of ["gmail", "calendar", "drive", "finance", "contacts"]) {
-        await expect(page.getByTestId(`onboarding-connector-${connectorId}`)).toBeVisible();
+      await expect(page.getByText("Conversation style")).toBeVisible();
+      for (const style of ["Warm and balanced", "Direct and concise", "Deep and thorough", "Custom style"]) {
+        await expect(page.getByRole("radio", { name: style })).toBeVisible();
       }
+      await expect(page.getByTestId("one-setup-hosting-settings-link")).toBeVisible();
       // Verify 50/50 paired action footer geometry
       const pairBoxes = await page.locator('[data-slot="a2ui-action-row"][data-symmetric-pair="true"] button').evaluateAll(
         (buttons) => buttons.map((b) => b.getBoundingClientRect()),
@@ -236,7 +242,7 @@ for (const { width, height, label } of [
       await expect(finish).toBeEnabled();
       await expect(page.locator('select:not([aria-hidden="true"])')).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await saveShot("step3-connectors");
+      await saveShot("step3-style");
 
       // Clicking Finish setup opens the mandatory Vault Lock dialog
       await finish.click();

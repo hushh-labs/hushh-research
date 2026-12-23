@@ -81,11 +81,19 @@ _DRAFT_SEND_STATES = {
 }
 
 
+# One's words stay in the chat above the card after it is sent, so they must still be true then.
+DRAFT_CARD_OWNS_STATUS = (
+    " The card shows whether it was saved or sent. Do not write that nothing was saved or sent: "
+    "your message stays in the chat after they send it."
+)
+
+
 def draft_opened_message(gmail_send: str) -> str:
     """What One is told after a draft opens, including whether Gmail can send it."""
     return (
-        "An editable draft is open. Nothing sends until the person reviews it and taps Send."
+        "An editable draft is open. It is sent only when the person reviews it and taps Send."
         + _DRAFT_SEND_STATES.get(gmail_send, "")
+        + DRAFT_CARD_OWNS_STATUS
     )
 
 
