@@ -650,7 +650,7 @@ async def _run_calendar_read(
                     private_attendees = projected.get("private_attendees") or []
                     if private_attendees and "attendee_visibility_note" not in projected:
                         projected["attendee_visibility_note"] = _attendee_visibility_note(
-                            private_attendees
+                            projected["attendee_availability"]
                         )
                 return projected
             if shared_accounts:
@@ -1677,13 +1677,25 @@ def _project_attendee_availability_local(
     return projected
 
 
-def _attendee_visibility_note(private_attendees: list[str]) -> str:
-    joined = ", ".join(private_attendees)
-    noun = "calendar is" if len(private_attendees) == 1 else "calendars are"
-    return (
-        f"Could not see busy times for {joined} because their {noun} private or not shared "
-        "with your Google Calendar account."
-    )
+def _attendee_visibility_note(attendees: list[dict[str, Any]]) -> str:
+    """Say why busy times are missing. A failed check is never called a private calendar."""
+    unseen = [a for a in attendees if a["status"] != "calendar_visible"]
+    failed = [a["email"] for a in unseen if a.get("reason") == "unavailable"]
+    private = [a["email"] for a in unseen if a.get("reason") != "unavailable"]
+    notes: list[str] = []
+    if private:
+        noun = "calendar is" if len(private) == 1 else "calendars are"
+        notes.append(
+            f"Could not see busy times for {', '.join(private)} because their {noun} private or "
+            "not shared with your Google Calendar account."
+        )
+    if failed:
+        noun = "calendar" if len(failed) == 1 else "calendars"
+        notes.append(
+            f"Could not check busy times for {', '.join(failed)} because their {noun} couldn't be "
+            "checked right now."
+        )
+    return " ".join(notes)
 
 
 async def calendar_availability(
@@ -1743,7 +1755,7 @@ async def calendar_availability(
             "private_attendees": private,
         }
         if private:
-            response["attendee_visibility_note"] = _attendee_visibility_note(private)
+            response["attendee_visibility_note"] = _attendee_visibility_note(projected_attendees)
         return response
 
     def _calendar_read_payload() -> dict[str, Any]:
@@ -1953,7 +1965,9 @@ async def calendar_free_slots(
             response["readable_attendees"] = readable
             response["private_attendees"] = private
             if private:
-                response["attendee_visibility_note"] = _attendee_visibility_note(private)
+                response["attendee_visibility_note"] = _attendee_visibility_note(
+                    projected_attendees
+                )
         if not include_calendars:
             response["calendar_list_note"] = (
                 "Checked your primary calendar because secondary calendar list access is not "
