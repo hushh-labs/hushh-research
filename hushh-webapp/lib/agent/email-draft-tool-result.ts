@@ -45,7 +45,12 @@ export type EmailDraftToolResult = {
   scheduledSendAt?: string | null;
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
+  /** Fields the person asked to empty. Any other empty field was only not mentioned. */
+  cleared?: ClearedEmailDraftField[];
 };
+
+const CLEARABLE_FIELDS = ["cc", "bcc", "drive_file_id"] as const;
+export type ClearedEmailDraftField = (typeof CLEARABLE_FIELDS)[number];
 
 /** The bound the tool itself applies to each of to, cc and bcc. */
 const RECIPIENT_FIELD_LIMIT = 2_048;
@@ -113,6 +118,10 @@ export function parseEmailDraftToolResult(value: unknown): EmailDraftToolResult 
     typeof result.scheduled_send_display === "string" && result.scheduled_send_display.trim().length <= 120
       ? result.scheduled_send_display.trim()
       : null;
+  const rawCleared = result.cleared;
+  const cleared = Array.isArray(rawCleared)
+    ? CLEARABLE_FIELDS.filter((field) => rawCleared.includes(field))
+    : [];
   return {
     status: oneOf(EMAIL_DRAFT_TOOL_STATUSES, result.status),
     envelope: parseEnvelope(result.envelope),
@@ -121,5 +130,6 @@ export function parseEmailDraftToolResult(value: unknown): EmailDraftToolResult 
     ...(scheduledSendAt ? { scheduledSendAt } : {}),
     ...(scheduledSendDisplay ? { scheduledSendDisplay } : {}),
     ...(result.credential_warning === true ? { credentialWarning: true } : {}),
+    ...(cleared.length ? { cleared } : {}),
   };
 }

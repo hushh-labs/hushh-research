@@ -132,25 +132,31 @@ describe("resolveNavigateTarget", () => {
     });
   });
 
+  it("opens Access at Requests and observes the destination with its origin", () => {
+    expect(resolveNavigateTarget({ gateway_action_id: "route.profile_access_panel" }, LOCATION)).toEqual({
+      kind: "route",
+      href: "/one/consent?tab=pending&from=%2Fone%2Flocation",
+      observe: { kind: "path", path: "/one/consent", search: "?tab=pending&from=%2Fone%2Flocation" },
+    });
+  });
+
   it("opens Privacy at the canonical Sharing pane location", () => {
-    for (const actionId of ["route.profile_privacy", "route.profile_access_panel"]) {
-      const privacy = resolveNavigateTarget(
-        { gateway_action_id: actionId },
-        LOCATION,
-      );
-      expect(privacy).toEqual({
-        kind: "route",
-        href: "/one?from=%2Fone%2Flocation&profile_pane=1&profile_panel=my-data&profile_detail=sharing",
-        observe: {
-          kind: "profile_route",
-          path: "/one/profile/access",
-          paneKey: "my-data:sharing",
-        },
-      });
-      if (!privacy || privacy.kind !== "route") throw new Error("Privacy must have a route");
-      expect(resolveProfilePaneUrlState(new URL(privacy.href, "https://one.test").search))
-        .toEqual({ open: true, location: { panel: "my-data", detail: "sharing" } });
-    }
+    const privacy = resolveNavigateTarget(
+      { gateway_action_id: "route.profile_privacy" },
+      LOCATION,
+    );
+    expect(privacy).toEqual({
+      kind: "route",
+      href: "/one?from=%2Fone%2Flocation&profile_pane=1&profile_panel=my-data&profile_detail=sharing",
+      observe: {
+        kind: "profile_route",
+        path: "/one/profile/access",
+        paneKey: "my-data:sharing",
+      },
+    });
+    if (!privacy || privacy.kind !== "route") throw new Error("Privacy must have a route");
+    expect(resolveProfilePaneUrlState(new URL(privacy.href, "https://one.test").search))
+      .toEqual({ open: true, location: { panel: "my-data", detail: "sharing" } });
   });
 
   it("resolves Voice settings to a Profile route observed at its detail", () => {

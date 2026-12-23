@@ -8,6 +8,7 @@ next command continues in the same page, and an idle browser is really shut down
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import gc
 import weakref
 
@@ -49,7 +50,7 @@ class _Model:
         return {"outcome": "completed", "summary": f"Done: {goal}"}
 
 
-async def _finished(monkeypatch):
+async def _finished(monkeypatch, conversation_id=None):
     """An open browser in the owner's hands with nothing left to do."""
     fixture = task_runtime_fixture(monkeypatch)
     fixture.runtime._open_public_web = True
@@ -57,7 +58,12 @@ async def _finished(monkeypatch):
     fixture.model.run = model.run
     started = await fixture.runtime.start(
         fixture.owner,
-        BrowserTaskRequest(request_id="req_standby_open", goal="Open a browser", start_paused=True),
+        BrowserTaskRequest(
+            request_id="req_standby_open",
+            goal="Open a browser",
+            start_paused=True,
+            conversation_id=conversation_id,
+        ),
     )
     task = fixture.runtime._tasks[started.binding.task_id]
     await task.worker
@@ -238,4 +244,42 @@ async def test_a_pending_download_is_saved_before_the_browser_is_given_back(monk
         assert task.control.control_owner == "owner"
     finally:
         monkeypatch.undo()
+        await fixture.runtime.drain()
+
+
+async def test_a_result_in_a_browser_that_stays_open_still_reaches_the_chat(monkeypatch):
+    fixture, task, held, _ = await _finished(monkeypatch, "conv_open")
+    owner = dataclasses.replace(fixture.owner, conversation_id="conv_open")
+    fixture.owner = owner
+
+    async def pending():
+        [row] = await fixture.runtime.list_tasks(owner)
+        return row.findings_pending
+
+    async def ask(name, goal):
+        request = BrowserTaskRequest(request_id=name, goal=goal, conversation_id="conv_open")
+        await fixture.runtime.start(owner, request)
+        await task.worker
+        snapshot = await fixture.runtime.read(owner, task.binding.task_id)
+        if snapshot.review is not None:
+            await fixture.runtime.confirm_review(
+                owner,
+                task.binding.task_id,
+                snapshot.review.review_id,
+                "synthetic-owner-receipt-" + "x" * 32,
+            )
+            await task.worker
+
+    try:
+        await _control(fixture, task, "resume", held.control_epoch)
+        assert not await pending(), "an opened browser with no goal has nothing to report"
+        for name, goal in (("req_first", "Find the price"), ("req_second", "Find the stock")):
+            await ask(name, goal)
+            assert task.phase == "needs_owner" and not task.closed
+            assert await pending()
+            [item] = await fixture.runtime.await_findings(owner, budget_seconds=0)
+            assert item.findings == f"Done: {goal}"
+            assert not await pending(), "told once"
+            assert await fixture.runtime.await_findings(owner, budget_seconds=0) == []
+    finally:
         await fixture.runtime.drain()
