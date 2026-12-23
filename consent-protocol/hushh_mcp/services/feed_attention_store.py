@@ -240,7 +240,7 @@ class FeedAttentionStore:
         ]
 
     def load_preferences(
-        self, owner: str, *, default_digest_times: tuple[str, ...]
+        self, owner: str, *, default_digest_times: tuple[str, ...], conn=None
     ) -> AttentionPreferences:
         digest_times = default_digest_times
         quiet_start: str | None = None
@@ -250,19 +250,26 @@ class FeedAttentionStore:
         fav_people: set[str] = set()
         fav_circles: set[str] = set()
         row = None
+
+        def rows(statement):
+            if conn is not None:
+                return [
+                    dict(value)
+                    for value in conn.execute(text(statement), {"owner": owner}).mappings()
+                ]
+            return self.db.execute_raw(statement, {"owner": owner}).data or []
+
         try:
             row = next(
                 iter(
-                    self.db.execute_raw(
+                    rows(
                         """SELECT digest_times, quiet_hours_start, quiet_hours_end,
                           focus_mode, subagent_tiers,
                           to_jsonb(feed_attention_settings)->>'time_zone' AS time_zone,
                           COALESCE((to_jsonb(feed_attention_settings)->>'digest_enabled')::boolean,FALSE) AS digest_enabled,
                           COALESCE((to_jsonb(feed_attention_settings)->>'schedule_revision')::bigint,1) AS schedule_revision
                         FROM feed_attention_settings WHERE user_id=:owner""",
-                        {"owner": owner},
-                    ).data
-                    or []
+                    )
                 ),
                 None,
             )
@@ -284,16 +291,12 @@ class FeedAttentionStore:
                         if str(v) in _VALID_TIERS and str(k) in _VALID_SUBAGENTS
                     }
         except Exception as exc:
-            if not schema_missing_error(exc):
+            if conn is not None or not schema_missing_error(exc):
                 raise
         try:
-            fav_rows = (
-                self.db.execute_raw(
-                    """SELECT scope_kind, scope_key
+            fav_rows = rows(
+                """SELECT scope_kind, scope_key
                     FROM feed_attention_favourites WHERE user_id=:owner""",
-                    {"owner": owner},
-                ).data
-                or []
             )
             for fav in fav_rows:
                 if fav["scope_kind"] == "person":
@@ -301,7 +304,7 @@ class FeedAttentionStore:
                 elif fav["scope_kind"] == "circle":
                     fav_circles.add(str(fav["scope_key"]))
         except Exception as exc:
-            if not schema_missing_error(exc):
+            if conn is not None or not schema_missing_error(exc):
                 raise
         return AttentionPreferences(
             digest_times=digest_times,
@@ -375,7 +378,7 @@ class FeedAttentionStore:
         digest_enabled: bool | None = None,
         default_digest_times: tuple[str, ...],
     ) -> None:
-        current = self.load_preferences(owner, default_digest_times=default_digest_times)
+        current = self.load_preferences(owner, default_digest_times=default_digest_times, conn=conn)
         from hushh_mcp.services.feed_attention_digest import schema_ready, validated_zone
 
         digest_schema = schema_ready(conn)

@@ -5470,6 +5470,217 @@
       }
     },
     {
+      "action_id": "feed.attention.preferences",
+      "surface_id": "one_feed",
+      "label": "Feed preferences",
+      "aliases": [],
+      "search_keywords": [
+        "feed preferences",
+        "quiet hours",
+        "feed summaries"
+      ],
+      "meaning": "The owner explicitly chooses Feed quiet hours, assistant visibility and scheduled summary opt-in. Requires the enabled UAT attention surface. Does not approve information access, send mail or authorize payment.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The person reviews and changes these settings manually. Summary delivery requires explicit opt-in and the scheduled-delivery schema.",
+        "intended_handler": "FeedAttentionPreferences.save"
+      },
+      "control_ids": [
+        "feed.attention.preferences.open",
+        "feed.attention.preferences.agent",
+        "feed.attention.preferences.tier",
+        "feed.attention.preferences.focus",
+        "feed.attention.preferences.quiet.save",
+        "feed.attention.preferences.quiet.off",
+        "feed.attention.preferences.digest",
+        "feed.attention.preferences.time.add"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/feed"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.feed.attention.preferences",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "feed.attention.preferences",
+            "label": "Feed preferences",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "feed.attention.location",
+      "surface_id": "one_feed",
+      "label": "Manage this sharing group",
+      "aliases": [],
+      "search_keywords": [
+        "sharing group",
+        "extend sharing",
+        "stop sharing"
+      ],
+      "meaning": "The owner reviews the verified owned grants in this Feed intent, then explicitly confirms stopping or extending only those grants. Uses the existing Location authority and vault; never stops all account sharing or changes SOS grants.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Only the owner can review and manually confirm the current group action after vault unlock.",
+        "intended_handler": "FeedAttentionLocationActions.run"
+      },
+      "control_ids": [
+        "feed.attention.location.map",
+        "feed.attention.location.stop",
+        "feed.attention.location.extend",
+        "feed.attention.location.confirm",
+        "feed.attention.location.cancel"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/feed"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.feed.attention.location",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "feed.attention.location",
+            "label": "Manage this sharing group",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "route.one_files",
       "surface_id": "one_files",
       "label": "Open Files",

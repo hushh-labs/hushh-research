@@ -208,7 +208,7 @@ class FeedAttentionService:
                 }
             )
         state, expires = latest.state, latest.expires_at
-        if latest.intent == "location_check_in" and len(children) > 1:
+        if latest.intent in {"location_share", "location_check_in"} and len(children) > 1:
             states_of_grants = {event.state for event in case.events}
             if len(states_of_grants) > 1:
                 state = "partially active" if "active" in states_of_grants else "ended"

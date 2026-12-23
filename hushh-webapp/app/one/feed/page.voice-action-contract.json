@@ -149,7 +149,42 @@
       "control_ids": [
         "feed.attention.preferences.open",
         "feed.attention.preferences.agent",
-        "feed.attention.preferences.tier"
+        "feed.attention.preferences.tier",
+        "feed.attention.preferences.focus",
+        "feed.attention.preferences.quiet.save",
+        "feed.attention.preferences.quiet.off",
+        "feed.attention.preferences.digest",
+        "feed.attention.preferences.time.add"
+      ],
+      "state_exposure": []
+    },
+    {
+      "action_id": "feed.attention.location",
+      "label": "Manage this sharing group",
+      "meaning": "The owner reviews the verified owned grants in this Feed intent, then explicitly confirms stopping or extending only those grants. Uses the existing Location authority and vault; never stops all account sharing or changes SOS grants.",
+      "aliases": [],
+      "search_keywords": [
+        "sharing group",
+        "extend sharing",
+        "stop sharing"
+      ],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Only the owner can review and manually confirm the current group action after vault unlock.",
+        "intended_handler": "FeedAttentionLocationActions.run"
+      },
+      "control_ids": [
+        "feed.attention.location.map",
+        "feed.attention.location.stop",
+        "feed.attention.location.extend",
+        "feed.attention.location.confirm",
+        "feed.attention.location.cancel"
       ],
       "state_exposure": []
     }

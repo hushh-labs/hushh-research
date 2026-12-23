@@ -907,7 +907,9 @@ owners do not deliver. One transaction records the slot and durable push intent;
 retries recheck current owner, revision and case versions. The summary contains
 at most 20 opaque case/version pairs and fixed notification text. Acceptance
 receipts prevent unchanged cases from being queued again after outbox cleanup.
-Provider acceptance is not proof of device receipt, alert visibility or a read.
+Source snapshots reuse one read transaction with per-query deadline, statement
+and lock limits; shutdown drains a blocked read within those limits. Provider
+acceptance is not proof of device receipt, alert visibility or a read.
 Notification taps open Feed and never start a generated chat turn.
 
 The ordinary rendered preview shares the existing seven-card policy budget
@@ -919,7 +921,9 @@ routine cards before digest selection. People and Circle favourites are separate
 
 Grouped Location controls use only verified owned, non-SOS grants from that
 intent. Partial confirmations retry only unconfirmed targets; extensions retain
-the exact operation id and payload. They never call account-wide revoke. Actual
+the exact operation id and payload. They never call account-wide revoke. Bulk extension respects the existing
+24-hour endpoint, excludes pins, and freezes the reviewed increment for uncertain
+retries, including credential renewal while the same owner remains unlocked. Actual
 run failures are read from the owner's private scheduled-task receipts and remain
 on the owner device; opaque Hub notices do not prove failure or success.
 

@@ -318,3 +318,36 @@ async def test_search_identity_requires_verified_client_workspace_and_rejects_sa
     client.list_ria_clients.reset_mock()
     assert await people.identity_top_hit("advisor", "Ank", "advisor", "ria") is None
     client.list_ria_clients.assert_not_called()
+
+
+def test_attention_digest_preferences_require_the_authenticated_owner_and_strict_opt_in():
+    client = _client("verified-owner")
+    service = Mock()
+    service.update_preferences.return_value = {"digest_enabled": True, "time_zone": "Asia/Kolkata"}
+    route = "/api/one/feed/attention/preferences"
+    with patch("api.routes.one.feed_attention.service", return_value=service):
+        response = client.patch(route, json={"digest_enabled": True, "time_zone": "Asia/Kolkata"})
+        assert (
+            response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
+        )
+        assert service.update_preferences.call_args.args == ("verified-owner",)
+        assert service.update_preferences.call_args.kwargs["digest_enabled"] is True
+        assert service.update_preferences.call_args.kwargs["time_zone"] == "Asia/Kolkata"
+        before = service.update_preferences.call_count
+        for payload in (
+            {"digest_enabled": "true"},
+            {"digest_enabled": True, "owner": "someone-else"},
+            {"time_zone": ""},
+            {"subagent_tiers": {"mail": "approve"}},
+        ):
+            assert client.patch(route, json=payload).status_code == 422
+        assert service.update_preferences.call_count == before
+        service.update_preferences.side_effect = ValueError("Invalid time zone")
+        refused = client.patch(route, json={"time_zone": "Not/AZone"})
+        assert (
+            refused.status_code == 422
+            and refused.json()["detail"]["code"] == "FEED_ATTENTION_INVALID"
+        )
+    anonymous = FastAPI()
+    anonymous.include_router(router)
+    assert TestClient(anonymous).patch(route, json={"digest_enabled": True}).status_code == 401

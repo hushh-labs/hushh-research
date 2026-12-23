@@ -1007,3 +1007,100 @@ def test_feed_digest_old_accepted_versions_survive_more_than_a_thousand_newer_su
         ]["count"]
         == 0
     )
+
+
+def test_feed_preferences_do_not_checkout_another_connection_inside_the_owner_write(feed_digest_db):
+    from hushh_mcp.services.feed_attention_store import FeedAttentionStore
+
+    engine = create_engine(feed_digest_db.engine.url, pool_size=1, max_overflow=0, pool_timeout=0.5)
+    try:
+
+        def execute_raw(statement, params):
+            with engine.begin() as conn:
+                return SimpleNamespace(
+                    data=[dict(row) for row in conn.execute(text(statement), params).mappings()]
+                )
+
+        store = FeedAttentionStore(SimpleNamespace(engine=engine, execute_raw=execute_raw))
+        result = store.update_settings(
+            "recipient", focus_mode=True, default_digest_times=("09:00",)
+        )
+        assert result.focus_mode and result.digest_enabled
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_feed_digest_shutdown_drains_a_real_source_read_blocked_by_ddl(
+    feed_digest_db, monkeypatch
+):
+    import asyncio
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hushh_mcp.services import feed_attention_digest, feed_attention_push
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    db = feed_digest_db
+    locked, release, drained = threading.Event(), threading.Event(), threading.Event()
+    original = FeedAttentionService._snapshot
+
+    def snapshot(self, owner, **options):
+        self.reader._get_db().execute_raw("SELECT count(*) FROM one_location_share_grants", {})
+        return original(self, owner, **options)
+
+    def hold_source():
+        with db.engine.begin() as conn:
+            conn.execute(text("LOCK TABLE one_location_share_grants IN ACCESS EXCLUSIVE MODE"))
+            locked.set()
+            release.wait(5)  # Rescue a regressed worker so the test itself cannot hang.
+
+    def sweep(**options):
+        try:
+            return feed_attention_digest.queue_owner_digest(
+                SimpleNamespace(_get_db=lambda: db),
+                "recipient",
+                db.digest_now,
+                stop_event=options["stop_event"],
+            )
+        finally:
+            drained.set()
+
+    monkeypatch.setattr(FeedAttentionService, "_snapshot", snapshot)
+    monkeypatch.setattr(feed_attention_digest, "run_digest_sweep", sweep)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holder = pool.submit(hold_source)
+        task = None
+        try:
+            assert await asyncio.to_thread(locked.wait, 2)
+            task = asyncio.create_task(
+                feed_attention_push._digest_tick(feed_attention_digest.DigestSweepCursor())
+            )
+            deadline = time.monotonic() + 2
+            waiting = False
+            while time.monotonic() < deadline:
+                waiting = bool(
+                    await asyncio.to_thread(
+                        sql,
+                        db,
+                        "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query='SELECT count(*) FROM one_location_share_grants'",
+                    )
+                )
+                if waiting:
+                    break
+                await asyncio.sleep(0.02)
+            assert waiting, "The actual source SELECT must be waiting behind DDL"
+            started = time.monotonic()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert drained.is_set() and not release.is_set()
+            assert time.monotonic() - started < 3
+        finally:
+            release.set()
+            if task and not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            holder.result(timeout=2)

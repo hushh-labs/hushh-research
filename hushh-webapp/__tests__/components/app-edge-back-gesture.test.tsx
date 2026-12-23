@@ -38,6 +38,10 @@ vi.mock("@/lib/capacitor/app-haptics", () => ({
   appHaptic: vi.fn(),
 }));
 
+// Load the production hierarchy during module setup, as static imports do.
+// The gesture assertion must not include cold Vite module-graph compilation.
+const actualBack = await vi.importActual<typeof import("@/lib/navigation/top-shell-back")>("@/lib/navigation/top-shell-back");
+
 function touch(id: number, x: number, y: number) {
   return { identifier: id, clientX: x, clientY: y } as unknown as Touch;
 }
@@ -55,9 +59,8 @@ describe("AppEdgeBackGesture", () => {
   });
 
   it("enables when a local layer mounts and sends the gesture through the real hierarchy", async () => {
-    const actual = await vi.importActual<typeof import("@/lib/navigation/top-shell-back")>("@/lib/navigation/top-shell-back");
     backAction.resolve.mockImplementation(() => null!);
-    backAction.navigate.mockImplementation(params => actual.navigateTopShellBack(params));
+    backAction.navigate.mockImplementation(params => actualBack.navigateTopShellBack(params));
     const feature = vi.fn(() => true);
     const view = render(
       <>

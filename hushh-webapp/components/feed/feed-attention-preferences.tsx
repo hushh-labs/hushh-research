@@ -39,7 +39,8 @@ export function FeedAttentionPreferences({ owner, getToken, isCurrent, onChanged
       else setError("Preferences could not load. Try again.");
     }
   }, [getToken, isCurrent, onDisabled]);
-  useEffect(() => { void load(); return () => { generation.current++; }; }, [load, owner]);
+  const retire = useCallback(() => { generation.current++; }, []);
+  useEffect(() => { void load(); return retire; }, [load, owner, retire]);
   const save = (patch: AttentionPreferencesPatch, remove?: AttentionPreferences["muted"][number]) => {
     const before = valueRef.current;
     if (!before || !isCurrent()) return;
@@ -77,10 +78,10 @@ export function FeedAttentionPreferences({ owner, getToken, isCurrent, onChanged
   };
   return <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences" aria-busy={busy}>
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-    {!value ? <Button variant="ghost" onClick={() => void load()}>Retry preferences</Button> : <>
+    {!value ? <Button size="action" variant="ghost" onClick={() => void load()}>Retry preferences</Button> : <>
       <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3.5 py-3">
         <div><p className="text-sm font-medium">Focus mode</p><p className="text-xs text-muted-foreground">Hold routine updates. Emergencies and urgent deadlines stay visible.</p></div>
-        <Button variant={value.focus_mode ? "default" : "secondary"} size="compact" aria-label="Focus mode" aria-pressed={value.focus_mode} onClick={() => void save({ focus_mode: !value.focus_mode })}>{value.focus_mode ? "On" : "Off"}</Button>
+        <Button variant={value.focus_mode ? "default" : "secondary"} size="action" data-voice-control-id="feed.attention.preferences.focus" aria-label="Focus mode" aria-pressed={value.focus_mode} onClick={() => void save({ focus_mode: !value.focus_mode })}>{value.focus_mode ? "On" : "Off"}</Button>
       </div>
       <form className="space-y-3" onSubmit={event => {
         event.preventDefault();
@@ -91,12 +92,12 @@ export function FeedAttentionPreferences({ owner, getToken, isCurrent, onChanged
       }}>
         <p className="text-sm font-medium">Quiet hours</p>
         <p className="text-xs text-muted-foreground">Uses the time zone below. Urgent decisions and emergencies still come through.</p>
-        <label className="block space-y-1 text-xs">Time zone<Input aria-label="Feed time zone" value={zone} disabled={busy} onChange={event => setZone(event.target.value)} placeholder="Asia/Kolkata" /></label>
+        <label className="block space-y-1 text-xs">Time zone<Input className="min-h-11" aria-label="Feed time zone" value={zone} disabled={busy} onChange={event => setZone(event.target.value)} placeholder="Asia/Kolkata" /></label>
         <div className="grid min-w-0 grid-cols-2 gap-3">
-          <label className="min-w-0 space-y-1 text-xs">From<Input className="min-w-0" type="time" aria-label="Quiet hours start" value={quietStart} disabled={busy} onChange={event => setQuietStart(event.target.value)} /></label>
-          <label className="min-w-0 space-y-1 text-xs">Until<Input className="min-w-0" type="time" aria-label="Quiet hours end" value={quietEnd} disabled={busy} onChange={event => setQuietEnd(event.target.value)} /></label>
+          <label className="min-w-0 space-y-1 text-xs">From<Input className="min-h-11 min-w-0" type="time" aria-label="Quiet hours start" value={quietStart} disabled={busy} onChange={event => setQuietStart(event.target.value)} /></label>
+          <label className="min-w-0 space-y-1 text-xs">Until<Input className="min-h-11 min-w-0" type="time" aria-label="Quiet hours end" value={quietEnd} disabled={busy} onChange={event => setQuietEnd(event.target.value)} /></label>
         </div>
-        <div className="flex flex-wrap gap-2"><Button type="submit" size="compact" disabled={busy}>Save quiet hours</Button><Button type="button" variant="ghost" size="compact" disabled={busy} onClick={() => { setQuietStart(""); setQuietEnd(""); void save({ clear_quiet_hours: true }); }}>Turn off quiet hours</Button></div>
+        <div className="flex flex-wrap gap-2"><Button data-voice-control-id="feed.attention.preferences.quiet.save" type="submit" size="action" disabled={busy}>Save quiet hours</Button><Button data-voice-control-id="feed.attention.preferences.quiet.off" type="button" variant="ghost" size="action" disabled={busy} onClick={() => { setQuietStart(""); setQuietEnd(""); void save({ clear_quiet_hours: true }); }}>Turn off quiet hours</Button></div>
       </form>
       <div className="space-y-2">
         <p className="text-sm font-medium">Updates by assistant</p>
@@ -109,16 +110,16 @@ export function FeedAttentionPreferences({ owner, getToken, isCurrent, onChanged
       <div className="space-y-2"><p className="text-sm font-medium">Muted</p>
         {!value.muted.length ? <p className="text-xs text-muted-foreground">Nothing muted.</p> : value.muted.map(entry => <div key={`${entry.kind}:${entry.scope_key}`} className="flex items-center justify-between gap-2 text-sm">
           <span>{entry.kind === "mute_person" ? "Muted person" : entry.kind === "mute_category" ? `Muted ${feedScopeLabel(entry.scope_key)}` : "Hidden update type"}</span>
-          <Button disabled={busy} variant="ghost" size="compact" onClick={() => void save({}, entry)}>Unmute</Button>
+          <Button disabled={busy} variant="ghost" size="action" onClick={() => void save({}, entry)}>Unmute</Button>
         </div>)}
       </div>
       <div className="space-y-3"><p className="text-sm font-medium">Scheduled summaries</p>
         <p className="text-xs text-muted-foreground">Choose up to four local times. Empty summaries stay quiet. Notification delivery also needs an enabled device.</p>
-        <Button disabled={!value.digest_available} size="compact" variant={value.digest_enabled ? "default" : "secondary"} aria-label="Scheduled summaries" aria-pressed={Boolean(value.digest_enabled)} onClick={() => void save({ digest_enabled: !value.digest_enabled, time_zone: zone })}>{value.digest_enabled ? "Turn off summaries" : "Enable summaries"}</Button>
+        <Button disabled={!value.digest_available} size="action" variant={value.digest_enabled ? "default" : "secondary"} data-voice-control-id="feed.attention.preferences.digest" aria-label="Scheduled summaries" aria-pressed={Boolean(value.digest_enabled)} onClick={() => void save({ digest_enabled: !value.digest_enabled, time_zone: zone })}>{value.digest_enabled ? "Turn off summaries" : "Enable summaries"}</Button>
         {!value.digest_available ? <p className="text-xs text-muted-foreground">Scheduled delivery is not available on this server yet. Your saved times are retained.</p> : null}
-        <div className="flex flex-wrap gap-2">{value.digest_times.map(slot => <Button key={slot} variant="secondary" size="compact" disabled={busy || value.digest_times.length < 2} aria-label={`Remove digest time ${slot}`} onClick={() => void save({ digest_times: value.digest_times.filter(time => time !== slot) })}>{slot} ×</Button>)}</div>
+        <div className="flex flex-wrap gap-2">{value.digest_times.map(slot => <Button key={slot} variant="secondary" size="action" disabled={busy || value.digest_times.length < 2} aria-label={`Remove digest time ${slot}`} onClick={() => void save({ digest_times: value.digest_times.filter(time => time !== slot) })}>{slot} ×</Button>)}</div>
         <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); if (/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(digestTime) && !value.digest_times.includes(digestTime) && value.digest_times.length < 4) void save({ digest_times: [...value.digest_times, digestTime].sort(), time_zone: zone }); }}>
-          <label className="min-w-0 flex-1 space-y-1 text-xs">Add a time<Input type="time" aria-label="Digest time" value={digestTime} disabled={busy} onChange={event => setDigestTime(event.target.value)} /></label><Button type="submit" size="compact" disabled={busy || value.digest_times.length >= 4}>Add time</Button>
+          <label className="min-w-0 flex-1 space-y-1 text-xs">Add a time<Input className="min-h-11" type="time" aria-label="Digest time" value={digestTime} disabled={busy} onChange={event => setDigestTime(event.target.value)} /></label><Button data-voice-control-id="feed.attention.preferences.time.add" type="submit" size="action" disabled={busy || value.digest_times.length >= 4}>Add time</Button>
         </form>
       </div>
     </>}

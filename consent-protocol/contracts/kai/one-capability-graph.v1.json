@@ -4669,6 +4669,310 @@
     },
     {
       "aliases": [
+        "Feed preferences"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "feed.attention.preferences",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The owner explicitly chooses Feed quiet hours, assistant visibility and scheduled summary opt-in. Requires the enabled UAT attention surface. Does not approve information access, send mail or authorize payment.",
+      "execution": {
+        "binding_ref": "render:feed.attention.preferences",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.feed.attention.preferences",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Feed preferences",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "feed preferences",
+        "quiet hours",
+        "feed summaries"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Manage this sharing group"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "feed.attention.location",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The owner reviews the verified owned grants in this Feed intent, then explicitly confirms stopping or extending only those grants. Uses the existing Location authority and vault; never stops all account sharing or changes SOS grants.",
+      "execution": {
+        "binding_ref": "render:feed.attention.location",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.feed.attention.location",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Manage this sharing group",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "sharing group",
+        "extend sharing",
+        "stop sharing"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Open Files",
         "open my files",
         "go to files",
@@ -59738,7 +60042,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "935355b0b1d621d360a420d3300368cb7b03a9da711d765263ccfda4aca144ee",
+      "projection_digest": "55b92523ca14589475ea32a2abf8c251bc1e0a915c444c9d4cfbc00179d171ea",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59757,7 +60061,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dd556e3f5c52fad9",
+      "source_revision": "1385ca63e4fb1f67",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61275,7 +61579,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "dd556e3f5c52fad9",
+    "source_revision": "1385ca63e4fb1f67",
     "web": {
       "actions": [
         {
@@ -61318,7 +61622,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "2dbb68eb7c4e71d4073563656470b30d1413430fbd4704f6d35b02e99baa158e",
+      "projection_digest": "09fbfbddead9cce3d91ec74823339d6ebf6a21180dee0055c3fbaa7b240a9f48",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61337,7 +61641,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dd556e3f5c52fad9",
+      "source_revision": "1385ca63e4fb1f67",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62894,7 +63198,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "dd556e3f5c52fad9",
+  "revision": "1385ca63e4fb1f67",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65132,15 +65436,14 @@
   ],
   "semantic_diff": {
     "added": [
-      "actions:auth.sign_in_microsoft"
+      "actions:feed.attention.location",
+      "actions:feed.attention.preferences"
     ],
     "breaking": [],
-    "changed": [
-      "screens:screen:/login"
-    ],
+    "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": "57463f369866bccb",
+    "from_revision": "dd556e3f5c52fad9",
     "migrated": [],
     "removed": []
   },
@@ -67524,7 +67827,7 @@
     "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "d611c568a5d72ce53c5b8487895a194e8c296c409a5ad6591b62dc00551bb4eb",
+    "kai_action_gateway": "45fb55b9e09a331f2df55f7acd9a5b8d7f35318f10e54ca0c6bdfa979399ee2b",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
@@ -67533,9 +67836,9 @@
     "route_orchestration_index": "bfad336b5d0fa720ce76ebdb02e12ea35ae701cfd255bbf35c9ede72fa855d29",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "dd556e3f5c52fad9",
+  "source_revision": "1385ca63e4fb1f67",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "dd556e3f5c52fad9",
+    "current_graph_revision": "1385ca63e4fb1f67",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -68206,6 +68509,7 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
@@ -68766,6 +69070,7 @@
           "dc71ffd60b28ec25",
           "dc84beb721eb8553",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
@@ -69157,6 +69462,7 @@
           "dbedaff95c8093f8",
           "dc6ce006c8528745",
           "dc71ffd60b28ec25",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "df8b1ca05d72e39b",
@@ -70182,6 +70488,7 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
@@ -70647,6 +70954,7 @@
           "db6c063629798207",
           "dba39fe0a3878e77",
           "dc71ffd60b28ec25",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "df8b1ca05d72e39b",
@@ -71801,6 +72109,7 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
@@ -72578,6 +72887,7 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
@@ -73357,6 +73667,7 @@
           "dc84beb721eb8553",
           "dc8f4bacebd2e0cf",
           "dd0bf20a1ad852d3",
+          "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",

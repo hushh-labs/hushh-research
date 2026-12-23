@@ -14,6 +14,7 @@ import time as monotonic_time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import text
 
@@ -115,18 +116,59 @@ def _locked_settings(conn, owner):
     )
 
 
+class _DigestReadStopped(RuntimeError):
+    pass
+
+
+def _read_limits(conn, deadline, stop_event=None):
+    remaining = deadline - monotonic_time.monotonic()
+    if remaining <= 0 or (stop_event and stop_event.is_set()):
+        raise _DigestReadStopped("Digest read budget ended")
+    conn.execute(
+        text(
+            "SELECT set_config('statement_timeout',:statement,TRUE),set_config('lock_timeout',:lock,TRUE)"
+        ),
+        {
+            "statement": str(max(1, min(5000, int(remaining * 1000)))) + "ms",
+            "lock": str(max(1, min(2000, int(remaining * 1000)))) + "ms",
+        },
+    )
+
+
+def _bounded_snapshot(db, conn, owner, now, deadline, stop_event=None):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from hushh_mcp.services.feed_service import FeedService
+
+    def execute_raw(statement, params=None):
+        _read_limits(conn, deadline, stop_event)
+        rows = conn.execute(text(statement), params or {})
+        return SimpleNamespace(data=[dict(value) for value in rows.mappings()], error=None)
+
+    reader = FeedService()
+    reader._db = SimpleNamespace(engine=db.engine, execute_raw=execute_raw)
+    return FeedAttentionService(reader, clock=lambda: now)._snapshot(owner, measure=False)
+
+
 def queue_owner_digest(
-    reader, owner: str, now: datetime, *, stop_event: threading.Event | None = None
+    reader,
+    owner: str,
+    now: datetime,
+    *,
+    stop_event: threading.Event | None = None,
+    deadline: float | None = None,
 ) -> bool:
     from hushh_mcp.services.account_deletion_lifecycle_service import (
         AccountDeletionLifecycleService,
     )
-    from hushh_mcp.services.feed_attention_service import FeedAttentionService
 
     if not one_feed_attention_uat_admitted() or (stop_event and stop_event.is_set()):
         return False
-    service = FeedAttentionService(reader, clock=lambda: now)
-    _, _, _, _, prefs, selection = service._snapshot(owner, measure=False)
+    deadline = deadline or monotonic_time.monotonic() + 20
+    db = reader._get_db()
+    with db.engine.begin() as conn:
+        conn.execute(text("SET TRANSACTION READ ONLY"))
+        _read_limits(conn, deadline, stop_event)
+        _, _, _, _, prefs, selection = _bounded_snapshot(db, conn, owner, now, deadline, stop_event)
     if not due_slot(now, prefs):
         return False
     with reader._get_db().engine.begin() as conn:
@@ -219,16 +261,18 @@ def run_digest_sweep(
     from hushh_mcp.services.feed_service import FeedService
 
     db = db or get_db()
+    deadline = monotonic_time.monotonic() + budget_seconds
     with db.engine.begin() as conn:
+        _read_limits(conn, deadline, stop_event)
         if not schema_ready(conn):
             return 0
     count = 0
     cursor = cursor or DigestSweepCursor()
-    deadline = monotonic_time.monotonic() + budget_seconds
     while True:
         if (stop_event and stop_event.is_set()) or monotonic_time.monotonic() >= deadline:
             break
         with db.engine.begin() as conn:
+            _read_limits(conn, deadline, stop_event)
             owners = (
                 conn.execute(
                     text("""SELECT s.* FROM feed_attention_settings s
@@ -264,13 +308,18 @@ def run_digest_sweep(
                 if not slot:
                     continue
                 with db.engine.begin() as conn:
+                    _read_limits(conn, deadline, stop_event)
                     existing = conn.execute(
                         text("""SELECT 1 FROM feed_attention_digest_deliveries
                       WHERE user_id=:owner AND local_date=:day AND slot_time=:slot"""),
                         {"owner": owner, "day": slot.local_date, "slot": slot.slot_time},
                     ).scalar()
                 if not existing:
-                    count += int(queue_owner_digest(reader, owner, now, stop_event=stop_event))
+                    count += int(
+                        queue_owner_digest(
+                            reader, owner, now, stop_event=stop_event, deadline=deadline
+                        )
+                    )
             except Exception as exc:
                 logger.warning("feed.digest_owner_skipped error_type=%s", type(exc).__name__)
             finally:
@@ -283,6 +332,8 @@ def digest_source(conn, event: dict) -> dict | None:
         return None
     if event["expires_at"] <= datetime.now(timezone.utc):
         return None
+    deadline = monotonic_time.monotonic() + 20
+    _read_limits(conn, deadline)
     settings = _locked_settings(conn, event["recipient_user_id"])
     if not settings or str(settings["schedule_revision"]) != event["source_revision"]:
         return None
@@ -297,11 +348,10 @@ def digest_source(conn, event: dict) -> dict | None:
     ).scalar()
     if not receipt:
         return None
-    from hushh_mcp.services.feed_attention_service import FeedAttentionService
-    from hushh_mcp.services.feed_service import FeedService
-
-    _, _, _, _, prefs, selection = FeedAttentionService(FeedService())._snapshot(
-        event["recipient_user_id"], measure=False
+    now = datetime.now(timezone.utc)
+    db = SimpleNamespace(engine=conn.engine)
+    _, _, _, _, prefs, selection = _bounded_snapshot(
+        db, conn, event["recipient_user_id"], now, deadline
     )
     now = datetime.now(timezone.utc)
     if (

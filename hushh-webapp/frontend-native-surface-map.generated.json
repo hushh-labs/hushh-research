@@ -3476,6 +3476,8 @@
       "voice_action_contract_file": "app/one/feed/page.voice-action-contract.json",
       "voice_action_contract_ids": [
         "feed.attention.feedback",
+        "feed.attention.location",
+        "feed.attention.preferences",
         "feed.attention.view",
         "feed.search_activity"
       ],
@@ -12678,5 +12680,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "76c140103bb306ad2421e74400fffc1972e42f83fda5ef84bc46b2edabbb4950"
+  "content_sha256": "e1f02025ffb6c8b38af16815a3b38c8d5d19547527c4ba901ed87c7ce933e27e"
 }

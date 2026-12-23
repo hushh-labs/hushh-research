@@ -390,9 +390,19 @@ def test_attention_schema_removed_after_admission_is_disabled_not_503(
     assert response.json()["detail"]["code"] == "FEED_ATTENTION_DISABLED"
 
 
-def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
+@pytest.mark.parametrize(
+    ("kind", "intent"), [("check_in", "location_check_in"), ("share", "location_share")]
+)
+@pytest.mark.parametrize("end_state", ["revoked", "expired"])
+def test_group_retains_each_authorized_grant_and_mixed_state(attention_db, kind, intent, end_state):
     from hushh_mcp.services.feed_attention_service import FeedAttentionService
 
+    with attention_db.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE actor_identity_cache(user_id TEXT PRIMARY KEY, display_name TEXT, email TEXT, photo_url TEXT, custom_photo_url TEXT)"
+            )
+        )
     operation = str(uuid.uuid4())
     grants = [str(uuid.uuid4()) for _ in range(11)]
     for index, grant in enumerate(grants):
@@ -408,36 +418,35 @@ def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
                     "id": grant,
                     "owner": owner,
                     "peer": f"peer-{index}",
-                    "facts": json.dumps(
-                        {"client_operation_id": operation, "share_kind": "check_in"}
-                    ),
+                    "facts": json.dumps({"client_operation_id": operation, "share_kind": kind}),
                 },
             )
         account_fixture.policy_event(
-            attention_db, owner, "location_share_created", {"share_kind": "check_in"}, source=grant
+            attention_db, owner, "location_share_created", {"share_kind": kind}, source=grant
         )
     reader = session(attention_db)
-    assert len(reader.list_feed(OWNER)["items"]) == 1
+    if kind == "check_in":
+        assert len(reader.list_feed(OWNER)["items"]) == 1
     service = FeedAttentionService(reader)
     page = service.page(OWNER)
     assert page["unread_count"] == 1
     (case,) = page["items"]
     assert case["child_count"] == 10
-    assert case["intent"] == "location_check_in"
+    assert case["intent"] == intent
     assert case["state"] == "active"
     with attention_db.begin() as conn:
         conn.execute(
-            text("UPDATE one_location_share_grants SET status='revoked' WHERE id=:id"),
-            {"id": grants[9]},
+            text("UPDATE one_location_share_grants SET status=:state WHERE id=:id"),
+            {"id": grants[9], "state": end_state},
         )
     account_fixture.policy_event(
-        attention_db, OWNER, "location_share_revoked", {"share_kind": "check_in"}, source=grants[9]
+        attention_db, OWNER, f"location_share_{end_state}", {"share_kind": kind}, source=grants[9]
     )
     detail = service.detail(OWNER, case["id"])
     assert detail["child_count"] == 10
     assert detail["state"] == "partially active"
     assert {child["source_id"]: child["state"] for child in detail["children"]} == {
-        grant: "active" if index < 9 else "revoked" for index, grant in enumerate(grants[:10])
+        grant: "active" if index < 9 else end_state for index, grant in enumerate(grants[:10])
     }
     (updated,) = service.page(OWNER)["items"]
     assert updated["id"] == case["id"]
@@ -514,3 +523,25 @@ def test_consent_current_transition_ignores_reads_and_owner_bound_paid_term_upda
     assert warning["proof"]["money"] is None
     assert warning["proof"]["commerce_money"]["processing_fee_micro_usd"] == 90000
     assert warning["children"][0]["destination"] == "/one/consent?commerceRequestId=scope-request"
+
+
+def test_background_snapshot_reuses_real_authorized_feed_queries_in_one_read_transaction(
+    attention_db,
+):
+    import time
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services.feed_attention_digest import _bounded_snapshot
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.feed_fixture_support import apply_fixture_migrations
+
+    apply_fixture_migrations(attention_db, ["499_feed_attention_settings.sql"])
+    _seed_grouped_cases(attention_db)
+    reader = session(attention_db)
+    now = datetime.now(timezone.utc)
+    expected = FeedAttentionService(reader, clock=lambda: now)._snapshot(OWNER, measure=False)[-1]
+    with attention_db.begin() as conn:
+        conn.execute(text("SET TRANSACTION READ ONLY"))
+        actual = _bounded_snapshot(reader._get_db(), conn, OWNER, now, time.monotonic() + 20)[-1]
+    assert [case.id for case in actual.visible] == [case.id for case in expected.visible]
+    assert sorted(len(case.events) for case in actual.visible) == [3, 10, 20]

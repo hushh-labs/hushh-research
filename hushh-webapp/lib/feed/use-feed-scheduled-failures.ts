@@ -43,6 +43,7 @@ export function useFeedScheduledFailures({ owner, vaultOwnerToken, getVaultOwner
   const [result, setResult] = useState<{ owner: string; generation: ReturnType<typeof getAuthSessionGeneration>; token: string;
     epoch: ReturnType<typeof snapshotVaultSessionEpoch>; items: ScheduledFailure[] } | null>(null);
   useEffect(() => {
+    setResult(null);
     if (!enabled || !owner || !vaultOwnerToken || !areScheduledTasksAvailable()) return;
     const epoch = snapshotVaultSessionEpoch();
     const controller = new AbortController();
