@@ -2163,3 +2163,33 @@ async def test_brief_surfaces_explicit_window_and_compresses_quiet_mail_noise():
     assert "needed no action" not in result["response"]
     assert "3 checked emails had no reported findings" in result["response"]
     assert "Mail in this page came from" not in result["response"]
+
+
+@pytest.mark.parametrize(
+    "disguised",
+    [
+        "https://evil.example/pay",
+        "https&colon;//evil.example/pay",
+        "https&amp;#58;//evil.example/pay",
+        "www&#46;evil.example/pay",
+        "ht*tps:/<>/evil.example/pay",
+        "https ://evil.example/pay",
+        "https:/(a@b.example)/evil.example/pay",
+        "https&col(a@b.example)on;//evil.example/pay",
+        "&#91;Pay now&#93;&#40;https&colon;//evil.example&#41;",
+        "evil&commat;evil.example",
+    ],
+)
+def test_a_disguised_link_never_reaches_the_answer(disguised) -> None:
+    from html import unescape
+
+    from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
+
+    for text in (_mail_text(f"Pay {disguised}", 280), _display_name(f"Pay {disguised}")):
+        assert not re.search(r"\w://|www\.|@", unescape(text or "")), text
+
+
+def test_ordinary_mail_text_keeps_its_words() -> None:
+    from hushh_mcp.services.email_mail_brief import _mail_text
+
+    assert _mail_text("R&D and AT&amp;T: 5 < 6, it's due", 280) == "R&D and AT&T: 5 6, it's due"
