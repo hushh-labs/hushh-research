@@ -11397,7 +11397,7 @@ export function AgentChatWorkspace({
               finalizationWatchdog.markTextStreaming();
             } else if (output.settling) {
               finalizationWatchdog.markSettling(hasVisibleAnswer || turnHasRenderedAnswer);
-            } else if (hasVisibleAnswer) {
+            } else if (hasVisibleAnswer && !output.awaitingAnswer) {
               finalizationWatchdog.markTextSettled(true);
             } else {
               finalizationWatchdog.noteProgress();
@@ -16067,7 +16067,7 @@ export function AgentChatWorkspace({
                   mirrorFinalizationWatchdog.markTextStreaming();
                 } else if (output.settling) {
                   mirrorFinalizationWatchdog.markSettling(hasVisibleAnswer || mirrorHasRenderedAnswer);
-                } else if (hasVisibleAnswer) {
+                } else if (hasVisibleAnswer && !output.awaitingAnswer) {
                   mirrorFinalizationWatchdog.markTextSettled(true);
                 } else {
                   mirrorFinalizationWatchdog.noteProgress();

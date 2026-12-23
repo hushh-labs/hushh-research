@@ -85,6 +85,9 @@ export type NativeAdkTurnOutput = {
   sessionId?: string;
   serverMessageId?: string;
   activity?: string[];
+  openToolCalls?: string[];
+  /** A tool has run and the text that answers with its result has not settled yet. */
+  awaitingAnswer?: boolean;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
@@ -315,7 +318,13 @@ export function consumeNativeAdkFrames(
       continue;
     }
     if (event === "message") {
-      next = applyNativeAdkEvent(next, value, locationChatReview);
+      const applied = applyNativeAdkEvent(next, value, locationChatReview);
+      // The model step that calls a tool repeats its own text, so only text that
+      // settles with no tool open is the answer.
+      next = applied.awaitingAnswer && !applied.openToolCalls?.length &&
+        applied.settledText !== next.settledText
+        ? { ...applied, awaitingAnswer: false }
+        : applied;
       continue;
     }
     const payload = object(value);
@@ -329,6 +338,13 @@ export function consumeNativeAdkFrames(
       const directive = clientDirectiveEvent(payload);
       if (directive) onClientDirective?.(directive, next.sessionId);
       continue;
+    }
+    if (event === "activity" && typeof payload.callId === "string" &&
+        (payload.phase === "start" || payload.phase === "result")) {
+      const open = (next.openToolCalls ?? []).filter(id => id !== payload.callId);
+      next = payload.phase === "start"
+        ? { ...next, openToolCalls: [...open, payload.callId], awaitingAnswer: true }
+        : { ...next, openToolCalls: open };
     }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
@@ -433,6 +449,7 @@ export async function readNativeAdkTurn(
       const hasSettledAnswer =
         Boolean(output.sessionId) &&
         !output.partialText &&
+        (!output.awaitingAnswer || output.settling === true) &&
         (output.settledText.trim().length > 0 ||
           output.surfaces.size > 0 ||
           output.settling === true);
