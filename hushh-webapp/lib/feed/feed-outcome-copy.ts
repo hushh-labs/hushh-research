@@ -1,5 +1,4 @@
 import { ROUTES, buildKaiMarketRoute } from "@/lib/navigation/routes";
-import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { buildProfilePaneHref } from "@/lib/navigation/profile-pane";
 
 export const AGENT_OUTCOME_COPY: Record<string, readonly [string, string, string]> = {
