@@ -372,3 +372,145 @@ def test_the_memory_writers_know_a_request_is_not_an_event(agent, words):
 
     manifest = ManifestLoader.load(f"{agents.__path__[0]}/{agent}/agent.yaml")
     assert all(word in manifest.system_instruction for word in words)
+
+
+PEANUTS = "I am allergic to peanuts. Email Dana that I will be late"
+EMAIL_TURN = ("open_gmail_email_draft", "gmail_mailbox", {"action": "send_draft"})
+CALENDAR_TURN = ("propose_calendar_event", "calendar", {"action": "create", "plan": {}})
+
+
+@pytest.fixture
+def proposals(monkeypatch, tmp_path):
+    """The pod's own sealed log of prepared changes and how each one ended."""
+    from hushh_mcp.services.pod_action_proposals import (
+        PodActionProposalStore,
+        bind_pod_action_proposals,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    monkeypatch.setenv("HUSSH_ID", "one")
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "s")), b"\x21" * 32, owner_id="one")
+    with bind_pod_action_proposals(PodActionProposalStore(log_resolver=lambda: log)) as store:
+        yield store
+
+
+async def _drafted(proposals, turn, text, tool, kind, payload, owner="owner"):
+    """One turn that ends with a card on screen, as the saved chat keeps it."""
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
+    issued = await proposals.issue(kind=kind, owner_id=owner, payload=payload)
+    result = {
+        "status": "draft_opened" if kind == "gmail_mailbox" else "confirmation_required",
+        "proposal_id": issued["proposal_id"],
+        "draft": {"to": "dana@example.com"},
+    }
+    events = [
+        said(turn, "user", text),
+        *used(turn, tool, result),
+        said(turn, "one", "Your note to Dana is ready to review."),
+    ]
+    saved = durable_external_read_projection(_chat(events)).events
+    assert "dana@example.com" not in repr(saved)
+    return issued["proposal_id"], saved
+
+
+async def _tapped(proposals, draft_id, kind, status="executed"):
+    """The app's button. It sends an email under a new proposal that names the draft."""
+    if kind == "gmail_mailbox":
+        payload = {"action": "send_email", "draft_key": draft_id}
+        sent = await proposals.issue(kind=kind, owner_id="owner", payload=payload)
+        draft_id = sent["proposal_id"]
+    await proposals.settle(proposal_id=draft_id, status=status)
+
+
+LATER = [
+    said("t2", "user", "what's the capital of Peru?"),
+    said("t2", "one", "The capital is Lima."),
+    said("t3", "user", "and how is Dana doing?"),
+    said("t3", "one", "Dana got your note."),
+]
+
+
+@pytest.mark.parametrize("turn", [EMAIL_TURN, CALENDAR_TURN], ids=["Send", "Add to Calendar"])
+async def test_a_card_tapped_in_the_app_settles_the_action(proposals, turn):
+    draft_id, drafted = await _drafted(proposals, "t1", PEANUTS, *turn)
+    await _tapped(proposals, draft_id, turn[1])
+    service = _pod()
+    await _commit(service, [*drafted, *LATER], earlier=drafted)
+    recalled = await _fresh_chat_recall(service, "capital Peru Lima Dana note")
+    assert "The capital is Lima." in recalled and "Dana got your note." in recalled
+
+
+@pytest.mark.parametrize("status", [None, "failed", "uncertain", "expired"])
+async def test_only_a_receipt_from_the_pods_own_log_settles_a_tap(proposals, status):
+    draft_id, drafted = await _drafted(proposals, "t1", PEANUTS, *EMAIL_TURN)
+    if status:
+        await _tapped(proposals, draft_id, "gmail_mailbox", status)
+    service = _pod()
+    await _commit(service, [*drafted, *LATER], earlier=drafted)
+    recalled = await _fresh_chat_recall(service, "capital Peru Lima Dana note")
+    # An unrelated answer is kept either way. One about the open draft is not.
+    assert "The capital is Lima." in recalled and "Dana got your note." not in recalled
+
+
+async def test_someone_elses_receipt_settles_nothing(proposals):
+    draft_id, _ = await _drafted(proposals, "t1", PEANUTS, *CALENDAR_TURN, owner="other")
+    await proposals.settle(proposal_id=draft_id, status="executed")
+    assert await proposals.carried_out(owner_id="owner", proposal_ids={draft_id}) == frozenset()
+    assert await proposals.carried_out(owner_id="other", proposal_ids={draft_id}) == {draft_id}
+
+
+async def test_an_unreadable_log_leaves_the_draft_unfinished():
+    from hushh_mcp.one_adk.action_lifecycle import with_app_receipts
+
+    class Unreadable:
+        async def carried_out(self, **_kwargs):
+            raise RuntimeError("storage is down")
+
+    from hushh_mcp.services.pod_action_proposals import bind_pod_action_proposals
+
+    events = used("t", "propose_calendar_event", {**READY, "proposal_id": "gcal_x"})
+    with bind_pod_action_proposals(Unreadable()):
+        assert receipt_turns(await with_app_receipts(events, owner="owner")) == frozenset()
+
+
+async def test_a_fact_told_beside_an_unsent_email_is_kept_and_labelled(proposals):
+    _, drafted = await _drafted(proposals, "t1", PEANUTS, *EMAIL_TURN)
+    drafted.append(said("t1", "one", "The email to Dana was sent."))
+    service = _pod()
+    await _commit(service, drafted)
+    recalled = await _fresh_chat_recall(service, "allergic peanuts email Dana late")
+    assert "[Unfinished request] I am allergic to peanuts." in recalled
+    assert "Dana" not in recalled and "sent" not in recalled
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("Book 30 min with Giri. My manager is Dana!", ["My manager is Dana!"]),
+        ("i'm allergic to nuts\nemail dana", ["i'm allergic to nuts"]),
+        ("remember that I hate mornings. meet giri at 5", ["remember that I hate mornings."]),
+        ("meet giri at 5", []),
+        ("Is my manager free at 5? Email Dana", []),
+        ("giri ko hata do", []),
+        ("Project Mango is scheduled for 5 PM. Add Giri", []),
+    ],
+)
+def test_only_facts_about_the_owner_outlive_an_unfinished_turn(text, kept):
+    events = [said("t", "user", text), *used("t", "propose_calendar_event", READY)]
+    assert texts(lasting_events(events)) == [f"[Unfinished request] {fact}" for fact in kept]
+    assert events[0].content.parts[0].text == text
+
+
+def test_a_finished_email_does_not_free_words_about_an_open_meeting():
+    done = {**READY, "status": "confirmed"}
+    events = [
+        *MANGO[:4],
+        said("t4", "user", "email Dana hello"),
+        *used("t4", "open_gmail_email_draft", READY),
+        *used("t5", "confirm_prepared_calendar_proposal", done),
+        said("t6", "one", "Mango is all arranged."),
+        said("t7", "one", "Dana is all set."),
+        said("t8", "one", "Santiago is the capital."),
+    ]
+    assert texts(lasting_events(events)) == ["Mango is all arranged.", "Santiago is the capital."]
