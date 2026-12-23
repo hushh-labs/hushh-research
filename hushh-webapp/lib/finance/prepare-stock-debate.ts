@@ -364,6 +364,7 @@ export function extractDebatePortfolioContext(
   let fullEquityValue = 0;
   let fullFixedIncomeValue = 0;
   let fullRealAssetValue = 0;
+  let fullOtherValue = 0;
   let fullCashHoldingsValue = 0;
   let fullNonCashValue = 0;
   for (const row of allHoldings) {
@@ -376,6 +377,7 @@ export function extractDebatePortfolioContext(
       if (bucket === "equity") fullEquityValue += mv;
       else if (bucket === "fixed_income") fullFixedIncomeValue += mv;
       else if (bucket === "real_asset") fullRealAssetValue += mv;
+      else fullOtherValue += mv;
     }
   }
   const effectiveCashValue =
@@ -391,6 +393,18 @@ export function extractDebatePortfolioContext(
   const fullFixedIncomeAllocationPct =
     effectiveTotalValue > 0
       ? Number(((fullFixedIncomeValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+  const fullRealAssetsAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((fullRealAssetValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+  const fullCashAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((effectiveCashValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+  const fullOtherAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((fullOtherValue / effectiveTotalValue) * 100).toFixed(2))
       : undefined;
   const fullInvestedAllocationPct =
     effectiveTotalValue > 0
@@ -429,6 +443,9 @@ export function extractDebatePortfolioContext(
         cash_balance: resolvedCashBalance,
         equity_allocation_pct: fullEquityAllocationPct,
         fixed_income_allocation_pct: fullFixedIncomeAllocationPct,
+        real_assets_allocation_pct: fullRealAssetsAllocationPct,
+        cash_allocation_pct: fullCashAllocationPct,
+        other_allocation_pct: fullOtherAllocationPct,
         invested_allocation_pct: fullInvestedAllocationPct,
         real_asset_value: fullRealAssetValue > 0 ? fullRealAssetValue : undefined,
       },

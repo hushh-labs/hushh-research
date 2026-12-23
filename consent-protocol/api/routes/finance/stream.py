@@ -1192,6 +1192,216 @@ def _build_canonical_portfolio_context(
     }
 
 
+def _reconcile_validated_portfolio_counts_and_allocation(
+    *,
+    full_user_context: dict[str, Any],
+    request_context: dict[str, Any],
+    request_holdings: list[dict[str, Any]],
+    extra_cash_hint: float | None = None,
+    receivables_hint: float | None = None,
+) -> None:
+    """Reconcile validated full-portfolio counts and asset-class weights against any 64-row sample."""
+    portfolio_snapshot_dict = full_user_context.get("portfolio_snapshot")
+    if not isinstance(portfolio_snapshot_dict, dict):
+        portfolio_snapshot_dict = {
+            "holdings_count": int(full_user_context.get("holdings_count") or 0),
+            "non_cash_holdings_count": int(full_user_context.get("holdings_count") or 0),
+            "cash_positions_count": 0,
+        }
+        full_user_context["portfolio_snapshot"] = portfolio_snapshot_dict
+
+    sample_rows_count = len(request_holdings)
+    sample_total_count = int(portfolio_snapshot_dict.get("holdings_count") or sample_rows_count)
+    sample_non_cash_count = int(portfolio_snapshot_dict.get("non_cash_holdings_count") or 0)
+    sample_cash_count = int(portfolio_snapshot_dict.get("cash_positions_count") or 0)
+    requested_holdings_count = _safe_int(request_context.get("holdings_count"))
+
+    request_debate_context = request_context.get("debate_context")
+    validated_non_cash: int | None = None
+    validated_total_holdings: int | None = None
+    validated_cash_positions: int | None = None
+    validated_equity_pct: float | None = None
+    validated_fi_pct: float | None = None
+    validated_real_assets_pct: float | None = None
+    validated_cash_pct: float | None = None
+    validated_other_pct: float | None = None
+    validated_total_val: float | None = None
+    validated_cash_val: float | None = None
+    validated_real_asset_val: float | None = None
+    if isinstance(request_debate_context, dict):
+        full_user_context["debate_context"] = request_debate_context
+        snapshot = request_debate_context.get("portfolio_snapshot")
+        if isinstance(snapshot, dict):
+            validated_non_cash = _safe_int(snapshot.get("non_cash_holdings_count"))
+            validated_total_holdings = _safe_int(snapshot.get("holdings_count"))
+            validated_cash_positions = _safe_int(snapshot.get("cash_positions_count"))
+            validated_equity_pct = _safe_float(snapshot.get("equity_allocation_pct"))
+            validated_fi_pct = _safe_float(snapshot.get("fixed_income_allocation_pct"))
+            validated_real_assets_pct = _safe_float(snapshot.get("real_assets_allocation_pct"))
+            validated_cash_pct = _safe_float(snapshot.get("cash_allocation_pct"))
+            validated_other_pct = _safe_float(snapshot.get("other_allocation_pct"))
+            validated_total_val = _safe_float(snapshot.get("total_value"))
+            validated_cash_val = _safe_float(snapshot.get("cash_balance"))
+            validated_real_asset_val = _safe_float(snapshot.get("real_asset_value"))
+
+    for rich_key in (
+        "account_summary",
+        "asset_allocation",
+        "income_summary",
+        "realized_gain_loss",
+        "quality_report_v2",
+    ):
+        value = request_context.get(rich_key)
+        if isinstance(value, dict) or (rich_key == "asset_allocation" and isinstance(value, list)):
+            full_user_context[rich_key] = value
+
+    total_value_context = _safe_float(request_context.get("total_value"))
+    if total_value_context is not None:
+        full_user_context["total_value"] = total_value_context
+    elif validated_total_val is not None and validated_total_val > 0:
+        full_user_context["total_value"] = validated_total_val
+
+    cash_balance_context = _safe_float(request_context.get("cash_balance"))
+    if cash_balance_context is not None:
+        full_user_context["cash_balance"] = cash_balance_context
+    elif validated_cash_val is not None:
+        full_user_context["cash_balance"] = validated_cash_val
+
+    # Keep validated full-portfolio counts consistent across total, non-cash, cash, and sample.
+    effective_non_cash_count = max(
+        sample_non_cash_count,
+        validated_non_cash if validated_non_cash is not None and validated_non_cash > 0 else 0,
+        requested_holdings_count
+        if requested_holdings_count is not None and requested_holdings_count > 0
+        else 0,
+    )
+    effective_cash_count = max(
+        sample_cash_count,
+        validated_cash_positions
+        if validated_cash_positions is not None and validated_cash_positions >= 0
+        else 0,
+    )
+    effective_total_count = max(
+        sample_total_count,
+        validated_total_holdings
+        if validated_total_holdings is not None and validated_total_holdings > 0
+        else 0,
+        effective_non_cash_count + effective_cash_count,
+    )
+
+    if effective_total_count > 0:
+        full_user_context["holdings_count"] = effective_total_count
+    portfolio_snapshot_dict["sample_holdings_count"] = sample_rows_count
+    portfolio_snapshot_dict["holdings_count"] = effective_total_count
+    portfolio_snapshot_dict["non_cash_holdings_count"] = effective_non_cash_count
+    portfolio_snapshot_dict["cash_positions_count"] = effective_cash_count
+    if full_user_context.get("total_value") is not None:
+        portfolio_snapshot_dict["total_value"] = full_user_context["total_value"]
+    if full_user_context.get("cash_balance") is not None:
+        portfolio_snapshot_dict["cash_balance"] = full_user_context["cash_balance"]
+        portfolio_snapshot_dict["cash_value"] = full_user_context["cash_balance"]
+
+    is_truncated_sample = (
+        effective_total_count > sample_total_count
+        or effective_non_cash_count > sample_non_cash_count
+    )
+    if is_truncated_sample:
+        explicit_full_alloc = None
+        if request_context.get("asset_allocation") is not None:
+            parsed_explicit = compute_canonical_asset_allocation(
+                [],
+                explicit_allocation=request_context.get("asset_allocation"),
+            )
+            if parsed_explicit["total_value"] > 0:
+                explicit_full_alloc = parsed_explicit["pct_by_bucket"]
+
+        if explicit_full_alloc is not None:
+            full_user_context["portfolio_allocation"] = explicit_full_alloc
+        elif any(
+            pct is not None
+            for pct in (
+                validated_equity_pct,
+                validated_fi_pct,
+                validated_real_assets_pct,
+                validated_cash_pct,
+                validated_other_pct,
+            )
+        ):
+            denom_total = _safe_float(full_user_context.get("total_value")) or validated_total_val
+            eff_cash_val = (
+                _safe_float(full_user_context.get("cash_balance"))
+                if full_user_context.get("cash_balance") is not None
+                else validated_cash_val
+            )
+            eq_pct = round(max(0.0, validated_equity_pct or 0.0), 2)
+            fi_pct = round(max(0.0, validated_fi_pct or 0.0), 2)
+            if validated_real_assets_pct is not None:
+                ra_pct = round(max(0.0, validated_real_assets_pct), 2)
+            elif denom_total and denom_total > 0 and validated_real_asset_val is not None:
+                ra_pct = round(max(0.0, (validated_real_asset_val / denom_total) * 100.0), 2)
+            else:
+                ra_pct = 0.0
+            if validated_cash_pct is not None:
+                cash_pct = round(max(0.0, validated_cash_pct), 2)
+            elif denom_total and denom_total > 0 and eff_cash_val is not None:
+                cash_pct = round(max(0.0, (eff_cash_val / denom_total) * 100.0), 2)
+            else:
+                cash_pct = 0.0
+            if validated_other_pct is not None:
+                other_pct = round(max(0.0, validated_other_pct), 2)
+            else:
+                other_pct = round(max(0.0, 100.0 - eq_pct - fi_pct - ra_pct - cash_pct), 2)
+            full_user_context["portfolio_allocation"] = {
+                "equities": eq_pct,
+                "cash": cash_pct,
+                "fixed_income": fi_pct,
+                "real_assets": ra_pct,
+                "receivables": 0.0,
+                "other": other_pct,
+            }
+
+    canonical_alloc_pct = full_user_context.get("portfolio_allocation")
+    if not isinstance(canonical_alloc_pct, dict) or not any(
+        (_safe_float(v) or 0.0) > 0 for v in canonical_alloc_pct.values()
+    ):
+        fallback_alloc = compute_canonical_asset_allocation(
+            request_holdings,
+            cash_value=cash_balance_context
+            if cash_balance_context is not None
+            else extra_cash_hint,
+            receivables_value=receivables_hint,
+            explicit_allocation=request_context.get("asset_allocation"),
+        )
+        if fallback_alloc["total_value"] > 0:
+            full_user_context["portfolio_allocation"] = fallback_alloc["pct_by_bucket"]
+
+    resolved_alloc_pct = (
+        full_user_context.get("portfolio_allocation")
+        if isinstance(full_user_context.get("portfolio_allocation"), dict)
+        else {}
+    )
+    full_user_context["portfolio_facts"] = {
+        "total_holdings_count": effective_total_count,
+        "non_cash_holdings_count": effective_non_cash_count,
+        "sample_holdings_count": sample_rows_count,
+        "cash_positions_count": effective_cash_count,
+        "total_value": full_user_context.get("total_value")
+        or portfolio_snapshot_dict.get("total_value"),
+        "cash_balance": full_user_context.get("cash_balance")
+        if full_user_context.get("cash_balance") is not None
+        else portfolio_snapshot_dict.get("cash_value"),
+        "asset_allocation_pct": resolved_alloc_pct,
+        "is_100_percent_equities": bool(
+            (_safe_float(resolved_alloc_pct.get("equities")) or 0.0) >= 99.5
+            and (_safe_float(resolved_alloc_pct.get("cash")) or 0.0) <= 0.1
+            and (_safe_float(resolved_alloc_pct.get("fixed_income")) or 0.0) <= 0.1
+            and (_safe_float(resolved_alloc_pct.get("real_assets")) or 0.0) <= 0.1
+            and (_safe_float(resolved_alloc_pct.get("receivables")) or 0.0) <= 0.1
+            and (_safe_float(resolved_alloc_pct.get("other")) or 0.0) <= 0.1
+        ),
+    }
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -1630,7 +1840,11 @@ async def _load_stream_committee_dossier(
                 merged_quote["change_percent_today"] = rounded_chg
                 merged_quote["change_pct"] = rounded_chg
             # Never treat fetch wall-clock (`fetched_at`) as a market observation timestamp.
-            live_as_of = live_public_quote.get("quoted_at") or live_public_quote.get("as_of")
+            live_as_of = (
+                live_public_quote.get("quoted_at")
+                or live_public_quote.get("as_of")
+                or live_public_quote.get("observed_at")
+            )
             if live_as_of:
                 merged_quote["as_of"] = str(live_as_of)[:40]
                 merged_quote["observed_at"] = str(live_as_of)[:40]
@@ -2198,139 +2412,13 @@ async def analyze_stream_generator(
             }
             full_user_context["eligible_symbols"] = canonical_portfolio_context["eligible_symbols"]
 
-        sample_non_cash_count = int(
-            (full_user_context.get("portfolio_snapshot") or {}).get("non_cash_holdings_count") or 0
+        _reconcile_validated_portfolio_counts_and_allocation(
+            full_user_context=full_user_context,
+            request_context=request_context,
+            request_holdings=request_holdings if isinstance(request_holdings, list) else [],
+            extra_cash_hint=extra_cash_hint,
+            receivables_hint=receivables_hint,
         )
-        sample_rows_count = len(request_holdings) if isinstance(request_holdings, list) else 0
-        requested_holdings_count = _safe_int(request_context.get("holdings_count"))
-
-        request_debate_context = request_context.get("debate_context")
-        validated_non_cash: int | None = None
-        validated_total_holdings: int | None = None
-        validated_cash_positions: int | None = None
-        validated_equity_pct: float | None = None
-        validated_fi_pct: float | None = None
-        if isinstance(request_debate_context, dict):
-            full_user_context["debate_context"] = request_debate_context
-            snapshot = request_debate_context.get("portfolio_snapshot")
-            if isinstance(snapshot, dict):
-                validated_non_cash = _safe_int(snapshot.get("non_cash_holdings_count"))
-                validated_total_holdings = _safe_int(snapshot.get("holdings_count"))
-                validated_cash_positions = _safe_int(snapshot.get("cash_positions_count"))
-                validated_equity_pct = _safe_float(snapshot.get("equity_allocation_pct"))
-                validated_fi_pct = _safe_float(snapshot.get("fixed_income_allocation_pct"))
-
-        # Keep validated full-portfolio counts separate from the 64-row sample slice so a
-        # 200-holding portfolio is never reported as having only 64 holdings.
-        effective_non_cash_count = max(
-            sample_non_cash_count,
-            validated_non_cash if validated_non_cash is not None and validated_non_cash > 0 else 0,
-            requested_holdings_count
-            if requested_holdings_count is not None and requested_holdings_count > 0
-            else 0,
-        )
-        if effective_non_cash_count > 0:
-            full_user_context["holdings_count"] = effective_non_cash_count
-        elif validated_total_holdings is not None and validated_total_holdings > 0:
-            full_user_context["holdings_count"] = max(
-                int(full_user_context.get("holdings_count") or 0),
-                validated_total_holdings,
-            )
-
-        portfolio_snapshot_dict = full_user_context.get("portfolio_snapshot")
-        if isinstance(portfolio_snapshot_dict, dict):
-            portfolio_snapshot_dict["sample_holdings_count"] = sample_rows_count
-            if effective_non_cash_count > sample_non_cash_count:
-                portfolio_snapshot_dict["non_cash_holdings_count"] = effective_non_cash_count
-            if validated_cash_positions is not None and validated_cash_positions >= 0:
-                portfolio_snapshot_dict["cash_positions_count"] = max(
-                    int(portfolio_snapshot_dict.get("cash_positions_count") or 0),
-                    validated_cash_positions,
-                )
-            if validated_total_holdings is not None and validated_total_holdings > int(
-                portfolio_snapshot_dict.get("holdings_count") or 0
-            ):
-                portfolio_snapshot_dict["holdings_count"] = validated_total_holdings
-            if (
-                effective_non_cash_count > sample_non_cash_count
-                and validated_equity_pct is not None
-                and isinstance(full_user_context.get("portfolio_allocation"), dict)
-            ):
-                full_user_context["portfolio_allocation"]["equities"] = round(
-                    validated_equity_pct, 2
-                )
-                if validated_fi_pct is not None:
-                    full_user_context["portfolio_allocation"]["fixed_income"] = round(
-                        validated_fi_pct, 2
-                    )
-
-        for rich_key in (
-            "account_summary",
-            "asset_allocation",
-            "income_summary",
-            "realized_gain_loss",
-            "quality_report_v2",
-        ):
-            value = request_context.get(rich_key)
-            if isinstance(value, dict) or (
-                rich_key == "asset_allocation" and isinstance(value, list)
-            ):
-                full_user_context[rich_key] = value
-
-        total_value_context = _safe_float(request_context.get("total_value"))
-        if total_value_context is not None:
-            full_user_context["total_value"] = total_value_context
-
-        cash_balance_context = _safe_float(request_context.get("cash_balance"))
-        if cash_balance_context is not None:
-            full_user_context["cash_balance"] = cash_balance_context
-
-        canonical_alloc_pct = full_user_context.get("portfolio_allocation")
-        if not isinstance(canonical_alloc_pct, dict) or not any(
-            (_safe_float(v) or 0.0) > 0 for v in canonical_alloc_pct.values()
-        ):
-            fallback_alloc = compute_canonical_asset_allocation(
-                request_holdings if isinstance(request_holdings, list) else [],
-                cash_value=cash_balance_context or extra_cash_hint,
-                receivables_value=receivables_hint,
-                explicit_allocation=request_context.get("asset_allocation"),
-            )
-            if fallback_alloc["total_value"] > 0:
-                full_user_context["portfolio_allocation"] = fallback_alloc["pct_by_bucket"]
-
-        resolved_alloc_pct = (
-            full_user_context.get("portfolio_allocation")
-            if isinstance(full_user_context.get("portfolio_allocation"), dict)
-            else {}
-        )
-        full_user_context["portfolio_facts"] = {
-            "total_holdings_count": int(full_user_context.get("holdings_count") or 0),
-            "non_cash_holdings_count": int(
-                (full_user_context.get("portfolio_snapshot") or {}).get("non_cash_holdings_count")
-                or full_user_context.get("holdings_count")
-                or 0
-            ),
-            "sample_holdings_count": int(
-                (full_user_context.get("portfolio_snapshot") or {}).get("sample_holdings_count")
-                or 0
-            ),
-            "cash_positions_count": int(
-                (full_user_context.get("portfolio_snapshot") or {}).get("cash_positions_count") or 0
-            ),
-            "total_value": full_user_context.get("total_value")
-            or (full_user_context.get("portfolio_snapshot") or {}).get("total_value"),
-            "cash_balance": full_user_context.get("cash_balance")
-            if full_user_context.get("cash_balance") is not None
-            else (full_user_context.get("portfolio_snapshot") or {}).get("cash_value"),
-            "asset_allocation_pct": resolved_alloc_pct,
-            "is_100_percent_equities": bool(
-                (_safe_float(resolved_alloc_pct.get("equities")) or 0.0) >= 99.5
-                and (_safe_float(resolved_alloc_pct.get("cash")) or 0.0) <= 0.1
-                and (_safe_float(resolved_alloc_pct.get("fixed_income")) or 0.0) <= 0.1
-                and (_safe_float(resolved_alloc_pct.get("real_assets")) or 0.0) <= 0.1
-                and (_safe_float(resolved_alloc_pct.get("receivables")) or 0.0) <= 0.1
-            ),
-        }
 
         if wm_index and wm_index.domain_summaries:
             # Extract Financial Context
@@ -2338,7 +2426,7 @@ async def analyze_stream_generator(
             summary_holdings_count = _extract_summary_count(
                 fin_summary if isinstance(fin_summary, dict) else {}
             )
-            if effective_non_cash_count <= 0:
+            if int(full_user_context.get("holdings_count") or 0) <= 0:
                 full_user_context["holdings_count"] = max(
                     int(full_user_context.get("holdings_count") or 0),
                     summary_holdings_count,

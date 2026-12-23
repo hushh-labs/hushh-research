@@ -438,3 +438,162 @@ async def test_kushal_review_turn_quote_cache_coalesces_concurrent_misses_and_is
     assert turn2[0] == turn2[1]
     assert turn1[0] != turn2[0]
     assert fetch_calls == 2
+
+
+def test_kushal_review3_unknown_timestamps_and_observed_at_only_inputs() -> None:
+    from api.routes.finance._market_presentation import stock_preview_quote
+
+    # Missing provider observation time must remain None even when fetched_at and wall-clock exist.
+    preview_missing = stock_preview_quote(
+        {"price": 188.63, "fetched_at": "2026-12-23T21:00:00Z", "source": "finnhub"},
+        "NVDA",
+        lambda v: float(v) if isinstance(v, (int, float)) else None,
+        lambda v: int(v) if isinstance(v, int) else None,
+        lambda: "2099-01-01T00:00:00Z",
+    )
+    assert preview_missing["as_of"] is None
+
+    # observed_at-only inputs are preserved cleanly across stock_preview_quote and _quote_row.
+    preview_observed = stock_preview_quote(
+        {"price": 188.63, "observed_at": "2026-12-23T19:45:00Z", "source": "finnhub"},
+        "NVDA",
+        lambda v: float(v) if isinstance(v, (int, float)) else None,
+        lambda v: int(v) if isinstance(v, int) else None,
+    )
+    assert preview_observed["as_of"] == "2026-12-23T19:45:00Z"
+
+    row_observed = market_tools._quote_row(
+        "NVDA",
+        {"price": 188.63, "observed_at": "2026-12-23T19:45:00Z"},
+    )
+    assert row_observed is not None
+    assert row_observed["as_of"] == "2026-12-23T19:45:00Z"
+
+
+def test_kushal_review3_crypto_unknown_buckets_and_200_holding_consistency() -> None:
+    from api.routes.finance.stream import _reconcile_validated_portfolio_counts_and_allocation
+    from hushh_mcp.one_adk.live_portfolio_valuation import classify_holding_asset_bucket
+
+    assert classify_holding_asset_bucket({"symbol": "BTC", "name": "Bitcoin"}) == "Other"
+    assert (
+        classify_holding_asset_bucket(
+            {"symbol": "IBIT", "name": "iShares Bitcoin Trust ETF", "asset_type": "etf"}
+        )
+        == "Other"
+    )
+    assert (
+        classify_holding_asset_bucket({"symbol": "MYSTERY99", "name": "Private LP Fund"}) == "Other"
+    )
+    assert classify_holding_asset_bucket({"symbol": "AAPL", "name": "Apple Inc"}) == "Equities"
+    assert classify_holding_asset_bucket({"symbol": "ACME", "sector": "Technology"}) == "Equities"
+
+    sample_64 = [
+        {"symbol": f"STK{i}", "name": f"Stock {i}", "market_value": 1000.0, "asset_type": "equity"}
+        for i in range(64)
+    ]
+    canonical = _build_canonical_portfolio_context(sample_64, target_ticker="STK0")
+    full_user_context: dict = {
+        "holdings_summary": canonical["holdings_summary"],
+        "holdings_count": canonical["holdings_count"],
+        "portfolio_allocation": dict(canonical["asset_allocation_pct"]),
+        "portfolio_snapshot": {
+            "holdings_count": canonical["holdings_count"],
+            "non_cash_holdings_count": canonical["non_cash_holdings_count"],
+            "cash_positions_count": canonical["cash_positions_count"],
+            "total_value": canonical["total_value"],
+            "cash_value": canonical["cash_value"],
+        },
+    }
+    request_context = {
+        "holdings": sample_64,
+        "holdings_count": 199,
+        "total_value": 1_000_000.0,
+        "cash_balance": 50_000.0,
+        "debate_context": {
+            "portfolio_snapshot": {
+                "holdings_count": 200,
+                "non_cash_holdings_count": 199,
+                "cash_positions_count": 1,
+                "total_value": 1_000_000.0,
+                "cash_balance": 50_000.0,
+                "equity_allocation_pct": 60.0,
+                "fixed_income_allocation_pct": 20.0,
+                "real_assets_allocation_pct": 5.0,
+                "cash_allocation_pct": 5.0,
+                "other_allocation_pct": 10.0,
+            }
+        },
+    }
+    _reconcile_validated_portfolio_counts_and_allocation(
+        full_user_context=full_user_context,
+        request_context=request_context,
+        request_holdings=sample_64,
+    )
+    assert full_user_context["holdings_count"] == 200
+    assert full_user_context["portfolio_snapshot"]["holdings_count"] == 200
+    assert full_user_context["portfolio_snapshot"]["non_cash_holdings_count"] == 199
+    assert full_user_context["portfolio_snapshot"]["cash_positions_count"] == 1
+    assert full_user_context["portfolio_snapshot"]["sample_holdings_count"] == 64
+    assert full_user_context["portfolio_facts"]["total_holdings_count"] == 200
+    assert full_user_context["portfolio_facts"]["non_cash_holdings_count"] == 199
+    assert full_user_context["portfolio_facts"]["is_100_percent_equities"] is False
+    assert full_user_context["portfolio_allocation"] == {
+        "equities": 60.0,
+        "cash": 5.0,
+        "fixed_income": 20.0,
+        "real_assets": 5.0,
+        "receivables": 0.0,
+        "other": 10.0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_kushal_review3_concurrent_waiter_holds_through_single_symbol_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    batch_started = asyncio.Event()
+    uncached_calls = 0
+
+    async def _empty_batch(symbols, audience, token):
+        batch_started.set()
+        await asyncio.sleep(0.03)
+        return {}
+
+    async def _single_fallback(symbol: str):
+        nonlocal uncached_calls
+        uncached_calls += 1
+        await asyncio.sleep(0.03)
+        return {
+            "ticker": symbol,
+            "name": "NVIDIA Corp",
+            "price": 188.63,
+            "change_percent": 1.25,
+            "currency": "USD",
+            "as_of": "2026-12-23T15:00:00Z",
+            "source": "finnhub",
+            "is_stale": False,
+        }
+
+    monkeypatch.setattr(market_tools, "pod_mode", lambda: False)
+    monkeypatch.setattr(market_tools, "fetch_market_data_batch", _empty_batch)
+    monkeypatch.setattr(market_tools, "_fetch_quote_uncached", _single_fallback)
+    monkeypatch.setattr(
+        market_tools,
+        "_enrich_quote_with_company_facts",
+        lambda row: asyncio.sleep(0, result=row),
+    )
+
+    with market_tools.turn_quote_snapshot_scope():
+        batch_task = asyncio.create_task(market_tools.get_market_quotes(["NVDA"]))
+        await batch_started.wait()
+        # Concurrent waiter arrives while batch is in-flight; batch will miss and fall back.
+        waiter_row = await market_tools._fetch_quote("NVDA")
+        batch_result = await batch_task
+
+    assert waiter_row is not None
+    assert waiter_row["price"] == 188.63
+    assert batch_result["status"] == "ok"
+    assert batch_result["quotes"][0]["price"] == 188.63
+    assert uncached_calls == 1
