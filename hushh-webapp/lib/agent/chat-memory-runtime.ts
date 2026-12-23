@@ -762,6 +762,7 @@ export function createChatMemoryRuntime(deps: {
         (message) =>
           message.role === "user" &&
           !message.consentDerived &&
+          !(running && pickedUp?.has(key(message))) &&
           hasImmediateMemoryMutationCue(message.content),
       );
       if (pendingReason === "remember" || hasImmediateMutation) {

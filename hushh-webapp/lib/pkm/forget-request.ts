@@ -8,7 +8,7 @@ const REMOVE = "(?:delete|remove|erase|clear|purge|wipe|get rid of)";
 const NEAR = "[^.,!?;]{0,60}?";
 /** "I always forget my keys", "Don't forget" and "Don't let me forget" ask for nothing to be removed. */
 const NOT_ASKED =
-  "(?<!(?:\\b(?:i|we|they|he|she|me)(?:['’]\\w+)?(?: \\w+)?|n['’]t(?: you)?|\\b(?:not|never|dont|cannot)(?: ever| you| to)?) )";
+  "(?<!(?:\\bdid you|\\b(?:i|we|they|he|she|me)(?:['’]\\w+)?(?: \\w+)?|n['’]t(?: you)?|\\b(?:not|never|dont|cannot)(?: ever| you| to)?) )";
 /** The rest of the sentence is about another thing or place: "my last payment", "from the guest list". */
 const ELSEWHERE =
   "(?![^.,!?;]{0,120}\\b(?:(?<!['’]s )(?:drafts?|e-?mails?|messages?|files?|documents?|photos?|pictures?|meetings?|events?|calendar|schedule|reminders?|alarms?|tasks?|calls?|chats?|invites?|links?|cards?|accounts?|payments?|orders?|cart|doubts?)\\b(?! address)|(?:from|in|on|off|to|with) (?:the|this|that)\\b))";
@@ -22,7 +22,9 @@ const CLEAR = new RegExp(`\\b(?:${[
   `${NOT_ASKED}forget(?! (?:to|it)\\b)`,
   "bhool\\s+ja(?:o|na)?",
   `(?:hata|mita)\\s+do\\b${NEAR}\\bmemory`,
-  `${REMOVE} ${NEAR}(?:\\b${MEMORY}|\\bthat i|\\beverything(?: you know|(?: about me)?[.!?]*$))`,
+  `${REMOVE} ${NEAR}(?:\\b${MEMORY}|\\beverything(?: you know|(?: about me)?[.!?]*$))`,
+  // Not "Delete the email that I sent".
+  `${REMOVE} (?:(?:the )?(?:facts?|notes?|part) )?that i\\b`,
   `(?:drop|take) ${NEAR}(?:from|out of) (?:my |your )?${MEMORY}`,
   `(?:${NOT_ASKED}${STOP}|don['’]?t want you to) ${REMEMBERING} ${OF_MINE}${ELSEWHERE}`,
 ].join("|")})(?!\\w)`, "i");

@@ -25,7 +25,10 @@ function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryR
     const shared = words.filter((word) => asked.has(stem(word)));
     return shared.length ? shared.some((word) => !added.has(word)) : removalPages.includes(slug);
   });
-  return wasAsked ? "asked" : lost.length ? "other" : "nothing";
+  // "Likes tea" may be gone although "Mother likes tea" still has its words.
+  const kept = new Set(after.map(({ text }) => text));
+  const maybeAsked = before.some(({ text, words }) => !kept.has(text) && words.some((word) => asked.has(stem(word))));
+  return wasAsked ? "asked" : lost.length || maybeAsked ? "other" : "nothing";
 }
 
 /**
