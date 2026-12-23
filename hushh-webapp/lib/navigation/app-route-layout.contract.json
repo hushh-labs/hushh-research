@@ -1265,11 +1265,6 @@
     "route": "/one/location/map",
     "mode": "hidden",
     "persistentChrome": "none",
-    "webLayout": {
-      "mode": "standard",
-      "persistentChrome": "top-only",
-      "pageTopLocalOffset": "-26px"
-    },
     "interactionLayerPolicy": {
       "allowedFamilies": []
     },
