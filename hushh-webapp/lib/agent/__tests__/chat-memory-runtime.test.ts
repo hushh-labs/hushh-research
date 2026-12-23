@@ -13,12 +13,12 @@ import { awaitOwnerChatMemorySettled, ownerChatMemory } from "../chat-memory-own
 import {
   createChatMemoryRuntime,
   DEFAULT_CHAT_MEMORY_IDLE_MS,
-  EXPLICIT_MEMORY_DELETE_CUE_RE,
   hasImmediateMemoryMutationCue,
   type ChatMemoryMessage,
   type ChatMemoryRewrite,
   type ChatMemoryRewriteInput,
 } from "../chat-memory-runtime";
+import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -541,28 +541,26 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("Wants to build AI tools");
   });
 
-  // A match starts a paid rewrite at once and promises the owner a result.
+  // A match starts a paid rewrite at once. Only a clear one hears that nothing was removed.
   it.each([
-    "Stop remembering where I live", "Please stop bringing up my old job",
-    "You no longer need to keep my address", "You don't need to remember where I live",
-    "Drop my address from what you know", "Wipe my address from your memory",
-    "Never bring up my old job again", "Don’t mention my old job anymore",
-    "Forget my address", "Delete my address", "Delete my email address", "Delete that", "Remove that allergy",
-    "Bhool jao mera address", "Hata do ye memory se",
-    "Don't forget my birthday, but forget my address",
-  ])("reads %j as a request to forget", (text) => {
-    expect(EXPLICIT_MEMORY_DELETE_CUE_RE.test(text)).toBe(true);
-    expect(hasImmediateMemoryMutationCue(text)).toBe(true);
-  });
-
-  it.each([
-    "Don't forget my address", "Don’t you forget my address", "Never forget my birthday",
-    "Stop reminding me at 9", "Drop me a pin", "Drop the file from the email", "Drop my address in the chat",
-    "You no longer need to call him", "You don't need to save my draft", "Never mind", "Stop",
-    "Delete that draft", "Delete my 3pm meeting", "Don't mention my salary in the email",
-    "I don't remember my password anymore",
-  ])("does not read %j as a request to forget", (text) => {
-    expect(EXPLICIT_MEMORY_DELETE_CUE_RE.test(text)).toBe(false);
+    ["clear", ["Stop remembering where I live", "Please stop bringing up my old job", "You no longer need to keep my address",
+      "You don't need to remember where I live", "Never bring up my old job again", "Don’t mention my old job anymore",
+      "Don't remember my address", "Never remember my address", "I don't want you to remember my address", "Don't bring up my ex",
+      "Drop my address from what you know", "Wipe my address from your memory", "Take my address out of your memory",
+      "Delete everything you know about me", "Erase everything", "Remove that I live in Mumbai", "Clear your memory",
+      "Forget my address", "Can you forget my address?", "I want you to forget my address", "Bhool jao mera address",
+      "Hata do ye memory se", "Don't forget my birthday, but forget my address"]],
+    ["maybe", ["Delete that", "Remove that allergy", "Delete my address", "Delete my email address", "Delete my wife's email",
+      "Get rid of my address", "Clear my address", "Purge my address", "Clear my preference for window seats", "Hata do"]],
+    [null, ["Don't forget my address", "Don’t you forget my address", "Never forget my birthday", "Don't let me forget to call mom",
+      "I always forget my keys", "I forget what it's called", "Did I forget anything?", "Forget it",
+      "Remove my name from the guest list", "Delete my last payment", "Delete my home address from the draft",
+      "Delete that draft", "Delete my 3pm meeting", "Can you clear my doubt about recursion?",
+      "Stop reminding me at 9", "Drop me a pin", "Drop the file from the email", "Drop my address in the chat",
+      "You no longer need to call him", "You don't need to save my draft", "Don't mention my salary in the email",
+      "I don't remember my password anymore", "I no longer need to remember my password", "Never mind", "Stop"]],
+  ] as const)("reads requests to forget: %s", (expected, texts) => {
+    expect(texts.filter((text) => forgetRequest(text) !== expected)).toEqual([]);
   });
 
   it("triggers immediate consolidation for natural corrections, personal declarations, and Hinglish cues without firing on questions", async () => {

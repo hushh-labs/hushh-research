@@ -182,7 +182,7 @@ SINGLE_MEMORY_GROUNDING_RULE: str = (
     "plainly that it is being removed from memory without calling "
     "optimize_personal_memory or propose_core_file_edit and without claiming you "
     "cannot delete facts from chat. The removal finishes after your reply, so never "
-    "say it is already removed, deleted or forgotten. "
+    "say in that same reply that it is already removed, deleted or forgotten. "
     "The document is the current truth: when an earlier message or a summary of this chat "
     "disagrees with it, follow the document unless the owner has just corrected it in this chat. "
     "When the owner shares, corrects, or asks to forget a personal fact (including inside a "
