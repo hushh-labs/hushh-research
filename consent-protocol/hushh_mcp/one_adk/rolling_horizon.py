@@ -57,15 +57,23 @@ _HORIZON_DIGEST_END = "[/EARLIER_THREAD_CONTEXT_DIGEST]"
 def _active_memory_deletion_fence(
     state: Any = None, *, session: Any = None, user_id: str | None = None
 ) -> tuple[int, Any]:
-    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_memory_document import (
+        MemoryDeletionFence,
+        get_cached_deletion_fence,
+    )
 
+    # Deletions are kept by the person's id. A relayed turn keys its session by the pod's.
     owner_id = str(
-        user_id
+        (state.get("hussh:user_id") if state is not None and hasattr(state, "get") else "")
+        or user_id
         or getattr(session, "user_id", "")
-        or (state.get("hussh:user_id") if state is not None and hasattr(state, "get") else "")
         or ""
     ).strip()
     fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
+    if fence is None and pod_mode():
+        # Nothing has loaded them, so older text stays out.
+        fence = MemoryDeletionFence(hushh_id="", owner_user_id=owner_id, unreadable=True)
     epoch = fence.epoch if fence is not None else 0
     for container in (state, getattr(session, "state", None)):
         if container is not None and hasattr(container, "get"):
