@@ -22,7 +22,7 @@ import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/naviga
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { whenLabel } from "./mail-brief-menu";
 import { MailFilterRow } from "./mail-filter-row";
-import { MailboxSwitch, useSeveralMailboxes, type MailboxUnread } from "./mail-header";
+import type { MailboxUnread } from "./mail-header";
 import { MailInboxBanner } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
@@ -223,7 +223,6 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
     (account && item.box.account !== account ? sum : sum + Number(Boolean(changes.view(item)?.unread)) - Number(item.unread)), counted)));
   const unread = unreadNow(inboxState.unreadTotal);
   // Only the mailboxes listed are counted here. The others keep the number they had when they were.
-  const several = useSeveralMailboxes();
   const [known] = useState<MailboxUnread>(() => kept.get(epoch)?.unread ?? {});
   const unreadIn: Record<string, number | null | undefined> = { ...known };
   for (const { account } of boxes) unreadIn[account] = unreadNow(inboxState.unreadIn[account], account) ?? known[account];
@@ -448,6 +447,7 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
         <MailInboxBanner place={search ? null : listed} heading={heading} unread={unread} checkedAt={inboxState.checkedAt} checking={checking} onCheck={state.status === "loading" ? undefined : () => void refresh()} />
         {elsewhere ? null : <>
         <MailControls value={search ? null : listed} onChange={goTo} counts={{ inbox: unread, drafts }}
+          unreadIn={section === "inbox" && !search ? unreadIn : undefined}
           snoozed={{ count: snoozed.length, onOpen: () => setShowSnoozed(true) }}
           compact={{ on: view === "compact", onChange: (on) => setView(on ? "compact" : "expanded") }}
           onCheck={state.status === "loading" ? undefined : () => void refresh()}
@@ -463,10 +463,9 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
           <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
             onSearch={find} onClear={() => find(null)} onOpenMail={open} />
         </MailControls>
-        {several || search || filterable ? (
+        {search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow mailbox={<MailboxSwitch filter={{ unread: section === "inbox" && !search ? unreadIn : {} }} />}
-              offered={search || filterable ? mailListFilters[search ? "results" : filterable!] : []} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
           </div>
         ) : null}
         {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : null}

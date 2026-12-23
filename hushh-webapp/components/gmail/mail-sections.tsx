@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import brief from "./mail-brief.module.css";
+import { MailboxSwitch, type MailboxUnread } from "./mail-header";
 import { useMailBanner } from "./mail-hero";
 import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
@@ -109,14 +110,16 @@ function InboxMenu({ value, onChange, counts = {}, snoozed, compact, onCheck }: 
 }
 
 /**
- * The one row of controls under the Inbox's banner: which list, search, what the list offers, Compose. On a phone
+ * The one row of controls under the Inbox's banner: which list, whose mail, search, what the list offers, Compose. On a phone
  * Compose floats near the thumb. Choosing emails takes the row over until it is done.
  */
-export function MailControls({ value, onChange, counts, snoozed, compact, onCheck, compose, tools, choosing, children }: {
+export function MailControls({ value, onChange, counts, unreadIn = {}, snoozed, compact, onCheck, compose, tools, choosing, children }: {
   /** Null while the results of a search are open. */
   value: MailSection | null;
   onChange?: (place: MailPlace) => void;
   counts?: Partial<Record<MailSection, number | null>>;
+  /** Unread emails in each mailbox, where the list on screen counts them. */
+  unreadIn?: MailboxUnread;
   snoozed?: { count: number; onOpen: () => void };
   compact?: MailCompact;
   onCheck?: () => void;
@@ -131,6 +134,7 @@ export function MailControls({ value, onChange, counts, snoozed, compact, onChec
       {/* Kept while choosing, so the search holds what was typed. */}
       <div className={styles.row} hidden={Boolean(choosing)}>
         <InboxMenu value={value} onChange={onChange} counts={counts} snoozed={snoozed} compact={compact} onCheck={onCheck} />
+        <MailboxSwitch filter={{ unread: unreadIn }} />
         <div className={styles.search}>{children}</div>
         {tools}
         {compose ? <div className={styles.compose}>{compose}</div> : null}

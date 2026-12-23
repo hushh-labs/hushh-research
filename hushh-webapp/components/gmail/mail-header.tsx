@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-import { CheckCircle2, ChevronDown, Plus } from "@/components/icons";
+import { AtSign, CheckCircle2, ChevronDown, Plus } from "@/components/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import styles from "./mail-brief.module.css";
+import controls from "./mail-sections.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
 /** One mailbox the owner can switch to. A lapsed permission is listed, never silently skipped. */
@@ -141,7 +142,7 @@ function useMailboxItems(unread?: MailboxUnread) {
  * row cannot say which one it would remove, so each is disconnected by name from Manage mailboxes.
  */
 export function MailboxSwitch({ filter }: {
-  /** Among the filters of a list, with what is unread in each mailbox. It stands out once it narrows the list. */
+  /** Among the controls of a list, with what is unread in each mailbox. It stands out once it narrows the list. */
   filter?: { unread: MailboxUnread };
 }) {
   const props = useContext(MailboxContext);
@@ -151,7 +152,8 @@ export function MailboxSwitch({ filter }: {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={filter ? undefined : styles.mailbox} data-on={filter && props.selectedId !== "all" ? "" : undefined} disabled={props.busy} aria-label={`Mailbox ${label}. Change`} data-testid="mail-account-chip">
+        <button type="button" className={filter ? `${controls.menu} ${controls.mailbox}` : styles.mailbox} title={filter ? label : undefined} data-on={filter && props.selectedId !== "all" ? "" : undefined} disabled={props.busy} aria-label={`Mailbox ${label}. Change`} data-testid="mail-account-chip">
+          {filter ? <AtSign aria-hidden="true" /> : null}
           <span>{label}</span>
           <ChevronDown aria-hidden="true" />
         </button>
