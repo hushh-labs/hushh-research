@@ -76,13 +76,31 @@ function detail(id: string): OneLocationCircleDetail {
 }
 
 describe("CircleMessagesPane saved selection", () => {
+  it("uses creation time for an empty Circle without inventing missing or invalid times", async () => {
+    mocks.listCircles.mockResolvedValue([
+      { ...circle("empty"), createdAt: "2026-12-20T08:00:00Z" },
+      { ...circle("legacy"), createdAt: null },
+      { ...circle("invalid"), createdAt: "not-a-date" },
+    ]);
+    render(<CircleMessagesPane />);
+    const row = await screen.findByRole("group", { name: "empty circle" });
+    const time = row.querySelector("time");
+    expect(time).toHaveAttribute("datetime", "2026-12-20T08:00:00Z");
+    expect(time).toHaveTextContent(new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date("2026-12-20T08:00:00Z")));
+    expect(within(row).getByText("2 members")).toBeVisible();
+    expect(within(row).queryByLabelText(/unread messages/)).not.toBeInTheDocument();
+    for (const name of ["legacy circle", "invalid circle"])
+      expect(screen.getByRole("group", { name }).querySelector("time")).toBeNull();
+  });
+
   it("shows an opened preview, timestamp and unread count from one inbox batch", async () => {
     mocks.inbox.mockResolvedValue({ items: [{ circleId: "family", unreadCount: 3, latest: { id: "message", createdAt: "2026-12-22T10:00:00Z" } }] });
-    mocks.listCircles.mockResolvedValue([circle("family")]);
+    mocks.listCircles.mockResolvedValue([{ ...circle("family"), createdAt: "2026-12-20T08:00:00Z" }]);
     render(<CircleMessagesPane />);
     expect(await screen.findByText("A group update")).toBeVisible();
     expect(screen.getByLabelText("3 unread messages")).toBeVisible();
     expect(document.querySelector('time[datetime="2026-12-22T10:00:00Z"]')).not.toBeNull();
+    expect(document.querySelector('time[datetime="2026-12-20T08:00:00Z"]')).toBeNull();
     expect(mocks.inbox).toHaveBeenCalledTimes(1);
   });
 
