@@ -2465,6 +2465,12 @@ export function AgentChatWorkspace({
   const [isChatLoading, setIsChatLoading] = useState(() => Boolean(initialActiveSession?.isChatLoading));
   const [activeToolCalls, setActiveToolCalls] = useState<ActiveToolCall[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  // Restoring a transcript and refreshing the sidebar can overlap. A cache
+  // hit unblocks the composer without certifying an empty focused-chat list.
+  const [restoringHistoryList, setRestoringHistoryList] = useState(
+    () => initialHistorySnapshot?.isFresh === false,
+  );
+  const [refreshingHistoryList, setRefreshingHistoryList] = useState(false);
   const [historyReadyForSlot, setHistoryReadyForSlot] = useState(() => historyListOwner.current !== null);
   const [slotHistoryFailed, setSlotHistoryFailed] = useState(false);
   const [slotHistoryRetry, setSlotHistoryRetry] = useState(0);
@@ -3908,6 +3914,7 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
+  const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
   const isConfirmedStart =
     !isPuppySurface &&
     !authLoading &&
@@ -3915,20 +3922,20 @@ export function AgentChatWorkspace({
     isVaultUnlocked &&
     Boolean(vaultOwnerToken) &&
     tokenIsFresh &&
-    (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking" || appOpening);
-  const wakeLine = useRotatingWakeLine(isConfirmedStart);
+    (isAgentWaking || chatWake.isChecking || isTurnReconnecting || slowNoticeState === "waking" || appOpening);
   const agentFault = resolveAgentFault({
     livePresence: chatWake.livePresence,
     deploymentState: chatWake.state,
   });
-  const wakeStatus = wakeLine;
+  const wakeStatus = useRotatingWakeLine(
+    isConfirmedStart || (!isPuppySurface && hasChatAccess && !agentFault && chatWake.livePresence === "unknown"),
+  );
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
     : undefined;
   const finishingResponse = Boolean(liveReply && liveReply.textSettled && liveReply.text);
   const isWritingResponse = isStreaming && hasResponseOutput && !finishingResponse;
-  const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
   const headerToolCalls = isWritingResponse || isTurnReconnecting ? [] : activeToolCalls;
   const headerTool = headerToolCalls.at(-1);
   const statusText = useMemo(() => {
@@ -3976,7 +3983,7 @@ export function AgentChatWorkspace({
     if (voiceState === "speaking") return "Speaking";
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
-    if (isTurnReconnecting) return ONE_TURN_PHASE_LABELS.reconnecting;
+    if (isTurnReconnecting) return wakeStatus;
     if (isWritingResponse) return "Writing…";
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
@@ -3990,8 +3997,7 @@ export function AgentChatWorkspace({
     if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
-    if (appOpening) return "Connecting";
-    if (chatWake.livePresence === "unknown") return wakeLine;
+    if (appOpening || chatWake.livePresence === "unknown") return wakeStatus;
     return "Ready";
   }, [
     authLoading,
@@ -4018,7 +4024,6 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
-    wakeLine,
     wakeStatus,
     slowNoticeState,
     tokenIsFresh,
@@ -4774,6 +4779,8 @@ export function AgentChatWorkspace({
     setEditingQueuedPromptText("");
     historyLoadKeyRef.current = null;
     setHistoryReadyForSlot(false);
+    setRefreshingHistoryList(false);
+    setRestoringHistoryList(false);
     setSlotHistoryFailed(false);
     historyRestoreEpochRef.current += 1;
     const shouldSkipInitialHistoryLoad = skipInitialHistoryLoadRef.current;
@@ -6811,6 +6818,7 @@ export function AgentChatWorkspace({
     if (skipInitialHistoryLoadRef.current) {
       skipInitialHistoryLoadRef.current = false;
       historyLoadKeyRef.current = loadKey;
+      setRestoringHistoryList(false);
       setHistoryReadyForSlot(true);
       return;
     }
@@ -7039,17 +7047,21 @@ export function AgentChatWorkspace({
       }
     };
 
+    setRestoringHistoryList(true);
     // History is never on the workspace's critical render path; schedule
     // immediately so warm and cold sessions hydrate without artificial delay.
     const timeoutId = window.setTimeout(
       () => {
-        void loadRecentConversation();
+        void loadRecentConversation().finally(() => {
+          if (!cancelled) setRestoringHistoryList(false);
+        });
       },
       0,
     );
     return () => {
       cancelled = true;
       window.clearTimeout(timeoutId);
+      setRestoringHistoryList(false);
     };
   }, [hasChatAccess, recoveryCheckedForUid, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
 
@@ -7373,6 +7385,7 @@ export function AgentChatWorkspace({
       const token = getVaultOwnerToken();
       if (!token) return [];
       const request = ++historyListRequest.current;
+      setRefreshingHistoryList(true);
       const stillCurrent = () => historyListRequest.current === request &&
         workspaceOwnerIdRef.current === owner.userId && isValidatedAuthSessionOwnerCurrent(owner) &&
         isVaultSessionEpochCurrent(epoch) && getVaultOwnerToken() === token &&
@@ -7421,6 +7434,7 @@ export function AgentChatWorkspace({
         setTotalFocusedConversationsCount(next.totalFocusedCount ?? null);
         return next.conversations;
       } finally {
+        if (historyListRequest.current === request) setRefreshingHistoryList(false);
         if (stillCurrent()) setIsLoadingHistory(false);
       }
     },
@@ -14772,6 +14786,8 @@ export function AgentChatWorkspace({
   );
   // After unlock the welcome waits for history; the space must not stay blank.
   const waitingForHistory = hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed;
+  const sidebarHistoryLoading = !isPuppySurface &&
+    (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
   const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
     !chatOnboarding.turns.length;
   const calendarConnectDirective =
@@ -15837,18 +15853,25 @@ export function AgentChatWorkspace({
     }
     setIsHistoryDrawerOpen(next.open);
     setDrawerMode(next.mode);
-    if (next.open && !isPuppySurface) {
-      // When cached history already exists, let the 210ms GPU slide settle first
-      // so the network refresh never stalls the opening animation frames.
-      if (conversations.length > 0) {
-        window.setTimeout(() => {
-          void loadConversationList().catch(() => undefined);
-        }, 220);
-      } else {
-        void loadConversationList().catch(() => undefined);
-      }
+  }, [drawerMode, isHistoryDrawerOpen]);
+
+  // Button, swipe and native presentation all converge here. Start an empty
+  // drawer's read before paint. With cached rows, let the slide finish first.
+  useLayoutEffect(() => {
+    if (!isHistoryDrawerOpen || drawerMode !== "chats" || isPuppySurface ||
+        !hasChatAccess || !applicationOwnerId) return;
+    const refresh = () => { void loadConversationList().catch(() => undefined); };
+    const cached = typeof peekAgentChatHistoryCache === "function"
+      ? peekAgentChatHistoryCache(applicationOwnerId)
+      : null;
+    if (!cached?.conversations.some(row => !isPinnedOneStreamConversation(row))) {
+      refresh();
+      return;
     }
-  }, [conversations.length, drawerMode, isHistoryDrawerOpen, isPuppySurface, loadConversationList]);
+    const timer = window.setTimeout(refresh, 220);
+    return () => window.clearTimeout(timer);
+  }, [applicationOwnerId, drawerMode, hasChatAccess, isHistoryDrawerOpen, isPuppySurface, loadConversationList]);
+
   const isLocalTurnBusyRef = useRef(false);
   isLocalTurnBusyRef.current = isStreaming || isChatLoading;
   const localTurnFinishedAtRef = useRef<Map<string, number>>(new Map());
@@ -16641,7 +16664,7 @@ export function AgentChatWorkspace({
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
-      loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}
+      loading={sidebarHistoryLoading}
       disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
       createNewDisabled={isPuppySurface ? false : createNewChatDisabled}
       actionPendingId={historyActionPendingId}
@@ -16688,7 +16711,7 @@ export function AgentChatWorkspace({
     selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
-    loading: !isPuppySurface && isLoadingHistory && conversations.length === 0,
+    loading: sidebarHistoryLoading,
     create: handleSidebarCreateNewChat, select: handleSidebarSelectConversation,
     rename: isPuppySurface ? handleRenamePuppyConversation : handleRenameConversation,
     remove: isPuppySurface ? handleDeletePuppyConversation : handleDeleteConversation,
@@ -16696,6 +16719,7 @@ export function AgentChatWorkspace({
     openDriveReview: () => { setDriveActivityPage({ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch, open: true }); },
     pinnedOne: isPuppySurface ? undefined : {
       id: pinnedOneConversationId, selected: shownOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
+      clear: handleClearMainChat,
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
@@ -17678,6 +17702,7 @@ export function AgentChatWorkspace({
                 ? <OneModelConnection connection={modelPreference} /> : null}
               {canPickOneModel && modelPreference && !isPuppySurface && hasInlineModelPicker ? (
                 <Select
+                  preferMorphyPopover
                   value={modelPreference.effective_model}
                   disabled={modelPreferenceSaving}
                   onValueChange={handleOneModelChange}
@@ -17881,7 +17906,7 @@ export function AgentChatWorkspace({
               : !canPickOneModel && modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
-              <Select value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
+              <Select preferMorphyPopover value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
                 <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-11 min-h-11 w-full rounded-full px-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <OneModelProviderIcon
