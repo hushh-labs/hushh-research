@@ -1551,7 +1551,10 @@ async def search_verified_advisors(
     locality: str = "",
     max_results: int = 5,
 ) -> dict[str, Any]:
-    """Search SEC/FINRA verified financial advisors ranked by persona, holdings, specialty, and locality."""
+    """Search SEC/FINRA verified financial advisors pre-ranked #1..#N in canonical Finance match order.
+
+    Preserve the exact rank order returned in `advisors` for replies, recommendations, and tables.
+    """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}

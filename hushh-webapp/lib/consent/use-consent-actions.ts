@@ -16,7 +16,11 @@ import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
-import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
+import {
+  buildConsentActiveAccessHref,
+  buildDecisionViewToastOptions,
+  formatPendingConsentsAllowFeedback,
+} from "@/lib/consent/consent-decision-contract";
 import {
   buildConsentExportForScope,
   ConsentExportNoDataError,
@@ -198,17 +202,7 @@ function quietConsentError(error: unknown, fallback: string): Error {
 
 /** Opens the access just allowed, where the owner can review or stop it. */
 function viewAccessToast(requestId: string) {
-  return {
-    duration: 6000,
-    action: {
-      label: "View",
-      onClick: () =>
-        requestInternalAppNavigation({
-          href: buildConsentCenterHref("active", { requestId }),
-          scroll: false,
-        }),
-    },
-  };
+  return buildDecisionViewToastOptions(buildConsentActiveAccessHref(requestId));
 }
 
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
@@ -490,6 +484,8 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         quiet?: boolean;
         modelProcessingAllowed?: boolean;
         negativeNetAcknowledgement?: NegativeNetAcknowledgement;
+        /** Replaces the generic success toast, e.g. "Kushal can now see ...". */
+        successMessage?: string;
       },
     ): Promise<void> => {
       const actionKey = `approve:${consent.id}`;
@@ -778,12 +774,13 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           modelProcessingAllowed: options?.modelProcessingAllowed === true,
           exportEnvelope,
         }));
-        if (response?.ok) return APPROVED;
+        const allowed = options?.successMessage || APPROVED;
+        if (response?.ok) return allowed;
 
         // "Nothing was shared" is a promise, so ask the server before making it. A second try
         // is also refused when the first one went through.
         const state = await readRequestState(userId, consent.id);
-        if (state === "shared") return APPROVED;
+        if (state === "shared") return allowed;
         // After a lost answer even "still waiting" proves nothing: the server may be mid-way.
         const refused =
           response !== null && !isLostAnswer(response) &&
@@ -1026,16 +1023,22 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         // callers prompt the unlock before they get here.
         throw new Error("Unlock your vault first.");
       }
+      const resolvedOptions: BundleDecisionOptions = options.successMessage
+        ? options
+        : {
+            ...options,
+            successMessage: formatPendingConsentsAllowFeedback(consents),
+          };
       await settleBundle(
         "approve",
         consents.map((consent) => consent.id),
         (index) =>
           handleApprove(consents[index]!, {
             quiet: true,
-            modelProcessingAllowed: options.modelProcessingAllowed,
-            negativeNetAcknowledgement: options.negativeNetAcknowledgements?.[consents[index]!.id],
+            modelProcessingAllowed: resolvedOptions.modelProcessingAllowed,
+            negativeNetAcknowledgement: resolvedOptions.negativeNetAcknowledgements?.[consents[index]!.id],
           }),
-        options
+        resolvedOptions
       );
     },
     [handleApprove, settleBundle, userId, vaultKey]

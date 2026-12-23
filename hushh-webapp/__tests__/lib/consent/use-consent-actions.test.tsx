@@ -1080,6 +1080,12 @@ describe("useConsentActions when the answer is lost", () => {
       await result.current.handleApprove(consent("req-1"));
     });
     expect(await lastToastPromise().promise).toBe(APPROVED);
+
+    // The caller's own wording survives the same recovery.
+    await act(async () => {
+      await result.current.handleApprove(consent("req-1"), { successMessage: "Dev can now see your name." });
+    });
+    expect(await lastToastPromise().promise).toBe("Dev can now see your name.");
   });
 
   it("never says nothing was shared for a group with one unconfirmed item", async () => {
