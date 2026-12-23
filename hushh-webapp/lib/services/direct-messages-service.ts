@@ -811,28 +811,6 @@ export class DirectMessagesService {
     };
   }
 
-  /** Block a user from initiating direct messages or viewing messaging presence. */
-  static async blockUser(input: {
-    idToken: string;
-    blockedUserId?: string;
-    blockedPersonRef?: string;
-  }): Promise<{ blocked?: boolean }> {
-    const blockedUserId = String(input.blockedUserId || "").trim();
-    const blockedPersonRef = String(input.blockedPersonRef || "").trim();
-    if (!blockedUserId && !blockedPersonRef) {
-      throw new Error("Unable to identify this person.");
-    }
-    const response = await ApiService.apiFetch("/api/one/messages/blocks", {
-      method: "POST",
-      headers: authHeaders(input.idToken),
-      body: JSON.stringify({
-        ...(blockedUserId ? { blockedUserId } : {}),
-        ...(blockedPersonRef ? { blockedPersonRef } : {}),
-      }),
-    });
-    return jsonOrThrow<{ blocked?: boolean }>(response);
-  }
-
   /** Authenticated SSE stream; consumers re-fetch durable rows after every metadata event. */
   static openEvents(input: { idToken: string; signal?: AbortSignal }): Promise<Response> {
     return ApiService.apiFetchStream("/api/one/messages/events", {

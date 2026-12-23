@@ -68,7 +68,6 @@ import {
   ConnectionsService,
   type ConnectionReportReason,
 } from "@/lib/services/connections-service";
-import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import {
   PersonProfileService,
   type InformationRequestPrice,
@@ -269,8 +268,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
   const [connectPrivacyDetailsOpen, setConnectPrivacyDetailsOpen] = useState(false);
-  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
-  const [blockingUser, setBlockingUser] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState("spam");
   const [reportingUser, setReportingUser] = useState(false);
@@ -937,26 +934,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     }
   };
 
-  const handleBlockPerson = async () => {
-    if (!user || !userId || blockingUser) return;
-    setBlockingUser(true);
-    try {
-      const idToken = await user.getIdToken();
-      await DirectMessagesService.blockUser({
-        idToken,
-        blockedPersonRef: resolvedPersonRef,
-      });
-      CacheSyncService.onConnectionGraphMutated(userId);
-      setBlockConfirmOpen(false);
-      toast.success(`${profile?.displayName || "This person"} has been blocked.`);
-      setViewerReloadToken((value) => value + 1);
-    } catch (reason) {
-      toast.error(oneLocationErrorMessage(reason, "Could not block this person. Try again."));
-    } finally {
-      setBlockingUser(false);
-    }
-  };
-
   const allGrants = useMemo(() => viewerProfile?.grants || [], [viewerProfile?.grants]);
 
   const sharedCardItems = useMemo<SharedWithMeCardItem[]>(() => allGrants.map((grant, index) => {
@@ -1196,9 +1173,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 <DropdownMenuItem variant="destructive" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
                   Remove connection
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
-                  Block user
-                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : relationship ? (
@@ -1210,7 +1184,8 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     ? "Request pending"
                     : "Not connected"}
               </StatusPill>
-              {user ? (
+              {/* The server only accepts a report on a request this person sent. */}
+              {user && reportableRequestId ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button type="button" variant="plain" size="icon-touch" aria-label="Safety and profile options" data-testid="person-profile-safety-menu">
@@ -1218,15 +1193,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
-                      Block user
+                    <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                      Report user
                     </DropdownMenuItem>
-                    {/* The server only accepts a report on a request this person sent. */}
-                    {reportableRequestId ? (
-                      <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
-                        Report user
-                      </DropdownMenuItem>
-                    ) : null}
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
@@ -1450,25 +1419,6 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 }}
               >
                 Send request
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={blockConfirmOpen} onOpenChange={setBlockConfirmOpen}>
-          <DialogContent className="sm:max-w-md" data-testid="person-profile-block-confirm-dialog">
-            <DialogHeader className="pr-8 text-left">
-              <DialogTitle>Block {profile.displayName || "this person"}?</DialogTitle>
-              <DialogDescription>
-                Blocking stops new direct messages from this account.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="none" effect="fade" size="compact" disabled={blockingUser} onClick={() => setBlockConfirmOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="button" variant="destructive" size="compact" disabled={blockingUser} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
-                {blockingUser ? "Blocking…" : "Block"}
               </Button>
             </DialogFooter>
           </DialogContent>

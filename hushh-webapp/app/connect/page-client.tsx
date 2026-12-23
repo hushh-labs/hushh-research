@@ -167,7 +167,6 @@ import {
   type DirectoryAudience,
   type DirectoryPerson,
 } from "@/lib/services/connections-service";
-import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
@@ -847,7 +846,6 @@ export default function ConnectPageClient() {
     [],
   );
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
-  const [blockingConnection, setBlockingConnection] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(initialDirectory?.hasMore ?? false);
   const [currentPage, setCurrentPage] = useState(initialDirectory?.page ?? 1);
@@ -2423,34 +2421,6 @@ export default function ConnectPageClient() {
       }
     },
     [pendingActionId, user, userId],
-  );
-
-  const handleBlockConnection = useCallback(
-    async (connection: ConnectionSummaryEntry) => {
-      if (!user || !userId || blockingConnection) return;
-      try {
-        setBlockingConnection(true);
-        const idToken = await user.getIdToken();
-        await DirectMessagesService.blockUser({
-          idToken,
-          blockedUserId: connection.userId,
-          ...(connection.publicPersonRef ? { blockedPersonRef: connection.publicPersonRef } : {}),
-        });
-        setPendingRemoveTarget(null);
-        toast.success(
-          `${connectPersonName(connection, "This person")} has been blocked.`,
-          { className: connectTypography.toast },
-        );
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Could not block this user. Try again.",
-          { className: connectTypography.toast },
-        );
-      } finally {
-        setBlockingConnection(false);
-      }
-    },
-    [blockingConnection, user, userId],
   );
 
   // Present connections in a stable, predictable order: alphabetical by the
@@ -4088,15 +4058,6 @@ export default function ConnectPageClient() {
                                         >
                                           Remove connection
                                         </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          variant="destructive"
-                                          disabled={blockingConnection}
-                                          onSelect={() => {
-                                            void handleBlockConnection(connection);
-                                          }}
-                                        >
-                                          Block user
-                                        </DropdownMenuItem>
                                       </DropdownMenuContent>
                                     </DropdownMenu>
                                   </span>
@@ -4915,26 +4876,13 @@ export default function ConnectPageClient() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel size="standard" disabled={Boolean(busyId) || blockingConnection}>
+              <AlertDialogCancel size="standard" disabled={Boolean(busyId)}>
                 Cancel
               </AlertDialogCancel>
-              {pendingRemoveConnection ? (
-                <Button
-                  type="button"
-                  variant="none"
-                  effect="fade"
-                  size="standard"
-                  disabled={Boolean(busyId) || blockingConnection}
-                  onClick={() => void handleBlockConnection(pendingRemoveConnection)}
-                  data-testid="connect-block-connection-action"
-                >
-                  {blockingConnection ? "Blocking…" : "Block user"}
-                </Button>
-              ) : null}
               <AlertDialogAction
                 variant="destructive"
                 size="standard"
-                disabled={Boolean(busyId) || blockingConnection}
+                disabled={Boolean(busyId)}
                 onClick={(event) => {
                   event.preventDefault();
                   if (pendingRemoveConnection && !busyId) {

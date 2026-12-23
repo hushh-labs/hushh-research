@@ -1862,7 +1862,7 @@ describe("PersonProfilePage packets a connection has listed", () => {
     expect(mocks.packets).not.toHaveBeenCalled();
   });
 
-  it("renders inline Accept/Decline for pending_incoming and Block/Report controls", async () => {
+  it("renders inline Accept/Decline for pending_incoming and Report controls", async () => {
     mocks.getViewer.mockResolvedValue(
       viewerProfile({
         relationship: {
@@ -1901,17 +1901,22 @@ describe("PersonProfilePage packets a connection has listed", () => {
     report.mockRestore();
   });
 
-  it.each(["none", "pending_outgoing", "connected"] as const)("offers Block but no Report that cannot be sent (%s)", async (status) => {
+  it.each(["none", "pending_outgoing"] as const)("shows no options menu when there is nothing to report (%s)", async (status) => {
     mocks.getViewer.mockResolvedValue(viewerProfile({
-      relationship: { status, connectionId: status === "connected" ? "c-1" : null, connectedAt: null, requestId: null },
+      relationship: { status, connectionId: null, connectedAt: null, requestId: null },
     }));
     render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
-    const trigger = status === "connected"
-      ? await screen.findByRole("button", { name: "Connected, connection options" })
-      : await screen.findByTestId("person-profile-safety-menu");
-    fireEvent.keyDown(trigger, { key: "Enter" });
-    expect(await screen.findByRole("menuitem", { name: "Block user" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Report user" })).toBeNull();
+    expect(await screen.findByText(status === "none" ? "Not connected" : "Request pending")).toBeInTheDocument();
+    expect(screen.queryByTestId("person-profile-safety-menu")).toBeNull();
+  });
+
+  it("offers only Remove connection for a connected person", async () => {
+    mocks.getViewer.mockResolvedValue(viewerProfile({
+      relationship: { status: "connected", connectionId: "c-1", connectedAt: null, requestId: null },
+    }));
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Connected, connection options" }), { key: "Enter" });
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Remove connection"]);
   });
 
   it.each([true, false])("says the profile link was copied only when it was (%s)", async (copied) => {
