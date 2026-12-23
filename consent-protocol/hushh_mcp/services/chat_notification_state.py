@@ -91,7 +91,7 @@ def sync_chat_read(
         notification_category="ONE_MESSAGES",
         show_alert=False,
         include_user_id=False,
-        platforms=frozenset({"ios", "android"}),
+        platforms=frozenset({"ios", "android", "web"}),
         data={
             **counts,
             **({"chat_read_before": str(int(read_at.timestamp() * 1000) - 1)} if read_at else {}),

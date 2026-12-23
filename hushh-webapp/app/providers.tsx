@@ -580,12 +580,13 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
   const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
+  // Allow the value-first pre-permission dialog on `/` (canonical post-login chat route)
+  // while keeping active typing uninterrupted inside OneAppNotificationBanner.
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
-    !isCanonicalChatRoute &&
     !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
     !isPublicRoute(normalizedShellPathname) &&

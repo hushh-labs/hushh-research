@@ -240,7 +240,18 @@ AND m.deleted_for_everyone_at IS NULL AND m.deleted_for_recipient_at IS NULL)
                     "message": message_id,
                 },
             )
-            return self._view(conn, row, requester)
+            view = self._view(conn, row, requester)
+        try:
+            from hushh_mcp.services.push_notifications import send_wallet_activity_push
+
+            send_wallet_activity_push(
+                target,
+                event_type="wallet_card_request",
+                resource_id=request_id,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return view
 
     def get(self, viewer, request_id):
         with self.db.engine.begin() as conn:

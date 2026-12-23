@@ -21,11 +21,18 @@ def notify_review(conn, recipient, request_id, event, *, role, source_id=None):
 def notify_counterpart(conn, row, actor, *, source_id):
     owner = row["owner_user_id"]
     recipient = row["advisor_user_id"] if actor == owner else owner
+    role = "advisor" if recipient == row["advisor_user_id"] else "owner"
     notify_review(
         conn,
         recipient,
         str(row["id"]),
         "advisor_review_updated",
-        role="advisor" if recipient == row["advisor_user_id"] else "owner",
+        role=role,
         source_id=source_id,
     )
+    try:
+        from hushh_mcp.services.push_notifications import send_advisor_review_push
+
+        send_advisor_review_push(str(recipient), review_id=str(row["id"]), role=role)
+    except Exception:  # noqa: BLE001
+        pass

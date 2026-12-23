@@ -3465,6 +3465,8 @@ export class ApiService {
     try { device = await prepareNotificationDevice(userId); }
     catch { device = { deviceId: await notificationDeviceId() }; }
     if (isCurrent && !isCurrent() || device.keyId && activeNotificationKeyId() !== device.keyId) throw new Error("Notification session changed");
+    const { detectLocalIanaTimeZone } = await import("@/lib/services/lifecycle-email-preference-service");
+    const detectedTimeZone = detectLocalIanaTimeZone() ?? undefined;
     if (Capacitor.isNativePlatform()) {
       try {
         const backendUrl = this.getDirectBackendUrl();
@@ -3477,6 +3479,7 @@ export class ApiService {
           deviceId: device.deviceId,
           previewKeyId: device.keyId,
           previewPublicKey: device.publicKey,
+          ...(detectedTimeZone ? { timeZone: detectedTimeZone } : {}),
         });
         return new Response(JSON.stringify({ ...result, chatReady: Boolean(device.keyId && device.publicKey) }), {
           status: result.success ? 200 : 500,
@@ -3502,6 +3505,7 @@ export class ApiService {
         device_id: device.deviceId,
         preview_key_id: device.keyId,
         preview_public_key: device.publicKey,
+        ...(detectedTimeZone ? { time_zone: detectedTimeZone } : {}),
       }),
     });
   }
