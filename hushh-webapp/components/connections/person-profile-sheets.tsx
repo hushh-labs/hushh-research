@@ -270,7 +270,7 @@ export function PersonRequestHistorySheet({
       open={open}
       onOpenChange={onOpenChange}
       title={`Requests with ${personName}`}
-      description="Tap any request to view item statuses or open it in Consent Center."
+      description="Tap any request to view item statuses or open it in Access."
       backPathname={backPathname}
       footer={pagination}
     >
