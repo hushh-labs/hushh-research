@@ -204,19 +204,22 @@ describe("the connection card for someone on Hussh", () => {
   it("answers a typed no as No thanks and only points a typed yes at the button", () => {
     const reply = between("const personCard = appAction", "if (specialistBusyRef.current");
     expect(reply).toContain("Tap Send request on the card to send it.");
-    expect(reply).toContain("settleConnectCard(appAction, [], waiting)");
-    expect(reply).toContain("personCard.otherQuestion) return false");
+    // A typed no answers only for people still waiting, never for a request already sent.
+    expect(reply).toContain('answerConnectCard(id, unanswered, { kind: "declined" })');
+    expect(reply).toContain("personCard.otherQuestion || appAction.finishing) return false");
     expect(reply).not.toMatch(/sendFromConnectCard|sendConnectCardRequest|execute\(/);
   });
 
   it("is dropped when a new turn starts, so no old button stays", () => {
     const start = between("const runAgentTurn = async (", "setPendingMcpReviews([]);");
-    expect(start).toMatch(/connectPersonCard\(current\.event\.actionId, current\.event\.slots\) \? null : current/);
+    expect(start).toContain("retireConnectCard();");
   });
 
   it("records a receipt only for a sent request and resumes only a waiting task", () => {
-    const settle = between("const settleConnectCard = (", "const lastTypedConfirmationRef");
-    expect(settle.indexOf("if (sent.length)")).toBeLessThan(settle.indexOf('actionReceipt: "completed"'));
-    expect(settle.indexOf("?.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
+    const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
+    expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
+    const settle = between("const settleConnectCard = (", "const sendFromConnectCard");
+    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent)"));
+    expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
   });
 });
