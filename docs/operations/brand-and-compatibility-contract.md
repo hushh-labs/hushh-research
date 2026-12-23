@@ -16,6 +16,11 @@ In brand and product prose, spell the company name lowercase **`hussh`** (preser
 
 **`.si` (`hussh.si`) is the primary canonical domain** across public and internal surfaces (`https://www.hussh.si`, `https://one.hussh.si`, `https://api.hussh.si`, `https://mcp.hussh.si`, `https://wiki.hussh.si`, `https://metrics.hussh.si`), paired with the centralized Identity Platform OAuth broker (`id.hussh.ai`, with `uat.id.hussh.ai` for Staging and `dev.id.hussh.ai` for Development). Alias domains (`hushh.si`, `hussh.ai`, `hushh.ai`) serve solely as compatibility or `301`-redirect aliases once OAuth callbacks and mobile origins are verified on `.si`.
 
+For One, use `https://one.hussh.si` for new production entry links. The
+[app origin activation checklist](configuration/env-and-secrets.md#connector-oauth-across-app-origins)
+governs the three aliases. Keep authentication, installed-app associations
+and pending provider returns on their registered origins.
+
 The architecture meaning is defined in [System Architecture](../architecture/system.md): `hussh` is the governed host where human authority, private information, AI agents, apps, and consented access connect through scoped, auditable infrastructure.
 
 Founder-facing copy may also use `hu_ssh` or `SSH for humans` as a metaphor for the same trust handshake: ask for a named scope, approve it explicitly, and audit what happened. That metaphor does not replace `Human Secure Socket Host` as the canonical expansion.
