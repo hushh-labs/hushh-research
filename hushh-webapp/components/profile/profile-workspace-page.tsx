@@ -2150,36 +2150,13 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Gmail disconnected. Receipts deleted.");
+      morphyToast.success("Gmail disconnected.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:
           "We couldn't disconnect Gmail right now. Please try again in a moment.",
       });
       console.error("[ProfilePage] Failed to disconnect Gmail:", error);
-      morphyToast.error(message);
-    } finally {
-      setGmailActionBusy(null);
-    }
-  }
-
-  async function handleSyncGmailNow() {
-    if (!applicationOwnerId) return;
-    try {
-      setGmailActionBusy("sync");
-      const payload = await gmail.syncNow();
-      if (!payload?.run?.run_id) {
-        morphyToast.custom("We're already syncing your receipts.");
-        return;
-      }
-      morphyToast.custom("Syncing your receipts now.");
-    } catch (error) {
-      const message = sanitizeGmailUserMessage(error, {
-        fallback:
-          "We couldn't sync your receipts. Please try again in a moment.",
-        authFallback: "Reconnect Gmail to continue syncing your receipts.",
-      });
-      console.error("[ProfilePage] Failed to start Gmail sync:", error);
       morphyToast.error(message);
     } finally {
       setGmailActionBusy(null);
@@ -2428,11 +2405,11 @@ function ProfilePageContent({
       },
       {
         id: "profile_gmail",
-        label: "Mail receipts",
-        purpose: "opens Mail receipt sync and receipt-memory management.",
+        label: "Mail",
+        purpose: "opens the Mail connection.",
         actionId: "route.profile_receipts",
         role: "card",
-        voiceAliases: ["gmail receipts", "receipts"],
+        voiceAliases: ["gmail", "mail"],
       },
       {
         id: "profile_referrals",
@@ -2532,7 +2509,7 @@ function ProfilePageContent({
                       : activePanel === "security"
                         ? PROFILE_LABELS.security
                         : activePanel === "gmail"
-                          ? "Mail receipts"
+                          ? "Mail"
                           : PROFILE_LABELS.support,
           ...(activeDetail ? [activeDetail] : []),
         ]
@@ -2545,7 +2522,7 @@ function ProfilePageContent({
           "Request pricing",
           "Access & sharing",
           ...(localCrmEnabled ? ["Connected Systems"] : []),
-          "Mail receipts",
+          "Mail",
           PROFILE_LABELS.security,
           "Trusted devices",
           PROFILE_LABELS.referrals,
@@ -2557,12 +2534,9 @@ function ProfilePageContent({
         ? []
         : activePanel === "gmail"
           ? [
-              gmailPresentation.isConnected
-                ? "Sync Mail receipts"
-                : gmailPresentation.state === "needs_reauthentication"
-                  ? "Reconnect Gmail"
-                  : "Connect Gmail",
-              "Open receipts",
+              ...(gmailPresentation.isConnected ? []
+                : [gmailPresentation.state === "needs_reauthentication" ? "Reconnect Gmail" : "Connect Gmail"]),
+              "Open Mail",
               ...(gmailPresentation.isConnected ? ["Disconnect Gmail"] : []),
             ]
           : activePanel === "support"
@@ -2627,7 +2601,7 @@ function ProfilePageContent({
                   : activePanel === "security"
                     ? PROFILE_LABELS.security
                     : activePanel === "gmail"
-                      ? "Mail receipts"
+                      ? "Mail"
                       : activePanel === "hosting"
                         ? "Hosting"
                         : activePanel === "software-updates"
@@ -4141,7 +4115,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.refresh}
           iconTone="capability"
           title="Actions"
-          description="Sync, receipts, or disconnect."
+          description="Open, refresh or disconnect."
           chevron
           onClick={() =>
             updateProfileView(
@@ -4268,20 +4242,6 @@ function ProfilePageContent({
                 : "No Mail inbox connected yet."
           }
         />
-        <SettingsRow
-          icon={PROFILE_ICONS.refresh}
-          iconTone="capability"
-          title="Latest sync"
-          description={gmailLastSyncText}
-          trailing={
-            gmail.syncRun?.status || gmailPresentation.latestSyncBadge ? (
-              <Badge variant="secondary">
-                {gmail.syncRun?.status || gmailPresentation.latestSyncBadge}
-              </Badge>
-            ) : undefined
-          }
-          stackTrailingOnMobile
-        />
       </SettingsGroup>
       {gmail.statusError ? (
         <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
@@ -4301,10 +4261,9 @@ function ProfilePageContent({
       needsReauthentication={gmailPresentation.state === "needs_reauthentication"}
       configured={gmail.status?.configured !== false}
       busy={gmailActionsBusy}
-      onSync={() => void handleSyncGmailNow()}
       onConnect={() => router.push(ROUTES.GMAIL)}
       onRefresh={() => void gmail.refreshStatus({ force: true })}
-      onOpenReceipts={() => router.push(ROUTES.GMAIL)}
+      onOpenMail={() => router.push(ROUTES.GMAIL)}
       onDisconnect={() => void handleDisconnectGmail()}
     />
   );
@@ -4834,22 +4793,22 @@ function ProfilePageContent({
   } else if (!routeBlockedByVault && activePanel === "gmail") {
     profileStackEntries.push({
       key: "panel:gmail",
-      title: "Mail receipts",
-      description: "Receipts and sync.",
+      title: "Mail",
+      description: "Connection and actions.",
       content: gmailContent,
     });
     if (activeDetail === "gmail-connection") {
       profileStackEntries.push({
         key: "detail:gmail-connection",
         title: "Connection",
-        description: "Inbox and sync.",
+        description: "Status and inbox.",
         content: gmailConnectionContent,
       });
     } else if (activeDetail === "gmail-actions") {
       profileStackEntries.push({
         key: "detail:gmail-actions",
         title: "Actions",
-        description: "Sync, receipts, or disconnect.",
+        description: "Open, refresh or disconnect.",
         content: gmailActionsContent,
       });
     }

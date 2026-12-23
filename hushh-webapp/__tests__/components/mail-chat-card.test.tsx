@@ -132,14 +132,15 @@ describe("Mail brief in chat", () => {
     expect(summarizeMailBrief(withDone)).toBe("No open meetings in the mail checked.");
   });
 
-  it("turns a receipt read the device could not answer into Connect or Open receipts", () => {
+  it("turns a receipt read the device could not answer into Connect or a plain note", () => {
     expect(receiptSetupExperience("connect_required")).toEqual({
       type: "one.workspace_connector_setup.v1", provider: "gmail", status: "connect_required",
     });
     const sync = receiptSetupExperience("sync_required");
     render(<MailChatCard experience={sync as never} />);
-    fireEvent.click(screen.getByRole("button", { name: "Open receipts" }));
-    expect(push).toHaveBeenCalledWith("/one/gmail?workspace=receipts");
+    // Mail has no receipts screen to open.
+    expect(screen.getByText("Receipts aren't synced on this device yet.")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
     cleanup();
     // A sync this turn started replaces the hint; there is nothing to open while it runs.
     render(<MailChatCard experience={receiptSetupExperience("syncing") as never} />);
