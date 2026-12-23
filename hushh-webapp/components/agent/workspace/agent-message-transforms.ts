@@ -45,6 +45,7 @@ import type { QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import type { AgentMessageReaction } from "@/lib/agent/agent-message-reaction";
 import type { McpReviewActivityOutcome } from "@/components/agent/mcp-call-review-card";
 import type { PendingConsent } from "@/lib/consent/use-consent-actions";
+import { formatConsentDeclineUndoMessage } from "@/lib/consent/consent-decision-contract";
 import { ConsentCenterService, type PendingConsentLookupItem } from "@/lib/services/consent-center-service";
 import { trackEvent } from "@/lib/observability/client";
 import { getAgentThoughtSummary } from "@/lib/agent/agent-thought-summary-store";
@@ -1392,9 +1393,11 @@ export function mergePendingConsentMessages(
 }
 
 /** The Undo toast's line for a decline from the chat card, as the Consent Center words it. */
-export function declinedChatRequestMessage(requesterLabel: string): string {
-  const first = requesterLabel.trim().split(/\s+/)[0];
-  return first ? `Declined ${first}'s request.` : "Declined the request.";
+export function declinedChatRequestMessage(
+  requesterLabel: string,
+  isPerson = true,
+): string {
+  return formatConsentDeclineUndoMessage(requesterLabel, isPerson);
 }
 
 export function markPendingConsentRequestDirectiveStatus(
