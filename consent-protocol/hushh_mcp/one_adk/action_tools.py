@@ -4187,6 +4187,9 @@ async def _list_outgoing_information_requests_only(
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
+    Asks the owner wrote in an email are not listed here. For "what did I ask X
+    for?", also call ask_email_agent before answering.
+
     List first when identifying a sent request by recipient, topic or date,
     including for cancellation. Listing needs no clock lookup. Compare sentAt
     and identity before selecting a unique requestId. A date alone never
