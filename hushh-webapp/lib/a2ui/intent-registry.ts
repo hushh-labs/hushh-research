@@ -230,7 +230,7 @@ export function formatCalendarConfirmationMessage(
   const calendarAction =
     typeof result.action === "string" && result.action.trim()
       ? result.action.trim().toLowerCase()
-      : stringDataField(surface, "calendarAction").trim().toLowerCase() || "create";
+      : stringDataField(surface, "calendarAction").trim().toLowerCase();
   const event =
     result.event && typeof result.event === "object" && !Array.isArray(result.event)
       ? (result.event as Record<string, unknown>)
@@ -252,6 +252,9 @@ export function formatCalendarConfirmationMessage(
     if (title && when) return `Rescheduled calendar event: ${title} to ${when}.`;
     if (title) return `Rescheduled calendar event: ${title}.`;
     return "Calendar event rescheduled.";
+  }
+  if (!calendarAction) {
+    return title ? `Calendar change confirmed: ${title}.` : "Calendar change confirmed.";
   }
   if (title && when) return `Added to your calendar: ${title} on ${when}.`;
   if (title) return `Added to your calendar: ${title}.`;

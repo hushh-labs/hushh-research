@@ -53,6 +53,7 @@ import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./pr
 import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
@@ -1324,7 +1325,18 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
+    revoke: async grant => {
+      const generation = nativePrivacyObservation().state?.generation;
+      stopProfileSharing({
+        scope: grant.scope,
+        requestId: grant.requestId ?? null,
+        counterpartId: grant.counterpartUserId ?? null,
+        counterpartLabel: selectedConnection?.requesterLabel || "this person",
+      }, () => {
+        const state = nativePrivacyObservation().state;
+        return Boolean(state?.appIsActive && !state.shielded && state.generation === generation);
+      });
+    },
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -1632,6 +1644,27 @@ function ProfilePageContent({
       void refreshConsentCenter(true);
     },
   });
+
+  useEffect(() => { setPendingAccessStop(null); }, [applicationOwnerId]);
+
+  function stopProfileSharing(
+    stop: Pick<NonNullable<typeof pendingAccessStop>, "scope" | "requestId" | "counterpartId" | "counterpartLabel">,
+    current = () => true,
+  ) {
+    scheduleConsentStop({
+      userId: applicationOwnerId,
+      name: stop.counterpartLabel,
+      canSend: () => current() && Boolean(getVaultOwnerToken()),
+      grants: [{
+        key: stop.requestId || stop.scope,
+        send: () => handleRevoke(stop.scope, stop.requestId, {
+          quiet: true,
+          counterpartId: stop.counterpartId,
+        }),
+      }],
+      success: "Stopped sharing with " + stop.counterpartLabel + ".",
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -2370,7 +2403,7 @@ function ProfilePageContent({
       },
       {
         id: "profile_access",
-        label: "Access & sharing",
+        label: PROFILE_LABELS.consent,
         purpose: "opens consent-backed access and sharing controls.",
         actionId: "route.profile_access_panel",
         role: "card",
@@ -2543,7 +2576,7 @@ function ProfilePageContent({
           "Agent updates",
           "Payments and earnings",
           "Request pricing",
-          "Access & sharing",
+          PROFILE_LABELS.consent,
           ...(localCrmEnabled ? ["Connected Systems"] : []),
           "Mail receipts",
           PROFILE_LABELS.security,
@@ -3645,7 +3678,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.review}
           iconTone="capability"
-          title="Consent Center"
+          title={PROFILE_LABELS.consent}
           description="Review sharing."
           trailing={<Badge variant="secondary">Manage</Badge>}
           chevron
@@ -4644,7 +4677,7 @@ function ProfilePageContent({
     if (activeDetail === "sharing") {
       profileStackEntries.push({
         key: "detail:sharing",
-        title: "Access & sharing",
+        title: PROFILE_LABELS.consent,
         description: "Review live access.",
         content: accessContent,
       });
@@ -4693,9 +4726,7 @@ function ProfilePageContent({
                 const stop = pendingAccessStop;
                 setPendingAccessStop(null);
                 if (stop) {
-                  void handleRevoke(stop.scope, stop.requestId, {
-                    counterpartId: stop.counterpartId,
-                  });
+                  stopProfileSharing(stop);
                 }
               }}
             />
@@ -4869,7 +4900,7 @@ function ProfilePageContent({
     });
   }
 
-  const menuGroups = profileMenuGroups(canShowPkmAgentLab);
+  const menuGroups = profileMenuGroups(canShowPkmAgentLab, pendingConsents);
   const menuActions: ProfileMenuActions = {
     hosting: () => updateProfileView({ panel: "hosting", detail: null }, "push"),
     "software-updates": () => updateProfileView({ panel: "software-updates", detail: null }, "push"),
@@ -4956,7 +4987,7 @@ function ProfilePageContent({
                   title={entry.label}
                   chevron
                   tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
-                  trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
+                  trailing={entry.trailing ? <Badge variant="secondary">{entry.trailing}</Badge> : undefined}
                   testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
                   voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
                   voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}

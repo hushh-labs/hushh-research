@@ -50,7 +50,7 @@ const FOCUS_LABEL: Record<ChatOnboardingFocus, string> = {
   location: "Location",
   advisor: "Advisor",
   wallet: "Wallet",
-  consent: "Consent",
+  consent: "Access",
   messages: "Messages",
 };
 
@@ -108,8 +108,8 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
   consent: {
     focus: "consent",
-    explanation: "Review who can access what you share. You can change or revoke access.",
-    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Consent" },
+    explanation: "See who can view your information and stop sharing at any time.",
+    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Access" },
   },
   messages: {
     focus: "messages",
@@ -206,7 +206,7 @@ export const ONE_NAME_QUESTION = "What would you like to call me?";
 export function welcomeText(displayName: string): string {
   const greeting = displayName && displayName !== "there" ? `Hi ${displayName}, I'm One.` : "Hi, I'm One.";
   // The name card right below asks the question, so the welcome does not repeat it.
-  return `${greeting} I do your daily work for you, with a team of agents: mail, meetings, money, files.`;
+  return `${greeting} I help with your daily work: mail, meetings, money, and files.`;
 }
 
 export function focusQuestionText(name: string | null, nameSkipped: boolean): string {
