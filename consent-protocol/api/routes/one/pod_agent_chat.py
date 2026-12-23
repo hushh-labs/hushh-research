@@ -153,6 +153,7 @@ from hushh_mcp.one_adk.wiki_turn_admission import (
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.external_mcp_client import ExternalMcpError
 from hushh_mcp.services.message_feedback_service import MessageFeedbackError
+from hushh_mcp.services.pod_subject_work import subject_revoked
 
 router = APIRouter(
     prefix="/api/one/pod/agent-chat", tags=["personal-agent"], route_class=PrivateConnectorRoute
@@ -841,7 +842,9 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
     agent = await owner.build_agent(options)
     # Never merge client state or forward credentials into SDK/session state.
     admitted = input.model_copy(update={"state": state, "forwarded_props": {}})
-    return _stream_response(pod_chat_events(agent, admitted, owner_id=owner.owner))
+    return _stream_response(
+        pod_chat_events(agent, admitted, owner_id=owner.owner, subject_id=owner.subject_id)
+    )
 
 
 @router.post("/search")
@@ -1260,9 +1263,15 @@ async def enqueue_queued_input(
     payload: EnqueueQueuedInput,
     owner: PodChatContext = Depends(owner_context),
 ):
+    if subject_revoked(owner.subject_id):
+        raise HTTPException(403, detail={"code": "POD_CHAT_SESSION_CHANGED"})
     try:
         receipt = queued_input_registry.enqueue(
-            owner.owner, conversation_id, payload.client_message_id, payload.text
+            owner.owner,
+            conversation_id,
+            payload.client_message_id,
+            payload.text,
+            subject_id=owner.subject_id,
         )
     except QueuedInputError as exc:
         raise HTTPException(400, detail=str(exc)) from None
@@ -1296,7 +1305,7 @@ async def queued_input_status(
 @router.get("/events")
 async def stream_owner_run_events(owner: PodChatContext = Depends(owner_context)):
     """Lightweight per-owner turn lifecycle events for live cross-device mirroring."""
-    return _stream_response(subscribe_owner_run_events(owner.owner))
+    return _stream_response(subscribe_owner_run_events(owner.owner, subject_id=owner.subject_id))
 
 
 @router.get("/runs/{conversation_id}/stream")
@@ -1304,7 +1313,7 @@ async def attach_agent_turn_stream(
     conversation_id: str, owner: PodChatContext = Depends(owner_context)
 ):
     """Attach a live mirror observer to an in-flight turn (replays frames + live tail)."""
-    attached = attach_pod_chat_frames(owner.owner, conversation_id)
+    attached = attach_pod_chat_frames(owner.owner, conversation_id, subject_id=owner.subject_id)
     if attached is None:
         return Response(status_code=204)
     transport, frames = attached

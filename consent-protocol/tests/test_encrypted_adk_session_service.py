@@ -103,6 +103,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
     )
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -223,6 +224,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
 
     owner_without_turn_runtime = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -2137,6 +2139,7 @@ class _TurnStack:
 
         self.owner = SimpleNamespace(
             owner=self.owner_id,
+            subject_id="",
             hushh_id="ha1_turn-reads",
             runtime_scope=nullcontext,
             require_access=require_access,
