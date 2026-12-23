@@ -2017,7 +2017,7 @@ class GmailLiveReceiptsService:
 
         async def supplement(message: dict[str, Any]) -> None:
             if document_budget[0] > 0:
-                evidence = _evidence(message)
+                evidence = await asyncio.to_thread(_evidence, message)
                 has_structured_total = any(
                     isinstance(entry, dict) and entry.get("total_price")
                     for entry in evidence.get("structured_jsonld") or []
@@ -2363,7 +2363,8 @@ class GmailLiveReceiptsService:
         ] * len(messages)
         candidates: list[tuple[int, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
         for idx, message in enumerate(messages):
-            evidence = _evidence(message)
+            # Off the event loop: large HTML bodies otherwise freeze the private agent.
+            evidence = await asyncio.to_thread(_evidence, message)
             if not evidence["receipt_signals"]:
                 results[idx] = (None, evidence, "missing_receipt_signal")
                 continue
@@ -2537,7 +2538,10 @@ class GmailLiveReceiptsService:
             from hushh_mcp.one_adk.pod_chat_transport import has_active_chat_turn
 
             branches = await run_receipt_batches(
-                gene=load_email_gene("agent_email_receipt_batch_extractor"),
+                # The first load parses the whole Email manifest.
+                gene=await asyncio.to_thread(
+                    load_email_gene, "agent_email_receipt_batch_extractor"
+                ),
                 output_schema=EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA,
                 candidates=batch_inputs,
                 user_id=authority.user_id,
