@@ -286,11 +286,14 @@ export const GoalsPkmService = {
     const taskIds = copyTaskIds(params.plan.taskIds);
     // Allocate once per reviewed edit, outside the coordinator's merge retries.
     const steps = goalStepTitles(params.plan.steps ?? []).map(title => ({ id: `todo_goal_${crypto.randomUUID()}`, title }));
+    const appendedStepIds = steps.map(step => step.id);
     return editGoal(params, (goal, domain) => {
       validateLinks(domain, taskIds, goal.taskIds);
       if (steps.length && goal.status !== "active") throw new GoalContractError("goal_conflict");
-      return { ...goal, ...fields, taskIds: [...taskIds, ...steps.map(step => step.id)] };
-    }, steps);
+      return { ...goal, ...fields, taskIds: [...taskIds, ...appendedStepIds] };
+    }, steps).then(result => result.success
+      ? { ...result, success: true as const, appendedStepIds }
+      : { ...result, success: false as const });
   },
 
   setStatus(params: GoalEditParams & { status: GoalStatus }) {
