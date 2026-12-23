@@ -86,6 +86,40 @@ function matchesNearbyPlace(requestedPlace: string, place: OneLocationNearbyPlac
   return tokens.every((token) => new RegExp(`\\b${escapeRegex(token)}\\b`, "i").test(haystack));
 }
 
+function normalizeVenueReply(raw: string): string {
+  return raw
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:check\s*in\s+(?:at\s+|to\s+)?|at\s+)/, "")
+    .replace(/[.!?]+$/, "")
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Strict venue-name matcher for conversational check-in replies.
+ * Matches only against the venue's name/title (never `place.address`) and
+ * requires either an exact normalized name match or a multi-character whole-word
+ * match containing at least one non-stopword token, so short/casual chat replies
+ * like "hi", "road", or "pune" never accidentally publish a public check-in.
+ */
+function matchesExplicitVenueReply(reply: string, place: OneLocationNearbyPlaceSuggestion): boolean {
+  const candidate = normalizeVenueReply(reply);
+  if (!candidate) return false;
+  const venueLabels = [place.name, place.text]
+    .map((label) => label?.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ") ?? "")
+    .filter(Boolean);
+  if (!venueLabels.length) return false;
+  if (venueLabels.some((label) => label === candidate)) return true;
+  if (candidate.length < 4) return false;
+  const replyWords = candidate.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  const significant = significantPlaceTokens(candidate);
+  if (!replyWords.length || !significant.length) return false;
+  return venueLabels.some((label) =>
+    replyWords.every((word) => new RegExp(`\\b${escapeRegex(word)}\\b`, "i").test(label)),
+  );
+}
+
 function resolveNearbyDurationMinutes(durationHours?: number | null): 30 | 60 | 120 {
   if (typeof durationHours !== "number" || !Number.isFinite(durationHours) || durationHours <= 0) {
     return 60;
@@ -827,13 +861,17 @@ function NearbyReview({
     }
   }, [ending, ownerId, proposalId, token]);
 
+  const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
+
   useLayoutEffect(() => {
-    if (!onConversationReply || restoredSettlement || submitting || ending) return;
+    if (!onConversationReply || !nearbyAvailable || checkedOut || restoredSettlement || submitting || ending) {
+      return;
+    }
     const handle: LocationConversationReply = (text) => {
       const cleaned = text.trim().toLowerCase().replace(/[.!?]+$/, "");
       const decision = locationReviewDecision(text);
 
-      if (checkedInName && !switchingVenue && !checkedOut) {
+      if (checkedInName && !switchingVenue) {
         if (/^(?:check ?out|checkout|end(?: it| check-?in)?|leave)$/.test(cleaned)) {
           void endActiveCheckIn();
           return true;
@@ -882,9 +920,9 @@ function NearbyReview({
         }
       }
 
-      const matchedByName = places.find((place) => matchesNearbyPlace(text, place));
-      if (matchedByName) {
-        void submitVenueCheckIn(matchedByName, defaultDurationMinutes);
+      const matchingVenues = places.filter((place) => matchesExplicitVenueReply(text, place));
+      if (matchingVenues.length === 1) {
+        void submitVenueCheckIn(matchingVenues[0]!, defaultDurationMinutes);
         return true;
       }
 
@@ -898,6 +936,7 @@ function NearbyReview({
     defaultDurationMinutes,
     endActiveCheckIn,
     ending,
+    nearbyAvailable,
     onBack,
     onConversationReply,
     places,
@@ -907,7 +946,6 @@ function NearbyReview({
     switchingVenue,
   ]);
 
-  const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
   useEffect(() => {
     onFinished?.(Boolean(restoredSettlement || (checkedInName && !switchingVenue)) || !nearbyAvailable);
   }, [checkedInName, nearbyAvailable, onFinished, restoredSettlement, switchingVenue]);
