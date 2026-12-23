@@ -60,7 +60,8 @@ _UNCLOSED_TRAILING_PAREN_ADDRESS = re.compile(
     r"[^\s()]+@[^\s()]+(?:\s*[,;:/-]?\s*(?:organizer|host|owner|attendee|invitee))?\s*$",
     re.IGNORECASE,
 )
-_EMAIL_TOKEN = re.compile(r"[^\s()<>[\],;:\"'`]+@[^\s()<>[\],;:\"'`]+")
+# An apostrophe counts only inside the name (o'neil), so quotes around an address stay out.
+_EMAIL_TOKEN = re.compile(r"[^\s()<>[\],;:\"'`]+(?:'[^\s()<>[\],;:\"'`]+)*@[^\s()<>[\],;:\"'`]+")
 _ADDRESS_ROLE_WORDS = frozenset(
     {"organizer", "host", "owner", "attendee", "invitee", "from", "to", "cc", "bcc", "via", "email"}
 )
