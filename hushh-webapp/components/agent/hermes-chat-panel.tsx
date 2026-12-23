@@ -809,6 +809,7 @@ function PuppyLinkCopy({
   if (link?.state === "unlinked" || link?.state === "revoked") {
     return (
       <PuppyPairingCard
+        className="space-y-3 [&>p:first-child]:leading-[inherit]"
         mode={link.state}
         trackSetupTiming={trackSetupTiming}
         timingScopeKey={timingScopeKey}
