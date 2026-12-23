@@ -2083,17 +2083,20 @@ export function buildNativeAdkEmailDraftToolEvent(
       | "open_gmail_email_draft"
       | "open_gmail_reply_draft"
       | "open_gmail_forward_draft"
-      | "open_gmail_information_request_reply";
+      | "open_gmail_information_request_reply"
+      | "gmail_manage_drafts";
     response: Record<string, unknown>;
   },
   conversationId: string,
 ): AgentChatToolEvent | null {
   const { callId, toolName, response } = item;
-  if (!callId || response.status !== "draft_opened") return null;
+  if (!callId || (response.status === "draft_opened") === (toolName === "gmail_manage_drafts")) return null;
   const presentation = SERVER_TOOL_PRESENTATION[toolName];
   const slots: Record<string, unknown> = { provider: "gmail" };
 
-  if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
+  if (toolName === "gmail_manage_drafts") {
+    // A typed send carries no draft fields; the result names the draft it used.
+  } else if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
     if (typeof response.body === "string" && response.body.trim()) {
       slots.body = response.body.trim();
     }
