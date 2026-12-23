@@ -15,6 +15,14 @@ from hushh_mcp.services import pod_memory_document as store
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog, PodLogFenced
 from hushh_mcp.services.pod_config import record_pod_config
 
+
+@pytest.fixture(autouse=True)
+def fence_cache():
+    store.clear_deletion_fence_cache()
+    yield
+    store.clear_deletion_fence_cache()
+
+
 OWNER = {"hushh_id": "hid-1", "owner_user_id": "owner-1"}
 DOCUMENT = (
     "<!-- PAGE: memory | updated: 2026-12-19 -->\n# memory.md\n- Likes tea\n\n"
@@ -120,6 +128,7 @@ async def test_erasure_overwrites_the_stored_copy(log):
     await log.fence_for_erasure(owner_id="hid-1", attempt_id="attempt-1")
     await _close_fences(log.object_store)
     assert await log.object_store.get(store.MEMORY_DOCUMENT_KEY) == ERASED_PROJECTION
+    assert await log.object_store.get(store.MEMORY_DELETIONS_KEY) == ERASED_PROJECTION
 
 
 @pytest.mark.asyncio
@@ -546,3 +555,286 @@ async def test_fresh_incarnation_awaits_bounded_catch_up_review_before_building_
     assert not slow_done.is_set()
     assert slow_mem._catch_up_task is not None and not slow_mem._catch_up_task.cancelled()
     await pod_chat_memory.cancel_pending_catch_up_reviews()
+
+
+def _page(*facts):
+    return DOCUMENT.replace("- Likes tea", "\n".join(f"- {fact}" for fact in facts))
+
+
+async def _fence_after(log, *versions):
+    """Save each version of the memory, restart, and load what is now deleted."""
+    for hour, facts in enumerate(versions, start=10):
+        assert await _save(log, _page(*facts), f"2026-01-19T{hour}:00:00Z")
+    store.clear_deletion_fence_cache()
+    return await store.load_memory_deletion_fence(log, **OWNER)
+
+
+async def _damage(log, key, content=b"x" * 64):
+    _, generation = await log.object_store.get_with_generation(key)
+    assert await log.object_store.put_if_generation(key, content, generation) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "before, after, gone, kept",
+    [
+        # The old value is hidden next to what it was about, and nowhere else.
+        (
+            "Daughter Rowan age 7 likes chess",
+            "Daughter Rowan age 8 likes chess",
+            ["Daughter Rowan age 7 likes chess", "Rowan turned 7"],
+            ["Daughter Rowan age 8 likes chess", "Bus 7 is late"],
+        ),
+        ("Dog Biscuit is 3", "Dog Biscuit is 4", ["Biscuit is 3"], ["Meeting moved to room 3"]),
+        (
+            "Favorite city: Seattle",
+            "Favorite city: Portland",
+            ["My favorite city is Seattle"],
+            ["My brother flew to Seattle for work", "My favorite city is Portland"],
+        ),
+        (
+            "Likes tea",
+            "Likes jam",
+            ["She likes tea", "I like tea"],
+            ["A tea towel", "Who likes jam"],
+        ),
+        (
+            "शहर: हैदराबाद",
+            "शहर: दिल्ली",
+            ["मेरा शहर हैदराबाद है"],
+            ["हैदराबाद की ट्रेन", "मेरा शहर दिल्ली है"],
+        ),
+        (
+            "最喜欢的城市是上海",
+            "最喜欢的城市是北京",
+            ["上海是我最喜欢的城市"],
+            ["北京是我最喜欢的城市", "上海下雨了"],
+        ),
+        # A deletion hides the fact in any wording that keeps its words.
+        ("City: Austin", None, ["I moved to Austin"], ["I moved to Boston"]),
+        (
+            "Allergic to peanuts and shellfish",
+            None,
+            ["I have a peanut allergy", "No peanut or shellfish", "Her allergies: peanuts"],
+            ["Is there a pecan in this?", "I have a pollen allergy", "The deck is ready"],
+        ),
+        ("Collects old movies", None, ["The movie he collects"], ["That moving van"]),
+        ("Old Rex naps", None, ["Walk old Rex"], ["The old van"]),
+    ],
+)
+async def test_what_a_correction_and_a_deletion_hide(log, before, after, gone, kept):
+    fence = await _fence_after(log, [before, "Sings"], [*([after] if after else []), "Sings"])
+    assert fence.epoch == 1
+    assert [text for text in gone if not fence.matches_text(text)] == []
+    assert [text for text in kept if fence.matches_text(text)] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "before, after, gone",
+    [
+        # A corrected value of two or more words is hidden without its subject too.
+        (
+            ["Home address: 12 Elm Street"],
+            ["Home address: 98 Oak Avenue"],
+            "I live at 12 Elm Street",
+        ),
+        (["Employer: Acme Robotics"], ["Employer: Globex"], "I work at Acme Robotics"),
+        (["Favorite city: New York"], ["Favorite city: Portland"], "I flew to New York"),
+        (
+            ["Partner: Jordan Whitfield"],
+            ["Partner: Sam Lee"],
+            "Jordan Whitfield is coming to dinner",
+        ),
+        (["Diagnosed with bipolar disorder in 2019"], ["asthma"], "my bipolar disorder is worse"),
+        (
+            ["Diagnosed with bipolar disorder in 2019"],
+            ["Diagnosed with asthma in 2019"],
+            "my bipolar disorder is worse",
+        ),
+        (["Works at Acme Robotics as an engineer"], ["Globex"], "Acme Robotics gave me a raise"),
+        (
+            ["Works at Acme Robotics as an engineer"],
+            ["Works at Globex as an engineer"],
+            "Acme Robotics gave me a raise",
+        ),
+        # A deletion is not a correction because a similar fact was added or stayed.
+        (
+            ["Health: asthma", "Health: wears glasses"],
+            ["Health: wears glasses", "Health: runs daily"],
+            "I have asthma",
+        ),
+        (
+            ["Health: asthma", "Health: wears glasses"],
+            ["Health: runs daily"],
+            "I have asthma",
+        ),
+        (["Health: allergic to peanuts"], ["Health: runs daily"], "I'm allergic to peanuts"),
+        (["Likes chess", "Likes tea"], ["Likes tea", "Likes golf"], "I play chess"),
+        (
+            ["Takes sertraline 50mg every morning", "Takes vitamins 50mg every morning"],
+            ["Takes vitamins 50mg every morning"],
+            "my sertraline refill",
+        ),
+    ],
+)
+async def test_nothing_deleted_is_shown_because_other_facts_look_like_it(log, before, after, gone):
+    versions = ([*before, "Sings"], [*after, "Sings"])
+    assert (await _fence_after(log, *versions)).matches_text(gone)
+    # Putting the old facts back shows them again.
+    await _save(log, _page(*before, "Sings"), "2026-01-19T12:00:00Z")
+    assert not store.get_cached_deletion_fence(owner_user_id="owner-1").matches_text(gone)
+
+
+@pytest.mark.asyncio
+async def test_the_release_before_this_one_still_finds_new_deletions(log):
+    """It knows no word endings and no subjects, so the words are also saved as written."""
+    fence = await _fence_after(
+        log,
+        ["Allergic to peanuts and dates", "Collects movies", "Sings"],
+        ["Collects coins", "Sings"],
+    )
+
+    def found(*words):
+        hashes = {store._hash_token("hid-1", word) for word in words}
+        return any(len(hashes & {*e.token_hashes}) >= e.needed for e in fence.entries)
+
+    assert found("allergic", "peanuts") and found("movies")
+
+
+def test_word_endings_do_not_join_unrelated_words():
+    pairs = ["party part", "evening even", "news new", "plane plan", "county count", "bus bu"]
+    pairs += ["Paris Pari", "business busy", "string str", "universe university", "glass glas"]
+    for pair in pairs:
+        first, second = pair.split()
+        assert store._stem(first) != store._stem(second), pair
+    for pair in ["parties party", "boxes box", "dishes dish", "hunting hunt"]:
+        first, second = pair.split()
+        assert store._stem(second) in store._extract_all_tokens(first), pair
+
+
+@pytest.mark.asyncio
+async def test_a_fact_said_in_words_other_facts_use_is_hidden_only_as_a_whole(log):
+    others = ["Biscuit naps", "Rabbits get carrots", "Nobody eats late"]
+    fence = await _fence_after(log, ["Biscuit eats carrots", *others], others, [*others, "Sings"])
+    assert fence.matches_text("Biscuit eats carrots")
+    assert not any(map(fence.matches_text, others))
+
+
+@pytest.mark.asyncio
+async def test_a_value_put_back_is_shown_again_and_the_others_stay_hidden(log):
+    cities = ("Boston", "Denver", "Austin", "Boston")
+    fence = await _fence_after(log, *([f"Mia my daughter studies in {city}"] for city in cities))
+    assert not fence.matches_text("Mia studies in Boston")
+    assert fence.matches_text("Mia studies in Denver") and fence.matches_text("Mia, in Austin")
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_document_does_not_forget_what_was_deleted(log):
+    await _fence_after(log, ["Allergic to peanuts", "Likes tea"], ["Likes tea"])
+    await _damage(log, store.MEMORY_DOCUMENT_KEY)
+    # Before the next save, and after it: saving must not make the damage permanent.
+    for hour in (12, 13):
+        store.clear_deletion_fence_cache()
+        fence = await store.load_memory_deletion_fence(log, **OWNER)
+        assert fence.matches_text("I am allergic to peanuts")
+        assert not fence.matches_text("Likes tea")
+        store.clear_deletion_fence_cache()
+        assert await _save(log, _page("Likes tea"), f"2026-01-19T{hour}:00:00Z")
+
+
+@pytest.mark.asyncio
+async def test_with_both_copies_damaged_nothing_old_is_shown_until_one_can_be_read(log):
+    await _fence_after(log, ["Allergic to peanuts", "Likes tea"], ["Likes tea"])
+    intact = await log.object_store.get(store.MEMORY_DELETIONS_KEY)
+    await _damage(log, store.MEMORY_DOCUMENT_KEY)
+    await _damage(log, store.MEMORY_DELETIONS_KEY)
+    store.clear_deletion_fence_cache()
+    fence = await store.current_deletion_fence("owner-1", hushh_id="hid-1", log=log)
+    assert fence.unreadable and fence.matches_text("Anything from an older chat")
+    # The next call reads again instead of staying closed.
+    await _damage(log, store.MEMORY_DELETIONS_KEY, intact)
+    fence = await store.current_deletion_fence("owner-1", hushh_id="hid-1", log=log)
+    assert fence.matches_text("allergic to peanuts") and not fence.matches_text("older chat")
+
+    # A save while neither can be read does not turn into "nothing was deleted".
+    await _damage(log, store.MEMORY_DELETIONS_KEY)
+    assert await _save(log, _page("Likes tea"), "2026-01-19T12:00:00Z")
+    store.clear_deletion_fence_cache()
+    assert (await store.load_memory_deletion_fence(log, **OWNER)).unreadable
+    assert "Likes tea" in (await store.read_memory_document(log, **OWNER)).markdown
+
+
+@pytest.mark.asyncio
+async def test_a_new_owner_does_not_inherit_the_last_ones_deletions(log):
+    await _fence_after(log, ["Allergic to peanuts"], ["Likes tea"])
+    fence = await store.load_memory_deletion_fence(log, hushh_id="hid-1", owner_user_id="owner-2")
+    assert not fence.unreadable and not fence.matches_text("Allergic to peanuts")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_cannot_read_the_deletions_uses_no_older_summary(log, monkeypatch):
+    context = SimpleNamespace(
+        owner="owner-1",
+        hushh_id="hid-1",
+        authority=SimpleNamespace(_store=SimpleNamespace(log=log)),
+    )
+    with monkeypatch.context() as broken:
+        outage = AsyncMock(side_effect=RuntimeError("synthetic storage outage"))
+        broken.setattr(store, "load_memory_deletion_fence", outage)
+        await pod_chat_memory._hydrate_memory_deletion_fence(context)
+    cached = store.get_cached_deletion_fence(owner_user_id="owner-1")
+    assert cached.matches_text("Owner is allergic to peanuts.")
+    assert not (await pod_chat_memory._hydrate_memory_deletion_fence(context)).unreadable
+
+
+@pytest.mark.asyncio
+async def test_a_full_list_hides_everything_and_drops_nothing_silently(log, monkeypatch, caplog):
+    monkeypatch.setattr(store, "_MAX_DELETION_FENCE_ENTRIES", 3)
+    fence = await _fence_after(log, [f"zebra{n} walrus{n}" for n in range(4)], ["Sings"])
+    assert "pod_memory_document.deletions_full" in caplog.text
+    assert fence.unreadable and fence.matches_text("zebra0 walrus0")
+
+
+@pytest.mark.asyncio
+async def test_a_fact_written_twice_is_kept_once(log):
+    fence = await _fence_after(log, ["zebra walrus", "Zebra, walrus!"], ["Sings"])
+    assert fence.matches_text("zebra walrus") and len(fence.entries) == 1
+
+
+@pytest.mark.asyncio
+async def test_damage_before_anything_was_deleted_hides_nothing(log):
+    await _fence_after(log, ["Likes tea"])
+    await _damage(log, store.MEMORY_DOCUMENT_KEY)
+    fence = await _fence_after(log, ["Likes tea", "Sings"])
+    assert not fence.unreadable and not fence.matches_text("Anything from an older chat")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_before", [True, False])
+async def test_a_slow_read_does_not_undo_a_newer_save(log, monkeypatch, saved_before):
+    import asyncio
+
+    if saved_before:
+        await _save(log, _page("Allergic to peanuts", "Sings"), EARLY)
+    store.clear_deletion_fence_cache()
+    reads, gate, waiting = log.object_store.get_with_generation, asyncio.Event(), asyncio.Event()
+
+    async def slow(key):
+        found = await reads(key)
+        if key == store.MEMORY_DOCUMENT_KEY:
+            waiting.set()
+            await gate.wait()
+        return found
+
+    with monkeypatch.context() as slowed:
+        slowed.setattr(log.object_store, "get_with_generation", slow)
+        reading = asyncio.create_task(store.read_memory_document(log, **OWNER))
+        await waiting.wait()
+        slowed.setattr(log.object_store, "get_with_generation", reads)
+        await _save(log, _page("Sings"), LATE)
+        gate.set()
+        await reading
+    fence = await store.current_deletion_fence("owner-1", hushh_id="hid-1", log=log)
+    assert fence.matches_text("I am allergic to peanuts") is saved_before
+    assert await store.has_memory_document("owner-1", hushh_id="hid-1", log=log)
