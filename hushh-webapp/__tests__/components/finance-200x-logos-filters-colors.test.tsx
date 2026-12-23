@@ -6,9 +6,13 @@ import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
 import { StockQuoteHeader } from "@/components/finance/cards/stock-quote-header";
 import { StockDetailContent } from "@/components/finance/cards/stock-detail-content";
 import { AnalysisHistoryList } from "@/components/finance/views/analysis-history-list";
+import { deriveAgentTurnInvestorPersona } from "@/lib/finance/plaid-vault/agent-turn-nws";
 
 vi.mock("@/lib/capacitor/platform", () => ({ isNative: () => false }));
-vi.mock("@/lib/runtime/settings", () => ({ resolveRuntimeBackendUrl: () => "" }));
+vi.mock("@/lib/runtime/settings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/runtime/settings")>();
+  return { ...actual, resolveRuntimeBackendUrl: () => "" };
+});
 vi.mock("@/lib/finance/use-live-market-quotes", () => ({
   formatLiveSecondsAgo: () => "just now",
   isMarketSessionOpen: () => false,
@@ -111,5 +115,40 @@ describe("Finance 200x QA polish: sectors, logos, quote colors, copy, and histor
     expect(screen.getByText("Tesla, Inc.")).toBeTruthy();
     const badge = screen.getByTestId("history-decision-badge-TSLA");
     expect(badge.className).toContain("bg-amber-500/15");
+  });
+
+  it("derives aggressive persona for growth-tilted UAT portfolio matching Finance Recommend advisor, while honoring explicit conservative overrides", () => {
+    const uatPortfolio = {
+      portfolio: {
+        cash_value: 18450.25,
+        holdings: [
+          { symbol: "AAPL", name: "APPLE INC", market_value: 63000 },
+          { symbol: "VOO", name: "VANGUARD S&P 500 ETF", market_value: 87000 },
+          { symbol: "GOOGL", name: "ALPHABET INC CLASS A", market_value: 46300 },
+          { symbol: "AMZN", name: "AMAZON.COM INC", market_value: 48000 },
+          { symbol: "MSFT", name: "MICROSOFT CORP", market_value: 50400 },
+          { symbol: "NVDA", name: "NVIDIA CORP", market_value: 36000 },
+          { symbol: "JPM", name: "JPMORGAN CHASE", market_value: 38000 },
+          { symbol: "BRK.B", name: "BERKSHIRE HATHAWAY", market_value: 42000 },
+          { symbol: "COST", name: "COSTCO WHOLESALE CORP", market_value: 28000 },
+          { symbol: "JNJ", name: "JOHNSON & JOHNSON", market_value: 18000 },
+          { symbol: "SCHD", name: "SCHWAB US DIVIDEND EQUITY ETF", market_value: 14400 },
+          { symbol: "XOM", name: "EXXON MOBIL CORP", market_value: 22260 },
+        ],
+      },
+    };
+    expect(deriveAgentTurnInvestorPersona(uatPortfolio)).toBe("aggressive");
+    expect(
+      deriveAgentTurnInvestorPersona({
+        ...uatPortfolio,
+        profile: { risk_profile: "balanced" },
+      }),
+    ).toBe("aggressive");
+    expect(
+      deriveAgentTurnInvestorPersona({
+        ...uatPortfolio,
+        profile: { risk_profile: "conservative" },
+      }),
+    ).toBe("conservative");
   });
 });
