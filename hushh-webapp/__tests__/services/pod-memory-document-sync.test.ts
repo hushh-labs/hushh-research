@@ -14,7 +14,7 @@ import { syncMemoryDocumentToPod } from "@/lib/services/pod-memory-document-sync
 const save = (markdown: string, updatedAt: string | null = "2026-12-19T10:00:00.000Z", userId = "owner") =>
   syncMemoryDocumentToPod({ userId, markdown, updatedAt });
 const sent = () => ownerPodRequest.mock.calls.map(([route, init]) => [route, init.method, JSON.parse(init.body)]);
-const reply = (status: number) => new Response("{}", { status });
+const reply = (status: number) => new Response(status === 200 ? '{"stored":true}' : "{}", { status });
 
 beforeEach(() => {
   ownerPodRequest.mockReset().mockImplementation(async () => reply(200));
@@ -24,12 +24,37 @@ beforeEach(() => {
 describe("the sandbox's copy of memory.md", () => {
   it("sends each new text once and dates an unsaved memory before any save", async () => {
     await save("one", null);
-    await save("one");
+    await save("one", null);
     await save("two");
     expect(sent()).toEqual([
       ["memory/document", "PUT", { markdown: "one", updatedAt: "1970-01-01T00:00:00.000Z" }],
       ["memory/document", "PUT", { markdown: "two", updatedAt: "2026-12-19T10:00:00.000Z" }],
     ]);
+  });
+
+  it("sends one save once, though the save and its report both ask for it", async () => {
+    const answers = await Promise.all([save("one"), save("one"), save("one", "2026-12-19T09:59:59.000Z")]);
+    expect(answers).toEqual([true, true, true]);
+    expect(ownerPodRequest).toHaveBeenCalledOnce();
+  });
+
+  it("sends an old text again when a later save returns to it", async () => {
+    await save("one");
+    // Another device saved more since; this one then removed it.
+    expect(await save("one", "2026-12-19T11:00:00.000Z")).toBe(true);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("never confirms from an answer it could not read", async () => {
+    ownerPodRequest.mockImplementation(async () => new Response("<html>"));
+    expect(await save("one")).toBe(false);
+    expect(await save("one")).toBe(false);
+  });
+
+  it.each([[true, true], [false, false]])("confirms a cleared copy only when it was stored: %s", async (stored, confirmed) => {
+    ownerPodRequest.mockImplementationOnce(async () => reply(422))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ stored })));
+    expect(await save("looks like a key")).toBe(confirmed);
   });
 
   it("skips texts that were replaced while one was being sent", async () => {

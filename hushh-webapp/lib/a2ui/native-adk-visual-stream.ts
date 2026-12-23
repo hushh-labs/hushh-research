@@ -22,12 +22,16 @@ const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_reply_draft",
   "open_gmail_forward_draft",
   "open_gmail_information_request_reply",
+  "gmail_manage_drafts",
 ]);
+// "draft_opened" opens the card. The others say that draft was sent, or saved in Gmail, by typing.
+const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown", "draft_saved"]);
 export type NativeMailDraftToolName =
   | "open_gmail_email_draft"
   | "open_gmail_reply_draft"
   | "open_gmail_forward_draft"
-  | "open_gmail_information_request_reply";
+  | "open_gmail_information_request_reply"
+  | "gmail_manage_drafts";
 export type NativeMailDraftToolEvent = {
   id: string;
   callId: string;
@@ -85,6 +89,9 @@ export type NativeAdkTurnOutput = {
   sessionId?: string;
   serverMessageId?: string;
   activity?: string[];
+  openToolCalls?: string[];
+  /** A tool has run and the text that answers with its result has not settled yet. */
+  awaitingAnswer?: boolean;
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
@@ -171,7 +178,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       MAIL_DRAFT_TOOLS.has(response.name)
     ) {
       const payload = object(response.response);
-      if (payload && payload.status === "draft_opened") {
+      if (payload && MAIL_DRAFT_STATUSES.has(String(payload.status))) {
         const toolName = response.name as NativeMailDraftToolName;
         const entryId = `${rawEventId}:${toolName}:${partIdx}`;
         const callId =
@@ -315,7 +322,13 @@ export function consumeNativeAdkFrames(
       continue;
     }
     if (event === "message") {
-      next = applyNativeAdkEvent(next, value, locationChatReview);
+      const applied = applyNativeAdkEvent(next, value, locationChatReview);
+      // The model step that calls a tool repeats its own text, so only text that
+      // settles with no tool open is the answer.
+      next = applied.awaitingAnswer && !applied.openToolCalls?.length &&
+        applied.settledText !== next.settledText
+        ? { ...applied, awaitingAnswer: false }
+        : applied;
       continue;
     }
     const payload = object(value);
@@ -329,6 +342,13 @@ export function consumeNativeAdkFrames(
       const directive = clientDirectiveEvent(payload);
       if (directive) onClientDirective?.(directive, next.sessionId);
       continue;
+    }
+    if (event === "activity" && typeof payload.callId === "string" &&
+        (payload.phase === "start" || payload.phase === "result")) {
+      const open = (next.openToolCalls ?? []).filter(id => id !== payload.callId);
+      next = payload.phase === "start"
+        ? { ...next, openToolCalls: [...open, payload.callId], awaitingAnswer: true }
+        : { ...next, openToolCalls: open };
     }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
@@ -433,6 +453,7 @@ export async function readNativeAdkTurn(
       const hasSettledAnswer =
         Boolean(output.sessionId) &&
         !output.partialText &&
+        (!output.awaitingAnswer || output.settling === true) &&
         (output.settledText.trim().length > 0 ||
           output.surfaces.size > 0 ||
           output.settling === true);

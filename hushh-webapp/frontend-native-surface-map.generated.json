@@ -2265,6 +2265,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "api_dependencies": [],
@@ -12677,5 +12678,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "bbbd31e480a6a5e33e911a99125266485f464287f2ba4713dea0a938cfff3277"
+  "content_sha256": "76c140103bb306ad2421e74400fffc1972e42f83fda5ef84bc46b2edabbb4950"
 }

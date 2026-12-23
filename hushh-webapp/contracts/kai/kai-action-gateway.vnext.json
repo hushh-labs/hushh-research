@@ -2607,6 +2607,108 @@
       }
     },
     {
+      "action_id": "auth.sign_in_microsoft",
+      "surface_id": "login",
+      "label": "Continue with Microsoft",
+      "aliases": [
+        "sign in with microsoft",
+        "continue with microsoft",
+        "microsoft sign in"
+      ],
+      "search_keywords": [
+        "microsoft",
+        "sign in",
+        "login",
+        "authenticate"
+      ],
+      "meaning": "Uses the mounted Microsoft provider popup handler, which only the web app offers. A spoken request presents this exact provider action in the Agent Bar so the confirming tap supplies browser activation; Firebase settles only after it returns a verified user session.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/login"
+        ],
+        "screens": [
+          "login"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "trusted_activation_required",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "auth.sign_in_microsoft"
+      },
+      "control_ids": [
+        "auth_microsoft"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "The mounted action reports its browser-observed outcome."
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.auth.sign_in_microsoft",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "auth.sign_in_microsoft",
+            "label": "Continue with Microsoft",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "auth.open_terms",
       "surface_id": "login",
       "label": "Terms",
@@ -26032,7 +26134,8 @@
             "type": "string",
             "enum": [
               "auth.sign_in_google",
-              "auth.sign_in_apple"
+              "auth.sign_in_apple",
+              "auth.sign_in_microsoft"
             ]
           }
         },
@@ -26053,7 +26156,8 @@
             "failure_behavior": "stop",
             "action_ids": [
               "auth.sign_in_google",
-              "auth.sign_in_apple"
+              "auth.sign_in_apple",
+              "auth.sign_in_microsoft"
             ],
             "carry_explicit_choice": true,
             "requires_fresh_context": true
