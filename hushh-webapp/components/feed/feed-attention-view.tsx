@@ -4,15 +4,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SettingsDetailPanel, SettingsGroup } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Loader2 } from "@/components/icons";
 import { OneRosterAgentIcon } from "@/components/icons/agents/one-roster-agent-icon";
 import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionMutedEntry, type AttentionPage, type AttentionPreferences, type AttentionView } from "@/lib/services/feed-attention-service";
-import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
+import type { FeedActionButton, FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { FeedItem } from "@/lib/services/feed-service";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { FEED_STATE_CHANGED_EVENT } from "@/lib/feed/feed-events";
+import { FEED_STATE_CHANGED_EVENT, feedStateChangeReason } from "@/lib/feed/feed-events";
 import { FEED_SEARCH_OPEN_EVENT } from "@/lib/feed/feed-search-events";
+import { useArmedAction } from "@/lib/ui/use-armed-action";
+import { ownerFacingConsentError } from "@/lib/consent/consent-owner-copy";
 import { FeedActionableRow } from "./feed-actionable-row";
 import { FeedRow } from "./feed-row";
 import { FeedRowTimestamp } from "./feed-row-metadata";
@@ -142,8 +145,140 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   </div>;
 }
 
-function AttentionRow({ item, actions, open, feedback, busy }: {
+const CONFIRM_VERB_PATTERN = /\b(pay|price|set price|send|share|allow|approve|revoke|stop|decline|deny|reject|cancel)\b/i;
+
+function requiresCardConfirm(action: FeedActionButton): boolean {
+  return Boolean(action.confirm) || CONFIRM_VERB_PATTERN.test(action.label);
+}
+
+function InlineCardActionButton({
+  action,
+  runningKey,
+  onRun,
+}: {
+  action: FeedActionButton;
+  runningKey: string | null;
+  onRun: (action: FeedActionButton) => Promise<void>;
+}) {
+  const confirmTap = useArmedAction();
+  const mustConfirm = requiresCardConfirm(action);
+  const locked = runningKey !== null;
+  const isRunning = runningKey === action.key;
+  const armed = mustConfirm && confirmTap.armed;
+
+  useEffect(() => {
+    if (!locked || isRunning) return;
+    confirmTap.disarm();
+  }, [locked, isRunning, confirmTap]);
+
+  const variant = armed
+    ? "destructive"
+    : action.tone === "danger"
+      ? "danger"
+      : action.tone === "success"
+        ? "success"
+        : action.tone === "primary"
+          ? "default"
+          : "secondary";
+
+  return (
+    <Button
+      type="button"
+      size="compact"
+      variant={variant}
+      disabled={action.disabled || locked}
+      aria-busy={isRunning}
+      aria-label={mustConfirm ? confirmTap.ariaLabel(action.label) : action.label}
+      className="min-h-10 rounded-full px-3.5 text-xs font-semibold"
+      onClick={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        if (locked) return;
+        const execute = () => {
+          void onRun(action);
+        };
+        if (mustConfirm) {
+          confirmTap.activate(execute);
+          return;
+        }
+        execute();
+      }}
+    >
+      {isRunning ? <Loader2 aria-hidden="true" className="mr-1.5 size-3.5 animate-spin" /> : null}
+      {mustConfirm ? confirmTap.label(action.label) : action.label}
+    </Button>
+  );
+}
+
+function AttentionInlineActions({
+  buttons,
+  onResolved,
+}: {
+  buttons: FeedActionButton[];
+  onResolved: () => void;
+}) {
+  const runningRef = useRef(false);
+  const [runningKey, setRunningKey] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ kind: "done" | "error"; message: string; retry?: FeedActionButton } | null>(null);
+
+  const runAction = useCallback(async (action: FeedActionButton) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setRunningKey(action.key);
+    setStatus(null);
+    try {
+      await action.run();
+      setStatus({ kind: "done", message: "Done" });
+      onResolved();
+    } catch (error) {
+      setStatus({
+        kind: "error",
+        message: ownerFacingConsentError(error, "Action failed. Try again."),
+        retry: action,
+      });
+    } finally {
+      runningRef.current = false;
+      setRunningKey(null);
+    }
+  }, [onResolved]);
+
+  if (buttons.length === 0) return null;
+  return (
+    <div className="mt-2 space-y-1.5 pl-[34px]" data-testid="feed-attention-inline-actions">
+      <div className="flex flex-wrap items-center gap-2">
+        {buttons.map(action => (
+          <InlineCardActionButton key={action.key} action={action} runningKey={runningKey} onRun={runAction} />
+        ))}
+      </div>
+      {status ? (
+        <div role="status" className="flex items-center gap-2 text-xs">
+          <span className={status.kind === "error" ? "text-[color:var(--app-destructive)]" : "text-muted-foreground"}>
+            {status.message}
+          </span>
+          {status.kind === "error" && status.retry ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              disabled={runningKey !== null}
+              className="h-7 px-2 text-xs"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (status.retry) void runAction(status.retry);
+              }}
+            >
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, busy }: {
   item: AttentionCase; actions: FeedActionable[]; open: () => void;
+  onOpenItem: (item: FeedItem) => void; onResolved: () => void;
   feedback: (item: AttentionCase, operation: AttentionFeedback) => void; busy: boolean;
 }) {
   const [menu, setMenu] = useState(false);
@@ -159,33 +294,54 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
     : item.needs_you
       ? "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
       : "bg-[color:var(--app-segmented-track-surface)] text-muted-foreground";
-  return <div className="flex items-center gap-2 px-3 py-2" data-testid="feed-attention-row">
-    <button type="button" onClick={open} className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-xl py-2 text-left active:opacity-60">
-      <OneRosterAgentIcon agentId={icon} className="mt-0.5 size-[22px] shrink-0" />
-      <span className="min-w-0 flex-1 break-words">
-        <span className="block text-xs text-muted-foreground">{label}</span>
-        <span className="block text-[15px] leading-snug">{attentionTitle(item, actions)}</span>
-        <span className="mt-0.5 block text-xs text-muted-foreground">{item.why}</span>
-        <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${chipTone}`}>{chip}</span>
-          {priceCents ? <span className="inline-flex items-center rounded-full bg-[color:var(--app-segmented-track-surface)] px-2 py-0.5 text-[11px] font-medium text-foreground">{formatUsd(priceCents)}</span> : null}
+  const matchedAction = useMemo(
+    () => actions.find(action => matches(item, action)),
+    [actions, item],
+  );
+  const inlineButtons = useMemo<FeedActionButton[]>(() => {
+    if (matchedAction && matchedAction.actions.length > 0) return matchedAction.actions;
+    const childItem = item.children.find(child => child.item)?.item;
+    if (item.needs_you && item.next_action && childItem) {
+      return [{
+        key: `open:${item.id}`,
+        label: item.next_action,
+        tone: "primary",
+        run: () => { onOpenItem(childItem); },
+      }];
+    }
+    return [];
+  }, [matchedAction, item, onOpenItem]);
+  return <div className="px-3 py-2" data-testid="feed-attention-row">
+    <div className="flex items-center gap-2">
+      <button type="button" onClick={open} className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-xl py-2 text-left active:opacity-60">
+        <OneRosterAgentIcon agentId={icon} className="mt-0.5 size-[22px] shrink-0" />
+        <span className="min-w-0 flex-1 break-words">
+          <span className="block text-xs text-muted-foreground">{label}</span>
+          <span className="block text-[15px] leading-snug">{attentionTitle(item, actions)}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{item.why}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {item.is_urgent && !item.protected ? <span className="inline-flex items-center rounded-full bg-[color:var(--app-destructive)]/12 px-2 py-0.5 text-[11px] font-medium text-[color:var(--app-destructive)]">Urgent</span> : null}
+            <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${chipTone}`}>{chip}</span>
+            {priceCents ? <span className="inline-flex items-center rounded-full bg-[color:var(--app-segmented-track-surface)] px-2 py-0.5 text-[11px] font-medium text-foreground">{formatUsd(priceCents)}</span> : null}
+          </span>
         </span>
-      </span>
-      <FeedRowTimestamp timestamp={item.at} />
-    </button>
-    {!item.protected ? <DropdownMenu open={menu} onOpenChange={setMenu}>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" aria-label="Feed options" data-voice-control-id="feed.attention.options">More</Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="rounded-[14px] p-1.5">
-        <DropdownMenuItem className="rounded-[8px]" onSelect={open}>Why this</DropdownMenuItem>
-        <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.dismiss" onSelect={() => feedback(item, "dismiss")}>Dismiss</DropdownMenuItem>
-        {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite ? "unfavourite_person" : "favourite_person")}>{item.is_favourite ? "Remove favourite" : "Favourite person"}</DropdownMenuItem> : null}
-        {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_person" onSelect={() => feedback(item, "mute_person")}>Mute person</DropdownMenuItem> : null}
-        <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_category" onSelect={() => feedback(item, "mute_category")}>Mute {label}</DropdownMenuItem>
-        <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.not_interested" onSelect={() => feedback(item, "not_interested")}>Not interested in this type</DropdownMenuItem>
-        <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.snooze" onSelect={() => feedback(item, "snooze")}>Snooze 30 days</DropdownMenuItem>
-        <DropdownMenuItem className="rounded-[8px]" onSelect={open}>See proof</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu> : null}
+        <FeedRowTimestamp timestamp={item.at} />
+      </button>
+      {!item.protected ? <DropdownMenu open={menu} onOpenChange={setMenu}>
+        <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" aria-label="Feed options" data-voice-control-id="feed.attention.options">More</Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="rounded-[14px] p-1.5">
+          <DropdownMenuItem className="rounded-[8px]" onSelect={open}>Why this</DropdownMenuItem>
+          <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.dismiss" onSelect={() => feedback(item, "dismiss")}>Dismiss</DropdownMenuItem>
+          {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite ? "unfavourite_person" : "favourite_person")}>{item.is_favourite ? "Remove favourite" : "Favourite person"}</DropdownMenuItem> : null}
+          {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_person" onSelect={() => feedback(item, "mute_person")}>Mute person</DropdownMenuItem> : null}
+          <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_category" onSelect={() => feedback(item, "mute_category")}>Mute {label}</DropdownMenuItem>
+          <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.not_interested" onSelect={() => feedback(item, "not_interested")}>Not interested in this type</DropdownMenuItem>
+          <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.snooze" onSelect={() => feedback(item, "snooze")}>Snooze 30 days</DropdownMenuItem>
+          <DropdownMenuItem className="rounded-[8px]" onSelect={open}>See proof</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu> : null}
+    </div>
+    {inlineButtons.length > 0 ? <AttentionInlineActions buttons={inlineButtons} onResolved={onResolved} /> : null}
   </div>;
 }
 
@@ -209,30 +365,55 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [prefs, setPrefs] = useState<AttentionPreferences | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [extraPendingShown, setExtraPendingShown] = useState(0);
   const [seenFailed, setSeenFailed] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
+  const visibleSlotsRef = useRef(5);
+  const loadingMoreRef = useRef(false);
+  const onDisabledRef = useRef(onDisabled);
+  const onCaseCloseRef = useRef(onCaseClose);
+  const caseIdRef = useRef(caseId);
+  const getTokenRef = useRef(getToken);
+  const isCurrentRef = useRef(isCurrent);
+  onDisabledRef.current = onDisabled;
+  onCaseCloseRef.current = onCaseClose;
+  caseIdRef.current = caseId;
+  getTokenRef.current = getToken;
+  isCurrentRef.current = isCurrent;
   const retirePage = useCallback(() => { pageGeneration.current++; }, []);
   const retireDetail = useCallback(() => { detailGeneration.current++; }, []);
   const closeDetail = useCallback(() => {
     detailGeneration.current++; setDetail(null); setDetailFailed(false); setSeenFailed(false);
-    if (caseId) onCaseClose?.();
+    if (caseIdRef.current) onCaseCloseRef.current?.();
     return true;
-  }, [caseId, onCaseClose]);
+  }, []);
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
   const selectLegacy = useCallback(() => {
     pageGeneration.current++; detailGeneration.current++;
-    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false); setSeenFailed(false);
-    onDisabled();
-    if (caseId) onCaseClose?.();
-  }, [onDisabled, caseId, onCaseClose]);
-  const refresh = useCallback(async (cursor?: string | null) => {
+    loadingMoreRef.current = false;
+    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false); setSeenFailed(false); setLoadingMore(false);
+    onDisabledRef.current();
+    if (caseIdRef.current) onCaseCloseRef.current?.();
+  }, []);
+  const refresh = useCallback(async (cursor?: string | null, limit?: number) => {
+    if (cursor && loadingMoreRef.current) return;
     const generation = ++pageGeneration.current;
-    const current = () => generation === pageGeneration.current && isCurrent();
+    const current = () => generation === pageGeneration.current && isCurrentRef.current();
+    if (cursor) {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
     try {
-      const next = await FeedAttentionService.page({ idToken: await getToken(), isCurrent: current }, view, cursor);
+      const next = await FeedAttentionService.page(
+        { idToken: await getTokenRef.current(), isCurrent: current },
+        view,
+        cursor,
+        limit,
+      );
       if (!current()) return;
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
@@ -240,16 +421,37 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       if (!current()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
       else setFailed(true);
-    } finally { if (current()) setLoading(false); }
-  }, [getToken, isCurrent, view, selectLegacy]);
+    } finally {
+      if (cursor) {
+        loadingMoreRef.current = false;
+        if (isCurrentRef.current()) setLoadingMore(false);
+      }
+      if (current()) setLoading(false);
+    }
+  }, [view, selectLegacy]);
+  const handleResolved = useCallback(() => {
+    void refresh(null, visibleSlotsRef.current);
+  }, [refresh]);
   useEffect(() => {
     if (!active) return;
     let retired = false;
-    const reload = () => { if (!retired) void refresh(); };
-    setPage(null); setLoading(true); reload();
-    const timer = setInterval(reload, 15000);
-    window.addEventListener(FEED_STATE_CHANGED_EVENT, reload);
-    return () => { retired = true; retirePage(); clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, reload); };
+    visibleSlotsRef.current = 5;
+    setExtraPendingShown(0);
+    const reload = () => { if (!retired) void refresh(null, visibleSlotsRef.current > 5 ? visibleSlotsRef.current : undefined); };
+    const onFeedStateChanged = (event: Event) => {
+      if (retired) return;
+      if (feedStateChangeReason(event) === "read") return;
+      reload();
+    };
+    const onPoll = () => {
+      if (retired) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      reload();
+    };
+    setPage(null); setLoading(true); void refresh();
+    const timer = setInterval(onPoll, 15000);
+    window.addEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged);
+    return () => { retired = true; retirePage(); clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged); };
   }, [active, refresh, retirePage]);
   const open = useCallback(async (id: string, item?: AttentionCase) => {
     const generation = ++detailGeneration.current;
@@ -299,22 +501,33 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     const covered = new Set(page.covered_operation_keys ?? []);
     return actions.filter(action => ![action.operationKey, ...(action.operationKeys ?? [])].some(key => key && covered.has(key)));
   }, [actions, page]);
-  const persistentNeedsYou = useMemo(() => {
-    if (view !== "for_you") return [];
-    return page?.needs_you_preview ?? [];
-  }, [view, page?.needs_you_preview]);
-  const visibleItems = useMemo(() => {
-    if (!page?.items.length) return [];
-    if (view !== "for_you" || persistentNeedsYou.length === 0) return page.items;
-    const pinnedIds = new Set(persistentNeedsYou.map(item => item.id));
-    return page.items.filter(item => !pinnedIds.has(item.id));
-  }, [page?.items, view, persistentNeedsYou]);
+  const visibleItems = useMemo(() => page?.items ?? [], [page?.items]);
+  const pendingVisible = useMemo(() => {
+    if (view !== "for_you") return pending;
+    const baseCap = page?.config?.act_today_cap ?? 5;
+    const usedSlots = (page?.live?.length ?? 0) + visibleItems.length;
+    const allowance = Math.max(0, baseCap - usedSlots) + extraPendingShown;
+    return pending.slice(0, allowance);
+  }, [view, page?.config?.act_today_cap, page?.live?.length, visibleItems.length, pending, extraPendingShown]);
+  const pendingRemaining = Math.max(0, pending.length - pendingVisible.length);
+  const serverRemaining = page?.remaining_count ?? (page?.next_cursor ? 1 : 0);
+  const totalRemaining = serverRemaining + (view === "for_you" ? pendingRemaining : 0);
+  const handleShowMore = useCallback(() => {
+    if (loadingMore) return;
+    if (page?.next_cursor) {
+      visibleSlotsRef.current = Math.max(visibleSlotsRef.current, visibleItems.length) + 1;
+      void refresh(page.next_cursor, 1);
+      return;
+    }
+    if (pendingRemaining > 0) {
+      setExtraPendingShown(count => count + 1);
+    }
+  }, [loadingMore, page?.next_cursor, visibleItems.length, refresh, pendingRemaining]);
   const totalNeedsYou = (page?.needs_you_count ?? 0) + pending.length;
   const hasAnyVisible = Boolean(
     page?.live?.length ||
     visibleItems.length ||
-    persistentNeedsYou.length ||
-    pending.length
+    pendingVisible.length
   );
   const openPrefs = useCallback(async () => {
     setPrefsOpen(true);
@@ -404,28 +617,18 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {page?.live?.length ? <div className="space-y-1.5" data-testid="feed-attention-live">
       <p className="px-1 text-xs font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
       <SettingsGroup separatorInset>{page.live.map(item =>
-        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
-    </div> : null}
-    {view === "for_you" && (persistentNeedsYou.length > 0 || pending.length > 0) ? <div className="space-y-1.5" data-testid="feed-attention-needs-you">
-      {totalNeedsYou > persistentNeedsYou.length + pending.length ? <div className="flex justify-end px-1">
-        <button type="button" onClick={() => setView("needs_you")} className="text-xs font-medium text-[color:var(--app-accent)]">View all</button>
-      </div> : null}
-      <SettingsGroup separatorInset>
-        {persistentNeedsYou.map(item =>
-          <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}
-        {pending.map(action => <FeedActionableRow key={action.id} item={action} />)}
-      </SettingsGroup>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={handleResolved} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
     {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
-      <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
-    {(view === "for_you" || view === "digest") && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
+      <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={handleResolved} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
+    {view === "for_you" && pendingVisible.length ? <SettingsGroup separatorInset>{pendingVisible.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
+    {view === "digest" && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
       {page.seller_digest.subscriber_count === 1 ? "1 person" : `${page.seller_digest.subscriber_count} people`} accessed {page.seller_digest.scopes.map(feedScopeLabel).join(", ") || "your shared info"} this week · <span className="font-medium text-foreground">{formatUsd(page.seller_digest.earned_cents)} earned</span>
     </div> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
-    {view === "for_you" && Boolean(page?.overflow_count) ? <Button variant="ghost" data-voice-control-id="feed.attention.digest" onClick={() => setView("digest")}>+{page!.overflow_count} in digest</Button> : null}
     {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
-    {page?.next_cursor ? <Button variant="ghost" onClick={() => void refresh(page.next_cursor)}>More</Button> : null}
+    {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={handleShowMore}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
         {!prefs ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : <>

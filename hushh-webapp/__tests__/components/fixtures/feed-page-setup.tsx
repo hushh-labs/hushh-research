@@ -135,6 +135,12 @@ vi.mock("@/lib/services/feed-service", () => ({
 vi.mock("@/lib/feed/feed-events", () => ({
   FEED_STATE_CHANGED_EVENT: "hushh:feed-state-changed",
   dispatchFeedStateChanged: mocks.dispatchFeedStateChanged,
+  feedStateChangeReason: (event: Event) => {
+    const reason = (event as CustomEvent<{ reason?: string }>).detail?.reason;
+    if (reason === "read") return "read";
+    if (reason === "arrived") return "arrived";
+    return "action";
+  },
 }));
 
 vi.mock("@/lib/feed/use-feed-live-refresh", () => ({
