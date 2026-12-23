@@ -102,6 +102,7 @@ type LocationChatActionCardProps = {
   model: LocationChatActionModel;
   busy?: boolean;
   onConfirm?: (input: LocationChatActionInput, event: ButtonEvent) => void;
+  onSelectionChange?: (selection: LocationChatActionInput) => void;
   onDismiss?: () => void;
   onDecline?: (event: ButtonEvent) => void;
   onRecover?: (actionId: string, event: ButtonEvent) => void;
@@ -264,18 +265,19 @@ function DeclineOrStopButton({ label, busy, onClick }: {
   );
 }
 
-function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
+function ReviewControls({ model, busy, onConfirm, onSelectionChange, onDismiss, onDecline }: {
   model: LocationChatActionModel & LocationChatActionReview;
   busy: boolean;
-} & Pick<LocationChatActionCardProps, "onConfirm" | "onDismiss" | "onDecline">) {
+} & Pick<LocationChatActionCardProps, "onConfirm" | "onSelectionChange" | "onDismiss" | "onDecline">) {
   const [selectedChoice, setSelectedChoice] = useState<string>();
   const [selectedDuration, setSelectedDuration] = useState<string>();
   const { duration } = model;
-  const choiceId = selectedChoice ?? model.choiceId ?? "";
+  const controlled = Boolean(onSelectionChange);
+  const choiceId = controlled ? (model.choiceId ?? "") : (selectedChoice ?? model.choiceId ?? "");
   const defaultDuration = duration?.defaultMode === "until_stopped"
     ? "until_stopped"
     : duration?.minutes !== undefined ? String(duration.minutes) : "";
-  const durationValue = selectedDuration ?? defaultDuration;
+  const durationValue = controlled ? defaultDuration : (selectedDuration ?? defaultDuration);
   const untilStopped = durationValue === "until_stopped";
   const durationMinutes = duration?.options.find((minutes) => String(minutes) === durationValue);
   const validDuration = !duration || (untilStopped
@@ -296,6 +298,26 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
   const showCurrentEnd = currentEndAt === null || currentTimestamp !== null;
   const showNextEnd = nextEndAt === null || parseTimestamp(nextEndAt) !== null;
 
+  const handleChoiceChange = (nextChoice: string) => {
+    if (!controlled) setSelectedChoice(nextChoice);
+    onSelectionChange?.({
+      choiceId: nextChoice || undefined,
+      durationMinutes: untilStopped ? undefined : durationMinutes,
+      durationMode: duration ? (untilStopped ? "until_stopped" : "timed") : undefined,
+    });
+  };
+
+  const handleDurationChange = (nextDuration: string) => {
+    if (!controlled) setSelectedDuration(nextDuration);
+    const nextUntilStopped = nextDuration === "until_stopped";
+    const nextMinutes = duration?.options.find((minutes) => String(minutes) === nextDuration);
+    onSelectionChange?.({
+      choiceId: choiceId || undefined,
+      durationMinutes: nextUntilStopped ? undefined : nextMinutes,
+      durationMode: duration ? (nextUntilStopped ? "until_stopped" : "timed") : undefined,
+    });
+  };
+
   return (
     <>
       {model.choices?.length ? (
@@ -304,11 +326,11 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
           choices={model.choices}
           value={hasChoice ? choiceId : ""}
           disabled={busy}
-          onChange={setSelectedChoice}
+          onChange={handleChoiceChange}
         />
       ) : null}
       {duration ? (
-        <DurationOptions duration={duration} value={validDuration ? durationValue : ""} disabled={busy} onChange={setSelectedDuration} />
+        <DurationOptions duration={duration} value={validDuration ? durationValue : ""} disabled={busy} onChange={handleDurationChange} />
       ) : null}
       {showCurrentEnd || showNextEnd ? (
         <dl className={FACTS_CLASS} aria-live="polite">
@@ -355,6 +377,7 @@ export function LocationChatActionCard({
   model,
   busy = false,
   onConfirm,
+  onSelectionChange,
   onDismiss,
   onDecline,
   onRecover,
@@ -426,7 +449,14 @@ export function LocationChatActionCard({
         ) : null}
         {model.error ? <RowDescription as="p" role="alert" className={roleClasses("danger").glyph}>{model.error}</RowDescription> : null}
         {isReview ? (
-          <ReviewControls model={model} busy={busy} onConfirm={onConfirm} onDismiss={onDismiss} onDecline={onDecline} />
+          <ReviewControls
+            model={model}
+            busy={busy}
+            onConfirm={onConfirm}
+            onSelectionChange={onSelectionChange}
+            onDismiss={onDismiss}
+            onDecline={onDecline}
+          />
         ) : null}
         {showActions ? (
           <div className={ACTIONS_CLASS}>

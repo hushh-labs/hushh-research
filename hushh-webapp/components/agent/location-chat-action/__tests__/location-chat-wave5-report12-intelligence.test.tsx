@@ -27,6 +27,7 @@ vi.mock("../location-chat-action-card", () => ({
   LocationChatActionCard: ({
     model,
     onConfirm,
+    onSelectionChange,
     onDismiss,
   }: {
     model: {
@@ -43,37 +44,53 @@ vi.mock("../location-chat-action-card", () => ({
       input: { choiceId?: string; durationMinutes?: number },
       event: { nativeEvent: { isTrusted: boolean } },
     ) => void;
+    onSelectionChange?: (selection: { choiceId?: string; durationMinutes?: number }) => void;
     onDismiss?: () => void;
-  }) => (
-    <div data-testid="mock-card">
-      <h3>{model.title}</h3>
-      {model.description ? <p>{model.description}</p> : null}
-      {model.status ? <p>{model.status}</p> : null}
-      {model.choices?.map((choice) => (
-        <div key={choice.id} data-testid={`choice-${choice.id}`}>
-          {choice.label}
-        </div>
-      ))}
-      {model.confirmLabel && onConfirm ? (
-        <button
-          type="button"
-          onClick={() =>
-            onConfirm(
-              { choiceId: model.choiceId ?? "0", durationMinutes: model.duration?.minutes ?? 60 },
-              { nativeEvent: { isTrusted: true } },
-            )
-          }
-        >
-          {model.confirmLabel}
-        </button>
-      ) : null}
-      {model.dismissLabel && onDismiss ? (
-        <button type="button" onClick={onDismiss}>
-          {model.dismissLabel}
-        </button>
-      ) : null}
-    </div>
-  ),
+  }) => {
+    const hasChoice = !model.choices || model.choices.some((c) => c.id === model.choiceId);
+    const hasDuration = !model.duration || model.duration.minutes !== undefined;
+    return (
+      <div data-testid="mock-card">
+        <h3>{model.title}</h3>
+        {model.description ? <p>{model.description}</p> : null}
+        {model.status ? <p>{model.status}</p> : null}
+        {model.choices?.map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            data-testid={`choice-${choice.id}`}
+            onClick={() =>
+              onSelectionChange?.({
+                choiceId: choice.id,
+                durationMinutes: model.duration?.minutes,
+              })
+            }
+          >
+            {choice.label}
+          </button>
+        ))}
+        {model.confirmLabel && onConfirm ? (
+          <button
+            type="button"
+            disabled={!hasChoice || !hasDuration}
+            onClick={() =>
+              onConfirm(
+                { choiceId: model.choiceId, durationMinutes: model.duration?.minutes },
+                { nativeEvent: { isTrusted: true } },
+              )
+            }
+          >
+            {model.confirmLabel}
+          </button>
+        ) : null}
+        {model.dismissLabel && onDismiss ? (
+          <button type="button" onClick={onDismiss}>
+            {model.dismissLabel}
+          </button>
+        ) : null}
+      </div>
+    );
+  },
 }));
 
 import {
@@ -138,11 +155,16 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
 
     expect(await screen.findByText(/Baner Road, Pune, Maharashtra/)).toBeTruthy();
     expect(screen.getByText(/Taj Hotel.*isn’t within 500 m/i)).toBeTruthy();
+    expect(screen.getByText(/People checked in nearby will see your name and photo/i)).toBeTruthy();
     expect(screen.getByText("Third Wave Baner")).toBeTruthy();
     expect(screen.queryByText(/private check-in/i)).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
     const checkInBtn = await screen.findByRole("button", { name: "Check in here" });
+    // On a venue mismatch, confirmation stays disabled until an alternative is explicitly chosen.
+    expect(checkInBtn).toBeDisabled();
+    fireEvent.click(screen.getByTestId("choice-0"));
+    expect(checkInBtn).not.toBeDisabled();
     fireEvent.click(checkInBtn);
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
