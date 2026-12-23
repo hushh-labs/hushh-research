@@ -222,7 +222,7 @@ describe("NearbyCheckInSheet", () => {
     const view = render(<NearbyCheckInSheet {...props} presentationReady={false} />);
     await waitFor(() => expect(service.nearbyPlaces).toHaveBeenCalled());
     expect(ready).toHaveBeenLastCalledWith(false);
-    expect(screen.queryByRole("heading", { name: "Check in" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Check in nearby" })).toBeNull();
     await act(async () => finishPlaces([{ placeId: "stanford-main", text: "Stanford University", latitude: point.latitude, longitude: point.longitude, distanceMeters: 20 }]));
     await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
     view.rerender(<NearbyCheckInSheet {...props} presentationReady />);
@@ -276,13 +276,13 @@ describe("NearbyCheckInSheet", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "Check in" }),
+      screen.getByRole("heading", { name: "Check in nearby" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Check in to let people nearby know you are here."),
-    ).toBeInTheDocument();
-    // Single back control on map — no duplicate sheet close X button.
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+      screen.getByText("Let people checked in nearby know you're here."),
+    ).toHaveClass("sr-only");
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.queryByTestId("one-location-check-in-mode-tabs")).toBeNull();
     // The build-stage badge is gone: it reported how finished the feature is,
     // which is a fact about the roadmap, not about the person's decision.
     expect(screen.queryByText("Preview")).not.toBeInTheDocument();
@@ -438,7 +438,7 @@ describe("NearbyCheckInSheet", () => {
     // `!important`; a local text utility cannot protect this hierarchy.
     const drawerTitle = screen.getByRole("heading", {
       level: 1,
-      name: "Check in",
+      name: "Check in nearby",
     });
     expect(drawerTitle).toHaveClass(CHECK_IN_DRAWER_TITLE_CLASSNAME);
 
@@ -546,8 +546,8 @@ describe("NearbyCheckInSheet", () => {
       screen.getByText("People checked in nearby will see your name and photo."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Check in to let people nearby know you are here."),
-    ).not.toHaveClass("sr-only");
+      screen.getByText("Let people checked in nearby know you're here."),
+    ).toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Nearby places" })).toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Visibility" })).toHaveClass("sr-only");
     expect(
