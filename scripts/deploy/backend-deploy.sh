@@ -267,6 +267,14 @@ if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" && -f deploy
   read -r calendar_followups_gate calendar_followup_drain_gate <<< "${gates}"
 fi
 [[ "${calendar_followups_gate}" != "true" ]] || secrets="${secrets},CALENDAR_EMAIL_FOLLOWUP_KEY=CALENDAR_EMAIL_FOLLOWUP_KEY:latest"
+# Omnichannel proactive push gates ride in the deployed commit (Cloud Build has no spare substitution, #11810).
+one_proactive_push_enabled="" one_proactive_daily_slots="" one_proactive_min_spacing_minutes=""
+one_proactive_collapse_tray="" one_proactive_quiet_hours="" one_feed_attention_push_enabled=""
+hushh_schedule_run_notifications_enabled=""
+if [[ -z "${commerce_preview_prefix:-}" && -f deploy/notifications/proactive-push-gates.json && -f deploy/notifications/read_proactive_push_gates.py ]]; then
+  proactive_push_gates="$(python3 deploy/notifications/read_proactive_push_gates.py deploy/notifications/proactive-push-gates.json --env "${_DEPLOY_ENV}")" || exit 1
+  read -r one_proactive_push_enabled one_proactive_daily_slots one_proactive_min_spacing_minutes one_proactive_collapse_tray one_proactive_quiet_hours one_feed_attention_push_enabled hushh_schedule_run_notifications_enabled <<< "${proactive_push_gates}"
+fi
 # One adoption uses release-pinned UAT settings and stays off without the opt-in file.
 metrics_uat_adoption=""
 if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" &&
@@ -553,6 +561,13 @@ append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_
 append_optional_env "ONE_MAIL_ENABLED" "${one_mail_enabled}"
 append_optional_env "ONE_CALENDAR_ENABLED" "${one_calendar_enabled}"
 append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"
+append_optional_env "ONE_PROACTIVE_PUSH_ENABLED" "${one_proactive_push_enabled}"
+append_optional_env "ONE_PROACTIVE_DAILY_SLOTS" "${one_proactive_daily_slots}"
+append_optional_env "ONE_PROACTIVE_MIN_SPACING_MINUTES" "${one_proactive_min_spacing_minutes}"
+append_optional_env "ONE_PROACTIVE_COLLAPSE_TRAY" "${one_proactive_collapse_tray}"
+append_optional_env "ONE_PROACTIVE_QUIET_HOURS" "${one_proactive_quiet_hours}"
+append_optional_env "ONE_FEED_ATTENTION_PUSH_ENABLED" "${one_feed_attention_push_enabled}"
+append_optional_env "HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED" "${hushh_schedule_run_notifications_enabled}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
