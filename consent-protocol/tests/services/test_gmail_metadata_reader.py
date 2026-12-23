@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 import hushh_mcp.services.gmail_metadata_reader as metadata_reader_module
+from hushh_mcp.services.gmail_message_text import message_html
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_receipts_service import GmailApiError, GmailReceiptsService
 from mcp_modules.log_redaction import SensitiveLogFilter, redact_log_value
@@ -1044,6 +1045,40 @@ async def test_reading_a_long_conversation_names_the_older_messages_that_did_not
     assert (head["sender"], head["preview"]) == ("Alice", "Line 1")
     # Neither a provider id nor the older mail reaches the result a model could be shown.
     assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
+
+
+async def test_the_formatted_body_is_for_the_owners_screen_and_never_in_the_result():
+    page = "<table><tr><td>Total <b>15.00</b></td></tr></table><p style='display:none'>secret</p>"
+    message = _full_message(
+        "m-1",
+        [
+            {
+                "mimeType": "multipart/alternative",
+                "parts": [_part("text/plain", "Total 15.00"), _part("text/html", page)],
+            },
+            _part("text/html", "<b>attached</b>", filename="page.html"),
+        ],
+    )
+    reader = _reader(_Gmail(), lambda request: _response(message))
+    result = await reader.read_threads(message_ids=["m-1"], whole_thread=False)
+    assert reader.message_html("m-1") == page
+    assert reader.message_html("m-2") == ""
+    # The result can be shown to a model, so neither the markup nor hidden words are in it.
+    assert "<table>" not in json.dumps(result) and "secret" not in json.dumps(result)
+
+
+def test_words_beside_the_formatted_part_are_kept_as_words():
+    payload = {"parts": [_part("text/html", "<b>Hi</b>"), _part("text/plain", "Leave: <list>")]}
+    assert message_html(payload) == (
+        '<b>Hi</b><div style="white-space:pre-wrap">Leave: &lt;list&gt;</div>'
+    )
+
+
+def test_formatting_that_is_missing_too_large_or_unreadable_falls_back_to_text():
+    assert message_html({"mimeType": "text/plain", "body": {"data": _b64("Hi")}}) == ""
+    assert message_html(_part("text/html", "x" * 500_001)) == ""
+    assert message_html({"parts": "not a list"}) == ""
+    assert message_html(None) == ""
 
 
 async def test_one_unreadable_message_keeps_its_place_only_when_the_owner_reads_the_conversation():

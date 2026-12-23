@@ -73,6 +73,16 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
   Undo for the ones that move it. A refused change puts the row back. A lost
   answer says **Check Gmail**, reads the page again and is never repeated. Every
   swipe and hover action is also a button in the opened email.
+- A conversation shows an email the way its sender formatted it: colours, tables,
+  buttons and pictures, on white paper in both themes. An email that is only words
+  keeps the app's own text view. So does one from an older agent, or one over
+  500,000 characters.
+- A formatted email is untrusted. It sits in a sandboxed frame without scripts, whose
+  content policy allows HTTPS pictures and nothing else. Links open outside the app
+  view. The markup goes to the owner's screen only, never to a model.
+- Pictures load when the email is opened, never while it is only reached for. They
+  come from the sender's server without a referrer, so a sender can still learn that
+  a picture was fetched. Pictures too small to see are removed first.
 - Snooze hides a conversation in One until **Later today**, **Tomorrow**, **Next
   week** or a chosen time. It is one private Task, so it follows the owner to
   other devices and reminds them when it ends. Gmail is not changed and the first

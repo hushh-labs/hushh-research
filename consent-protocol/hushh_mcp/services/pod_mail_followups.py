@@ -1440,6 +1440,7 @@ async def assess_mail(
     if operation == "thread":
         truncated = bool(page.get("truncated"))
         earlier = reader.left_out_messages()
+        written = {identity: reader.message_html(identity) for identity in ids}
         if source.message_id not in ids:
             if not truncated:
                 raise _refuse(409, "MAIL_SOURCE_CHANGED")
@@ -1450,6 +1451,7 @@ async def assess_mail(
                 raise _refuse(409, "MAIL_SOURCE_CHANGED")
             # Older than everything that fitted, so it leads.
             rows, ids = [*exact, *rows], (source.message_id, *ids)
+            written[source.message_id] = reader.message_html(source.message_id)
         await reader.require_current()
         return {
             "truncated": truncated,
@@ -1462,6 +1464,7 @@ async def assess_mail(
                     "to": (row.get("headers_metadata") or {}).get("to") or None,
                     "files": [file["filename"] for file in row.get("attachment_details", [])],
                     **({"unreadable": True} if row.get("unreadable") else {}),
+                    **({"html": written[identity]} if written[identity] else {}),
                     **{
                         field: row.get(field)
                         for field in (
@@ -1756,12 +1759,14 @@ async def assess_mail(
             if answer.source_refs != [ref] or not answer.answer.strip():
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
             summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
+        html = "" if summary else reader.message_html(source.message_id)
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
         return {
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
+            **({"html": html} if html else {}),
             "files": [f["filename"] for f in row.get("attachment_details", [])],
             # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
             "file_details": [

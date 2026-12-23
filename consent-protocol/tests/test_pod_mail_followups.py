@@ -701,6 +701,7 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
         require_current=AsyncMock(),
         search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
+    reader.message_html = {"abcd": "<b>Upload A</b>"}.get
     model = object()
     gene = AsyncMock(
         return_value={"answer": "Upload A by June 2. Ask Sam for B.", "source_refs": ["mail:1"]}
@@ -722,7 +723,9 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
     )
     reader.require_current.assert_awaited_once()
     assert result["body_truncated"] is True
+    assert result.get("html") == (None if summarize else "<b>Upload A</b>")
     if summarize:
+        assert "<b>" not in gene.await_args.kwargs["prompt"]
         assert result["summary"] == gene.return_value["answer"]
         assert gene.await_args.kwargs["gene_id"] == "agent_email_read_interpreter"
         assert gene.await_args.kwargs["model"] is model
@@ -737,6 +740,7 @@ async def test_an_opened_email_lists_its_attachments_by_name_and_size():
     reader = SimpleNamespace(
         read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
         offered_message_ids=lambda: ("abcd",),
+        message_html=lambda identity: "",
         require_current=AsyncMock(),
         search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
@@ -810,6 +814,7 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
             return_value={"untrusted_external_content": [newest], "truncated": True}
         ),
         offered_message_ids=lambda: ("beef",),
+        message_html=lambda identity: "",
         left_out_messages=lambda: (
             ("abcd", {"subject": "Kit", "sender": "Lab", "received_at": None, "preview": "The"}),
             ("cafe", {"subject": "Kit", "sender": "Me", "received_at": None, "preview": "Yes"}),
@@ -823,6 +828,7 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
         require_current=AsyncMock(),
         search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
     )
+    exact.message_html = {"abcd": "<b>The selected message.</b>"}.get
     readers = iter((bounded, exact))
     result = await mail.assess_mail(
         "thread",
@@ -839,6 +845,8 @@ async def test_overview_thread_retains_selected_source_after_thread_truncation()
     # The email that was opened leads, and the newer ones that fitted are kept beside it.
     assert [item["body"] for item in result["items"]] == ["The selected message.", "The newest."]
     assert result["items"][0]["source"] == SOURCE
+    assert result["items"][0]["html"] == "<b>The selected message.</b>"
+    assert "html" not in result["items"][1]
     # The rest are named by a sealed reference, never by Gmail's own id.
     assert [head["preview"] for head in result["earlier"]] == ["The", "Yes"]
     assert result["earlier"][0]["source"] == SOURCE

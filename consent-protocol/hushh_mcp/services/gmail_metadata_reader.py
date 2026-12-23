@@ -37,6 +37,7 @@ from hushh_mcp.services.gmail_message_text import (
     _safe_mail_link,
     attachment_filenames,
     cap_utf8,
+    message_html,
     message_text,
     message_text_with_links,
 )
@@ -541,6 +542,7 @@ class GmailMetadataReader:
         self._offered_message_ids: tuple[str, ...] = ()
         self._offered_thread_ids: tuple[str, ...] = ()
         self._left_out: tuple[tuple[str, dict[str, Any]], ...] = ()
+        self._written: dict[str, Any] = {}
         self._deadline_at: float | None = None
 
     async def require_current(self) -> None:
@@ -621,6 +623,13 @@ class GmailMetadataReader:
         Provider id and header only. Like the offered ids, they never sit in the result itself.
         """
         return self._left_out
+
+    def message_html(self, identity: str) -> str:
+        """The formatted body of a message `read_threads` just returned, for the owner's screen only.
+
+        Kept out of the result itself, which a model may be shown.
+        """
+        return message_html(self._written.get(identity))
 
     def offered_thread_ids(self) -> tuple[str, ...]:
         """Provider thread ids aligned 1:1 with ``offered_message_ids()``."""
@@ -2724,6 +2733,8 @@ class GmailMetadataReader:
         if is_threads and len(messages) > _MAX_THREAD_MESSAGES:
             messages = messages[-_MAX_THREAD_MESSAGES:]
             items_omitted = True
+
+        self._written = {str(m.get("id") or ""): m.get("payload") for m in messages}
 
         def readable(m: dict[str, Any]) -> dict[str, Any]:
             try:

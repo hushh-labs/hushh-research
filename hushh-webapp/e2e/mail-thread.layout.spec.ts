@@ -68,3 +68,36 @@ for (const width of [390, 1280]) {
     });
   }
 }
+
+/** The frame is measured from outside, so each browser engine has to prove it. */
+for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"]] as const) {
+  test(`a formatted email is shown whole at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    await open(page, width, theme, "state=formatted");
+    const frame = page.frameLocator('iframe[title="Email"]');
+    await expect(frame.getByRole("link", { name: "See your card" })).toHaveCSS("background-color", "rgb(11, 92, 74)");
+    await expect.poll(() => page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) => {
+      const root = element.contentDocument!.documentElement;
+      return { tall: root.scrollHeight - element.clientHeight, wide: root.scrollWidth - element.clientWidth };
+    })).toEqual({ tall: 0, wide: 0 });
+    expect(await frame.locator("body").evaluate((body) => body.dataset.ran)).toBeUndefined();
+    await page.screenshot({ path: testInfo.outputPath("formatted.png"), fullPage: true });
+  });
+}
+
+test("a formatted email keeps its size when its quoted history is shown and hidden", async ({ page }) => {
+  await open(page, 390, "light", "state=formatted%20reply");
+  const height = () => page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) => element.offsetHeight);
+  await expect.poll(height).toBeGreaterThan(300);
+  const folded = await height();
+  await page.getByRole("button", { name: "Show quoted text" }).click();
+  await expect.poll(height).toBeGreaterThan(folded + 200);
+  await page.getByRole("button", { name: "Hide quoted text" }).click();
+  await expect.poll(height).toBe(folded);
+});
+
+test("an email sized by the window cannot make its frame grow", async ({ page }) => {
+  await open(page, 390, "light", "state=sized%20by%20the%20window");
+  await expect(page.frameLocator('iframe[title="Email"]').getByText("Hi")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) => element.offsetHeight)).toBeLessThan(200);
+});
