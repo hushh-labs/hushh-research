@@ -174,6 +174,14 @@ export class PodScheduledTasksClient {
 }
 export const MailFollowupsService = {
   ...overview,
+  /** Every picture is the shop's logo, painted here as the agent would hand it over. */
+  images: async (urls: string[], arrived: (images: Record<string, string>) => void) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 180, height: 48 });
+    const brush = canvas.getContext("2d")!;
+    brush.fillStyle = "#e2b04a";
+    brush.fillRect(0, 0, 180, 48);
+    arrived(Object.fromEntries(urls.map((url) => [url, canvas.toDataURL("image/png")])));
+  },
   directions: async () => [],
   blankReply: async () => ({ to: "sam@events.example", subject: "Re: Revised floor plan", replyAllCc: [] }),
   draft: async () => ({ to: "sam@events.example", subject: "Re: Revised floor plan", body: "Hi Sam,\n\nThe wider aisle works for us. Please go ahead.\n\nThanks,\nNeha" }),
