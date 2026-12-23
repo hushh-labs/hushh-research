@@ -24,6 +24,7 @@ import time
 from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS, current_request_chat_key
@@ -34,6 +35,7 @@ _OWNED_PRODUCERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _ACTIVE_HUBS: dict[tuple[str, str], _ActiveTurnHub] = {}
 _OWNER_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Queue[bytes]]] = {}
 _DRAIN_TASK: asyncio.Task[int] | None = None
+_CURRENT_HUB: ContextVar[_ActiveTurnHub | None] = ContextVar("pod_chat_turn", default=None)
 
 _STOP_HANDOFF_SECONDS = 15.0
 _STOP_SETTLE_TIMEOUT_SECONDS = 2.5
@@ -145,6 +147,25 @@ async def stop_active_turn(
     if task.done() and _OWNED_PRODUCERS.get(key) is task:
         await asyncio.sleep(0)
     return status
+
+
+def step_started(step_id: str) -> None:
+    """The running turn started a step that can change something outside this chat."""
+    hub = _CURRENT_HUB.get()
+    if hub is not None:
+        hub.open_steps.add(step_id)
+
+
+def step_finished(step_id: str) -> None:
+    hub = _CURRENT_HUB.get()
+    if hub is not None:
+        hub.open_steps.discard(step_id)
+
+
+def step_may_have_finished(owner: str, conversation: str) -> bool:
+    """True when ending this turn now cannot prove that its running step did nothing."""
+    hub = _ACTIVE_HUBS.get((owner, conversation))
+    return hub is not None and bool(hub.open_steps)
 
 
 def active_owner_conversations(owner: str) -> list[dict[str, Any]]:
@@ -328,6 +349,7 @@ class _ActiveTurnHub:
         self.terminal_emitted = False
         self.stop_requested = False
         self.revoked = False
+        self.open_steps: set[str] = set()
         self.settling = False
         self.task: asyncio.Task[None] | None = None
         self.started_at = time.time()
@@ -526,7 +548,7 @@ async def stream_pod_chat_frames[Event](
         hub.revoked = hub.stop_requested = True
         hub.begin_handoff(_STOP_HANDOFF_SECONDS)
         hub.task.cancel()
-        return True
+        return bool(hub.open_steps)
 
     async def produce() -> None:
         try:
@@ -568,6 +590,7 @@ async def stream_pod_chat_frames[Event](
             hub.fail(error_frame(exc))
 
     async def produce_for_subject() -> None:
+        _CURRENT_HUB.set(hub)
         CURRENT_SUBJECT.set(subject_id)
         with ends_on_revoke(subject_id, end_for_revoke):
             await produce()
