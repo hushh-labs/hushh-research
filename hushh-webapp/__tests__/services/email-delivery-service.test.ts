@@ -135,6 +135,59 @@ describe("EmailDeliveryService", () => {
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
 
+  describe("the private agent's cleaned HTML", () => {
+    const P = "margin:0 0 16px;line-height:1.6";
+    const edited = `<p style="${P}">I'm <b>free</b></p><div>See you</div>`;
+    const delivered = `<p style="${P}">I&#x27;m <strong>free</strong></p><p>See you</p>`;
+    const reviewed = { to: "pat@example.test, ", cc: "", bcc: "", subject: "Hello", body: edited, htmlBody: edited };
+    /** Answers as the agent does: it returns the draft it was given, unless told to change it. */
+    const agentPrepares = (action: string, change: Record<string, unknown> = {}) =>
+      vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_path, init) => {
+        const { draft } = JSON.parse(String(init?.body));
+        return Response.json({
+          status: "confirmation_required", action, proposal_id: "gmod_abcdefghijklmnop",
+          expires_at: new Date(Date.now() + 60000).toISOString(),
+          preview: { ...draft, to: ["pat@example.test"], cc: [], bcc: [], ...change },
+        });
+      });
+    beforeEach(() => placement.mockResolvedValue(true));
+
+    it("sends an edited draft with an apostrophe, and words in the plain part", async () => {
+      agentPrepares("send_email");
+      const prepared = await EmailDeliveryService.prepare({ ...AUTH, draft: reviewed, idempotencyKey: "k" });
+      const sent = JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[0]?.[1]?.body)).draft;
+      expect(sent.html_body).toBe(delivered);
+      expect(sent.body).toBe("I'm free\n\nSee you");
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+        proposalId: prepared.actionId, kind: "gmail_mailbox",
+        result: { status: "sent", action: "send_email", message_id: "receipt" },
+      }));
+      await expect(EmailDeliveryService.send({ ...AUTH, actionId: prepared.actionId, draft: reviewed }))
+        .resolves.toMatchObject({ messageId: "receipt" });
+    });
+
+    it("saves the same draft to Gmail", async () => {
+      agentPrepares("save_draft");
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+        proposalId: "gmod_abcdefghijklmnop", kind: "gmail_mailbox",
+        result: { status: "saved", action: "save_draft", draft_id: "d1" },
+      }));
+      await expect(EmailDeliveryService.saveGmailDraft({ ...AUTH, draft: reviewed })).resolves.toBeUndefined();
+    });
+
+    it.each([
+      { html_body: delivered.replace("free", "busy") },
+      { html_body: `${delivered}<p><a href="https://evil.example">x</a></p>` },
+      { body: "Something else" },
+      { to: ["someone@example.test"] },
+    ])("still refuses a changed message %#", async (change) => {
+      agentPrepares("save_draft", change);
+      await expect(EmailDeliveryService.saveGmailDraft({ ...AUTH, draft: reviewed }))
+        .rejects.toMatchObject({ code: "PRIVATE_EMAIL_REVIEW_REQUIRED" });
+      expect(ApiService.ownerPodRequest).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("reconciles a send status through both owner credentials without provider or mail content", async () => {
     vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({
       action_id: ACTION_ID,
