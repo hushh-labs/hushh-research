@@ -72,6 +72,9 @@ for (const width of [390, 1280]) {
 /** The frame is measured from outside, so each browser engine has to prove it. */
 for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"]] as const) {
   test(`a formatted email is shown whole at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    const outside: string[] = [];
+    // Only what would leave the browser: a request the content policy stops never gets here.
+    await page.route("https://img.fern.test/**", (route) => { outside.push(route.request().url()); return route.abort(); });
     await open(page, width, theme, "state=formatted");
     const frame = page.frameLocator('iframe[title="Email"]');
     await expect(frame.getByRole("link", { name: "See your card" })).toHaveCSS("background-color", "rgb(11, 92, 74)");
@@ -80,7 +83,17 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"]] as
       return { tall: root.scrollHeight - element.clientHeight, wide: root.scrollWidth - element.clientWidth };
     })).toEqual({ tall: 0, wide: 0 });
     expect(await frame.locator("body").evaluate((body) => body.dataset.ran)).toBeUndefined();
+    // Every picture came from the agent, and the frame grew with the tall one.
+    await expect.poll(() => frame.locator("img").evaluateAll((all) => all.map((image) => (image as HTMLImageElement).naturalHeight))).toEqual([120, 400, 0]);
+    // Backgrounds from its style sheets too, but none that no element uses.
+    expect(await page.evaluate(() => (window as unknown as { askedFor: string[] }).askedFor.map((url) => url.split("/").pop())))
+      .toEqual(["top.png?u=1", "tall.png", "gone.png", "hero(1).png", "page.png"]);
+    await expect(frame.locator("body")).toHaveCSS("background-image", /^url\("data:image\/png/);
+    await expect(frame.locator(".hero")).toHaveCSS("background-image", /^url\("data:image\/png/);
+    await expect.poll(() => page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) =>
+      element.contentDocument!.documentElement.scrollHeight - element.clientHeight)).toBe(0);
     await page.screenshot({ path: testInfo.outputPath("formatted.png"), fullPage: true });
+    expect(outside).toEqual([]);
   });
 }
 

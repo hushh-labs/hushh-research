@@ -197,6 +197,8 @@ type DraftAhead = { work: Promise<WrittenDraft>; last?: DraftProgress; listeners
 const draftsAhead = new Map<string, DraftAhead>();
 const MAX_DRAFTS_AHEAD = 2;
 
+const imagesSchema = z.object({ images: z.record(z.string(), z.string().regex(/^data:image\/(png|jpeg|gif|webp);base64,/)) });
+
 /** The answer of a shared request, or this caller's own cancellation, whichever comes first. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
@@ -783,6 +785,15 @@ function mailFollowupsClient() {
     /** The owner is reaching for this email. Reading never marks it read, and a failure is silent. */
     conversationAhead: (box: FollowupMailbox, source: string) =>
       readConversationAhead(conversationKey(box, source), () => readConversation(box, source)),
+    /**
+     * The pictures of an email that is open, fetched by the owner's agent so the sender never sees the
+     * owner's device. A few at a time, one request after another, shown as they arrive. One that cannot be fetched keeps its description.
+     */
+    images: async (urls: string[], arrived: (images: Record<string, string>) => void, signal: AbortSignal): Promise<void> => {
+      for (let at = 0; at < urls.length && !signal.aborted; at += 8) {
+        await read("images", { urls: urls.slice(at, at + 8) }, imagesSchema, signal).then(({ images }) => arrived(images), () => undefined);
+      }
+    },
     open: (box: FollowupMailbox, source: string, signal: AbortSignal) =>
       read("open", { ...selection(box), source }, evidenceSchema, signal),
     check: (box: FollowupMailbox, item: MailFollowup, signal: AbortSignal, askedNow = false) => {

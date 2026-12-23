@@ -183,6 +183,7 @@ const OWNER_POD_ROUTES = new Set([
   "gmail/followups/draft",
   "gmail/followups/document",
   "gmail/followups/reconcile",
+  "gmail/followups/images",
   "todos/suggestions",
   "todos/suggestions/status",
   "plaid/vault/link-token",
