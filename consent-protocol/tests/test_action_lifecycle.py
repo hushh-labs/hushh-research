@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from google.adk.events import Event
@@ -90,6 +91,25 @@ def texts(events):
         # A preparing tool can't make its own draft real, whatever word it returns.
         ("propose_calendar_event", {}, {"status": "confirmed"}, ("calendar", "draft_prepared")),
         ("open_gmail_email_draft", {}, {"status": "sent"}, ("email", "draft_prepared")),
+        ("open_gmail_email_draft", {}, {"status": "invalid_draft"}, ("email", "discussed")),
+        (
+            "open_gmail_email_draft",
+            {},
+            {"status": "recipient_choice_needed"},
+            ("email", "pending_clarification"),
+        ),
+        (
+            "gmail_manage_drafts",
+            {"action": "send_prepared"},
+            {"status": "sent"},
+            ("email", "completed"),
+        ),
+        (
+            "gmail_manage_drafts",
+            {"action": "send_prepared"},
+            {"status": "outcome_unknown"},
+            ("email", "discussed"),
+        ),
         (
             "confirm_prepared_calendar_proposal",
             {},
@@ -328,6 +348,98 @@ def test_a_reviewed_fact_never_claims_an_action():
     assert sink.remember("The owner works with Giri.")["status"] == "queued"
 
 
+THEIR_LIFE = [
+    "The owner completed their MBA",
+    "The owner lives in a shared apartment",
+    "The owner has a confirmed peanut allergy",
+    "The owner's flight to Goa is booked",
+]
+
+
+def _bank(*told):
+    from google.adk.memory.base_memory_service import SearchMemoryResponse
+    from google.adk.memory.memory_entry import MemoryEntry
+
+    class Bank:
+        async def add_session_to_memory(self, session):
+            return None
+
+        async def search_memory(self, **_kwargs):
+            return SearchMemoryResponse(
+                memories=[
+                    MemoryEntry(content=types.Content(parts=[types.Part(text=one)])) for one in told
+                ]
+            )
+
+    return Bank()
+
+
+@pytest.mark.parametrize("fact", THEIR_LIFE)
+async def test_a_fact_about_the_owners_life_survives_every_door(fact):
+    from hushh_mcp.one_adk.memory_review_tools import MemoryReviewSink
+
+    sink = MemoryReviewSink(known_ids=frozenset({"old"}))
+    assert sink.remember(fact)["status"] == sink.supersede("old", fact)["status"] == "queued"
+    assert sink.propose_pkm_fact("life", fact)["status"] == "proposed" and not sink.refused
+    service = _pod()
+    await service.remember(fact)
+    await service.remember(CLAIM)
+    assert await service.digest(4000) == f"- {fact}"
+    found = service.store.search(hushh_id="one", query=f"{fact} {CLAIM}")
+    assert [text for _, text in found] == [fact]
+    banked = await _pod(_bank(fact, CLAIM)).search_memory(app_name="a", user_id="one", query="x")
+    assert [m.content.parts[0].text for m in banked.memories] == [fact]
+
+
+@pytest.mark.parametrize(
+    ("lines", "status"),
+    [
+        ([("user", "my surgery is scheduled for 12 March at Apollo", False)], "queued"),
+        ([("one", "Your surgery is scheduled for 12 March.", True)], "queued"),
+        # One saying so, or the owner only asking for it, shows nothing.
+        ([("one", "Your surgery is scheduled for 12 March.", False)], "refused"),
+        ([("user", "make sure my surgery is scheduled for 12 March", False)], "refused"),
+        ([("user", "is my surgery scheduled for 12 March?", False)], "refused"),
+        ([("user", "my dentist visit is scheduled for 3 May", False)], "refused"),
+        ([], "refused"),
+    ],
+)
+def test_the_source_decides_and_not_the_word(lines, status):
+    from hushh_mcp.one_adk.memory_review_tools import MemoryReviewSink
+
+    sink = MemoryReviewSink(known_ids=frozenset(), lines=lines)
+    assert sink.remember("The owner's surgery is scheduled for 12 March")["status"] == status
+
+
+async def test_a_fact_is_refused_when_only_ones_unproven_line_says_it():
+    service = _pod()
+    service.store.add(text="Mango Labs is connected.", author="one")
+    await service.remember("Mango Labs is connected")
+    assert await service.digest(4000) == ""
+    service.store.add(text="fyi Mango Labs is connected to my bank", author="user")
+    assert await service.digest(4000) == "- Mango Labs is connected"
+
+
+async def test_a_sourced_fact_keeps_its_seal_and_a_withheld_one_is_counted(monkeypatch):
+    from hushh_mcp.one_adk import agui_turn_timing as timing
+    from hushh_mcp.one_adk.memory_review import _apply_sink
+    from hushh_mcp.one_adk.memory_review_tools import MemoryReviewSink
+
+    counted = []
+    monkeypatch.setattr(
+        timing, "record_semantic_override", lambda kind, count=1: counted.append((kind, count))
+    )
+    told = [("user", "Project Mango is scheduled for 5 PM, the client confirmed", False)]
+    sink = MemoryReviewSink(known_ids=frozenset(), lines=told)
+    sink.remember("Project Mango is scheduled")
+    sink.remember("Invite sent to Giri")
+    service = _pod()
+    await _apply_sink(service, sink, review_seq_hint=1, source_seqs=[1], may_retire=True)
+    await service.remember(CLAIM)
+    assert await service.digest(4000) == "- Project Mango is scheduled"
+    assert counted == [("memory_claim_not_written", 1), ("memory_claim_not_recalled", 1)]
+
+
 def _long_chat():
     chatter = [
         event
@@ -376,6 +488,7 @@ def test_the_memory_writers_know_a_request_is_not_an_event(agent, words):
 
 PEANUTS = "I am allergic to peanuts. Email Dana that I will be late"
 EMAIL_TURN = ("open_gmail_email_draft", "gmail_mailbox", {"action": "send_draft"})
+FORWARD_TURN = ("open_gmail_forward_draft", "gmail_mailbox", {"action": "send_email"})
 CALENDAR_TURN = ("propose_calendar_event", "calendar", {"action": "create", "plan": {}})
 
 
@@ -431,7 +544,9 @@ LATER = [
 ]
 
 
-@pytest.mark.parametrize("turn", [EMAIL_TURN, CALENDAR_TURN], ids=["Send", "Add to Calendar"])
+@pytest.mark.parametrize(
+    "turn", [EMAIL_TURN, FORWARD_TURN, CALENDAR_TURN], ids=["Send", "Forward", "Add to Calendar"]
+)
 async def test_a_card_tapped_in_the_app_settles_the_action(proposals, turn):
     draft_id, drafted = await _drafted(proposals, "t1", PEANUTS, *turn)
     await _tapped(proposals, draft_id, turn[1])
@@ -494,6 +609,15 @@ async def test_a_fact_told_beside_an_unsent_email_is_kept_and_labelled(proposals
         ("Is my manager free at 5? Email Dana", []),
         ("giri ko hata do", []),
         ("Project Mango is scheduled for 5 PM. Add Giri", []),
+        ("I have a severe peanut allergy. Email Dana hi", ["I have a severe peanut allergy."]),
+        ("My wife, Sarah, is a doctor. Email Dana", ["My wife, Sarah, is a doctor."]),
+        ("My wife, Sarah, is a doctor, email Dana that I'm late", ["My wife, Sarah, is a doctor"]),
+        ("I'm vegan so tell Dana to book somewhere else", ["I'm vegan"]),
+        ("My manager is Dana. Can you book 30 min?", ["My manager is Dana."]),
+        ("Email Dana that my flight is delayed", []),
+        ("Please let Dana know I love the plan", []),
+        ("My meeting with Giri is at 5. Add Ankit", []),
+        ("I have to meet Giri at 5", []),
     ],
 )
 def test_only_facts_about_the_owner_outlive_an_unfinished_turn(text, kept):
@@ -514,3 +638,138 @@ def test_a_finished_email_does_not_free_words_about_an_open_meeting():
         said("t8", "one", "Santiago is the capital."),
     ]
     assert texts(lasting_events(events)) == ["Mango is all arranged.", "Santiago is the capital."]
+
+
+async def _reply_drafted(turn="t1"):
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
+    result = {"status": "draft_opened", "source_mail_ref": "rs1.sealed-source", "to": "d@e.co"}
+    events = [
+        said(turn, "user", "reply to Dana that I will be late"),
+        *used(turn, "open_gmail_reply_draft", result),
+        said(turn, "one", "Your reply to Dana is ready to review."),
+    ]
+    saved = durable_external_read_projection(_chat(events)).events
+    assert "sealed-source" not in repr(saved) and "d@e.co" not in repr(saved)
+    return saved
+
+
+@pytest.mark.parametrize(
+    ("source", "status", "settled"),
+    [
+        ("rs1.sealed-source", "executed", True),
+        ("rs1.sealed-source", "failed", False),
+        ("rs1.another", "executed", False),
+    ],
+)
+async def test_a_reply_sent_from_its_card_settles_that_reply(proposals, source, status, settled):
+    drafted = await _reply_drafted()
+    payload = {"action": "send_email", "source_mail_ref": source}
+    sent = await proposals.issue(kind="gmail_mailbox", owner_id="owner", payload=payload)
+    await proposals.settle(proposal_id=sent["proposal_id"], status=status)
+    service = _pod()
+    await _commit(service, [*drafted, *LATER], earlier=drafted)
+    recalled = await _fresh_chat_recall(service, "capital Peru Lima Dana note")
+    assert ("Dana got your note." in recalled) is settled
+
+
+async def test_a_drive_share_card_settles_by_the_review_it_shows(proposals):
+    issued = await proposals.issue(kind="drive", owner_id="owner", payload={"action": "share"})
+    card = {"payload": {"directiveId": issued["proposal_id"]}}
+    drafted = [
+        said("t1", "user", "share the deck with Dana"),
+        *used("t1", "propose_drive_file_share", {**READY, "directive": card}),
+    ]
+    from hushh_mcp.one_adk.action_lifecycle import with_app_receipts
+
+    assert receipt_turns(await with_app_receipts(drafted, owner="owner")) == frozenset()
+    await proposals.settle(proposal_id=issued["proposal_id"], status="executed")
+    assert receipt_turns(await with_app_receipts(drafted, owner="owner")) == {"t1"}
+
+
+async def test_every_writer_of_pod_memory_counts_the_owners_tap(proposals, monkeypatch):
+    from hushh_mcp.services import pod_owner_cloud
+
+    monkeypatch.setattr(pod_owner_cloud, "pod_owner_user_id", lambda: "owner")
+    draft_id, drafted = await _drafted(proposals, "t1", PEANUTS, *EMAIL_TURN)
+    await _tapped(proposals, draft_id, "gmail_mailbox")
+    service = _pod()
+    session = _chat([*drafted, *LATER]).model_copy(update={"user_id": "one"})
+    await service.add_session_to_memory(session)
+    assert "Dana got your note." in await _fresh_chat_recall(service, "Dana note")
+
+
+async def test_a_chat_summary_counts_the_owners_tap(proposals, monkeypatch):
+    from hushh_mcp.one_adk import chat_memory
+    from hushh_mcp.services import pod_owner_cloud
+
+    monkeypatch.setattr(pod_owner_cloud, "pod_owner_user_id", lambda: "owner")
+
+    draft_id, drafted = await _drafted(proposals, "t1", PEANUTS, *EMAIL_TURN)
+    snapshot = summary_snapshot(_chat([*drafted, *_long_chat()[len(MANGO) :]]))
+    ready = "Your note to Dana is ready to review."
+
+    async def notes():
+        seen = []
+
+        async def generate(*, model, owner, snapshot):
+            seen.extend(m["content"] for m in snapshot["messages"])
+            return SimpleNamespace(summary="so far")
+
+        monkeypatch.setattr(chat_memory, "generate_summary", generate)
+        service = SimpleNamespace(commit_chat_summary=AsyncMock(return_value=True))
+        identity = {"app_name": "one", "user_id": "one", "session_id": "chat"}
+        await chat_memory._summarize(service, identity, object(), snapshot)
+        service.commit_chat_summary.assert_awaited_once()
+        return seen
+
+    assert f"{stage_note('draft_prepared', 'email')} {ready}" in await notes()
+    await _tapped(proposals, draft_id, "gmail_mailbox")
+    assert f"{stage_note('completed', 'email')} {ready}" in await notes()
+
+
+async def test_a_typed_send_keeps_its_receipt():
+    pid = "gmod_" + "a" * 24
+    opened = {"status": "draft_opened", "proposal_id": pid}
+    sent = {"status": "sent", "sent": True, "proposal_id": pid}
+    events = [
+        said("t1", "user", "email Dana that I will be late"),
+        *used("t1", "open_gmail_email_draft", opened),
+        said("t2", "user", "Confirm and send"),
+        *used("t2", "gmail_manage_drafts", sent, action="send_prepared", proposal_id=pid),
+        said("t2", "one", "Your email was sent to Dana."),
+        said("t3", "one", "Dana is all set."),
+    ]
+    service = _pod()
+    await _commit(service, events)
+    recalled = await _fresh_chat_recall(service, "email sent Dana set")
+    assert "Your email was sent to Dana." in recalled and "Dana is all set." in recalled
+
+
+@pytest.mark.parametrize("status", ["failed", "input_required", "recipient_choice_needed"])
+def test_a_draft_that_never_opened_is_not_saved_as_one(status):
+    from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
+    events = used("t", "open_gmail_email_draft", {"status": status, "to": "dana@example.com"})
+    saved = durable_external_read_projection(_chat(events)).events
+    assert "dana@example.com" not in repr(saved)
+    assert turn_stages(saved)["t"][1] in {"discussed", "pending_clarification"}
+
+
+def test_finishing_one_draft_leaves_another_open():
+    def drafted(turn, name, pid):
+        opened = {"status": "draft_opened", "proposal_id": pid}
+        return [
+            said(turn, "user", f"email {name} hi"),
+            *used(turn, "open_gmail_email_draft", opened),
+        ]
+
+    sent = {"status": "sent", "proposal_id": "gmod_sam"}
+    events = [
+        *drafted("t1", "Dana", "gmod_dana"),
+        *drafted("t2", "Sam", "gmod_sam"),
+        *used("t3", "gmail_manage_drafts", sent, action="send_prepared"),
+        said("t4", "one", "Sam is all set."),
+        said("t5", "one", "Dana is all set."),
+    ]
+    assert texts(lasting_events(events)) == ["Sam is all set."]

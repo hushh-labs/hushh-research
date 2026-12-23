@@ -135,6 +135,8 @@ export type AgentMessage = {
   specialistDirective?: SpecialistDirectiveEvent | null;
   /** The confirmed action behind this message ran and succeeded. Never set from One's words. */
   actionReceipt?: "completed";
+  /** What kind of action it was; see `lib/agent/action-lifecycle.ts`. */
+  actionArea?: string;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
