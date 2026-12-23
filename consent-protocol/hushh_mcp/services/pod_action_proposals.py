@@ -579,7 +579,7 @@ class PodActionProposalStore:
                 outcome = None if outcome == "scheduled" else outcome
             elif (
                 outcome is None
-                and proposal["payload"].get("action") == "send_email"
+                and proposal["payload"].get("action") in {"send_email", "send_draft"}
                 and _copy_is_scheduled(
                     state, owner_id, proposal["payload"], int(self._clock() * 1000)
                 )
@@ -686,7 +686,10 @@ class PodActionProposalStore:
     async def taken_from_inbox(
         self, *, owner_id: str, mailbox: str, action: str
     ) -> dict[str, list[str]]:
-        """The messages the latest ``archive`` or ``trash`` of each conversation took out of the Inbox."""
+        """The messages the latest ``archive`` or ``trash`` of each conversation took out of the Inbox.
+
+        Doing it again to one that already left the Inbox takes nothing out, so the first one counts.
+        """
         state, _ = await self._snapshot(self._log())
         latest: dict[str, list[str]] = {}
         for held in state.values():
@@ -696,12 +699,15 @@ class PodActionProposalStore:
                 held["status"] == STATUS_PENDING
                 or proposal.get("ownerId") != owner_id
                 or proposal.get("kind") != "gmail_mailbox"
-                or payload.get("action") != action
+                or payload.get("action") not in (action, f"un{action}")
                 or payload.get("mailbox_lineage") != mailbox
             ):
                 continue
             for item in payload["conversations"]:
-                latest[item["thread_id"]] = item.get("inbox") or []
+                if payload["action"] != action:
+                    latest.pop(item["thread_id"], None)
+                elif item.get("inbox") or item["thread_id"] not in latest:
+                    latest[item["thread_id"]] = item.get("inbox") or []
         return latest
 
     async def calendar_cancellations(
