@@ -17,6 +17,7 @@ from hushh_mcp.services.feed_attention_policy import (
     AttentionFeedback,
     build_seller_digest,
     group_cases,
+    is_urgent_case,
     price_breakdown,
     select_attention,
 )
@@ -148,7 +149,7 @@ class FeedAttentionService:
         except (ValueError, TypeError, KeyError):
             raise AttentionChanged("Feed changed. Refresh this view.") from None
 
-    def _case(self, case, rows: dict, states: dict, preferences=None) -> dict:
+    def _case(self, case, rows: dict, states: dict, preferences=None, now=None) -> dict:
         latest = case.latest
         people = {event.person_key for event in case.events if event.person_key}
         single_person = next(iter(people)) if len(people) == 1 else None
@@ -199,6 +200,7 @@ class FeedAttentionService:
             "state": state,
             "needs_you": case.needs_you,
             "protected": case.protected,
+            "is_urgent": is_urgent_case(case, now) if now is not None else case.protected,
             "at": latest.occurred_at.isoformat(),
             "expires_at": expires.isoformat() if expires else None,
             "destination": latest.destination,
@@ -243,12 +245,14 @@ class FeedAttentionService:
         return any(rows[event.receipt_id].get("read_at") is None for event in case.events)
 
     @legacy_on_missing_schema
-    def page(self, owner: str, *, view="for_you", cursor=None, limit=20) -> dict:
+    def page(self, owner: str, *, view="for_you", cursor=None, limit: int | None = None) -> dict:
         if view not in {"for_you", "following", "needs_you", "digest"}:
             raise ValueError("Unknown attention view")
         now, events, rows, states, preferences, selection = self._snapshot(owner)
+        # Default "for_you" view shows ONLY action-needed items (urgent pinned on top,
+        # then latest remaining); passive outcomes stay in digest / searchable All activity.
         cases = {
-            "for_you": selection.visible,
+            "for_you": selection.needs_you,
             "following": selection.following,
             "needs_you": selection.needs_you,
             "digest": selection.digest,
@@ -265,26 +269,39 @@ class FeedAttentionService:
             ).encode()
         ).hexdigest()
         offset = self._offset(owner, view, cursor, revision)
-        size = max(1, min(limit, 100))
+        urgent_in_cases = sum(1 for case in cases if is_urgent_case(case, now))
+        total_urgent = len(selection.live) + urgent_in_cases
+        if view == "for_you" and cursor is None:
+            # First load shows latest 5 cards (or all urgent if > 5 urgent).
+            min_initial = max(
+                max(0, self.config.act_today_cap - len(selection.live)),
+                urgent_in_cases,
+            )
+            requested = min_initial if limit is None else max(1, min(limit, 100))
+            size = max(requested, urgent_in_cases)
+        else:
+            size = max(1, min(limit if limit is not None else 20, 100))
         page = cases[offset : offset + size]
-        all_cases = [*selection.live, *selection.visible, *selection.digest]
+        remaining_count = max(0, len(cases) - (offset + len(page)))
+        all_action_cases = [*selection.live, *selection.needs_you]
         result = {
-            "items": [self._case(case, rows, states, preferences) for case in page],
-            "live": [self._case(case, rows, states, preferences) for case in selection.live],
-            "next_cursor": self._sign_cursor(owner, view, offset + size, revision)
-            if offset + size < len(cases)
+            "items": [self._case(case, rows, states, preferences, now) for case in page],
+            "live": [self._case(case, rows, states, preferences, now) for case in selection.live],
+            "next_cursor": self._sign_cursor(owner, view, offset + len(page), revision)
+            if remaining_count > 0
             else None,
+            "remaining_count": remaining_count,
+            "total_count": len(cases),
+            "urgent_count": total_urgent,
             "revision": revision,
             "view": view,
             "overflow_count": len(selection.digest),
             "following_count": len(selection.following),
             "needs_you_count": len(selection.needs_you),
-            # Persistent across every view: a pending decision never hides
-            # behind a tab, a load state or search.
             "needs_you_preview": [
-                self._case(case, rows, states, preferences) for case in selection.needs_you[:3]
+                self._case(case, rows, states, preferences, now) for case in selection.needs_you[:5]
             ],
-            "unread_count": sum(self._unread(case, rows, states) for case in all_cases),
+            "unread_count": sum(self._unread(case, rows, states) for case in all_action_cases),
             "covered_operation_keys": sorted(
                 {rows[event.receipt_id]["thread_key"] for event in events}
             ),
@@ -367,7 +384,7 @@ class FeedAttentionService:
             ),
             None,
         )
-        result = self._case(case, rows, states, preferences) if case else None
+        result = self._case(case, rows, states, preferences, now) if case else None
         self._require_enabled(owner)
         return result
 

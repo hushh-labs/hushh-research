@@ -161,8 +161,6 @@ it("renders pinned live SOS alerts, persistent Needs you, and proof-grade price 
 
   expect(await screen.findByTestId("feed-attention-live")).toBeInTheDocument();
   expect(screen.getByText("Active emergency")).toBeInTheDocument();
-  expect(screen.getByTestId("feed-attention-needs-you")).toBeInTheDocument();
-  // Deduplicated: pricedCase renders once inside Needs you, not duplicated below.
   expect(screen.getAllByText("A request needs your price")).toHaveLength(1);
   expect(screen.getByText("$10.00")).toBeInTheDocument();
 
@@ -177,18 +175,74 @@ it("renders pinned live SOS alerts, persistent Needs you, and proof-grade price 
   view.unmount();
 });
 
-it("renders quiet weekly seller earnings digest when present and omits it on zero-state", async () => {
-  mocks.attentionPage.mockResolvedValue({
-    items: [], live: [], needs_you_preview: [], needs_you_count: 0, overflow_count: 0,
-    unread_count: 0, covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 },
-    seller_digest: { subscriber_count: 3, earned_cents: 2733, scopes: ["drive"], window_days: 7 },
-  });
+it("keeps default For you action-only (omitting passive seller digest noise) and supports Show more 1 card per tap + direct confirmed card actions with backfill", async () => {
+  const execute = vi.fn().mockResolvedValue(undefined);
+  const action: FeedActionable = {
+    id: "pay-req",
+    operationKey: "document:req-1",
+    title: "Approve Drive request",
+    description: "",
+    icon: () => null,
+    iconTone: "capability",
+    sortAt: 2,
+    actions: [{ key: "pay", label: "Pay", tone: "primary", run: execute }],
+  };
+  const card1 = {
+    id: "1".repeat(64), material_version: "a".repeat(64), intent: "information_request",
+    agent: "drive", state: "pending", why: "A request needs your price", child_count: 1,
+    needs_you: true, is_urgent: true, at: "2026-12-24T09:00:00Z",
+    children: [{ source_id: "req-1", operation_key: "document:req-1", state: "pending" }],
+  };
+  const card2 = {
+    id: "2".repeat(64), material_version: "b".repeat(64), intent: "information_request",
+    agent: "drive", state: "pending", why: "Second action card", child_count: 1,
+    needs_you: true, at: "2026-12-24T08:00:00Z",
+    children: [{ source_id: "req-2", operation_key: "document:req-2", state: "pending" }],
+  };
+  mocks.attentionPage
+    .mockResolvedValueOnce({
+      items: [card1], live: [], next_cursor: "cursor-2", remaining_count: 2,
+      needs_you_count: 3, overflow_count: 0, unread_count: 3,
+      covered_operation_keys: ["document:req-1"], view: "for_you",
+      seller_digest: { subscriber_count: 3, earned_cents: 2733, scopes: ["drive"], window_days: 7 },
+      config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: [card2], live: [], next_cursor: "cursor-3", remaining_count: 1,
+      needs_you_count: 3, overflow_count: 0, unread_count: 3,
+      covered_operation_keys: ["document:req-1", "document:req-2"], view: "for_you",
+      config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: [card2], live: [], next_cursor: null, remaining_count: 0,
+      needs_you_count: 1, overflow_count: 0, unread_count: 1,
+      covered_operation_keys: ["document:req-2"], view: "for_you",
+      config: { snooze_days: 30, act_today_cap: 5 },
+    });
+
   const view = render(
     <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
-      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+      isCurrent={() => true} actions={[action]} onOpen={vi.fn()} onDisabled={vi.fn()} />
   );
-  const digest = await screen.findByTestId("feed-attention-seller-digest");
-  expect(digest).toHaveTextContent("3 people accessed Drive this week");
-  expect(digest).toHaveTextContent("$27.33 earned");
+
+  expect(await screen.findByText("Approve Drive request")).toBeInTheDocument();
+  // Passive seller digest stays out of default action-only For you view.
+  expect(screen.queryByTestId("feed-attention-seller-digest")).not.toBeInTheDocument();
+  expect(screen.getByText("Urgent")).toBeInTheDocument();
+
+  // Show more adds 1 card per tap and displays remaining count.
+  const showMore = screen.getByTestId("feed-attention-show-more");
+  expect(showMore).toHaveTextContent("Show more (2 remaining)");
+  fireEvent.click(showMore);
+  expect(await screen.findByText("Second action card")).toBeInTheDocument();
+  expect(screen.getByTestId("feed-attention-show-more")).toHaveTextContent("Show more (1 remaining)");
+
+  // Direct inline Pay action requires confirmation tap before executing, then triggers backfill refresh.
+  const payButton = screen.getByRole("button", { name: /Pay/i });
+  fireEvent.click(payButton);
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(payButton);
+  await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.attentionPage).toHaveBeenCalledTimes(3));
   view.unmount();
 });

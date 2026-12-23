@@ -21,7 +21,7 @@ FeedbackKind = Literal["dismiss", "mute_person", "mute_category", "not_intereste
 
 @dataclass(frozen=True)
 class AttentionConfig:
-    act_today_cap: int = 7
+    act_today_cap: int = 5
     informational_batch_hours: int = 4
     max_consecutive_source: int = 2
     snooze_days: int = 30
@@ -388,11 +388,27 @@ def _is_favourite(case: AttentionCase, prefs: AttentionPreferences) -> bool:
     return False
 
 
-def _is_time_sensitive(case: AttentionCase, now: datetime) -> bool:
+def is_urgent_case(case: AttentionCase, now: datetime) -> bool:
+    """SOS, blocking failures, and deadlines under 24h are pinned on top."""
     if case.protected or case.tier == 0:
         return True
-    deadlines = [row.urgency_deadline for row in case.events if row.urgency_deadline]
-    return bool(deadlines) and min(deadlines) - now <= timedelta(days=1)
+    rows = [row for row in case.events if not row.exception or row.case_id == case.id]
+    if any(row.materiality == "blocker" for row in rows):
+        return True
+    deadlines = [row.urgency_deadline for row in rows if row.urgency_deadline]
+    return bool(deadlines) and min(deadlines) - now <= timedelta(hours=24)
+
+
+def is_action_required_case(case: AttentionCase) -> bool:
+    """True only when the case requires a real user action (never passive outcomes)."""
+    if case.protected or case.needs_you:
+        return True
+    rows = [row for row in case.events if not row.exception or row.case_id == case.id]
+    return any(row.materiality == "blocker" and bool(row.next_action) for row in rows)
+
+
+def _is_time_sensitive(case: AttentionCase, now: datetime) -> bool:
+    return is_urgent_case(case, now)
 
 
 _CONTEXT_WINDOWS: tuple[tuple[int, int, frozenset[str]], ...] = (
@@ -482,18 +498,20 @@ def select_attention(
         if any(row.active_emergency for row in case.events):
             result.live.append(case)
             continue
-        if case.needs_you:
-            result.needs_you.append(case)
         if _hidden(case, feedback, now):
             result.suppressed.append(case.id)
             continue
+        subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
+        action_needed = is_action_required_case(case)
+        if not case.protected and not action_needed and subagent_pref == "workspace":
+            result.suppressed.append(case.id)
+            continue
+        if action_needed:
+            result.needs_you.append(case)
         if _is_favourite(case, prefs):
             result.following.append(case)
-        subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
-        if not case.protected:
-            if subagent_pref == "workspace":
-                result.suppressed.append(case.id)
-                continue
+        # An action-needed card is never deferred or hidden in a digest.
+        if not case.protected and not action_needed:
             if subagent_pref == "digest":
                 deferred_digest.append(case)
                 continue
@@ -551,7 +569,14 @@ def select_attention(
         key=order,
     )
     result.live.sort(key=order)
-    result.needs_you.sort(key=order)
+    # Action-needed inbox: urgent (SOS/blocking failures/deadlines <24h) pinned on top,
+    # followed by latest remaining action-needed cards; never dropped into a digest.
+    result.needs_you.sort(
+        key=lambda case: (
+            0 if is_urgent_case(case, now) else 1,
+            order(case),
+        )
+    )
     # Following is strictly chronological newest-first (no engagement ranking).
     result.following.sort(key=lambda case: (-case.latest.occurred_at.timestamp(), case.id))
     return result
