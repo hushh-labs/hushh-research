@@ -199,6 +199,22 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     expect(runtimeMocks.trigger).not.toHaveBeenCalled();
   });
 
+  it.each(["giri ko hata do", "remove that one"])(
+    "reads \"%s\" in an open draft as a guest to leave out, never as something to forget",
+    async text => {
+      const { saved } = await memoryOf([
+        { id: "1", role: "user", text: "meet giri jhumma ankit at 5" },
+        { id: "2", role: "assistant", text: "Ready to review.", streamEvents: calendar },
+        { id: "3", role: "user", text },
+        { id: "4", role: "assistant", text: "Ready with the others.", streamEvents: calendar },
+        { id: "5", role: "user", text: "forget that I like tea" },
+        { id: "6", role: "assistant", text: "Okay.", streamEvents: calendar },
+      ]);
+      // A clear request to forget still goes through, even while a meeting is open.
+      expect(saved()).toEqual(["[Unfinished request] forget that I like tea"]);
+    },
+  );
+
   it("saves an action only with the receipt of the code that ran it", async () => {
     const { saved } = await memoryOf([
       { id: "1", role: "user", text: "meet giri at 5" },
