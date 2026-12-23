@@ -2450,6 +2450,17 @@ async def propose_calendar_event(
         contact_ordinals=contact_ordinals,
         selected=calendar_guests,
         capture_only=clarification is not None and not (attendees or attendee_names),
+        draft_time={
+            key: value
+            for key, value in (
+                ("start_at", start_at or start_date),
+                ("end_at", end_at or end_date),
+                ("time_zone", time_zone),
+            )
+            if value
+        }
+        if (start_at and end_at) or (start_date and end_date)
+        else None,
     )
     if check.question is not None:
         return check.question

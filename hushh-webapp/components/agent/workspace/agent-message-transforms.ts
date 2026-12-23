@@ -132,6 +132,8 @@ export type AgentMessage = {
   // in the generic turn stream panel.
   renderAsPlainAssistantMessage?: boolean;
   specialistDirective?: SpecialistDirectiveEvent | null;
+  /** The confirmed action behind this message ran and succeeded. Never set from One's words. */
+  actionReceipt?: "completed";
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;

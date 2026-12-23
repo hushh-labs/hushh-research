@@ -80,6 +80,16 @@ export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
 }
 
 /**
+ * Whether the owner's words hold something to keep even when the request around them was
+ * never finished: an explicit remember or forget, or a plain statement about themselves.
+ */
+export function statesLastingFact(text: string): boolean {
+  const trimmed = text.trim();
+  return hasExplicitMemoryOrDeleteAsk(trimmed) || /\b(?:yaad\s+rakh|bhool\s+ja)/i.test(trimmed) ||
+    (!trimmed.endsWith("?") && !QUESTION_LEAD_RE.test(trimmed) && PERSONAL_FACT_DECLARATION_RE.test(trimmed));
+}
+
+/**
  * Detects personal memory mutations that should trigger immediate background
  * consolidation instead of waiting for idle debounce: explicit remember/forget,
  * multilingual Hinglish memory requests, factual corrections/replacements, and
