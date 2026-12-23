@@ -42,10 +42,7 @@ import {
   type NegativeNetTerms,
 } from "@/lib/services/scope-commerce-service";
 import { AuthService } from "@/lib/services/auth-service";
-import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
-import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { ExternalLink, RefreshCcw, Search } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -1221,7 +1218,6 @@ function ConsentEntryDetail({
   onDecideBundle,
   onRevoke,
   onRevokeScope,
-  onSystemLogsCleared,
   activeAction,
   isRequestBusy,
   isScopeBusy,
@@ -1266,7 +1262,6 @@ function ConsentEntryDetail({
   onDeny: (entry: ConsentCenterEntry) => void;
   onRevoke: (entry: ConsentCenterEntry) => void;
   onRevokeScope: (scope: string, requestId?: string) => void;
-  onSystemLogsCleared?: () => void;
   activeAction: ConsentActionState | null;
   isRequestBusy: (requestId?: string | null) => boolean;
   isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
@@ -1350,7 +1345,6 @@ function ConsentEntryDetail({
     bundleChosen?.key === bundleMemberKey
       ? bundleChosen.refs
       : new Set(bundleMembers.map(bundleMemberRef));
-  const [logDialog, setLogDialog] = useState<"closed" | "confirm" | "busy" | "failed">("closed");
   const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
   useEffect(() => {
     // Information owners' requested scopes are selected by default; offers
@@ -1361,10 +1355,9 @@ function ConsentEntryDetail({
     setSelectedOfferedScopes([]);
     disarmDeny();
     setRevokeDialogOpen(false);
-    setLogDialog("closed");
   }, [disarmDeny, entry?.id, requestedProposalKey]);
 
-  const { user: authUser, userId: previewUserId } = useAuth();
+  const { userId: previewUserId } = useAuth();
   const {
     vaultKey: previewVaultKey,
     getVaultOwnerToken: getPreviewVaultOwnerToken,
@@ -2026,63 +2019,12 @@ function ConsentEntryDetail({
       ) : null}
 
       {hasGroupedHistory ? (
-        <div className="space-y-3">
-          {String(entry.counterpart_id || "").toLowerCase() === "personal_agent" ||
-          entry.status === "pod_access_allowed" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-secondary-surface)] px-4 py-3 dark:border-white/[0.10]">
-              <p className="text-xs leading-5 text-muted-foreground">
-                Routine agent check-ins can be hidden without affecting your consent records.
-              </p>
-              <ActionButton type="button" variant="danger" size="action" onClick={() => setLogDialog("confirm")}>
-                Hide routine check-ins
-              </ActionButton>
-              <AlertDialog open={logDialog !== "closed"} onOpenChange={(open) => {
-                if (!open && logDialog !== "busy") setLogDialog("closed");
-              }}>
-                <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Hide routine check-ins?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      Routine check-ins will disappear from History. Your sharing decisions will stay.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  {logDialog === "failed" ? (
-                    <p role="alert">Could not hide routine check-ins. Try again.</p>
-                  ) : null}
-                  <AlertDialogFooter>
-                    <AlertDialogCancel disabled={logDialog === "busy"}>Cancel</AlertDialogCancel>
-                    <ActionButton type="button" variant="danger" size="action" disabled={logDialog === "busy"}
-                      onClick={async () => {
-                        const owner = snapshotValidatedAuthSessionOwner();
-                        setLogDialog("busy");
-                        try {
-                          const idToken = await authUser?.getIdToken?.();
-                          if (!idToken || !owner || owner.userId !== previewUserId || !isValidatedAuthSessionOwnerCurrent(owner)) {
-                            setLogDialog("failed");
-                            return;
-                          }
-                          await ConsentCenterService.clearSystemLogs({ idToken, userId: previewUserId });
-                          setLogDialog("closed");
-                          if (isValidatedAuthSessionOwnerCurrent(owner)) onSystemLogsCleared?.();
-                        } catch {
-                          setLogDialog("failed");
-                        }
-                      }}
-                    >
-                      {logDialog === "busy" ? "Hiding…" : "Hide check-ins"}
-                    </ActionButton>
-                  </AlertDialogFooter>
-                </TaskAlertDialogContent>
-              </AlertDialog>
-            </div>
-          ) : null}
-          <ConsentHistoryLifecycleDetails
-            entry={entry}
-            onRevokeScope={onRevokeScope}
-            activeAction={activeAction}
-            isScopeBusy={isScopeBusy}
-          />
-        </div>
+        <ConsentHistoryLifecycleDetails
+          entry={entry}
+          onRevokeScope={onRevokeScope}
+          activeAction={activeAction}
+          isScopeBusy={isScopeBusy}
+        />
       ) : null}
 
       {entry.kind === "history" &&
@@ -4766,10 +4708,6 @@ export function ConsentCenterPage() {
                     }]);
                   },
                 });
-              }}
-              onSystemLogsCleared={() => {
-                closeDetailPanel();
-                reconcileDocumentRequest();
               }}
               activeAction={activeAction}
               isRequestBusy={isRequestBusy}
