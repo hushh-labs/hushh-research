@@ -22,16 +22,18 @@ from hushh_mcp.one_adk.pod_chat_tools import (
 from hushh_mcp.one_adk.pod_chat_transport import turn_is_preparing
 from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.chat_key import request_has_chat_key
+from hushh_mcp.services.pod_memory_document import MemoryDeletionFence, current_deletion_fence
 
 _EVENT_WINDOW = 64
 _MAX_MESSAGES = 6
 _MAX_TEXT = 500
 
 
-def _excerpts(session: Session) -> dict[str, Any]:
+def _excerpts(session: Session, deletion_fence: MemoryDeletionFence | None) -> dict[str, Any]:
     messages: list[dict[str, str]] = []
     truncated = len(session.events) > _EVENT_WINDOW
-    for row in reversed(_visible_chat_rows(session, session.events[-_EVENT_WINDOW:])):
+    recent = session.events[-_EVENT_WINDOW:]
+    for row in reversed(_visible_chat_rows(session, recent, deletion_fence)):
         text = row["text"]
         if len(messages) == _MAX_MESSAGES:
             truncated = True
@@ -94,7 +96,12 @@ async def inspect_chat(
             or session.app_name != _ONE_APP_NAME
         ):
             return unavailable
-        details = _excerpts(session) if view == "messages" else {}
+        details: dict[str, Any] = {}
+        if view == "messages":
+            deletion_fence = await current_deletion_fence(run.owner_id)
+            if deletion_fence is not None and deletion_fence.unreadable:
+                return unavailable
+            details = _excerpts(session, deletion_fence)
         await access.require_access()
         if not request_has_chat_key(run.owner_id):
             return unavailable

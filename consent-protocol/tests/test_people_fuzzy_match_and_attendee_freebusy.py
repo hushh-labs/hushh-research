@@ -843,3 +843,33 @@ def test_attendee_freebusy_provider_failure_degrades_gracefully(monkeypatch) -> 
             "busy": [],
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_calendar_outage_is_not_reported_as_a_private_calendar(monkeypatch) -> None:
+    start, end = "2030-12-11T09:00:00-08:00", "2030-12-11T17:00:00-08:00"
+    monkeypatch.setattr("hushh_mcp.runtime_settings.pod_mode", lambda: False)
+    service = GoogleCalendarService(db=_Db(), connections=_Connections())
+    real_async_client = httpx.AsyncClient
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if b"example.com" in request.content:
+            return httpx.Response(503, json={})
+        return httpx.Response(200, json={"calendars": {"primary": {"busy": []}}})
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=httpx.MockTransport(_handler)),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    result = await calendar_tools.calendar_availability(
+        _ctx(), start_at=start, end_at=end, attendee_emails=["jane@example.com"]
+    )
+
+    assert result["status"] == "ok"
+    assert result["attendee_availability"][0]["reason"] == "unavailable"
+    assert result["attendee_visibility_note"] == (
+        "Could not check busy times for jane@example.com because their calendar couldn't be "
+        "checked right now."
+    )
