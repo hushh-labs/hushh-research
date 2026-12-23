@@ -2892,10 +2892,14 @@ async def _connection_query_people(
     """The shared per-person status for each queried name, every permitted source included."""
     from hushh_mcp.one_adk.email_recipient_offer import without_addresses
     from hushh_mcp.one_adk.people_context import reach
-    from hushh_mcp.one_adk.people_offers import note_people
+    from hushh_mcp.one_adk.people_offers import asked_as, note_people
     from hushh_mcp.one_adk.person_lookup import lookup_people
 
-    names = [name for name in split_spoken_names(query) if "@" not in name]
+    names = [
+        asked_as(tool_context, user_id, name)
+        for name in split_spoken_names(query)
+        if "@" not in name
+    ]
     people = await lookup_people(
         user_id, names, rows=connections, **reach(tool_context, user_id, names)
     )
@@ -2917,6 +2921,9 @@ async def list_my_connections(
     match exists, without guessing. For each queried name, people says whether they are a
     connection, one of several, on Hussh but not connected, only similar, not found, or not
     checked because a source failed. Say which sources were searched before offering another.
+
+    A request to connect with someone new also starts here, not with ask_consent_agent or an
+    app action: with the person's name in query, their card with Send request appears.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2957,6 +2964,16 @@ async def list_my_connections(
             from hushh_mcp.one_adk.people_offers import offer_cards
 
             result = offer_cards(tool_context, user_id, result)
+            if any(
+                match.get("number")
+                for person in result["people"]
+                for match in person.get("directory_matches") or ()
+            ):
+                result["next_step"] = (
+                    "Show the numbered people and ask which one. When the owner answers, call "
+                    "list_my_connections again with this same query, whatever their answer "
+                    "looks like. That puts the card of the one they picked on screen."
+                )
             trace_rows = filtered["connections"]
         else:
             # The count is the same total Connect shows; One states it, never infers it.
@@ -5004,6 +5021,7 @@ async def propose_document_request(
                     "status": "connection_required",
                     "message": "Connect with this person before requesting documents.",
                 },
+                asked=person,
             )
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
@@ -5246,6 +5264,7 @@ async def propose_drive_share(
                     "status": "connection_required",
                     "message": "Connect with this person before sharing Drive files.",
                 },
+                asked=person,
             )
         return {
             "status": "proposal_ready",

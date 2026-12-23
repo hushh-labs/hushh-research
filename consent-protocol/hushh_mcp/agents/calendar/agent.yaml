@@ -383,7 +383,9 @@ subagents:
 
       chosen has one entry per offered choice the owner takes: only the number or the words
       that single it out, copied exactly. "not 2, use 1" chooses "1". "the work one" chooses
-      "the work one". A time, date, length or count is never a choice.
+      "the work one". Words that point at an address or person someone just suggested are a
+      choice too, with nobody named: "use the past meeting email" chooses "the past meeting
+      email". A time, date, length or count is never a choice.
 
       operation is what the owner asks of the guest list: "replace" only when they want
       exactly these people instead of the current guests or take a current guest off,

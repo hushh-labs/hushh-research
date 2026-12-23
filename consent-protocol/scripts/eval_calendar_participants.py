@@ -107,6 +107,7 @@ ANSWERS: list[tuple[str, list[str], list[str], list[str], str]] = [
     ("2", ["Jhumma?"], [], ["2"], "not_said"),
     ("the hushh one", ["Jhumma?", "Ari"], [], ["the hushh one"], "not_said"),
     ("2, at 6 PM", ["Jhumma?"], [], ["2"], "not_said"),
+    ("use the past meeting email", ["Lani?"], [], ["the past meeting email"], "not_said"),
     ("make it 2 PM", ["Jhumma?"], [], [], "not_said"),
     ("skip Bo and book with Ari", ["Bo?", "Ari"], ["Bo"], [], "not_said"),
     ("leave roop, book with others", ["roop?", "Ari", "Giri"], ["roop"], [], "not_said"),
