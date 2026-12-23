@@ -7,7 +7,7 @@
  */
 
 import "@testing-library/jest-dom";
-import { vi, beforeEach } from "vitest";
+import { afterAll, beforeEach, vi } from "vitest";
 
 // Mock environment variables for testing
 // The 'process' object is now recognized thanks to the node reference above
@@ -179,3 +179,10 @@ if (typeof window !== "undefined" && !window.HTMLElement.prototype.scrollIntoVie
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+/**
+ * A dialog gives focus back in a timer after it closes. In a file that ends with one, that timer could fire
+ * after JSDOM is gone, which fails the whole run although every test passed. So let what is due finish first.
+ */
+const realSetTimeout = globalThis.setTimeout;
+afterAll(() => new Promise<void>((resolve) => { realSetTimeout(resolve, 0); }));
