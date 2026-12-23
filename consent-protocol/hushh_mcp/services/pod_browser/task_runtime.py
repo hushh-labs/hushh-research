@@ -51,9 +51,9 @@ from .task_contracts import (
     BrowserTaskSnapshot,
 )
 from .task_findings import (
-    TERMINAL_PHASES,
     BrowserTaskFindingsV1,
     findings_for,
+    result_is_final,
     select_conversation_tasks,
     wait_until_settled,
 )
@@ -478,6 +478,8 @@ class BrowserTaskRuntime:
             )
             task.model_completed = False
             task.summary = None
+            # The new goal has its own result; the last one must not stand in for it.
+            task.findings, task.findings_delivered = None, False
             task.review = None
             task.resume_on_run = True
             await self._harvest_owner_login(task, promote_pending=True)
@@ -751,7 +753,7 @@ class BrowserTaskRuntime:
             for task in self._tasks.values():
                 snapshot = self._owner_snapshot(task)
                 pending = (
-                    snapshot.phase in TERMINAL_PHASES
+                    result_is_final(task, snapshot)
                     and snapshot.conversation_id is not None
                     and not task.findings_delivered
                 )
@@ -790,7 +792,7 @@ class BrowserTaskRuntime:
         results = []
         for ordinal, (task, snapshot) in enumerate(zip(tasks, snapshots, strict=True), start=1):
             results.append(findings_for(task, snapshot, ordinal))
-            if snapshot.phase in TERMINAL_PHASES:
+            if result_is_final(task, snapshot):
                 task.findings_delivered = True
         return results
 
