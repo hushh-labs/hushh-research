@@ -3115,7 +3115,7 @@ export function AgentChatWorkspace({
   const memoryRemovalNotes = useRef<MemoryRemovalNote[]>([]);
   const [memoryRemovalCount, setMemoryRemovalCount] = useState(0);
   // Kept out of `messages`: code that looks for One's last reply must never find a notice.
-  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: string[] }>>([]);
+  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: (string | undefined)[] }>>([]);
   useEffect(() => {
     const waiting = memoryRemovalNotes.current;
     const stop = sayMemoryRemovalsInChat((note) => {
@@ -3129,7 +3129,8 @@ export function AgentChatWorkspace({
   // Shown under One's reply, never in the middle of it.
   useEffect(() => {
     if (isStreaming) return;
-    const after = messagesRef.current.map((message) => message.id);
+    const last = messagesRef.current.at(-1);
+    const after = [last?.id, last?.serverMessageId]; // A history reload keeps only the second.
     const shown = memoryRemovalNotes.current.splice(0).filter((note) => {
       if (note.conversationId === conversationId) return note.isCurrent();
       void toastMemoryRemoval(note);
@@ -14920,7 +14921,7 @@ export function AgentChatWorkspace({
     liveNativeVisual,
   );
   const visibleMessageIds = visibleMessages.map((message) => message.id);
-  /** Under the message each notice followed, or at the end (null) when a history reload replaced it. */
+  /** Under the message each notice followed, or at the end (null) when that message is gone. */
   const renderMemoryRemovals = (messageId: string | null) => shownMemoryRemovals
     .filter((note) => note.conversationId === conversationId &&
       (visibleMessageIds.findLast((id) => note.after.includes(id)) ?? null) === messageId)
