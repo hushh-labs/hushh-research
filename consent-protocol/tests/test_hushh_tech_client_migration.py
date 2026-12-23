@@ -20,6 +20,7 @@ DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
 FEED_ATTENTION_MIGRATION_NAME = "491_feed_attention.sql"
 FEED_ATTENTION_SETTINGS_MIGRATION_NAME = "499_feed_attention_settings.sql"
+FEED_ATTENTION_DIGEST_MIGRATION_NAME = "500_feed_attention_digest.sql"
 UAT_OVERLAY_NAMES = (
     MIGRATION_NAME,
     DRIVE_RETIREMENT_MIGRATION_NAME,
@@ -29,6 +30,7 @@ UAT_OVERLAY_NAMES = (
     MATRIX_REFERRAL_READER_MIGRATION_NAME,
     FEED_ATTENTION_MIGRATION_NAME,
     FEED_ATTENTION_SETTINGS_MIGRATION_NAME,
+    FEED_ATTENTION_DIGEST_MIGRATION_NAME,
 )
 ROLLBACK_NAME = "174_hushh_tech_uat_client_foundation.rollback.sql"
 MIGRATION = ROOT / "db" / "migrations" / MIGRATION_NAME
@@ -142,6 +144,7 @@ def test_migration_is_registered_only_in_the_uat_overlay() -> None:
     assert DRIVE_RETIREMENT_MIGRATION_NAME not in ordered
     assert MATRIX_REFERRAL_READER_MIGRATION_NAME not in ordered
     assert FEED_ATTENTION_MIGRATION_NAME not in ordered
+    assert FEED_ATTENTION_DIGEST_MIGRATION_NAME not in ordered
     assert len(ordered) == len(set(ordered))
     assert "161_atomic_pkm_scope_exposure.sql" in ordered
     assert not set(ordered).intersection(overlay)
@@ -160,6 +163,7 @@ def test_release_runner_selects_the_safe_base_or_explicit_uat_overlay(
     assert production == migrate.BASE_RELEASE_MIGRATION_FILES
     assert MIGRATION_NAME not in production
     assert FEED_ATTENTION_MIGRATION_NAME not in production
+    assert FEED_ATTENTION_DIGEST_MIGRATION_NAME not in production
     assert uat == tuple(
         sorted(
             production + UAT_OVERLAY_NAMES,

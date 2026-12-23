@@ -45,6 +45,8 @@ _DROP = re.compile(r'DROP TABLE (?:IF EXISTS )?"?([a-z_0-9]+)"?', re.I)
 _CASCADE_PARENT = {
     "feed_attention_activations": "actor_profiles",
     "feed_attention_case_state": "actor_profiles",
+    "feed_attention_decision_metrics": "actor_profiles",
+    "feed_attention_digest_deliveries": "actor_profiles",
     "feed_attention_favourites": "actor_profiles",
     "feed_attention_preferences": "actor_profiles",
     "feed_attention_settings": "actor_profiles",

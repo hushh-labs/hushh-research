@@ -325,6 +325,25 @@ def test_feed_digest_migration_retains_delivery_state_and_deletion_fence(feed_di
         )
     assert refused.value.orig.diag.constraint_name == "account_deletion_tombstone_guard"
 
+    # Account deletion removes only this owner's structural receipts and metrics.
+    sql(
+        db,
+        """INSERT INTO feed_attention_digest_deliveries
+        (id,user_id,local_date,slot_time,time_zone,scheduled_for,schedule_revision,case_versions)
+        SELECT gen_random_uuid(),'next-owner',local_date,slot_time,time_zone,scheduled_for,schedule_revision,case_versions
+        FROM feed_attention_digest_deliveries WHERE user_id='recipient'""",
+    )
+    sql(
+        db,
+        """INSERT INTO feed_attention_decision_metrics
+        (user_id,source_key,reviewed_case_id,reviewed_version,reviewed_at)
+        SELECT owner,repeat('a',64),repeat('b',64),repeat('c',64),now()
+        FROM (VALUES ('recipient'),('next-owner')) owners(owner)""",
+    )
+    sql(db, "DELETE FROM actor_profiles WHERE user_id='recipient'")
+    for table in ("feed_attention_digest_deliveries", "feed_attention_decision_metrics"):
+        assert sql(db, f"SELECT user_id FROM {table}") == [{"user_id": "next-owner"}]
+
 
 def test_feed_review_metrics_settle_only_verified_sources_once_after_explicit_review(
     feed_digest_db,
