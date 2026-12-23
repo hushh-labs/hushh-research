@@ -140,7 +140,7 @@ def _join_consent(columns, joins, facts):
         WHERE c.user_id=attention_consent.user_id AND c.request_id=attention_consent.request_id
           AND c.scope=attention_consent.scope AND c.action IN ('REQUESTED','CONSENT_PAID_APPROVED',
             'CONSENT_PAID_FUNDED','CONSENT_GRANTED','CONSENT_DENIED','REVOKED','CANCELLED','TIMEOUT')
-        ORDER BY c.issued_at DESC,c.id DESC LIMIT 1) attention_consent_latest ON TRUE""")
+        ORDER BY c.issued_at DESC,c.id DESC LIMIT 1) attention_consent_latest ON TRUE""")  # nosec B608 -- _integer receives a fixed SQL column expression; identity is bound.
     purchase = "'{}'::jsonb"
     if AUTHORITIES["scope_commerce_purchases"] <= columns.get("scope_commerce_purchases", set()):
         joins.append("""LEFT JOIN LATERAL (SELECT p.* FROM scope_commerce_purchases p

@@ -111,7 +111,7 @@ def _source(conn, event: dict) -> dict | None:
     if kind == "feed_digest":
         from hushh_mcp.services.feed_attention_digest import digest_source
 
-        return digest_source(conn, event)
+        return cast("dict | None", digest_source(conn, event))
     if kind == NOTICE_KIND:
         # The notice reader is outside mypy's import set.
         return cast("dict[str, str] | None", scheduled_run_notice_source(conn, event))

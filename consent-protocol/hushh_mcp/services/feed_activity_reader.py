@@ -115,11 +115,11 @@ class FeedActivityReader:
           SELECT milestone.* FROM keyed milestone JOIN history_targets t ON t.thread_key=milestone.thread_key
           WHERE milestone.dismissed_at IS NULL AND (t.last_dismissed_id IS NULL OR milestone.id>t.last_dismissed_id)
           ORDER BY milestone.created_at DESC,milestone.id DESC LIMIT 101
-        """,
+        """,  # nosec B608 -- canonical owner-scoped CTE; all IDs and the owner are bound.
                 {"user_id": user_id, "item_ids": identities},
             ).data
             or []
-        )  # nosec B608 -- canonical owner-scoped CTE, bound IDs.
+        )
         return {
             "milestones": [self._item(row, user_id) for row in self._photos(user_id, rows[:100])],
             "more_milestones": len(rows) > 100,

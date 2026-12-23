@@ -70,7 +70,7 @@ def record_review(db, owner, case, now) -> None:
                   SELECT :owner,:key,:case,:version,:now,:blocked WHERE EXISTS(SELECT 1 FROM admitted)
                   ON CONFLICT(user_id,source_key) DO UPDATE SET reviewed_version=EXCLUDED.reviewed_version,
                     was_blocker=feed_attention_decision_metrics.was_blocker OR EXCLUDED.was_blocker
-                  WHERE feed_attention_decision_metrics.observed_resolved_at IS NULL"""),
+                  WHERE feed_attention_decision_metrics.observed_resolved_at IS NULL"""),  # nosec B608 -- _ADMITTED is authored SQL; every value is bound below.
                     {
                         "owner": owner,
                         "key": _key(owner, event),
@@ -120,7 +120,7 @@ def observe_resolutions(db, owner, events, now) -> None:
                   FROM jsonb_to_recordset(CAST(:values AS jsonb)) AS v(key text,outcome text)
                   WHERE m.user_id=:owner AND m.source_key=v.key AND m.observed_resolved_at IS NULL
                     AND EXISTS(SELECT 1 FROM admitted)
-                  RETURNING m.was_blocker,EXTRACT(EPOCH FROM m.observed_resolved_at-m.reviewed_at) AS seconds"""),
+                  RETURNING m.was_blocker,EXTRACT(EPOCH FROM m.observed_resolved_at-m.reviewed_at) AS seconds"""),  # nosec B608 -- _ADMITTED is authored SQL; owner/outcomes use bind parameters.
                         {
                             "owner": owner,
                             "now": now,

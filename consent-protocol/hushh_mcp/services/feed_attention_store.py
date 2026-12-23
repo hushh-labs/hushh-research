@@ -467,7 +467,7 @@ class FeedAttentionStore:
               focus_mode=EXCLUDED.focus_mode,
               subagent_tiers=EXCLUDED.subagent_tiers,
               updated_at=now(){digest_update}
-            RETURNING user_id"""),
+            RETURNING user_id"""),  # nosec B608 -- optional fragments are fixed schema literals; values are bound below.
             {
                 "owner": owner,
                 "digest_times": next_times,
