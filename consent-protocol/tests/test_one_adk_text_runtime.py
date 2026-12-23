@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from google.adk.events import Event, EventActions
@@ -17,7 +18,7 @@ from hushh_mcp.one_adk.text_runtime import OneTextStreamEvent
 from hushh_mcp.services.agent_chat_service import AgentChatMessage
 
 
-def _raw_text_head(*, model, include_client_receipt_tools):
+def _raw_text_head(*, model, include_client_receipt_tools, single_memory=False):
     assert include_client_receipt_tools is False
     return ("one", model)
 
@@ -1550,3 +1551,86 @@ def test_puppy_fits_the_latest_digest_lines_in_a_narrow_window(oversized):
     assert tokens + 2048 <= budget.context
     assert size == memory.estimate_request_tokens(request)
     assert all(len(c.parts) == 1 for c in [*history, live])
+
+
+@pytest.mark.parametrize("single_memory", [True, False])
+async def test_a_pod_turn_leaves_out_wiki_and_saved_memory_when_the_owner_has_one_memory(
+    monkeypatch, tmp_path, single_memory
+):
+    """The caller does not say which memory format the owner uses, so the pod checks."""
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+    from hushh_mcp.services import pod_memory_document, pod_memory_service
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    seen: dict = {}
+
+    class _FakeRunner:
+        def __init__(self, *, session_service, memory_service=None, **_kwargs):
+            self.session_service = session_service
+            seen["memory_service"] = memory_service
+
+        async def run_async(self, *, user_id, session_id, state_delta=None, **_kwargs):
+            session = await self.session_service.get_session(
+                app_name=ONE_APP_NAME, user_id=user_id, session_id=session_id
+            )
+            seen["state"] = {**session.state, **(state_delta or {})}
+            yield Event(
+                author="one",
+                content=genai_types.Content(role="model", parts=[genai_types.Part(text="Hi")]),
+            )
+
+    class _OldMemory:
+        async def digest(self, _limit):
+            return "- Allergic to peanuts"
+
+        async def add_session_to_memory(self, _session):
+            pass
+
+    recall = {"search_wiki", "read_wiki_page", "trace_claim"}
+    build = text_runtime.build_one_text_agent
+
+    def _build(**kwargs):
+        agent = build(**kwargs)
+        seen["tools"] = {
+            getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in agent.tools
+        }
+        return agent
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"k" * 32, owner_id="hid-1")
+    if single_memory:
+        assert await pod_memory_document.write_memory_document(
+            log,
+            hushh_id="hid-1",
+            owner_user_id="u1",
+            markdown="<!-- PAGE: memory -->\n<!-- PAGE: identity -->\n<!-- PAGE: soul -->\n",
+            updated_at="2026-01-19T10:00:00Z",
+        )
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("POD_FILES_ENABLED", "1")
+    monkeypatch.setenv("HUSSH_ID", "hid-1")
+    pod_memory_document.clear_deletion_fence_cache()
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda **_: log)
+    monkeypatch.setattr(text_runtime, "_resolve_pod_memory_service", _OldMemory)
+    monkeypatch.setattr(text_runtime, "_catch_up_memory_review", AsyncMock(return_value=None))
+    monkeypatch.setattr(text_runtime, "Runner", _FakeRunner)
+    monkeypatch.setattr(text_runtime, "build_one_text_agent", _build)
+    async for _ in text_runtime.stream_one_text_turn(
+        user_id="u1",
+        session_owner_id="hid-1",
+        consent_token="opaque",  # noqa: S106 - synthetic
+        conversation_id="c1",
+        message="hello",
+        history=[],
+        timezone=None,
+        screen_context=None,
+        pkm_context=None,
+        runtime_provider="gemini",
+        runtime_model="gemini-test",
+        runtime_mode="byok",
+        runtime_credential="synthetic",
+    ):
+        pass
+    assert ("peanuts" in str(seen["state"])) is not single_memory
+    assert seen["state"].get(STATE_SINGLE_MEMORY, False) is single_memory
+    assert (seen["memory_service"] is None) is single_memory
+    assert (recall & seen["tools"]) == (set() if single_memory else recall)

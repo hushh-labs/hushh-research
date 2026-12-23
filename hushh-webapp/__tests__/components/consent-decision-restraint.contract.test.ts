@@ -11,8 +11,10 @@ import { describe, expect, it } from "vitest";
  * the Consent Center. Both are governed by the Restraint Charter (design.md,
  * visual-language rule 1): a decision surface carries exactly one primary
  * action, no decorative badge, and no second heading restating what the card
- * already says. The deny control is irreversible, so it takes a confirming
- * second tap and must say so to a screen reader.
+ * already says. Refusing an information request uses the shared Decline label
+ * and five-second Undo contract, while non-undo immediate declines on the
+ * Consent Center sheet keep an armed second tap and assistive-technology
+ * announcement.
  *
  * This is a source-level contract, not a render test. The rendered tests for
  * these components cover behaviour; this holds the shape, because the shape
@@ -143,6 +145,12 @@ type DecisionSurface = {
   source: () => string;
   /** The deny control, found by its stable attribute. */
   denyControl: string;
+  /**
+   * "undo": one-tap Decline guarded by the shared five-second Undo toast.
+   * "undo-or-armed": uses onDeclineWithUndo for information requests and falls
+   * back to an armed second tap ("Sure?") for immediate non-undo paths.
+   */
+  denyProtection: "undo" | "undo-or-armed";
 };
 
 const SURFACES: DecisionSurface[] = [
@@ -150,6 +158,7 @@ const SURFACES: DecisionSurface[] = [
     label: "chat pending-request card",
     source: () => functionBody(read(CARD), "SpecialistPendingConsentRequestCard"),
     denyControl: 'data-testid="specialist-pending-consent-deny"',
+    denyProtection: "undo",
   },
   {
     label: "Consent Center decision row",
@@ -171,6 +180,7 @@ const SURFACES: DecisionSurface[] = [
       return src.slice(allowButton, revokeButton + revokeTag!.length);
     },
     denyControl: 'data-voice-control-id="consent_deny"',
+    denyProtection: "undo-or-armed",
   },
 ];
 
@@ -206,17 +216,27 @@ describe("consent decision restraint", () => {
         }
       });
 
-      it("arms the deny control and says so to assistive technology", () => {
+      it("protects the deny control consistently with the shared Decline contract", () => {
         const src = surface.source();
         const deny = openingTags(src, "Button").find((tag) =>
           tag.includes(surface.denyControl),
         );
         expect(deny, `${surface.label}: deny control not found`).toBeDefined();
-        // The armed state's accessible name comes from the shared hook, so
-        // "Confirm Deny" / "Deny (tap again to confirm)" read the same on both
-        // surfaces and change in one place.
-        expect(deny).toMatch(/aria-label=\{[^}]*\.ariaLabel\(/);
-        expect(deny).toMatch(/\.activate\(/);
+        if (surface.denyProtection === "undo-or-armed") {
+          // Information requests route through one-tap five-second Undo;
+          // immediate non-undo paths keep the armed second tap and its
+          // assistive-technology announcement.
+          expect(deny).toMatch(/onDeclineWithUndo/);
+          expect(deny).toMatch(/aria-label=\{[^}]*\.ariaLabel\(/);
+          expect(deny).toMatch(/\.activate\(/);
+        } else {
+          // Chat pending consent requests decline via the shared five-second
+          // Undo toast, so the card button triggers onDeny directly with no
+          // redundant armed second-tap gate.
+          expect(deny).toMatch(/onDeny\(item\)/);
+          expect(deny).not.toMatch(/\.activate\(/);
+          expect(src).toContain("CONSENT_DECISION_LABELS.decline");
+        }
       });
     });
   }

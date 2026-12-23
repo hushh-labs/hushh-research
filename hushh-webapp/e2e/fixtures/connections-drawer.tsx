@@ -247,6 +247,12 @@ function Fixture() {
   Object.assign(window, { __setOnePresenceWork: setOnePresenceWork });
   const onePresenceState = resolveOnePresenceState(onePresenceWork);
   const oneProfileTrigger = useRef<HTMLButtonElement>(null);
+  // Enough steps in one run to scroll the panel; off unless a spec asks.
+  const [oneSessionActions] = useState(() => Array.from(
+    { length: Number(new URLSearchParams(window.location.search).get("session-steps") ?? 0) },
+    (_, index) => ({ id: `step-${index}`, label: `Synthetic step ${index + 1}`, message: `Synthetic result ${index + 1}`,
+      status: "done" as const, createdAtMs: Date.now() - index * 1000, durationMs: 400 }),
+  ));
   const changeOpen = (nextOpen: boolean) => {
     const next = transitionConnectionsDrawer(
       { open, mode }, { type: "set-open", open: nextOpen },
@@ -257,10 +263,10 @@ function Fixture() {
   if (new URLSearchParams(window.location.search).has("reset-icon")) {
     return (
       <main className="profile-pane-scroll-root bg-background p-4 text-foreground">
-        <div className={accountStyles.paneAccountContent}>
+        <div data-profile-stack-content="true" className={`profile-account-content ${accountStyles.paneAccountContent}`}>
           <SettingsGroup title="Account actions">
-            <SettingsRow icon={ProfileAccountResetIcon} iconTone="capability"
-              className="profile-account-reset-row" title="Reset account"
+            <SettingsRow icon={ProfileAccountResetIcon} iconTone="capability" tone="destructive"
+              title="Reset account"
               description="Clears saved details" chevron onClick={() => {}} />
           </SettingsGroup>
         </div>
@@ -303,7 +309,7 @@ function Fixture() {
         </div><div className="min-w-0"><div data-one-presence-name className={__ONE_HEADER_NAME_CLASS__}>One</div></div></div>
       </div> : null}
       </header>
-      <OneAgentProfileSheet presenceState={onePresenceState} open={oneProfileOpen} onOpenChange={setOneProfileOpen} triggerRef={oneProfileTrigger} />
+      <OneAgentProfileSheet presenceState={onePresenceState} sessionActions={oneSessionActions} open={oneProfileOpen} onOpenChange={setOneProfileOpen} triggerRef={oneProfileTrigger} />
       <AgentConnectionsDrawer
         gestureSurfaceRef={transcriptRef}
         gestureEnabled={gestureEnabled}
