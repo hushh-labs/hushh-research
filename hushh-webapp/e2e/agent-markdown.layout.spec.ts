@@ -176,7 +176,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
 async function mount(
   page: Page,
   width: number,
-  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean } = {},
+  { theme = "light", accent = "blue", soul = false, activity = false, puppy = false, showcase = false, secondary = false }: { theme?: Theme; accent?: "blue" | "gold"; soul?: boolean; activity?: boolean; puppy?: boolean; showcase?: boolean; secondary?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -192,7 +192,7 @@ async function mount(
   page.on("request", (request) => {
     if (!request.url().startsWith("http://localhost/")) remoteRequests.push(request.url());
   });
-  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : ""}`);
+  await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : showcase ? "?document=showcase" : secondary ? "?document=secondary" : ""}`);
   await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript"), JSON.stringify(errors)).toBeVisible();
@@ -356,6 +356,27 @@ for (const width of [320, 393]) {
       expect(errors).toEqual([]);
     });
   }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test("Location and Marketplace contain rich replies at 390px in " + theme, async ({ page }) => {
+    const { errors, remoteRequests } = await mount(page, 390, { theme, secondary: true });
+    for (const name of ["location-chat-log", "marketplace-chat-log"]) {
+      const chat = page.getByTestId(name);
+      for (const selector of ["[data-agent-table-scroll]", "[data-agent-code-scroll]"]) {
+        const box = chat.locator(selector).first();
+        await expect(box).toBeVisible();
+        expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth), name + selector).toBe(true);
+      }
+      expect(await chat.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await chat.evaluate((el) => el.clientWidth),
+      );
+      await expect(chat.locator('a[href^="javascript:"], img[src*="tracker.example.com"]')).toHaveCount(0);
+    }
+    expect((await measure(page)).pageScrollWidth).toBeLessThanOrEqual(390);
+    expect(remoteRequests).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 }
 
 test("unsafe links stay inert and images never load", async ({ page }) => {
