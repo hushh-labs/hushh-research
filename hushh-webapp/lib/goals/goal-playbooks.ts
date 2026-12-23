@@ -1,7 +1,8 @@
-import type { Goal, GoalKind, GoalMode, GoalStage, GoalZoneId } from "./goal-model";
+import type { Goal, GoalMode, GoalStage, GoalZoneId } from "./goal-model";
 
 export type ClientPlaybookQuestion = {
   slot: string;
+  label: string;
   question: string;
   chips: readonly string[];
 };
@@ -11,10 +12,30 @@ export type ClientGoalZone = {
   label: string;
   shortDescription: string;
   defaultMode: GoalMode;
-  keywords: readonly string[];
   questions: readonly ClientPlaybookQuestion[];
   stages: readonly GoalStage[];
 };
+
+export const BUYING_QUESTIONS: readonly ClientPlaybookQuestion[] = [
+  {
+    slot: "budget",
+    label: "Budget",
+    question: "What budget range feels right for this purchase?",
+    chips: ["Under $500", "$500 to $1,000", "$1,000 to $1,500", "Flexible", "Skip - you decide"],
+  },
+  {
+    slot: "priority",
+    label: "Priority",
+    question: "What matters most when choosing?",
+    chips: ["Best value", "Best quality", "Lowest price", "Latest model", "Skip - you decide"],
+  },
+  {
+    slot: "timeline",
+    label: "Timeline",
+    question: "When do you want to buy?",
+    chips: ["This week", "This month", "Within 3 months", "Wait for a deal", "Skip - you decide"],
+  },
+];
 
 export const BUYING_GOAL_STAGES: readonly GoalStage[] = [
   {
@@ -85,20 +106,22 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Health & Fitness",
     shortDescription: "Weight, strength, stamina, sleep, and daily movement.",
     defaultMode: "track",
-    keywords: ["weight", "fitness", "gym", "run", "sleep", "health", "diet", "kg", "lb", "workout"],
     questions: [
       {
         slot: "target",
+        label: "Target",
         question: "What health outcome are you aiming for?",
         chips: ["Lose weight steadily", "Build strength", "Run a 5K or 10K", "Improve sleep", "Skip - you decide"],
       },
       {
         slot: "baseline",
+        label: "Starting point",
         question: "Where are you starting from today?",
         chips: ["Just getting started", "Active 1 to 2 days/week", "Active 3+ days/week", "Skip - you decide"],
       },
       {
         slot: "timeline",
+        label: "Timeline",
         question: "What timeline feels realistic?",
         chips: ["4 weeks", "3 months", "6 months", "Ongoing habit", "Skip - you decide"],
       },
@@ -132,15 +155,16 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Career",
     shortDescription: "Role switches, promotions, interviews, and leadership.",
     defaultMode: "achieve",
-    keywords: ["job", "career", "promotion", "interview", "resume", "salary", "role", "manager"],
     questions: [
       {
         slot: "target",
+        label: "Milestone",
         question: "What career milestone do you want to reach?",
         chips: ["Land a new role", "Earn a promotion", "Switch domains", "Grow impact", "Skip - you decide"],
       },
       {
         slot: "timeline",
+        label: "Timeline",
         question: "When do you want to hit this milestone?",
         chips: ["Within 1 month", "Within 3 months", "Within 6 months", "Next review cycle", "Skip - you decide"],
       },
@@ -174,15 +198,16 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Money & Finance",
     shortDescription: "Savings targets, major purchases, debt payoff, and budgets.",
     defaultMode: "track",
-    keywords: ["save", "money", "budget", "debt", "buy", "iphone", "laptop", "car", "finance", "emergency"],
     questions: [
       {
         slot: "budget",
+        label: "Target amount",
         question: "What budget or savings target feels right?",
         chips: ["Under $500", "$500 to $1,500", "$1,500 to $5,000", "Flexible", "Skip - you decide"],
       },
       {
         slot: "timeline",
+        label: "Timeline",
         question: "By when would you like to reach it?",
         chips: ["This month", "3 months", "6 months", "1 year", "Skip - you decide"],
       },
@@ -216,15 +241,16 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Learning & Skills",
     shortDescription: "Courses, languages, certifications, and deliberate practice.",
     defaultMode: "achieve",
-    keywords: ["learn", "study", "course", "exam", "language", "coding", "python", "book", "skill"],
     questions: [
       {
         slot: "target",
+        label: "Goal proof",
         question: "What proof will show you learned it?",
         chips: ["Build a project", "Pass an exam", "Finish a course", "Daily practice streak", "Skip - you decide"],
       },
       {
         slot: "weekly_time",
+        label: "Weekly time",
         question: "How much weekly time is realistic?",
         chips: ["2 hours/week", "4 to 5 hours/week", "30 min daily", "Weekends only", "Skip - you decide"],
       },
@@ -255,10 +281,10 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Relationships",
     shortDescription: "Friends, partner, mentors, and staying genuinely connected.",
     defaultMode: "habit",
-    keywords: ["friend", "partner", "date", "mentor", "relationship", "social", "reconnect"],
     questions: [
       {
         slot: "cadence",
+        label: "Rhythm",
         question: "What catch-up rhythm feels natural?",
         chips: ["Weekly", "Every 2 weeks", "Monthly", "Special occasion", "Skip - you decide"],
       },
@@ -281,10 +307,10 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Family",
     shortDescription: "Parents, kids, gatherings, caregiving, and family milestones.",
     defaultMode: "project",
-    keywords: ["family", "parents", "mom", "dad", "kids", "wedding", "anniversary", "birthday"],
     questions: [
       {
         slot: "timeline",
+        label: "Timeline",
         question: "Is there a target date or an ongoing rhythm?",
         chips: ["This month", "Within 3 months", "Specific date", "Weekly habit", "Skip - you decide"],
       },
@@ -307,15 +333,16 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Travel",
     shortDescription: "Trips, flights, stays, and exploring a city or place.",
     defaultMode: "project",
-    keywords: ["travel", "trip", "vacation", "flight", "hotel", "fremont", "visit", "city"],
     questions: [
       {
         slot: "place_intent",
+        label: "Plan type",
         question: "What kind of plan are we making?",
         chips: ["Plan a trip", "Explore living there", "Local spots to visit", "Work or event visit", "Skip - you decide"],
       },
       {
         slot: "timeline",
+        label: "Timeline",
         question: "When are you thinking of going?",
         chips: ["This month", "1 to 3 months", "Later this year", "Just exploring", "Skip - you decide"],
       },
@@ -344,10 +371,10 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Home & Living",
     shortDescription: "Moving, decluttering, upgrades, and home maintenance.",
     defaultMode: "project",
-    keywords: ["home", "apartment", "house", "move", "declutter", "renovate", "room", "furniture"],
     questions: [
       {
         slot: "timeline",
+        label: "Timeline",
         question: "When do you want this finished?",
         chips: ["This weekend", "This month", "Within 3 months", "Step by step", "Skip - you decide"],
       },
@@ -370,10 +397,10 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Creativity",
     shortDescription: "Writing, design, music, video, and personal side projects.",
     defaultMode: "project",
-    keywords: ["write", "blog", "music", "design", "draw", "video", "youtube", "podcast", "creative"],
     questions: [
       {
         slot: "cadence",
+        label: "Rhythm",
         question: "How often can you create without burning out?",
         chips: ["30 min daily", "3 sessions a week", "Weekend sprints", "Flexible", "Skip - you decide"],
       },
@@ -399,10 +426,10 @@ export const GOAL_ZONES: readonly ClientGoalZone[] = [
     label: "Mind & Wellbeing",
     shortDescription: "Focus, calm, journaling, meditation, and digital balance.",
     defaultMode: "habit",
-    keywords: ["meditate", "mindfulness", "stress", "journal", "focus", "screen time", "calm", "wellbeing"],
     questions: [
       {
         slot: "trigger",
+        label: "Daily anchor",
         question: "When is the easiest 5-minute anchor in your day?",
         chips: ["After waking up", "Midday reset", "Before bed", "Weekends", "Skip - you decide"],
       },
@@ -429,27 +456,6 @@ export function getGoalZone(zoneId: GoalZoneId | null | undefined): ClientGoalZo
   return ZONE_MAP.get(zoneId) ?? null;
 }
 
-const BUYING_RE = /\b(buy|buying|purchase|purchasing|shop for|upgrade to|replace my)\b/i;
-
-export function classifyGoalText(text: string): { zoneId: GoalZoneId; goalKind: GoalKind } {
-  const clean = text.trim().toLowerCase();
-  if (!clean) return { zoneId: "career", goalKind: "general" };
-  if (BUYING_RE.test(clean)) return { zoneId: "money", goalKind: "buying" };
-  let best: GoalZoneId = "career";
-  let bestScore = 0;
-  for (const zone of GOAL_ZONES) {
-    const score = zone.keywords.reduce(
-      (sum, keyword) => (clean.includes(keyword) ? sum + 1 : sum),
-      0,
-    );
-    if (score > bestScore) {
-      bestScore = score;
-      best = zone.id;
-    }
-  }
-  return { zoneId: best, goalKind: "general" };
-}
-
 export function detectDuplicateActiveGoal(title: string, goals: readonly Goal[]): Goal | null {
   const normalized = title.trim().toLowerCase();
   if (!normalized) return null;
@@ -458,32 +464,4 @@ export function detectDuplicateActiveGoal(title: string, goals: readonly Goal[])
     if (goal.title.trim().toLowerCase() === normalized) return goal;
   }
   return null;
-}
-
-export type GoalAnalyticsEventName =
-  | "intake_started"
-  | "question_asked"
-  | "chip_tapped"
-  | "free_text_answer"
-  | "intake_abandoned"
-  | "goal_created"
-  | "first_step_accepted"
-  | "checkin_configured"
-  | "entry_logged"
-  | "goal_completed";
-
-export function trackGoalAnalyticsEvent(
-  event: GoalAnalyticsEventName,
-  properties: Record<string, string | number | boolean | null | undefined> = {},
-): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.dispatchEvent(
-      new CustomEvent("hussh:goal-analytics", {
-        detail: { event, timestamp: Date.now(), ...properties },
-      }),
-    );
-  } catch {
-    // Non-blocking observability hook.
-  }
 }

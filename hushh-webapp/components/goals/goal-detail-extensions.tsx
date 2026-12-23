@@ -12,7 +12,7 @@ import {
   type GoalCheckinConfig,
   type GoalEntryKind,
 } from "@/lib/goals/goal-model";
-import { getGoalZone, trackGoalAnalyticsEvent } from "@/lib/goals/goal-playbooks";
+import { getGoalZone } from "@/lib/goals/goal-playbooks";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 export function GoalDetailExtensions({
@@ -47,7 +47,6 @@ export function GoalDetailExtensions({
       ...(entryUnit.trim() ? { unit: entryUnit.trim() } : {}),
     });
     if (ok) {
-      trackGoalAnalyticsEvent("entry_logged", { zoneId: goal.zoneId ?? null, kind: entryKind });
       setEntryNote("");
       setEntryValue("");
       setAddingEntry(false);
@@ -66,13 +65,7 @@ export function GoalDetailExtensions({
             hourLocal: goal.checkin?.hourLocal ?? 9,
             unansweredCount: 0,
           };
-    const ok = await onUpdateCheckin(next);
-    if (ok) {
-      trackGoalAnalyticsEvent("checkin_configured", {
-        zoneId: goal.zoneId ?? null,
-        channel,
-      });
-    }
+    await onUpdateCheckin(next);
   }
 
   const entries = goal.entries ?? [];

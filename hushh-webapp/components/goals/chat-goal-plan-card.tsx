@@ -380,42 +380,7 @@ export function ChatGoalPlanCard({
   const visible = !hidden || (conversational && Boolean(submitted));
   return (
     <div data-one-type-scale="16-14-12" hidden={!visible && !outcome}>
-      {outcome ? (
-        <div className="space-y-2">
-          <ChatPlanningReceipt outcome={outcome} />
-          {outcome.kind === "goal" && outcome.state === "saved" && onAnswer ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="compact"
-                variant="plain"
-                disabled={actionsDisabled}
-                onClick={() => onAnswer(`Start the first step for ${proposal.title} now.`)}
-              >
-                Start first step now
-              </Button>
-              <Button
-                type="button"
-                size="compact"
-                variant="plain"
-                disabled={actionsDisabled}
-                onClick={() => onAnswer(`Set weekly Sunday 9 AM check-ins in Feed for ${proposal.title}.`)}
-              >
-                Weekly, Sundays 9 AM
-              </Button>
-              <Button
-                type="button"
-                size="compact"
-                variant="none"
-                disabled={actionsDisabled}
-                onClick={() => onAnswer(`No check-ins needed for ${proposal.title}.`)}
-              >
-                No check-ins
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : conversational && visible ? (
+      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
         <ChatGoalDraft plan={submitted ?? { ...inlinePlan, approaches, clarification }} controls={{
           selection,
           disabled: inlineDisabled,

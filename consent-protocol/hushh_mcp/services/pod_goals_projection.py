@@ -108,6 +108,22 @@ def _reject_secret_like_text(value: str) -> str:
     return clean
 
 
+_ALLOWED_GOAL_ZONE_IDS: frozenset[str] = frozenset(
+    (
+        "health",
+        "career",
+        "money",
+        "learning",
+        "relationships",
+        "family",
+        "travel",
+        "home",
+        "creativity",
+        "mind",
+    )
+)
+
+
 class ProjectedGoalItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
@@ -135,7 +151,10 @@ class ProjectedGoalItem(BaseModel):
     def _clean_zone_id(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        return _reject_secret_like_text(value)
+        cleaned = _reject_secret_like_text(value).lower()
+        if cleaned not in _ALLOWED_GOAL_ZONE_IDS:
+            raise ValueError("Invalid zone_id")
+        return cleaned
 
     @field_validator("parent_goal_id")
     @classmethod
@@ -552,6 +571,8 @@ def format_pod_goals_grounding(
         linked_task_ids.update(task.id for task in linked)
         done_count = sum(1 for task in linked if task.status == "done")
         meta_parts = [f"status={goal.status}"]
+        if goal.zone_id:
+            meta_parts.append(f"zone={goal.zone_id}")
         meta_parts.append(f"target_date={goal.target_date or 'none'}")
         if linked:
             meta_parts.append(f"steps={done_count}/{len(linked)}")
@@ -559,6 +580,8 @@ def format_pod_goals_grounding(
         if goal.outcome:
             header += f" | outcome: {goal.outcome[:240]}"
         lines.append(header)
+        if goal.stages_summary:
+            lines.append(f"  * stages: {', '.join(goal.stages_summary[:5])}")
         for step in linked[:8]:
             mark = "done" if step.status == "done" else "pending"
             due = f" (due {step.due_at})" if step.due_at else ""
