@@ -12,7 +12,10 @@ from google.genai import types
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.one_adk.action_lifecycle import (
     PAST_ACTIONS_RULE,
+    claims_action_happened,
     lasting_events,
+    recallable,
+    receipt_turns,
     stage_note,
     turn_stages,
 )
@@ -157,6 +160,172 @@ async def test_private_pod_memory_never_stores_the_draft(monkeypatch):
     add = pod_chat_memory.PodChatMemory._add_session_to_memory_with_status
     assert await add(memory, session) is True
     assert stored == ["what's the capital of Peru?"]
+
+
+CLAIM = "Project Mango is scheduled for 5 PM."
+CANCELLED = [
+    said("t1", "user", "meet giri at 5"),
+    *used("t1", "propose_calendar_event", READY),
+    said("t1", "one", "Project Mango is ready to review."),
+    said("t2", "user", "add ankit"),
+    *used("t2", "propose_calendar_event", {"status": "input_required"}),
+    said("t2", "one", "Which Ankit?"),
+    said("t3", "user", "cancel it"),
+    *used("t3", "propose_calendar_event", {"status": "cancelled"}),
+    said("t3", "one", "Okay, nothing was booked."),
+]
+
+
+def _pod(bank=None):
+    """The pod's own memory service, as every classic writer and reader reaches it."""
+    from hushh_mcp.services.pod_memory_service import build_pod_memory_service
+
+    return build_pod_memory_service(
+        hushh_id="one", pod_key=b"k" * 32, bank=bank, provider_consent=bank is not None
+    )
+
+
+def _chat(events):
+    return Session(id="s", app_name="one", user_id="owner", events=events, state={})
+
+
+async def _commit(service, events, earlier=()):
+    """One finished turn, saved the way the Private Pod saves it."""
+    from hushh_mcp.one_adk import pod_chat_memory
+
+    async def allowed():
+        return None
+
+    async def get_session(**_kwargs):
+        return _chat(events)
+
+    context = SimpleNamespace(
+        owner="owner",
+        hushh_id="one",
+        require_access=allowed,
+        sessions=SimpleNamespace(get_session=get_session),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, service)
+    memory._prior_event_ids = {event.id for event in earlier}
+    await memory.commit(SimpleNamespace(thread_id="s"))
+    return memory
+
+
+async def _fresh_chat_recall(service, query="project mango scheduled"):
+    """Everything classic memory would tell a brand new chat."""
+    found = await service.search_memory(app_name="one", user_id="one", query=query)
+    recalled = [part.text for entry in found.memories for part in entry.content.parts]
+    return "\n".join([*recalled, await service.digest(4000)])
+
+
+async def test_a_later_turn_still_knows_the_draft_was_never_booked():
+    # "It's all arranged" makes no claim the words alone would show, so only the draft and
+    # its cancellation, in turns that were already saved, tell it apart.
+    service = _pod()
+    late = [said("t4", "user", "thanks"), said("t4", "one", "Project Mango is all arranged!")]
+    await _commit(service, [*CANCELLED, *late], earlier=CANCELLED)
+    recalled = await _fresh_chat_recall(service, "project mango thanks arranged")
+    assert "thanks" in recalled and "Mango" not in recalled
+
+
+@pytest.mark.parametrize("door", ["chat", "session", "raw record", "saved fact"])
+async def test_a_scheduled_claim_without_a_receipt_is_never_recalled(door):
+    # The draft, the open question and the cancellation are all gone. Only the claim is left.
+    service = _pod()
+    claim = [said("t9", "one", CLAIM)]
+    if door == "chat":
+        await _commit(service, claim)
+    elif door == "session":
+        await service.add_session_to_memory(_chat(claim).model_copy(update={"user_id": "one"}))
+    elif door == "raw record":
+        for author in ("one", None, "memory_bank"):
+            service.store.add(text=CLAIM, author=author)
+    else:
+        await service.remember(CLAIM)
+    assert "Mango" not in await _fresh_chat_recall(service)
+
+
+async def test_a_provider_that_paraphrases_the_claim_is_not_believed():
+    from google.adk.memory.base_memory_service import SearchMemoryResponse
+    from google.adk.memory.memory_entry import MemoryEntry
+
+    seen = []
+
+    class Bank:
+        async def add_session_to_memory(self, session):
+            seen.extend(texts(session.events))
+
+        async def search_memory(self, **_kwargs):
+            told = [CLAIM, "The owner likes tea."]
+            return SearchMemoryResponse(
+                memories=[
+                    MemoryEntry(content=types.Content(parts=[types.Part(text=one)])) for one in told
+                ]
+            )
+
+    service = _pod(Bank())
+    await _commit(service, [said("a", "user", "I like tea"), said("b", "one", CLAIM)])
+    assert seen == ["I like tea"]
+    recalled = await _fresh_chat_recall(service)
+    assert "tea" in recalled and "Mango" not in recalled
+
+
+async def test_a_meeting_with_a_receipt_is_still_recalled():
+    service = _pod()
+    booked = [
+        *CANCELLED,
+        said("t5", "user", "book Project Mango at 5 after all"),
+        *used("t5", "propose_calendar_event", READY),
+        *used("t5", "confirm_prepared_calendar_proposal", {"status": "confirmed"}),
+        said("t5", "one", CLAIM),
+    ]
+    await _commit(service, booked, earlier=CANCELLED)
+    assert CLAIM in await _fresh_chat_recall(service)
+
+
+async def test_what_the_owner_said_about_their_own_life_is_kept():
+    service = _pod()
+    await _commit(service, [said("a", "user", "my flight to Goa is booked for the 12th")])
+    assert "Goa" in await _fresh_chat_recall(service, "flight goa")
+
+
+def test_one_receipt_does_not_cover_an_unfinished_second_action():
+    events = [
+        *used("t", "open_gmail_email_draft", {"status": "draft_opened"}),
+        *used("t", "confirm_prepared_calendar_proposal", {"status": "confirmed"}),
+        said("t", "one", "Booked, and the email was sent."),
+    ]
+    assert receipt_turns(events) == frozenset()
+    assert texts(lasting_events(events)) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I've booked it.",
+        "Invite sent to Giri.",
+        "It's on your calendar.",
+        "The review is completed.",
+        "Mango book ho gaya",
+        "mail bhej diya",
+        "मीटिंग बुक हो गई",
+    ],
+)
+def test_words_that_need_a_receipt(text):
+    assert claims_action_happened(text)
+    assert not recallable(text, author=None, receipt=False)
+    assert recallable(text, author=None, receipt=True)
+
+
+def test_a_reviewed_fact_never_claims_an_action():
+    from hushh_mcp.one_adk.memory_review_tools import MemoryReviewSink
+
+    sink = MemoryReviewSink(known_ids=frozenset({"old"}))
+    refused = {"status": "refused", "reason": "action_claim_needs_receipt"}
+    assert sink.remember(CLAIM) == refused
+    assert sink.supersede("old", CLAIM) == refused
+    assert sink.propose_pkm_fact("work", CLAIM) == refused
+    assert sink.remember("The owner works with Giri.")["status"] == "queued"
 
 
 def _long_chat():

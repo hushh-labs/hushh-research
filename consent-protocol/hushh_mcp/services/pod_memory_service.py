@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -116,6 +117,10 @@ MEMORY_REVOKE_REASON_CODES = frozenset(
 MEMORY_PROVIDER_CONSENT_SCOPE = "cap.memory.provider.process"
 
 
+# Set on what One said in a turn whose action was carried out. Only the tool result sets it.
+ACTION_RECEIPT = "action_receipt"
+
+
 class PodMemoryError(RuntimeError):
     """Raised when a memory operation would cross an owner boundary."""
 
@@ -146,6 +151,16 @@ class SealedMemory:
     @property
     def is_fact(self) -> bool:
         return self.kind == "fact"
+
+    def may_recall(self, text: str) -> bool:
+        """Whether a chat may be told this. A claim that an action happened needs its receipt.
+
+        The receipt is sealed with the record, so nothing outside the pod can add one.
+        """
+        from hushh_mcp.one_adk.action_lifecycle import recallable  # noqa: PLC0415
+
+        proven = self.custom_metadata.get(ACTION_RECEIPT) is True
+        return recallable(text, author=self.author, receipt=proven)
 
     def as_payload(self, pod_key: bytes) -> dict[str, Any]:
         """The form written to the commit log. Nothing readable survives this call.
@@ -504,7 +519,10 @@ class PodMemoryStore:
         lines: list[str] = []
         used = 0
         for record in self.live_facts():
-            line = f"- {self.open(record)}"
+            text = self.open(record)
+            if not record.may_recall(text):
+                continue
+            line = f"- {text}"
             if used + len(line) + 1 > max_chars:
                 break
             lines.append(line)
@@ -586,10 +604,14 @@ class PodMemoryStore:
         scored.sort(
             key=lambda pair: (pair[0], pair[1].is_fact, pair[1].created_at_ms), reverse=True
         )
-        return [
-            (rec, _unseal(self._pod_key, rec.ciphertext, owner=self._hushh_id))
-            for _, rec in scored[:limit]
-        ]
+        hits: list[tuple[SealedMemory, str]] = []
+        for _, rec in scored:
+            if len(hits) >= limit:
+                break
+            text = _unseal(self._pod_key, rec.ciphertext, owner=self._hushh_id)
+            if rec.may_recall(text):
+                hits.append((rec, text))
+        return hits
 
     def export(self) -> str:
         """Owner-facing export. Ciphertext only, LIVE records only.
@@ -1216,19 +1238,28 @@ def build_pod_memory_service(
             }
 
         def _filter_provider_hits(self, memories: list[Any]) -> tuple[list[Any], int]:
-            """Drop provider hits that reproduce a tombstoned record's words.
+            """Drop provider hits that reproduce a tombstoned record's words or claim an action.
+
+            The provider writes its own sentences and keeps no receipt, so a hit saying that
+            something was booked or sent is never served. The sealed log still has the receipt.
 
             Keyed digests, not words: a hit whose token digests cover most of a dead
             record's digests is the dead fact wearing the provider's paraphrase.
             Returns the kept hits and how many were dropped.
             """
+            from hushh_mcp.one_adk.action_lifecycle import (  # noqa: PLC0415
+                claims_action_happened,
+            )
+
             dead_sets = store.dead_digest_sets()
-            if not dead_sets:
-                return memories, 0
             kept: list[Any] = []
             dropped = 0
             for memory in memories:
-                digests = store.digests_for(_content_text(getattr(memory, "content", None)))
+                text = _content_text(getattr(memory, "content", None))
+                if claims_action_happened(text):
+                    dropped += 1
+                    continue
+                digests = store.digests_for(text)
                 revoked = any(
                     len(dead) >= 2 and len(dead & digests) >= max(2, -(-len(dead) * 3 // 5))
                     for dead in dead_sets
@@ -1252,7 +1283,20 @@ def build_pod_memory_service(
             await self._ensure_hydrated()
             written = 0
             self.last_written = 0
-            for event in getattr(session, "events", None) or []:
+            # Every writer comes through here, and the provider below is sent the same events:
+            # nothing about an action that has no receipt.
+            from hushh_mcp.one_adk.action_lifecycle import (  # noqa: PLC0415
+                lasting_events,
+                receipt_turns,
+            )
+
+            said = list(getattr(session, "events", None) or [])
+            receipts = receipt_turns(said)
+            lasting = lasting_events(said)
+            if len(lasting) < len(said):
+                session = copy.copy(session)
+                session.events = lasting
+            for event in lasting:
                 # Browser-carried history turns are seeded into the session with an
                 # invocation_id of "history_<n>" (text_runtime seeds them for
                 # within-conversation continuity). They are NOT new memory: re-sealing
@@ -1265,7 +1309,12 @@ def build_pod_memory_service(
                 text = _content_text(getattr(event, "content", None))
                 if not text:
                     continue
-                rec = store.prepare(text=text, author=getattr(event, "author", None))
+                proven = str(getattr(event, "invocation_id", "") or "") in receipts
+                rec = store.prepare(
+                    text=text,
+                    author=getattr(event, "author", None),
+                    custom_metadata={ACTION_RECEIPT: True} if proven else None,
+                )
                 if rec is None:
                     continue
                 seq = await self._append(MEMORY_KIND_RAW, rec.as_payload(pod_key))
