@@ -52,8 +52,8 @@
   max-width: 37ch;
   margin-block-start: 10px;
   color: var(--app-secondary-label);
-  font-size: clamp(15px, 1.4vw, 18px);
-  line-height: 1.5;
+  font-size: var(--one-type-body-size);
+  line-height: var(--one-type-body-line);
   text-wrap: pretty;
 }
 

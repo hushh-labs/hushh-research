@@ -322,7 +322,7 @@ function TopShellTabsBody({
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 tabSet.id === "calendar" && "px-1 sm:px-3",
-                tabSet.id === "connect-views" && "px-1 text-[12px] tracking-[-0.01em] [--type-agent-tab-label-size:12px] sm:px-3 sm:text-[14px] sm:tracking-normal sm:[--type-agent-tab-label-size:14px]",
+                tabSet.id === "connect-views" && "px-1 text-one-heading [--type-agent-tab-label-size:var(--one-type-heading-size)] sm:px-3 sm:text-one-heading sm:[--type-agent-tab-label-size:var(--one-type-heading-size)]",
               )}
               onPointerDown={(event) => {
                 if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {
