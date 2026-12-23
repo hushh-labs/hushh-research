@@ -31,7 +31,7 @@ const linkLabels = {
   revoked: "Pair device", unavailable: "Unavailable",
 } satisfies Record<PuppyLinkState, string>;
 
-const row = "flex w-full min-h-11 items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary active:scale-[0.98] active:duration-0 disabled:opacity-50";
+const row = "flex w-full min-h-11 items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-sm font-medium hover:bg-foreground/5 aria-selected:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary disabled:opacity-50";
 const heading = "px-3 py-2 text-xs font-medium text-muted-foreground";
 const pill = "shrink-0 rounded-full bg-foreground/[0.06] px-2 py-1 text-xs font-medium text-muted-foreground";
 
@@ -103,7 +103,7 @@ export function ModelRuntimeCombobox({
           changeOpen(true);
         }
       }}
-      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center active:scale-[0.97] w-[96px] max-sm:gap-1 max-sm:px-2 max-[380px]:w-11 sm:w-[120px] lg:w-[168px] xl:w-[192px]")}>
+      className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center w-[96px] max-sm:gap-1 max-sm:px-2 max-[380px]:w-11 sm:w-[120px] lg:w-[168px] xl:w-[192px]")}>
       {puppy ? <Laptop aria-hidden className="size-4 shrink-0" /> :
         effective ? <OneModelProviderIcon providerKey={preference?.effective_provider} modelId={effective} /> :
         <Cloud aria-hidden className="size-4 shrink-0" />}
