@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   clearPersistedChatGoalCardsForOwner,
   findLatestPreparedChatGoalCard,
@@ -110,5 +111,70 @@ describe("chat goal card persistence (BUG-009)", () => {
 
     const stored = readPersistedChatGoalCards("user-1", "conv-1");
     expect(stored.find((entry) => entry.assistantId === "msg-2")?.receiptGoalId).toBe("goal-42");
+  });
+
+  it("clears only the signed-out or locked owner's persisted goal cards", () => {
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-1",
+      draftId: "draft-1",
+      proposal: SAMPLE_PROPOSAL,
+      state: "prepared",
+    });
+    persistChatGoalCard({
+      ownerId: "user-2",
+      conversationId: "conv-1",
+      assistantId: "msg-2",
+      draftId: "draft-2",
+      proposal: SAMPLE_PROPOSAL,
+      state: "prepared",
+    });
+
+    clearPersistedChatGoalCardsForOwner("user-1");
+    expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
+    expect(readPersistedChatGoalCards("user-2", "conv-1")).toHaveLength(1);
+
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-3",
+      draftId: "draft-3",
+      proposal: SAMPLE_PROPOSAL,
+      state: "prepared",
+    });
+
+    CacheSyncService.onAuthSignedOut("user-1");
+    expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
+    expect(readPersistedChatGoalCards("user-2", "conv-1")).toHaveLength(1);
+    expect(readPersistedChatGoalCards("user-2", "conv-1")[0]?.assistantId).toBe("msg-2");
+  });
+
+  it("does not throw when sessionStorage getter is restricted", () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: sessionStorage denied");
+      },
+    });
+    try {
+      expect(() => clearPersistedChatGoalCardsForOwner("user-1")).not.toThrow();
+      expect(() =>
+        persistChatGoalCard({
+          ownerId: "user-1",
+          conversationId: "conv-1",
+          assistantId: "msg-1",
+          draftId: "draft-1",
+          proposal: SAMPLE_PROPOSAL,
+          state: "prepared",
+        }),
+      ).not.toThrow();
+      expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, "sessionStorage", originalDescriptor);
+      }
+    }
   });
 });

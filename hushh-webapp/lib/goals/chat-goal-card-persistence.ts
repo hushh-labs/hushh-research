@@ -24,7 +24,11 @@ function storageKey(ownerId: string): string {
 }
 
 function canUseSessionStorage(): boolean {
-  return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
+  try {
+    return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
+  } catch {
+    return false;
+  }
 }
 
 function readAll(ownerId: string): PersistedChatGoalCard[] {
