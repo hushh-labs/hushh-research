@@ -111,7 +111,7 @@ export type NativeAdkTurnOutput = {
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
   /** Every read this turn asked for: reads asked for together can share one update. */
-  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown }>;
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL; request: unknown; inboxReceipts?: true }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -385,6 +385,7 @@ export function consumeNativeAdkFrames(
         requestId: payload.requestId,
         tool: payload.tool as ReceiptFunction | typeof ACCOUNT_CONTEXT_TOOL,
         request: payload.request,
+        ...(payload.inboxReceipts === true ? { inboxReceipts: true as const } : {}),
       }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&
         payload.messageId === next.serverMessageId && Object.keys(payload).length === 1 &&
