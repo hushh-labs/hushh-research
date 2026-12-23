@@ -302,14 +302,14 @@ describe("native Memory operation boundary", () => {
       const row = hook.result.current.pages.at(-1)!.sections.flatMap(section => section.rows).find(row => row.label === label)!;
       return hook.result.current.rows.get(row.id)!;
     };
-    act(() => { void choose("Revoke this access category")(); });
-    const staleConfirm = choose("Revoke access");
+    act(() => { void choose("Stop sharing")(); });
+    const staleConfirm = choose("Stop sharing");
     m.privacy = { ...m.privacy, generation: 1 };
     await act(async () => { await staleConfirm(); });
     expect(input.revoke).not.toHaveBeenCalled();
     act(() => { void choose("Cancel")(); });
-    act(() => { void choose("Revoke this access category")(); });
-    await act(async () => { await choose("Revoke access")(); });
+    act(() => { void choose("Stop sharing")(); });
+    await act(async () => { await choose("Stop sharing")(); });
     expect(input.revoke).toHaveBeenCalledOnce();
     expect(hook.result.current.pages.at(-1)!.id).toBe("memory-confirm");
     expect(hook.result.current.pages.at(-1)!.sections.flatMap(section => section.rows).some(row => row.label.includes("Couldn't confirm"))).toBe(true);
