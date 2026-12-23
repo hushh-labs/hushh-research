@@ -329,10 +329,21 @@ class PodActionProposalStore:
         """Which of these prepared changes this owner went through with.
 
         The app sends an email under a new proposal that names the draft it came from, so a
-        draft counts as sent when any send of it did.
+        draft counts as sent when any send of it did. A reply names the email it answers.
         """
+        from hushh_mcp.one_adk.action_lifecycle import reply_ref  # noqa: PLC0415
+
         state, _ = await self._snapshot(self._log())
-        return frozenset(
+        replied = {
+            reply_ref(str(source))
+            for held in state.values()
+            if owner_id
+            and held["status"] == "executed"
+            and held["proposal"].get("ownerId") == owner_id
+            and (payload := held["proposal"].get("payload") or {}).get("action") == "send_email"
+            and (source := payload.get("source_mail_ref"))
+        }
+        return frozenset(replied.intersection(proposal_ids)) | frozenset(
             proposal_id
             for proposal_id in proposal_ids
             if (held := state.get(proposal_id)) is not None

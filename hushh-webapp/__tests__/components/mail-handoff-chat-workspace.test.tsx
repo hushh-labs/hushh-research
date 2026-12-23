@@ -16,6 +16,7 @@ import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { useOneConversationSession, type MailComposeHandoff } from "@/lib/agent/one-conversation-session";
 import { ApiService } from "@/lib/services/api-service";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import * as chatMemory from "@/lib/agent/use-chat-memory";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
@@ -240,11 +241,15 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     ["outcome_unknown", "one-email-history-outcome_unknown", "Check Sent Mail before sending again."],
     ["draft_saved", "one-email-history-saved", "Saved in Gmail Drafts. Not sent."],
   ])("closes the card on %s and leaves one record of it", async (status, testId, words) => {
+    const remembered = vi.spyOn(chatMemory, "useChatMemory");
     await openThenType({ status, proposal_id: DRAFT_ID });
     await waitFor(() => expect(screen.queryByTestId("one-email-draft-send")).toBeNull());
     const record = await screen.findByTestId(testId);
     expect(record).toHaveTextContent(words);
     expect(record).not.toHaveTextContent(/gmod_/);
+    // Only an email that went out counts as done in chat memory.
+    await waitFor(() => expect(remembered.mock.lastCall![0].messages.some(message =>
+      message.actionReceipt === "completed" && message.actionArea === "email")).toBe(words === "Mail sent"));
   });
 
   it("keeps the card when another draft was the one sent", async () => {

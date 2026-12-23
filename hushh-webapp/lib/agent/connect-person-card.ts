@@ -85,6 +85,13 @@ export type ConnectCardId = { conversationId: string | null; proposalId: string 
 
 export type ConnectCardStatuses = Readonly<Record<string, ConnectCardStatus>>;
 
+export const NO_CONNECT_STATUSES: ConnectCardStatuses = Object.freeze({});
+
+/** The chat, chat visit, unlocked vault and owner a review card was made under. */
+export type CardOrigin = {
+  conversationId: string | null; chatEpoch: number; unlockSession: number; ownerId: string;
+};
+
 const IDLE: ConnectCardStatus = { kind: "idle" };
 
 function statusKey(card: ConnectCardId, person: ConnectCardPerson): string {

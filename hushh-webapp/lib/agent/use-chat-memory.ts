@@ -2,8 +2,11 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
+  asksForSomething,
+  asksToRemember,
   createChatMemoryRuntime,
   hasImmediateMemoryMutationCue,
+  ownerFacts,
   statesLastingFact,
   type ChatMemoryMessage,
 } from "./chat-memory-runtime";
@@ -15,14 +18,8 @@ import {
   type ActionTurnMessage,
 } from "./action-lifecycle";
 
-const EXPLICIT_REMEMBER_OR_SAVE_CUE_RE =
-  /\b(remember|memorize|forget|save (?:this|that|my|these|it|into|to)|add (?:this|that|these|it) to (?:my )?(?:wiki|memory|notes|profile)|(?:create|make|build|organize)(?: [\w-]+){0,4} (?:wiki|scope|scopes|memory)|in a wiki format|keep (?:this|that) in mind)\b/i;
-
 export function hasExplicitChatMemoryCue(text: string): boolean {
-  return (
-    EXPLICIT_REMEMBER_OR_SAVE_CUE_RE.test(text) ||
-    hasImmediateMemoryMutationCue(text)
-  );
+  return /\bforget\b/i.test(text) || asksToRemember(text) || hasImmediateMemoryMutationCue(text);
 }
 
 type SourceMessage = ActionTurnMessage & {
@@ -48,6 +45,14 @@ export function useChatMemory(input: {
   const runtimeRef = useRef<ReturnType<typeof createChatMemoryRuntime> | null>(null);
   // Owner words still waiting for One's answer. Leaving the chat before it comes keeps them.
   const waiting = useRef<{ conversationId: string; messages: ChatMemoryMessage[] } | null>(null);
+  const mounted = useRef(true);
+  // Declared before the runtime below, so its cleanup already knows the chat is closing.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // A renewed token is the same owner in the same chat. The runtime reads the newest one itself.
+  const hasToken = Boolean(vaultOwnerToken);
   useEffect(() => {
     const token = latest.current.getToken();
     if (!userId || !vaultKey || !token) return;
@@ -66,11 +71,13 @@ export function useChatMemory(input: {
     }
     return () => {
       if (runtimeRef.current === instance) runtimeRef.current = null;
+      // The answer is still on its way here, so the words keep waiting for it.
+      if (mounted.current && latest.current.userId === userId && latest.current.vaultKey === vaultKey) return;
       const left = waiting.current;
       waiting.current = null;
       if (left) void instance.registerSnapshot(left).catch(() => undefined);
     };
-  }, [userId, vaultKey, vaultEpoch, vaultOwnerToken]);
+  }, [userId, vaultKey, vaultEpoch, hasToken]);
   const runtime = useMemo(() => ({
     trigger: async (reason: Parameters<ReturnType<typeof createChatMemoryRuntime>["trigger"]>[0]) => {
       const instance = runtimeRef.current;
@@ -112,11 +119,11 @@ export function useChatMemory(input: {
     if (!userId || !vaultKey || !conversationId || !getToken()) return;
     const occurrences = new Map<string, number>();
     const messages: Array<ChatMemoryMessage & { occurrence: number; identity: string; waits: boolean }> = [];
-    const treatments = memoryTreatments(sourceMessages, text =>
-      statesLastingFact(text) || hasExplicitChatMemoryCue(text));
+    const treatments = memoryTreatments(sourceMessages, { statesLastingFact, asksForSomething });
     for (const message of sourceMessages) {
       if (message.id === "agent-greeting" || message.ephemeral || message.status === "streaming" || message.status === "error") continue;
-      const content = [message.text, ...(message.attachments ?? []).map(attachment => attachment.text)].filter(Boolean).join("\n\n");
+      const attached = (message.attachments ?? []).map(attachment => attachment.text);
+      const content = [message.text, ...attached].filter(Boolean).join("\n\n");
       const baseIdentity = `${message.role}\n${content}`;
       const occurrence = (occurrences.get(baseIdentity) ?? 0) + 1;
       occurrences.set(baseIdentity, occurrence);
@@ -124,13 +131,16 @@ export function useChatMemory(input: {
       if (message.restoredFromHistory) continue;
       const treatment = treatments.get(message.id) ?? "keep";
       if (treatment === "drop") continue;
-      const label = treatment === "receipt" ? VERIFIED_RECEIPT_PREFIX
-        : treatment === "unfinished_fact" ? UNFINISHED_REQUEST_PREFIX : "";
+      const facts = treatment === "unfinished_fact" || (treatment === "wait" && asksForSomething(message.text))
+        ? [ownerFacts(message.text), ...(asksToRemember(message.text) ? attached : [])].filter(Boolean).join("\n\n")
+        : null;
       messages.push({
         id: message.serverMessageId ?? message.id,
         conversationId,
         role: message.role,
-        content: label ? `${label} ${content}` : content,
+        // From a request nobody finished, or left before its answer, only the owner's facts.
+        content: treatment === "receipt" ? `${VERIFIED_RECEIPT_PREFIX} ${content}`
+          : treatment === "unfinished_fact" ? `${UNFINISHED_REQUEST_PREFIX} ${facts}` : facts ?? content,
         // The label can change as a turn settles. The same words stay the same source.
         identity: content,
         waits: treatment === "wait",

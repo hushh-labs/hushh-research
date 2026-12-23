@@ -183,10 +183,21 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
 
 
 def _redacted_draft(response: Any) -> dict[str, Any]:
-    """Nothing of the draft but its random id, which its send receipt is filed under."""
-    proposal_id = response.get("proposal_id") if isinstance(response, dict) else None
-    known = isinstance(proposal_id, str) and re.fullmatch(r"gmod_[\w-]{1,64}", proposal_id)
-    return {"content_redacted": True, **({"proposal_id": proposal_id} if known else {})}
+    """Nothing of the draft but its status and the id its send receipt is filed under.
+
+    Without the status, an attempt that failed or asked a question reads later as a draft.
+    """
+    from hushh_mcp.one_adk.action_lifecycle import draft_ref
+
+    if not isinstance(response, dict):
+        return {"content_redacted": True, "status": "unknown"}
+    status, draft = response.get("status"), draft_ref(response)
+    safe: dict[str, Any] = {"content_redacted": True}
+    if isinstance(status, str) and re.fullmatch(r"[a-z_]{1,64}", status):
+        safe["status"] = status
+    if re.fullmatch(r"gmod_[\w-]{1,64}|reply_[0-9a-f]{32}", draft):
+        safe["proposal_id"] = draft
+    return safe
 
 
 def redacted_read_receipt(response: Any) -> dict[str, Any]:

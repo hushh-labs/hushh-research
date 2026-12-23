@@ -1,5 +1,7 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import * as historyCache from "@/lib/agent/agent-chat-history-cache";
+import { requestOpenAgentConversation } from "@/lib/agent/agent-chat-turn-watch";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import * as connections from "@/lib/connections/google-connect-in-place";
@@ -471,14 +473,17 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       ? Response.json({ detail: { message: refusal } }, { status: 410 })
       : Response.json({ request: { id: "r1" } }));
     const sent = () => request.mock.calls.filter(([path]) => String(path).endsWith("/connections/requests"));
-    workspace();
+    const view = workspace();
     const send = async (text: string) => {
       fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     };
     await send("Plan with Giri and Menasri at 5");
     await screen.findByTestId("connect-person-card");
-    return { turns, sent, send };
+    const rerender = () => act(async () => {
+      view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+    });
+    return { turns, sent, send, rerender };
   }
 
   afterEach(() => vi.unstubAllEnvs());
@@ -589,6 +594,101 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
     expect(sent()).toHaveLength(1);
     expect(turns).toHaveLength(2);
+  });
+
+  it("says what was already sent as soon as a new message moves on", async () => {
+    const { send } = await plan({ people: [person, other] });
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    await tapSend("Pema Holt");
+    await finish[ref]!();
+    await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
+    await send("make it 6 instead");
+    // Its receipt is here now, and only the request still on its way keeps a row.
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    expect(screen.getAllByTestId("connect-person-card-row")).toHaveLength(1);
+    await finish[other.personRef]!();
+    await screen.findByText("Connection request sent to Pema Holt.");
+    expect(screen.getAllByText("Connection request sent to Menasri Vale.")).toHaveLength(1);
+  });
+
+  afterEach(() => { fixture.vault.vaultOwnerToken = "test-owner-token"; });
+  const lock = () => {
+    advanceVaultSessionEpoch();
+    fixture.vault.isVaultUnlocked = false;
+    Object.assign(fixture.vault, { vaultKey: null, vaultOwnerToken: null });
+  };
+  const replaceOwner = () => {
+    fixture.auth.user.uid = "replacement";
+    publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
+  };
+  const gone = Response.json({ detail: { message: "That card has expired. Ask me again." } }, { status: 410 });
+
+  it.each([
+    ["another chat", "sent"], ["another chat", "expired"], ["a new chat", "sent"], ["a new chat", "expired"],
+    ["a lock", "sent"], ["a lock", "expired"], ["another owner", "sent"], ["another owner", "expired"],
+  ] as const)("never carries a card or its answer into %s (%s)", async (move, outcome) => {
+    vi.spyOn(historyCache, "loadAgentChatConversationHistory").mockResolvedValue([{
+      id: "b1", role: "assistant", content: "Hello from chat B", created_at: "2030-10-14T10:00:00Z",
+    }] as never);
+    const { turns, sent, rerender } = await plan({ people: [person, other] });
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    if (move === "another chat") {
+      act(() => { requestOpenAgentConversation("owner", "11111111-1111-4111-8111-111111111111"); });
+    } else if (move === "a new chat") {
+      fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+    } else {
+      if (move === "a lock") lock(); else replaceOwner();
+      await rerender();
+    }
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    if (move === "another chat") await screen.findByText("Hello from chat B");
+    await finish[ref]!(outcome === "expired" ? gone.clone() : undefined);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    // Sent once, and neither the receipt, the 410 nor a hidden next turn reaches this chat.
+    expect(sent()).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    expect(screen.queryByText(/Connection request sent|That card has expired/)).toBeNull();
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+    if (move !== "a lock") return;
+    // Unlocking starts a new session, so the old card must not come back with it.
+    Object.assign(fixture.vault, { isVaultUnlocked: true, vaultKey: "ab".repeat(32), vaultOwnerToken: "test-owner-token" });
+    await rerender();
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+
+  it("drops the card when the vault key changes without a lock", async () => {
+    const { rerender } = await plan({});
+    Object.assign(fixture.vault, { vaultKey: "ab".repeat(32) });
+    await rerender();
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+  });
+
+  it("sends nothing when the owner changes before the request leaves", async () => {
+    const { sent, rerender } = await plan({});
+    let release!: (token: string) => void;
+    vi.mocked(ApiService.getFirebaseIdToken).mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await tapSend("Menasri Vale");
+    replaceOwner();
+    await rerender();
+    await act(async () => { release("replacement-id-token"); });
+    expect(sent()).toHaveLength(0);
+  });
+
+  it("keeps the card and its answer through a silent token renewal", async () => {
+    const { sent, rerender } = await plan({ people: [person, other] });
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    await act(async () => { advanceVaultSessionEpoch(); });
+    fixture.vault.vaultOwnerToken = "renewed-owner-token";
+    await rerender();
+    expect(row("Menasri Vale").dataset.status).toBe("sending");
+    await finish[ref]!();
+    await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
+    expect(row("Pema Holt").dataset.status).toBe("idle");
+    expect(sent()).toHaveLength(1);
   });
 
   it("closes an expired card with its reason and no receipt", async () => {
