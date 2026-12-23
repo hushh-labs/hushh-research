@@ -5108,13 +5108,20 @@ export function AgentChatWorkspace({
     if (!isCanonicalChatActive) openingLocationSetup.current = null;
   }, [isCanonicalChatActive]);
   useEffect(() => {
-    const last = messages.at(-1);
-    const authored = last?.locationTextScope;
-    if (!last?.locationChatText || (!last.locationReplyFor && !last.locationChatProposal) || isStreaming || isChatLoading || !conversationId || !applicationOwnerId ||
+    if (isStreaming || isChatLoading || !conversationId || !applicationOwnerId ||
         !vaultKey || !isVaultUnlocked || !isVaultSessionEpochCurrent(vaultSessionEpoch) ||
-        !ownsLocationTranscript(authored, applicationOwnerId, vaultSessionEpoch, conversationId) ||
         conversationIdRef.current !== conversationId || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-    const stamp = JSON.stringify([applicationOwnerId, vaultSessionEpoch, conversationId, last.id, last.locationChatText]);
+    const authoredMessages = messages.filter((item) =>
+      Boolean(item.locationChatText) &&
+      ownsLocationTranscript(item.locationTextScope, applicationOwnerId, vaultSessionEpoch, conversationId),
+    );
+    if (!authoredMessages.length) return;
+    const stamp = JSON.stringify([
+      applicationOwnerId,
+      vaultSessionEpoch,
+      conversationId,
+      authoredMessages.map((item) => [item.id, item.locationChatText]),
+    ]);
     if (lastCachedLocationText.current === stamp) return;
     lastCachedLocationText.current = stamp;
     upsertAgentChatHistoryConversation({ userId: applicationOwnerId, conversationId, vaultKey,
@@ -18833,6 +18840,7 @@ export function AgentChatWorkspace({
                         "refer_location_share",
                         "stop_viewing",
                         "withdraw_request",
+                        "manage_circles",
                       ].includes(message.locationChatProposal.action) ||
                       (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
                     )
@@ -18992,16 +19000,23 @@ export function AgentChatWorkspace({
                           pending.event.actionId === "circle_chat.send"
                             ? "Cancelled. No message was sent."
                             : "Cancelled.";
+                        const cancelScope =
+                          applicationOwnerId && conversationId
+                            ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId }
+                            : undefined;
                         updateMessage(pending.anchorMessageId, (existing) => {
                           const baseText = (existing.text ?? "")
                             .replace(
-                              /\s*(?:Review and (?:tap|confirm)[^.\n]*\.?|Tap [^.!\n]+ to (?:confirm|send|post)[^.\n]*\.?)/gi,
+                              /\s*(?:Nothing has been sent yet\.\s*)?(?:Review and (?:tap|confirm)[^.\n]*\.?|Tap [^.!\n]+ to (?:confirm|send|post)[^.\n]*\.?)/gi,
                               "",
                             )
                             .trim();
+                          const nextText = baseText ? `${baseText}\n\n${cancelText}` : cancelText;
                           return {
                             ...existing,
-                            text: baseText ? `${baseText}\n\n${cancelText}` : cancelText,
+                            text: nextText,
+                            locationChatText: nextText,
+                            locationTextScope: cancelScope,
                           };
                         });
                       }

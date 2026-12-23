@@ -804,12 +804,22 @@ async def propose_send_circle_message(
         resolved_circle_name = matched["name"]
         member_count = len(matched["members"])
         member_names = [m["displayName"] for m in matched["members"] if not m.get("isSelf")]
-        if (
-            not isinstance(resolved_circle_id, str)
-            or not resolved_circle_id.strip()
-            or not member_names
-        ):
+        if not isinstance(resolved_circle_id, str) or not resolved_circle_id.strip():
             raise ValueError("circle audience unavailable")
+        if not member_names:
+            return {
+                "status": "unavailable",
+                "code": "CIRCLE_EMPTY",
+                "circle_id": resolved_circle_id,
+                "circle_name": resolved_circle_name,
+                "member_count": member_count,
+                "sent": False,
+                "add_members_url": "/one/connect?tab=circles",
+                "message": (
+                    f"{resolved_circle_name} doesn't have any other members yet, so no message was sent. "
+                    "Add members to this circle in Circles (/one/connect?tab=circles) first, then try again."
+                ),
+            }
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "messages_circle_tools.propose_send_circle_message_failed error=%s", type(exc).__name__
