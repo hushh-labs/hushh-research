@@ -77,6 +77,15 @@ _PHASE_REASONS: dict[str, str] = {
 }
 
 
+def result_is_final(task: BrowserTaskState, snapshot: BrowserTaskSnapshot) -> bool:
+    """The goal is over, whether the browser closed or stays open for the next one."""
+    return snapshot.phase in TERMINAL_PHASES or (
+        task.model_completed
+        and task.findings is not None
+        and snapshot.code in {"BROWSER_AGENT_STANDBY", "BROWSER_AGENT_HALTED"}
+    )
+
+
 class BrowserTaskFindingsV1(StrictContract):
     ordinal: int = Field(ge=1, le=MAX_TASKS_PER_WAIT)
     phase: Phase
@@ -135,7 +144,7 @@ def findings_for(
         findings=None if withheld or not text else text[:FINDINGS_MAX_CHARS],
         findings_withheld=withheld,
         # A page link can carry what the person typed, so it is withheld too.
-        sources=() if withheld else tuple(sources)[:MAX_SOURCES],
+        sources=() if withheld or task.owner_typed else tuple(sources)[:MAX_SOURCES],
     )
 
 
