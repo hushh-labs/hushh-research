@@ -1027,6 +1027,8 @@ test("History keyboard focus follows connector detail and returns to its origin"
   await expect(row).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(openConnectors).toBeFocused();
+  // While Connectors fades out it is still the top layer, so it owns Escape.
+  await expect(drawer).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
 });
@@ -1333,6 +1335,8 @@ test("background processing needs explicit consent and can be paused without rem
   await page.setViewportSize({ width: 1440, height: 440 });
   const dialog = page.getByRole("dialog", { name: "Connectors", exact: true });
   const remove = dialog.getByRole("button", { name: /^Remove .+$/ });
+  // The resize moves the dialog. Scroll and measure once it rests inside the shorter window.
+  await expect.poll(async () => { const box = (await dialog.boundingBox())!; return [box.y, box.y + box.height]; }).toEqual([16, 424]);
   await remove.scrollIntoViewIfNeeded();
   const removeBox = (await remove.boundingBox())!;
   const dialogBox = (await dialog.boundingBox())!;
