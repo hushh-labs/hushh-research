@@ -23,7 +23,8 @@ import {
   type AgentWelcomePrompt,
 } from "@/lib/agent/agent-welcome-prompts";
 
-export type ValueFirstOnboardingStep = "name" | "style" | "connectors";
+/** In the order a person meets them. */
+export type ValueFirstOnboardingStep = "name" | "connectors" | "style";
 
 export type ValueFirstStylePreset =
   | "warm_balanced"
@@ -34,7 +35,6 @@ export type ValueFirstStylePreset =
 export type ValueFirstConnectorId =
   | "gmail"
   | "calendar"
-  | "drive"
   | "finance"
   | "contacts";
 
