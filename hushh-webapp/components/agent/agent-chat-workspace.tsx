@@ -485,6 +485,11 @@ import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-pl
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
+import {
+  findLatestPreparedChatGoalCard,
+  persistChatGoalCard,
+  updatePersistedChatGoalCardState,
+} from "@/lib/goals/chat-goal-card-persistence";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
@@ -2836,7 +2841,13 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal | PodScheduleReview; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalChatProposal; receiptGoalId?: string; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalChatProposal;
+    receiptGoalId?: string;
+    draftId?: string;
+    restored?: boolean;
+    assistantId: string;
+    ownerId: string;
+    epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -11672,8 +11683,19 @@ export function AgentChatWorkspace({
             // A live save request settles exactly once after the stream completes.
             // Rendering a card, restoring history or replaying a partial never writes.
             if ("directDraftId" in proposal) return;
+            const draftId = crypto.randomUUID();
+            if (conversationId) {
+              persistChatGoalCard({
+                ownerId: applicationOwnerId,
+                conversationId,
+                assistantId: assistantMessageId,
+                draftId,
+                proposal,
+                state: "prepared",
+              });
+            }
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
-              { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+              { proposal, draftId, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
             if (!("workspace" in proposal)) {
               updateMessage(assistantMessageId, message => ({
                 ...message,
@@ -14945,14 +14967,40 @@ export function AgentChatWorkspace({
     [latestVisibleMessage],
   );
   const goalsInChat = isCanonicalChatRoute && !isPuppySurface;
+  useEffect(() => {
+    if (!goalsInChat || !applicationOwnerId || !conversationId || !visibleMessages.length) return;
+    if (goalPlanReview && goalPlanReview.ownerId === applicationOwnerId && goalPlanReview.epoch === vaultSessionEpoch) {
+      return;
+    }
+    const validIds = new Set(
+      visibleMessages
+        .filter((message) => message.role === "assistant" && !message.receiptRedacted && !message.consentAccessEnded)
+        .map((message) => message.id),
+    );
+    const restored = findLatestPreparedChatGoalCard(applicationOwnerId, conversationId, validIds);
+    if (!restored) return;
+    setGoalPlanReview({
+      proposal: restored.proposal,
+      draftId: restored.draftId,
+      receiptGoalId: restored.receiptGoalId,
+      restored: true,
+      assistantId: restored.assistantId,
+      ownerId: applicationOwnerId,
+      epoch: vaultSessionEpoch,
+    });
+  }, [applicationOwnerId, conversationId, goalPlanReview, goalsInChat, vaultSessionEpoch, visibleMessages]);
   const visibleGoalTurn = (message: AgentMessage) => message.role === "assistant" &&
     !message.receiptRedacted && !message.consentAccessEnded &&
-    message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id);
+    message.status === "done" &&
+    (!message.restoredFromHistory || Boolean(goalPlanReview?.restored && goalPlanReview.assistantId === message.id)) &&
+    !redactedAnswerIds.has(message.id);
   const showGoalReview = goalsInChat && goalPlanReview && planningCredentials &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
     visibleMessages.some(message =>
       message.id === goalPlanReview.assistantId && visibleGoalTurn(message));
-  const activeGoalDraft = showGoalReview && latestVisibleMessage?.id === goalPlanReview.assistantId;
+  // BUG-009: Keep an unsettled goal card interactive across follow-up messages
+  // until the user acts on it, dismisses it, or a newer goal proposal replaces it.
+  const activeGoalDraft = Boolean(showGoalReview);
   const showScheduleReview = scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
@@ -17395,16 +17443,55 @@ export function AgentChatWorkspace({
     });
   }
 
+  const hasLockedGoalPlanReview = Boolean(
+    goalsInChat &&
+      goalPlanReview &&
+      !planningCredentials &&
+      goalPlanReview.ownerId === applicationOwnerId &&
+      visibleMessages.some(
+        (message) =>
+          message.id === goalPlanReview.assistantId && visibleGoalTurn(message),
+      ),
+  );
   const canRenderGoalPlanReview = Boolean(
-    showGoalReview && goalPlanReview && planningCredentials,
+    (showGoalReview && goalPlanReview && planningCredentials) ||
+      hasLockedGoalPlanReview,
   );
   const goalPlanIsAnchored = Boolean(
     canRenderGoalPlanReview &&
       goalPlanReview &&
       visibleMessageIdSet.has(goalPlanReview.assistantId),
   );
-  const renderGoalPlanCardItem = () =>
-    canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
+  const renderGoalPlanCardItem = () => {
+    if (hasLockedGoalPlanReview && goalPlanReview) {
+      return (
+        <div
+          data-testid="chat-goal-card-locked-fallback"
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/70 bg-card/85 px-3.5 py-2.5 text-sm"
+        >
+          <span className="text-foreground/90">
+            Unlock your vault to save this goal plan.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVaultDialogOpen(true)}
+              className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              Unlock to save goal
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/one/goals")}
+              className="rounded-full border border-[color:var(--app-separator)] px-3 py-1.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted/60"
+            >
+              Open Goals
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
       "workspace" in goalPlanReview.proposal ? (
         <ChatSavedGoalsCard
           key={goalPlanReview.assistantId}
@@ -17418,12 +17505,22 @@ export function AgentChatWorkspace({
       ) : <ChatGoalPlanCard
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
+        initialDraftId={goalPlanReview.draftId}
         hidden={pendingReview !== "goal"}
         earlierTurn={!activeGoalDraft}
         conversational
         actionsDisabled={suggestionsDisabled}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
         onSettled={outcome => {
+          if (applicationOwnerId && conversationId) {
+            updatePersistedChatGoalCardState({
+              ownerId: applicationOwnerId,
+              conversationId,
+              assistantId: goalPlanReview.assistantId,
+              state: outcome.state === "dismissed" ? "dismissed" : "confirmed",
+              receiptGoalId: "goalId" in outcome ? outcome.goalId : undefined,
+            });
+          }
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
         }}
@@ -17431,6 +17528,7 @@ export function AgentChatWorkspace({
         credentials={planningCredentials}
       />
     ) : null;
+  };
 
   const canRenderScheduleReview = Boolean(
     showScheduleReview && scheduleReview && planningCredentials,
@@ -18327,7 +18425,17 @@ export function AgentChatWorkspace({
                 onActivityReceipt={syncBrowserActivity}
                 onStagedDownloads={emitBrowserStagedDeliverables}
               >
-              {visibleMessages.map((message) => {
+              {visibleMessages.map((message, messageIndex) => {
+                let previousUserPrompt = "";
+                if (message.role === "assistant") {
+                  for (let idx = messageIndex - 1; idx >= 0; idx -= 1) {
+                    const candidate = visibleMessages[idx];
+                    if (candidate?.role === "user" && typeof candidate.text === "string" && candidate.text.trim()) {
+                      previousUserPrompt = candidate.text.trim();
+                      break;
+                    }
+                  }
+                }
                 const locationAction = message.locationChatProposal?.action;
                 const locationConversation = locationChatReviewEnabled && Boolean(locationAction &&
                   (usesLocationConversation(locationAction) || usesLocationChildConversation(locationAction)) &&
@@ -18432,6 +18540,7 @@ export function AgentChatWorkspace({
                           ? { ...message, status: "done", isThinkingStreaming: false }
                           : message
                       }
+                      previousUserPrompt={previousUserPrompt}
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
                       pendingPhase={message.id === latestVisibleMessage?.id ? pendingReplyPhase : undefined}
