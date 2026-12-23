@@ -50,6 +50,10 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.calendar_read_runtime import (
+    lookup_event_digest,
+    remember_event_digest,
+)
 from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
@@ -229,6 +233,45 @@ def _provider_ids(
     return str(item["calendar_id"]), str(item["id"])
 
 
+def _remember_snapshot_digests(
+    snapshot: dict[str, Any], *, owner: str, account_id: str, subject: str
+) -> None:
+    for item in snapshot.get("events") or []:
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and isinstance(item.get("calendar_id"), str)
+        ):
+            digest = _key(owner, subject, f"{item['calendar_id']}:{item['id']}")
+            remember_event_digest(
+                user_id=owner,
+                account_id=account_id,
+                subject=subject,
+                digest=digest,
+                calendar_id=item["calendar_id"],
+                event_id=item["id"],
+            )
+
+
+async def _resolve_provider_ids(
+    schedule: Any,
+    *,
+    owner: str,
+    account_id: str,
+    subject: str,
+    window: InvitationWindow,
+    digest: str,
+) -> tuple[str, str]:
+    cached = lookup_event_digest(
+        user_id=owner, account_id=account_id, subject=subject, digest=digest
+    )
+    if cached is not None:
+        return cached
+    snapshot = await _snapshot(schedule, owner, window)
+    _remember_snapshot_digests(snapshot, owner=owner, account_id=account_id, subject=subject)
+    return _provider_ids(snapshot, owner, subject, digest)
+
+
 async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule(window.account_id)
@@ -237,6 +280,9 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         snapshot = await _snapshot(schedule, owner, window)
         await _admit(door)
         await read_login(calendar.connections.require_current)
+        _remember_snapshot_digests(
+            snapshot, owner=owner, account_id=window.account_id, subject=held.account_subject
+        )
         events = snapshot.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
@@ -360,8 +406,14 @@ async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, ref)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=ref.account_id,
+            subject=held.account_subject,
+            window=ref,
+            digest=ref.id,
+        )
         decided = await schedule.invitation_decision(
             user_id=owner,
             event_id=event_id,
@@ -450,8 +502,14 @@ async def run_invitation_day_view(ref: InvitationDayView, **door: Any) -> dict[s
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, ref)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, ref.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=ref.account_id,
+            subject=held.account_subject,
+            window=ref,
+            digest=ref.id,
+        )
         viewed = await schedule.invitation_day_view(
             user_id=owner,
             event_id=event_id,
@@ -494,8 +552,14 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
     calendar, schedule = _schedule(reply.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        snapshot = await _snapshot(schedule, owner, reply)
-        calendar_id, event_id = _provider_ids(snapshot, owner, held.account_subject, reply.id)
+        calendar_id, event_id = await _resolve_provider_ids(
+            schedule,
+            owner=owner,
+            account_id=reply.account_id,
+            subject=held.account_subject,
+            window=reply,
+            digest=reply.id,
+        )
         result = await schedule.respond_direct(
             user_id=owner,
             event_id=event_id,

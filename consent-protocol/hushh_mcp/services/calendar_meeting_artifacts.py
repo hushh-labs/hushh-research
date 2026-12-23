@@ -6,7 +6,6 @@ import asyncio
 import json
 from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
-from http.client import HTTPSConnection
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +16,7 @@ from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 from hushh_mcp.services.calendar_meeting_common import ArtifactUnavailable
 from hushh_mcp.services.calendar_meeting_download import browse_file_access, source_url
 from hushh_mcp.services.calendar_meeting_provider import collect_meet_pages, meet_request
+from hushh_mcp.services.calendar_read_runtime import calendar_http_client
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 from hushh_mcp.services.external_connector_oauth_service import get_external_connector_oauth_service
 from hushh_mcp.services.google_calendar_meeting_grant import (
@@ -67,27 +67,21 @@ def _drive_error_state(error: DriveReadError, granted: AbstractSet[str] = frozen
 
 
 async def inspect_token(token, subject):
-    # Fixed HTTPS origin, no redirects or request-URL telemetry. The bearer query
-    # is never handed to a general URL opener or a logging HTTP client.
-    def read():
-        connection = HTTPSConnection("oauth2.googleapis.com", timeout=8)
-        try:
-            with suppress_instrumentation():
-                connection.request("GET", "/tokeninfo?" + urlencode({"access_token": token}))
-                response = connection.getresponse()
-                if response.status in (400, 401):
-                    raise ArtifactUnavailable("token_rejected")
-                if response.status != 200:
-                    raise ValueError()
-                raw = response.read(65537)
-                if len(raw) > 65536:
-                    raise ValueError()
-                return json.loads(raw)
-        finally:
-            connection.close()
-
+    # Fixed HTTPS origin, no redirects or request-URL telemetry. Uses the shared
+    # pooled httpx.AsyncClient instead of opening a synchronous HTTPSConnection per call.
+    url = "https://oauth2.googleapis.com/tokeninfo?" + urlencode({"access_token": token})
     try:
-        info = await asyncio.to_thread(read)
+        async with calendar_http_client(reads=True, timeout=8) as client:
+            with suppress_instrumentation():
+                response = await client.get(url, follow_redirects=False)
+        if response.status_code in (400, 401):
+            raise ArtifactUnavailable("token_rejected")
+        if response.status_code != 200:
+            raise ValueError()
+        raw = response.content
+        if len(raw) > 65536:
+            raise ValueError()
+        info = json.loads(raw)
         if info.get("sub") != subject:
             raise ArtifactUnavailable("account_mismatch")
         if int(info.get("expires_in", 0)) <= 0:
