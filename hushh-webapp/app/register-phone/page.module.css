@@ -68,17 +68,17 @@
 }
 .content { width: 100%; max-width: 374px; min-width: 0; flex: 0 0 auto; }
 .shell .content h1 {
-  --foundation-title1-size: 30px;
-  --foundation-title1-line: 36px;
-  --foundation-title1-weight: 600;
-  --foundation-title1-tracking: -.042em;
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-line: var(--one-type-title-line);
+  --foundation-title1-weight: var(--one-type-title-weight);
+  --foundation-title1-tracking: var(--one-type-title-tracking);
   margin: 0;
   color: var(--phone-text);
   font-family: var(--font-app-display);
-  font-size: 30px !important;
-  font-weight: 600 !important;
-  line-height: 36px !important;
-  letter-spacing: -.042em !important;
+  font-size: var(--one-type-title-size) !important;
+  font-weight: var(--one-type-title-weight) !important;
+  line-height: var(--one-type-title-line) !important;
+  letter-spacing: var(--one-type-title-tracking) !important;
   text-align: center;
   text-wrap: balance;
 }
@@ -96,14 +96,14 @@
   width: 100%; height: 52px !important; min-height: 52px !important;
   border: 1px solid var(--phone-line) !important; border-radius: 15px !important;
   background: var(--phone-field) !important; box-shadow: none !important;
-  color: var(--phone-text); font-family: var(--font-app-body); font-size: 15px;
+  color: var(--phone-text); font-family: var(--font-app-body); font-size: var(--one-type-label-size);
 }
 .phoneForm :global(#phone-flow-country) { padding-inline: 12px; font-weight: 600; }
 .phoneForm :global([data-slot="input-group-control"]) {
   width: 100%; height: 52px !important; min-height: 52px !important; padding: 0 15px !important;
   border: 0 !important; background: transparent !important; color: var(--phone-text) !important;
-  font-family: var(--font-app-body) !important; font-size: 16px !important; font-weight: 400 !important;
-  line-height: 21px !important; box-shadow: none !important;
+  font-family: var(--font-app-body) !important; font-size: var(--type-input-value-size, var(--one-type-body-size)) !important; font-weight: var(--one-type-body-weight) !important;
+  line-height: var(--one-type-body-line) !important; box-shadow: none !important;
 }
 .phoneForm :global([data-slot="input-group-control"]::placeholder) { color: var(--phone-muted); opacity: 1; }
 .phoneForm :global([data-slot="input-group"]:is(:hover, :focus-within)) {
@@ -113,7 +113,7 @@
 .phoneForm :global([data-slot="input-group"]:focus-within) { box-shadow: 0 0 0 2px var(--app-focus-ring) !important; }
 .phoneForm :global([data-figma-phone-helper]) {
   margin: 14px 0 17px; color: var(--phone-muted) !important; font-family: var(--font-app-body);
-  font-size: 13px !important; font-weight: 400; line-height: 20px !important; letter-spacing: -.005em;
+  font-size: var(--one-type-caption-size) !important; font-weight: var(--one-type-caption-weight); line-height: var(--one-type-caption-line) !important; letter-spacing: var(--one-type-caption-tracking);
 }
 .learnMore { display: inline; padding: 0; border: 0; background: none; color: var(--app-accent); font: inherit; font-weight: 500; }
 .learnMore:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -123,8 +123,8 @@
   width: 100% !important; max-width: none !important; height: 52px !important; min-height: 52px !important;
   padding: 11px 18px !important; border: 0 !important; border-radius: 999px !important;
   background: var(--app-accent) !important; color: #fff !important; font-family: var(--font-app-body) !important;
-  font-size: 17px !important; font-weight: 600 !important; line-height: 24px !important;
-  letter-spacing: -.01em !important; box-shadow: none !important;
+  font-size: var(--one-type-label-size) !important; font-weight: var(--one-type-heading-weight) !important; line-height: var(--one-type-label-line) !important;
+  letter-spacing: var(--one-type-label-tracking) !important; box-shadow: none !important;
 }
 .phoneForm :global([data-figma-phone-primary] *),
 .phoneForm :global([data-figma-otp-primary] *) { color: inherit !important; font-weight: 600 !important; }
@@ -132,10 +132,10 @@
 :global(html.dark) .phoneForm :global([data-figma-otp-primary]:disabled) { background: #17467c !important; color: #809ab7 !important; }
 .phoneForm :global([data-figma-phone-field="number"][data-invalid="true"] [data-slot="input-group"]) { border-color: var(--destructive) !important; }
 .phoneForm :global([data-slot="field-error"]),
-.phoneForm :global(#phone-flow-code-error) { margin-top: 8px; color: var(--destructive) !important; font-size: 13px; line-height: 20px; }
+.phoneForm :global(#phone-flow-code-error) { margin-top: 8px; color: var(--destructive) !important; font-size: var(--one-type-caption-size); line-height: var(--one-type-caption-line); }
 .phoneForm :global([data-figma-otp-intro]) {
   margin: -14px 0 19px; color: var(--phone-muted) !important; font-family: var(--font-app-body);
-  font-size: 14px !important; line-height: 21px !important; text-align: center; text-wrap: pretty;
+  font-size: var(--one-type-body-size) !important; line-height: var(--one-type-body-line) !important; text-align: center; text-wrap: pretty;
 }
 .phoneForm :global([data-figma-otp-intro] > span) { color: var(--phone-text) !important; font-weight: 600; white-space: nowrap; }
 .phoneForm :global([data-figma-otp-intro] button) { color: var(--app-accent) !important; font: inherit; font-weight: 500; }
@@ -145,19 +145,19 @@
 .phoneForm :global([data-otp-cells] > div) {
   min-width: 0; height: 58px; border: 1px solid var(--phone-line) !important;
   border-radius: 14px !important; background: var(--phone-field) !important; box-shadow: none !important;
-  color: var(--phone-text) !important; font-family: var(--font-app-body); font-size: 22px; font-weight: 600;
+  color: var(--phone-text) !important; font-family: var(--font-app-body); font-size: var(--one-type-title-size); font-weight: var(--one-type-title-weight);
 }
 .phoneForm :global([data-figma-otp-field]:focus-within [data-otp-cells] > [data-current="true"]) { border: 2px solid var(--app-accent) !important; box-shadow: 0 0 0 3px var(--app-accent)28 !important; }
 .phoneForm :global([data-figma-otp-field][data-invalid="true"] [data-otp-cells] > div) { border-color: var(--destructive) !important; }
-.phoneForm :global(#phone-flow-code) { font-size: 22px; scroll-margin-block: 80px; }
+.phoneForm :global(#phone-flow-code) { font-size: var(--one-type-title-size); scroll-margin-block: 80px; }
 .phoneForm :global([data-figma-otp-actions]) { display: flex; justify-content: center; margin-top: 10px; padding: 0; }
-.phoneForm :global([data-figma-otp-actions] button) { min-height: 44px; color: var(--app-accent) !important; font-family: var(--font-app-body); font-size: 14px; font-weight: 500; }
+.phoneForm :global([data-figma-otp-actions] button) { min-height: 44px; color: var(--app-accent) !important; font-family: var(--font-app-body); font-size: var(--one-type-action-size); font-weight: var(--one-type-action-weight); }
 .recaptcha { height: 0; overflow: visible; }
 /* The conflict owns its state heading; keep the entry/OTP title out of it. */
 .content:has([data-phone-conflict]) > h1 { display: none; }
-.shell .content [data-phone-conflict-title] { font-size: clamp(24px, 6vw, 28px) !important; line-height: 1.15 !important; text-align: left !important; }
+.shell .content [data-phone-conflict-title] { font-size: var(--one-type-title-size) !important; line-height: var(--one-type-title-line) !important; text-align: left !important; }
 .content:has([data-phone-conflict]) .inputRegion { margin-top: 0; }
-.shell:has([data-phone-conflict]) .backButton { display: flex; gap: 2px; width: auto; min-width: 44px; border-radius: 0; background: transparent; color: var(--app-accent); font-size: 17px; }
+.shell:has([data-phone-conflict]) .backButton { display: flex; gap: 2px; width: auto; min-width: 44px; border-radius: 0; background: transparent; color: var(--app-accent); font-size: var(--one-type-label-size); }
 .shell:has([data-phone-conflict]) .backLabel { display: inline; }
 .surface:has([data-phone-conflict]) [data-phone-scene] > div { width: min(100%, 208px); aspect-ratio: 1.15; }
 .surface:has([data-phone-conflict]) [data-phone-scene] > div > :not(img):not([data-phone-conflict-art]) { display: none; }
@@ -166,7 +166,7 @@
 @media (min-width: 800px) {
   .surface:has([data-phone-conflict]) { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
   .surface:has([data-phone-conflict]) .content { max-width: 480px; }
-  .shell .content [data-phone-conflict-title] { font-size: clamp(36px, 3.4vw, 48px) !important; }
+  .shell .content [data-phone-conflict-title] { font-size: var(--one-type-title-size) !important; }
   .surface:has([data-phone-conflict]) [data-phone-scene] > div { width: min(100%, 400px); }
 }
 @media (min-height: 691px) and (max-width: 799px) {
@@ -177,7 +177,7 @@
 }
 @media (max-width: 355px) {
   .surface { padding-inline: 18px; }
-  .shell .content h1 { --foundation-title1-size: 28px; --foundation-title1-line: 34px; font-size: 28px !important; line-height: 34px !important; }
+  .shell .content h1 { --foundation-title1-size: var(--one-type-title-size); --foundation-title1-line: var(--one-type-title-line); font-size: var(--one-type-title-size) !important; line-height: var(--one-type-title-line) !important; }
   .inputRegion { margin-top: 19px; }
   .phoneForm :global([data-figma-phone-fields]) { grid-template-columns: 100px minmax(0, 1fr); gap: 8px !important; }
   .phoneForm :global(#phone-flow-country) { padding-inline: 9px; }
@@ -188,12 +188,12 @@
 @media (min-width: 800px) {
   .surface { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; justify-content: center; gap: clamp(36px, 6vw, 90px); max-width: 1160px; padding: 70px 44px; }
   .content { max-width: 410px; justify-self: start; }
-  .shell .content h1 { --foundation-title1-size: 42px; --foundation-title1-line: 48px; --foundation-title1-tracking: -.048em; font-size: 42px !important; line-height: 48px !important; letter-spacing: -.048em !important; text-align: left; }
+  .shell .content h1 { --foundation-title1-size: var(--one-type-title-size); --foundation-title1-line: var(--one-type-title-line); --foundation-title1-tracking: var(--one-type-title-tracking); font-size: var(--one-type-title-size) !important; line-height: var(--one-type-title-line) !important; letter-spacing: var(--one-type-title-tracking) !important; text-align: left; }
   .inputRegion { margin-top: 31px; }
   .shell[data-phone-step="code"] .inputRegion { margin-top: 23px; }
   .phoneForm :global([data-figma-phone-fields]) { grid-template-columns: minmax(110px, 122px) minmax(0, 1fr); gap: 12px !important; }
-  .phoneForm :global([data-figma-phone-helper]) { margin: 17px 0 19px; font-size: 14px !important; line-height: 22px !important; }
-  .phoneForm :global([data-figma-otp-intro]) { margin: 0 0 22px; text-align: left; font-size: 15px !important; line-height: 23px !important; }
+  .phoneForm :global([data-figma-phone-helper]) { margin: 17px 0 19px; font-size: var(--one-type-caption-size) !important; line-height: var(--one-type-caption-line) !important; }
+  .phoneForm :global([data-figma-otp-intro]) { margin: 0 0 22px; text-align: left; font-size: var(--one-type-body-size) !important; line-height: var(--one-type-body-line) !important; }
   .phoneForm :global([data-figma-otp-field] > div), .phoneForm :global([data-otp-cells]), .phoneForm :global([data-otp-cells] > div) { height: 60px; }
   .accountActions { top: 26px; right: 32px; }
   .backButton { top: 26px; left: 32px; }

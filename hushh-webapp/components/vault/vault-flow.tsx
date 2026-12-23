@@ -132,13 +132,13 @@ interface VaultFlowProps {
 }
 
 const VAULT_ALTERNATIVE_BUTTON_CLASS =
-  "min-h-11 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] px-3 py-2 text-[13px] leading-snug font-medium sm:text-[14px] !bg-[color:var(--app-accent-tint)] !text-[color:var(--app-accent-deep)] hover:!bg-[color:var(--app-accent-surface-strong)]";
+  "min-h-11 h-auto whitespace-normal rounded-full border border-[color:var(--app-accent-border)] px-3 py-2 text-one-action font-medium !bg-[color:var(--app-accent-tint)] !text-[color:var(--app-accent-deep)] hover:!bg-[color:var(--app-accent-surface-strong)]";
 const VAULT_ESCAPE_LINK_CLASS =
-  "inline-flex min-h-11 h-11 items-start rounded-none px-0 py-0 text-[13px] font-semibold leading-5 !text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]";
+  "inline-flex min-h-11 h-11 items-start rounded-none px-0 py-0 text-one-action font-semibold !text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]";
 const VAULT_INPUT_SHELL_CLASS =
   "flex h-14 items-center gap-3 rounded-[var(--app-input-radius)] border-[1.5px] bg-black/[0.02] px-4 dark:bg-white/[0.04]";
 const VAULT_INPUT_CONTROL_CLASS =
-  "h-full min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden";
+  "h-full min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[length:var(--type-input-value-size,var(--one-type-body-size))] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden";
 const VAULT_INPUT_VISIBILITY_CLASS =
   "inline-flex size-11 shrink-0 items-center justify-center text-foreground/50 transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const VAULT_FIELD_STACK_CLASS = "space-y-[var(--app-form-field-gap)]";
@@ -285,7 +285,7 @@ function VaultFlowHeader({
         aria-level={2}
         className={identityFirst
           ? "text-xl font-semibold leading-7 text-foreground"
-          : "text-[26px] font-extrabold leading-tight tracking-[-0.6px] text-foreground"}
+          : "text-one-title font-semibold text-foreground"}
       >
         {title}
       </div>
@@ -2442,7 +2442,7 @@ function OwnerVaultFlow({
                     effect="fill"
                     size="lg"
                     fullWidth
-                    className="min-h-12 rounded-full px-4 py-3 text-[16px] font-semibold whitespace-normal"
+                    className="min-h-12 rounded-full px-4 py-3 text-one-label font-semibold whitespace-normal"
                     onClick={() => handleRetryGeneratedUnlock()}
                     disabled={isUnlocking || webPrfAutoPromptBlocked}
                   >
@@ -2496,7 +2496,7 @@ function OwnerVaultFlow({
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="characters"
-                  className="h-14 px-4 font-mono text-[16px]"
+                  className="h-14 px-4 font-mono text-[length:var(--type-input-value-size,var(--one-type-body-size))]"
                 />
               </div>
               <div className="flex flex-col gap-[var(--app-form-section-gap)] pt-2">
@@ -2562,7 +2562,7 @@ function OwnerVaultFlow({
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 rounded-full text-[15px] font-semibold"
+                  className="h-12 rounded-full text-one-label font-semibold"
                   disabled={isUnlocking || !pendingUnlockKey || !recommendedQuickMethod}
                   onClick={() => { void handleEnableQuickUnlock(); }}
                 >
@@ -2586,7 +2586,7 @@ function OwnerVaultFlow({
                   effect="fade"
                   size="lg"
                   fullWidth
-                  className="h-12 rounded-full border border-[color:var(--app-accent-border)] !bg-[color:var(--app-accent-tint)] px-4 text-center text-[15px] font-medium !text-[color:var(--app-accent-deep)] transition-colors hover:!bg-[color:var(--app-accent-surface-strong)]"
+                  className="h-12 rounded-full border border-[color:var(--app-accent-border)] !bg-[color:var(--app-accent-tint)] px-4 text-center text-one-label font-medium !text-[color:var(--app-accent-deep)] transition-colors hover:!bg-[color:var(--app-accent-surface-strong)]"
                   disabled={isSigningOut || !pendingUnlockKey}
                   onClick={() => { void handleSkipQuickUnlock(); }}
                 >
@@ -2617,7 +2617,7 @@ function OwnerVaultFlow({
 
               {/* One plain line, no alert chrome: the warning is the content, not decoration.
                   It must still say the key cannot be shown again. */}
-              <p data-vault-recovery-warning className="text-[13.5px] leading-[1.4] text-muted-foreground">
+              <p data-vault-recovery-warning className="text-one-caption text-muted-foreground">
                 Save it somewhere safe and private. We can’t show it again.
               </p>
 
@@ -2654,7 +2654,7 @@ function OwnerVaultFlow({
               ) : null}
 
               <div data-vault-recovery-code className="rounded-[18px] border border-dashed border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] p-4">
-                <code className="break-all font-mono text-[15px] font-medium leading-[1.5] tracking-normal">
+                <code className="break-all font-mono text-one-body font-medium">
                   {recoveryKey}
                 </code>
               </div>
