@@ -561,7 +561,9 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
           const inside = frame.contentDocument!.documentElement;
           return inside.scrollWidth <= frame.clientWidth && inside.getBoundingClientRect().height <= frame.clientHeight + 1;
         });
-        await expect.poll(() => pictures.length).toBeGreaterThan(0);
+        // The agent fetched it: nothing was asked of the shop itself.
+        await expect.poll(() => email.contentFrame().getByAltText("Oak Lane").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(180);
+        expect(pictures).toEqual([]);
         await expect.poll(whole).toBe(true);
         expect(await math.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await tab.waitForTimeout(200);
