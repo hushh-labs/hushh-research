@@ -14,6 +14,8 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Hushh Keystore Plugin - Secure Storage
@@ -28,7 +30,15 @@ class HushhKeystorePlugin : Plugin() {
     private val PREFS_NAME = "hushh_keystore_prefs"
     private val biometricOperationLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val biometricIoExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "HushhKeystoreBiometricIO").apply { isDaemon = true }
+    }
     private var activeBiometricOperation: ActiveBiometricOperation? = null
+
+    override fun handleOnDestroy() {
+        biometricIoExecutor.shutdownNow()
+        super.handleOnDestroy()
+    }
 
     /**
      * Retains the prompt and original bridge call until its callback settles.
@@ -231,17 +241,53 @@ class HushhKeystorePlugin : Plugin() {
             val biometricPrompt = BiometricPrompt(fragmentActivity, executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        finishBiometricOperation(operation) { wasCancelled ->
-                            if (wasCancelled) {
-                                call.reject("Biometric authentication cancelled", "USER_CANCELLED")
-                                return@finishBiometricOperation
+                        val preReadState = synchronized(biometricOperationLock) {
+                            if (activeBiometricOperation !== operation) {
+                                -1
+                            } else if (operation.cancellationRequested) {
+                                1
+                            } else {
+                                0
                             }
-                            try {
-                                val value = getEncryptedPrefs()?.getString("bio_$key", null)
-                                call.resolve(JSObject().put("value", value))
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Failed to get biometric value")
-                                call.reject("Failed to get biometric value")
+                        }
+                        if (preReadState == -1) return
+                        if (preReadState == 1) {
+                            finishBiometricOperation(operation) {
+                                call.reject("Biometric authentication cancelled", "USER_CANCELLED")
+                            }
+                            return
+                        }
+                        // Run EncryptedSharedPreferences / MasterKey I/O off the Android UI
+                        // thread while keeping the active operation latched so cancellation
+                        // remains atomic until read-back finishes on mainHandler.
+                        try {
+                            biometricIoExecutor.execute {
+                                val readResult = runCatching {
+                                    getEncryptedPrefs()?.getString("bio_$key", null)
+                                }
+                                mainHandler.post {
+                                    finishBiometricOperation(operation) { wasCancelled ->
+                                        if (wasCancelled) {
+                                            call.reject("Biometric authentication cancelled", "USER_CANCELLED")
+                                            return@finishBiometricOperation
+                                        }
+                                        readResult.onSuccess { value ->
+                                            call.resolve(JSObject().put("value", value))
+                                        }.onFailure {
+                                            Log.e(TAG, "Failed to get biometric value")
+                                            call.reject("Failed to get biometric value")
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            finishBiometricOperation(operation) { wasCancelled ->
+                                if (wasCancelled) {
+                                    call.reject("Biometric authentication cancelled", "USER_CANCELLED")
+                                } else {
+                                    Log.e(TAG, "Failed to dispatch biometric value read")
+                                    call.reject("Failed to get biometric value")
+                                }
                             }
                         }
                     }
