@@ -1468,6 +1468,7 @@ tests/test_pod_external_ingress_admission_strict.py
 tests/test_pod_gmail_doorbell.py
 tests/test_pod_gmail_local.py
 tests/test_pod_mail_receipts.py
+tests/services/test_mail_receipt_month.py
 tests/test_pod_mail_followups.py
 tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
