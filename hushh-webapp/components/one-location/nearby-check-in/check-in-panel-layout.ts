@@ -64,7 +64,7 @@ export const CHECK_IN_SUBSECTION_TITLE_CLASSNAME =
  * size of 15/20. The row itself remains a one-line horizontal scroller.
  */
 export const CHECK_IN_CATEGORY_CHIP_CLASSNAME =
-  "min-h-[44px] min-w-[44px] shrink-0 rounded-full px-4 text-[12px] font-semibold leading-4";
+  "min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-0 shrink-0 rounded-full px-3.5 text-[14px] font-semibold leading-[18px] sm:text-[15px] sm:leading-5";
 
 /** The visibility preference uses the Location accent. */
 export const CHECK_IN_VISIBILITY_SWITCH_CLASSNAME =
