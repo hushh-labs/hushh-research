@@ -1,11 +1,12 @@
 /**
  * Made-up mail behind the Inbox specs: 134 conversations in one mailbox, 40 in the other. Nothing is real.
  * data-inbox chooses what the mailbox does: slow, empty, failed, outdated, blocked (no permission to change
- * mail), unknown (a lost answer) or refuse. data-counts="large" gives very large numbers.
+ * mail), unknown (a lost answer) or refuse. data-receipts is slow, failed, none or large. data-counts="large" gives very large numbers.
  */
 import type { MailFilters } from "@/lib/mail/mail-filters";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { SavedDraft } from "../../lib/mail/mail-saved-drafts";
+import type { ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 import type { MailInboxAction, MailInboxActionResult, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
 
 export { TODO_LIST_PKM_DOMAIN } from "./mail-overview-next-boundaries";
@@ -94,7 +95,44 @@ function passes(row: MailInboxRow, { days, attachment, unread, to, from }: MailF
     && (!to || named(to, row.to ?? "")) && (!from || named(from, `${row.sender} ${row.sender_address}`));
 }
 
+/** Made-up rows that add up to the total: [shop, amount, emails, why it is not counted]. */
+function bought(box: FollowupMailbox, currency: string, rows: readonly (readonly [string, string | null, number?, ("amount" | "repeat" | "cancelled")?])[]): ReceiptMonth["rows"] {
+  return rows.map(([shop, amount, emails = 1, why = null as never], index) => ({
+    source: `${box.account}-receipt-source-${index}`, thread_ref: `${box.account}-receipt-${index}`, shop, sender: shop, subject: amount?.startsWith("-") ? `Your refund from ${shop}` : `Your receipt from ${shop}`,
+    received_at: new Date(Date.now() - (index + 1) * 40 * 3_600_000).toISOString(), unread: false, starred: false, refund: Boolean(amount?.startsWith("-")), amount, currency: amount ? currency : null, emails, not_counted: why ?? null,
+  }));
+}
+const MONTH = [["Fernbank Books", "42.50", 2], ["Oak Lane Home and Garden Supplies of Northfold", "189.99"], ["Metro Rides", "18.40"], ["Blue Fern Cafe", "24.60"], ["Notely", "9.99"], ["Harbor Inn", "140.00"],
+  ["Green Basket", "61.12"], ["Red Leaf", "20.00"], ["Pine Street Cinema", "31.00"], ["Lake Pharmacy", "12.75"], ["Streambox", "15.99"], ["City Parking", "6.00"], ["Hill Bakery", "8.25"],
+  ["Oak Lane Home and Garden Supplies of Northfold", "-167.99"], ["Lee Studio", null, 1, "amount"], ["Fernbank Books", "42.50", 1, "repeat"], ["Harbor Inn", "80.00", 1, "cancelled"]] as const;
+
+/** The agent's sealed records, kept in the page. */
+const records = new Map<string, { revision: number; value: unknown }>();
+export const PrivateMailStateService = {
+  read: async (_session: unknown, box: { accountId: string }, kind: string) => records.get(`${box.accountId} ${kind}`) ?? null,
+  write: async (_session: unknown, box: { accountId: string }, kind: string, value: unknown, expected: number) => {
+    records.set(`${box.accountId} ${kind}`, { revision: expected + 1, value });
+    return expected + 1;
+  },
+};
+
+/** A shop's receipt as shops write them: 600px wide, coloured, with a logo on the shop's own server. */
+const RECEIPT_HTML = `<table width="600" align="center" cellpadding="0" cellspacing="0" bgcolor="#f3efe6">
+  <tr><td align="center" bgcolor="#23483b" style="padding:24px"><img src="https://pictures.test/logo.png" width="180" height="48" alt="Oak Lane" style="color:#fff"></td></tr>
+  <tr><td style="padding:32px"><h1 style="margin:0 0 16px">Your refund is on its way</h1><table width="100%"><tr><td>Oak side table</td><td align="right">$167.99</td></tr><tr><td><b>Refund</b></td><td align="right"><b>$167.99</b></td></tr></table>
+  <p><a href="https://example.com/order" style="display:inline-block;background:#23483b;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none">See your order</a></p></td></tr></table>`;
+
 export const MailInboxService = {
+  async receiptsSince(box: FollowupMailbox): Promise<ReceiptMonth> {
+    if (options.receipts === "slow") await wait(600_000);
+    if (options.inbox === "older") throw new MailInboxNotAvailableError();
+    await wait(20);
+    if (options.receipts === "failed") throw new Error("synthetic");
+    if (options.receipts === "none") return { net: [], counted: 0, not_counted: 0, partial: false, rows: [] };
+    if (options.receipts === "large") return { net: [["USD", "1284512.40"], ["INR", "948210.00"], ["EUR", "-120.50"]].map(([currency, amount]) => ({ currency: currency!, amount: amount! })), counted: 187, not_counted: 13, partial: true, rows: [...bought(box, "USD", [["Oak Lane", "1284512.40"]]), ...bought({ ...box, account: "inr" }, "INR", [["Fernbank Books", "948210.00"]]), ...bought({ ...box, account: "eur" }, "EUR", [["Red Leaf", "-120.50"]])] };
+    return box.account === "home" ? { net: [{ currency: "$", amount: "20.00" }], counted: 1, not_counted: 0, partial: false, rows: bought(box, "$", [["Corner Shop", "20.00"]]) }
+      : { net: [{ currency: "USD", amount: "412.60" }], counted: 14, not_counted: 3, partial: false, rows: bought(box, "USD", MONTH) };
+  },
   async page(box: FollowupMailbox, input: { folder: string; query?: string; cursor?: string | null; filters?: MailFilters }): Promise<MailInboxPage> {
     asked.pages.push(input.query ?? "");
     asked.boxes.push(box.account);
@@ -102,10 +140,10 @@ export const MailInboxService = {
     if (options.inbox === "failed" || (options.inbox === "partial" && box.account === "home")) throw new Error("synthetic");
     if (options.inbox === "outdated") throw new MailInboxNotAvailableError();
     await wait(Number(options.delay ?? 20));
-    if (options.inbox === "older" && (input.folder === "important" || input.folder === "promotions")) throw new MailInboxNotAvailableError();
+    if (options.inbox === "older" && (["important", "promotions", "receipts"].includes(input.folder))) throw new MailInboxNotAvailableError();
     const drafts = input.query === "in:drafts";
     const all = drafts || input.folder === "sent" ? written(box, drafts ? 3 : 58, drafts ? "draft" : "sent") : inboxes[box.account]!.filter((row, index) =>
-      input.folder === "important" ? index % 10 < 4 : input.folder === "promotions" ? [2, 6, 9].includes(index % 10) : true);
+      input.folder === "important" ? index % 10 < 4 : ["promotions", "receipts"].includes(input.folder) ? [2, 6, 9].includes(index % 10) : true);
     const rows = options.inbox === "empty" ? [] : all.filter((row) => !deleted.has(row.source) &&
       (["all", "sent"].includes(input.folder) || !archived.has(row.source)) && (drafts || !input.query || matches(row, box.account, input.query)) && passes(row, input.filters));
     const plain = input.folder === "inbox" && !input.query;
@@ -152,7 +190,7 @@ export const MailFollowupsService = {
         source: index ? `${source}-${index}` : source, subject: row?.subject ?? "Follow-up", sender: index % 2 ? "You" : row?.sender ?? "Maya Rao",
         to: "neha@northwind.example", received_at: new Date(Date.parse(row?.received_at ?? new Date().toISOString()) - index * 7_200_000).toISOString(),
         body: `Hi Neha,\n\n${row?.preview ?? "I will send it this week."}\n\nThe details are at https://example.com/plan if you want to look before we speak.\n\nThanks,\n${(row?.sender ?? "Maya").split(" ")[0]}`,
-        body_truncated: false, files: index === 0 && row?.has_attachment ? ["Floor plan v3.pdf"] : [],
+        body_truncated: false, ...(row ? {} : { html: RECEIPT_HTML }), files: index === 0 && row?.has_attachment ? ["Floor plan v3.pdf"] : [],
       })).reverse(),
     };
   },

@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 
 import styles from "./mail-thread.module.css";
 
-/** Smaller than this, a wide email is scrolled sideways instead of shrunk further. */
-const SMALLEST = 0.5;
+/** Smaller than this, a wide email is scrolled sideways instead of shrunk further. 600px still fits a window on a 360px phone. */
+const SMALLEST = 0.45;
 
 /**
  * An email with its sender's formatting, as tall as its content. Nothing in it can run: the sandbox

@@ -24,7 +24,7 @@ describe("Gmail workspace navigation", () => {
     render(<><MailTabs value="important" onChange={onChange} /><MailControls value="important" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Inbox", "Follow-ups"]);
     expectMailPlace("Important");
-    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Important", "Promotions", "Sent", "Drafts, 2"]);
+    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Important", "Promotions", "Receipts", "Sent", "Drafts, 2"]);
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Sent" }));
     expect(onChange).toHaveBeenLastCalledWith("sent");
     openMailMenu();
@@ -47,10 +47,8 @@ describe("Gmail workspace navigation", () => {
 
   it("puts every list under the Inbox tab, and never offers KYC as one", () => {
     expect(gmailWorkspaceView("kyc")).toBe("overview");
-    // An old link to Receipts, which are gone.
-    expect(gmailWorkspaceView("receipts")).toBe("overview");
     expect(gmailWorkspaceTab("followups")).toBe("followups");
-    for (const place of ["inbox", "important", "promotions", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
+    for (const place of ["inbox", "important", "promotions", "receipts", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
   });
 
   it("keeps the Overview and Follow-ups mounted as one panel, and hides it over the lists", () => {

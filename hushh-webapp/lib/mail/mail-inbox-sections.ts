@@ -2,12 +2,13 @@ import type { MailFolder } from "./mail-inbox-model";
 
 /**
  * The lists of email. The Inbox lists everything in it; Important and Promotions are parts
- * of it. Drafts are found the way a search finds them, so any agent can list them.
+ * of it. Receipts are found in all mail by the agent. Drafts are found the way a search finds them, so any agent can list them.
  */
 export const mailSections = [
   { value: "inbox", label: "Inbox", list: { folder: "inbox" }, gmail: "inbox" },
   { value: "important", label: "Important", list: { folder: "important" }, gmail: "imp" },
   { value: "promotions", label: "Promotions", list: { folder: "promotions" }, gmail: "category/promotions" },
+  { value: "receipts", label: "Receipts", list: { folder: "receipts" }, gmail: "search/category%3Apurchases" },
   { value: "sent", label: "Sent", list: { folder: "sent" }, gmail: "sent" },
   { value: "drafts", label: "Drafts", list: { folder: "all", query: "in:drafts" }, gmail: "drafts" },
 ] as const satisfies readonly {
@@ -36,6 +37,6 @@ export const mailTab = (place: MailPlace): MailTab => (place === "overview" || p
 /** What the menu beside search offers under the Inbox tab. Main is everything in the Inbox. */
 export const inboxMenu = [
   { value: "inbox", label: "Main" }, { value: "important", label: "Important" }, { value: "promotions", label: "Promotions" },
-  { value: "sent", label: "Sent" }, { value: "drafts", label: "Drafts" },
+  { value: "receipts", label: "Receipts" }, { value: "sent", label: "Sent" }, { value: "drafts", label: "Drafts" },
 ] as const satisfies readonly { value: MailSection; label: string }[];
 export const placeLabel = (place: MailPlace) => mailSection(place)?.label ?? mailTabs.find(({ value }) => value === place)!.label;

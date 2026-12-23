@@ -4,7 +4,7 @@ import { z } from "zod";
 export const MAIL_PAGE_SIZE = 50;
 
 /** Important and Promotions are parts of the Inbox, which itself always lists everything in it. */
-export const mailFolders = ["inbox", "important", "promotions", "sent", "all"] as const;
+export const mailFolders = ["inbox", "important", "promotions", "receipts", "sent", "all"] as const;
 export type MailFolder = (typeof mailFolders)[number];
 
 /** Every action is reversible: Trash is recoverable in Gmail, and nothing here deletes for good. */
