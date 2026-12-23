@@ -22,7 +22,7 @@ for (const width of [320, 360, 390, 768, 1280]) {
       await page.goto("http://localhost/hero");
       await awaitProductFont(page);
       const heroes = page.locator("[data-mail-hero]");
-      await expect(heroes).toHaveCount(4);
+      await expect(heroes).toHaveCount(7);
       const measured = await heroes.evaluateAll((elements) => elements.map((element) => {
         const hero = element.getBoundingClientRect();
         const art = element.querySelector(":scope > svg")!.getBoundingClientRect();

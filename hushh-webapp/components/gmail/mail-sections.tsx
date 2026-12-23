@@ -1,15 +1,27 @@
 "use client";
 
+import { useRef, type ComponentProps, type ReactNode } from "react";
+
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { mailTab, mailTabs, type MailPlace } from "@/lib/mail/mail-inbox-sections";
+import { AlertCircle, ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Percent, RefreshCw, Search, Send } from "@/components/icons";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
+import brief from "./mail-brief.module.css";
+import { useMailboxItems } from "./mail-header";
+import { useMailBanner } from "./mail-hero";
+import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
 import workspace from "./mail-workspace.module.css";
 
+const ICONS = { inbox: Inbox, important: AlertCircle, promotions: Percent, sent: Send, drafts: FileText } satisfies Record<MailSection, typeof Inbox>;
+const ROW = `${brief.accountRow} min-h-12 rounded-[var(--mail-radius-inner)] px-3.5 text-sm`;
+/** What a number beside a name counts, for someone who only hears it. */
+const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
 const TABS = mailTabs.map((tab) => ({ ...tab, href: ROUTES.GMAIL }));
 
-/** Overview and Follow-ups, in the top bar. */
+/** Overview, Inbox and Follow-ups, in the top bar. */
 export function MailTabs({ value, onChange }: { value: MailPlace; onChange?: (place: MailPlace) => void }) {
   return (
     <NativeMailReactOnly>
@@ -22,4 +34,116 @@ export function MailTabs({ value, onChange }: { value: MailPlace; onChange?: (pl
       </TopBarRouteExtension>
     </NativeMailReactOnly>
   );
+}
+
+/** Whether rows are short, and how to change that. */
+export type MailCompact = { on: boolean; onChange: (on: boolean) => void };
+
+/** Which list is open, as its icon, and the others by name; then how the list looks and whose mail it is. The banner above says the name of the open one. */
+function InboxMenu({ value, onChange, counts = {}, snoozed, compact, onCheck }: {
+  /** Null while a search over all mail is open, which belongs to no list. */
+  value: MailSection | null;
+  onChange?: (place: MailSection) => void;
+  counts?: Partial<Record<MailSection, number | null>>;
+  snoozed?: { count: number; onOpen: () => void };
+  compact?: MailCompact;
+  /** Offered here once the banner that has it is dismissed. */
+  onCheck?: () => void;
+}) {
+  const mailboxes = useMailboxItems();
+  const [banner] = useMailBanner();
+  const Open = value ? ICONS[value] : Search;
+  const label = inboxMenu.find((list) => list.value === value)?.label ?? "Results";
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button ref={trigger} type="button" className={styles.menu} title={label} aria-label={`${label}. Choose a list`}><Open aria-hidden="true" /><ChevronDown aria-hidden="true" /></button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent data-one-type-scale="16-14-12" align="start" sideOffset={6} collisionPadding={16}
+        // The button is at the top of the page, so focusing it must not scroll the list away from where it was left.
+        onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus({ preventScroll: true }); }}
+        className={`${workspace.typography} ${workspace.portal} ${brief.accountMenu} ${styles.choices}`}>
+        <DropdownMenuRadioGroup aria-label="Lists" value={value ?? ""} onValueChange={(next) => onChange?.(next as MailSection)}>
+          {inboxMenu.map(({ value: name, label: text }) => {
+            const Icon = ICONS[name];
+            const count = counts[name];
+            return (
+              <DropdownMenuRadioItem key={name} value={name} aria-label={count ? `${text}, ${count.toLocaleString()}${COUNTED[name] ?? ""}` : text}
+                className={`${ROW} pl-3.5 [&>span:first-child]:hidden`}>
+                <Icon aria-hidden="true" className="size-[18px]" />
+                <span className={`${brief.accountEmail} flex-1`}>{text}</span>
+                <span className={brief.accountMeta}>
+                  {count ? <b>{count.toLocaleString()}</b> : null}
+                  {name === value ? <CheckCircle2 aria-hidden="true" className="size-5 text-[color:var(--app-accent)]" /> : null}
+                </span>
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+        {snoozed?.count ? (
+          <>
+            <DropdownMenuSeparator className={brief.menuRule} />
+            <DropdownMenuItem aria-label={`Snoozed, ${snoozed.count}`} onSelect={snoozed.onOpen} className={ROW}>
+              <Clock aria-hidden="true" className="size-[18px]" />
+              <span className={`${brief.accountEmail} flex-1`}>Snoozed</span>
+              <span className={brief.accountMeta}><b>{snoozed.count.toLocaleString()}</b></span>
+            </DropdownMenuItem>
+          </>
+        ) : null}
+        {compact || (onCheck && !banner) ? <DropdownMenuSeparator className={brief.menuRule} /> : null}
+        {onCheck && !banner ? (
+          <DropdownMenuItem onSelect={onCheck} className={ROW}>
+            <RefreshCw aria-hidden="true" className="size-[18px]" />
+            <span className={`${brief.accountEmail} flex-1`}>Check for new mail</span>
+          </DropdownMenuItem>
+        ) : null}
+        {compact ? (
+          <DropdownMenuCheckboxItem checked={compact.on} onCheckedChange={compact.onChange} className={`${ROW} pl-3.5 [&>span:first-child]:hidden`}>
+            <ArrowsInLineVertical aria-hidden="true" className="size-[18px]" />
+            <span className={`${brief.accountEmail} flex-1`}>Compact view</span>
+            {compact.on ? <CheckCircle2 aria-hidden="true" className="size-5 text-[color:var(--app-accent)]" /> : null}
+          </DropdownMenuCheckboxItem>
+        ) : null}
+        {mailboxes ? <><DropdownMenuSeparator className={brief.menuRule} />{mailboxes}</> : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The one row of controls under the Inbox's banner: which list, search, what the list offers, Compose. On a phone
+ * Compose floats near the thumb. Choosing emails takes the row over until it is done.
+ */
+export function MailControls({ value, onChange, counts, snoozed, compact, onCheck, compose, tools, choosing, children }: {
+  /** Null while the results of a search are open. */
+  value: MailSection | null;
+  onChange?: (place: MailPlace) => void;
+  counts?: Partial<Record<MailSection, number | null>>;
+  snoozed?: { count: number; onOpen: () => void };
+  compact?: MailCompact;
+  onCheck?: () => void;
+  compose?: ReactNode;
+  tools?: ReactNode;
+  choosing?: ReactNode;
+  /** The search. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className={styles.controls}>
+      {/* Kept while choosing, so the search holds what was typed. */}
+      <div className={styles.row} hidden={Boolean(choosing)}>
+        <InboxMenu value={value} onChange={onChange} counts={counts} snoozed={snoozed} compact={compact} onCheck={onCheck} />
+        <div className={styles.search}>{children}</div>
+        {tools}
+        {compose ? <div className={styles.compose}>{compose}</div> : null}
+      </div>
+      {choosing ? <div className={styles.row}>{choosing}</div> : null}
+    </div>
+  );
+}
+
+/** A round button in the row of controls. */
+export function MailControl({ label, icon: Icon, ...button }: { label: string; icon: typeof Inbox } & Omit<ComponentProps<"button">, "children">) {
+  return <button type="button" title={label} aria-label={label} {...button} className={styles.control}><Icon aria-hidden="true" /></button>;
 }

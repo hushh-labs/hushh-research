@@ -35,6 +35,7 @@ import { receiptStoreVersion } from "@/lib/mail/receipt-store";
 import { GmailVerificationOnboarding } from "@/components/gmail/gmail-verification-onboarding";
 import {
   MailPlaces,
+  gmailWorkspaceTab,
   gmailWorkspaceView,
   type GmailWorkspace,
 } from "@/components/gmail/gmail-workspace-navigation";
@@ -45,8 +46,10 @@ import { MailBriefPanel } from "@/components/gmail/mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "@/components/gmail/mail-brief-why";
 import type { DraftRequest } from "@/components/gmail/mail-brief";
 import { useMailWorkspacePlace } from "@/components/gmail/use-mail-workspace-place";
-import { MailTabs } from "@/components/gmail/mail-sections";
-import { placeLabel } from "@/lib/mail/mail-inbox-sections";
+import { MailFrame, MailInboxInGmail, MailInboxLoading } from "@/components/gmail/mail-inbox-frame";
+import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
+import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
+import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
 import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
@@ -1098,7 +1101,9 @@ function MailPageContent({
           ? isConnected
             ? "This workspace helps you import KYC details, monitor new requests, and review every reply before sending."
             : "Connect Gmail here to find KYC requests and manage the identity details used in replies."
-          : workspace === "followups"
+          : gmailWorkspaceTab(workspace) === "inbox"
+            ? `This workspace lists ${workspace === "inbox" ? "the inbox" : title} by conversation, 50 at a time, and lets you search all mail, write, and open, reply to or star each email.`
+            : workspace === "followups"
               ? "This workspace shows what you are waiting on someone else for, each with the email behind it, and what is done."
             : "This workspace shows what needs your attention, reminders and what changed, each with the email behind it, and lets you reply with a draft you review before sending.";
       const activeControl =
@@ -1373,6 +1378,11 @@ function MailPageContent({
     { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null && !loadingStatus, run: () => setShowDisconnectConfirm(true) },
   ] });
   if (isConnected && (workspace === "overview" || workspace === "followups")) nativeRoot.push(...attentionSections());
+  if (isConnected && gmailWorkspaceTab(workspace) === "inbox") nativeRoot.push(
+    { key: "inbox", title: "Inbox", rows: mailSections.map(({ value, label, gmail: place }) => (
+      { key: `inbox-${value}`, label, detail: "Opens in Gmail", enabled: Boolean(mailboxAddress), run: () => openGmailInbox(mailboxAddress, place) })) },
+    { key: "tools", rows: [{ key: "compose", label: "Write with One", run: handleComposeMail }] },
+  );
   if (journeyVariant === "onboarding" && onFinishSetup && onSkipSetup) nativeRoot.push({ key: "setup", rows: [{
     key: "setup", label: isConnected ? "Finish Mail setup" : "Skip Mail setup", enabled: gmailActionBusy === null && !finishingSetup && !skippingSetup,
     run: isConnected ? onFinishSetup : onSkipSetup,
@@ -1545,7 +1555,13 @@ function MailPageContent({
             <MailboxProvider value={mailboxChoice}>
             <MailPlaces
               value={workspace}
-              mail={<MailTabs value={mailPlace} onChange={setWorkspace} />}
+              mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
+                : privateMail && privateMailbox ? (
+                  <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
+                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })
+                      .then(() => { if (mailSession?.viewAll) mailSession.choose("all"); })} />
+                ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
+                : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >
               {mailSession?.resolving ? <MailHero variant="overview"><h2>Your mail</h2></MailHero>
                 : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} view={view}
@@ -1621,7 +1637,7 @@ function MailPageContent({
   );
   // The KYC screen has no native presentation of its own: with no owner the native layer stays off and the web screen shows.
   return <NativeMailRoute frame={nativeFrame} model={{ owner: standaloneKyc || privateMail ? null : userId, onboarding: journeyVariant === "onboarding", view: workspace,
-    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || workspace === "kyc" && !isConnected, webChild: showVaultUnlock, root: nativeRoot,
+    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || gmailWorkspaceTab(workspace) === "inbox" || workspace === "kyc" && !isConnected, webChild: showVaultUnlock, root: nativeRoot,
     confirmation: showDisconnectConfirm ? { title: "Disconnect Gmail?", description: "Stops Mail access, and deletes saved receipts and summaries from Hussh. Information saved to private memory stays.",
       confirm: { key: "disconnect-confirm", label: "Disconnect", destructive: true, enabled: gmailActionBusy !== "disconnect", pending: gmailActionBusy === "disconnect", run: async () => { await handleDisconnectGmail(); } },
       cancelLabel: "Keep connected", cancel: () => setShowDisconnectConfirm(false) } : undefined }}>{content}</NativeMailRoute>;

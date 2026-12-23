@@ -41,7 +41,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           body: `<!doctype html><html class="${theme}" data-workspace="${workspace}" data-brief-rise="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
         }));
         await page.goto("http://localhost/mail-workspace");
-        await expect(mailTab(page, "Overview")).toBeAttached();
+        await expect(mailTab(page, "Inbox")).toBeAttached();
         await awaitProductFont(page);
         const frame = page.locator(".app-page-shell");
         const geometry = await frame.evaluate(element => ({ width: element.getBoundingClientRect().width, gutter: parseFloat(getComputedStyle(element).paddingLeft) }));
@@ -122,7 +122,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
 // The fixed layer behind the top bar reaches past the search row's top. At rest it must not paint over it.
 for (const width of [390, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    for (const workspace of ["overview", "followups"] as const) {
+    for (const workspace of ["overview", "inbox", "followups"] as const) {
       test(`the top bar leaves the banner of ${workspace} whole at ${width}px (${theme})`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
@@ -174,7 +174,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       }));
       await page.goto("http://localhost/mail-workspace");
       await awaitProductFont(page);
-      await expect(mailTab(page, "Overview")).toHaveCount(0);
+      await expect(mailTab(page, "Inbox")).toHaveCount(0);
       await expect(page.getByRole("tab")).toHaveCount(0);
       await expect(page.getByTestId("mail-header")).toHaveCount(0);
       await expect(page.getByTestId("attention-card")).toHaveCount(0);
@@ -223,7 +223,7 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
     body: `<!doctype html><html ${input.attrs ?? ""} class="${input.theme ?? "light"}" data-workspace="overview" data-overview="${input.scenario ?? "populated"}" ${input.shell ? 'data-shell="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-workspace");
-  await expect(mailTab(page, "Overview")).toBeAttached();
+  await expect(mailTab(page, "Inbox")).toBeAttached();
   await awaitProductFont(page);
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
 }
@@ -532,7 +532,7 @@ for (const width of [350, 351, 620, 621, 767]) {
       body: `<!doctype html><html class="light" data-workspace="overview"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/mail-workspace");
-    await expect(mailTab(page, "Overview")).toBeAttached();
+    await expect(mailTab(page, "Inbox")).toBeAttached();
     const gutter = await page.locator(".app-page-shell").evaluate(element => parseFloat(getComputedStyle(element).paddingLeft));
     expect(gutter).toBe(await sharedReadingGutter(page));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -894,11 +894,12 @@ test("every Mail banner is on screen in the same moment its place is chosen", as
   const times: number[] = [];
   for (const [tab, name] of [
     [mailTab(page, "Follow-ups"), "followups"], [mailTab(page, "Overview"), "overview"],
+    [mailTab(page, "Inbox"), "inbox"],
   ] as const) {
     const elapsed = await tab.evaluate((button, variant) => {
       const banner = () => document.querySelector('[data-mail-hero="' + variant + '"]');
-      // Overview and Follow-ups stay mounted.
-      if (!banner()) throw new Error("Banner was not retained");
+      // Overview and Follow-ups stay mounted. The Inbox's banner is drawn by the press itself.
+      if (variant !== "inbox" && !banner()) throw new Error("Banner was not retained");
       const start = performance.now();
       button.click();
       return new Promise<number>((resolve) => queueMicrotask(() => {

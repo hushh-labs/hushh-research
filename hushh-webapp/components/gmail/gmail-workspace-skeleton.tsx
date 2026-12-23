@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { SurfaceInset, SurfaceStack } from "@/components/app-ui/surfaces";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MailHero } from "./mail-hero";
-import { MailTabs } from "./mail-sections";
+import { MailInboxLoading } from "./mail-inbox-frame";
 import mailStyles from "./mail-workspace.module.css";
 
 /**
@@ -38,7 +38,7 @@ export function GmailWorkspaceSkeleton({
         </AppPageHeaderRegion>
         <AppPageContentRegion>
           <div className={mailStyles.places} inert>
-            <MailTabs value="overview" />
+            <MailInboxLoading place="overview" onPlace={() => undefined} />
             <MailHero variant="overview"><h2>Your mail</h2></MailHero>
           </div>
         </AppPageContentRegion>

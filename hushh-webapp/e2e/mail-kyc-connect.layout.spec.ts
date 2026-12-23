@@ -79,7 +79,7 @@ for (const theme of ["light", "dark"] as const)
         await expect(overview.getByRole("heading", { name: revoked ? "Reconnect Gmail" : "Gmail not connected", exact: true })).toBeVisible();
         if (revoked) await expect(overview).toContainText("Refresh access to keep reading your mail.");
 
-        for (const view of ["Follow-ups", "Overview"]) {
+        for (const view of ["Inbox", "Follow-ups", "Overview"]) {
           await goToMail(page, view);
           const panel = page.getByRole("region", { name: view, exact: true });
           const card = panel.getByTestId("mail-connection-status");
@@ -101,6 +101,19 @@ for (const theme of ["light", "dark"] as const)
           await page.screenshot({ path: path.join(shotDir, `mail-kyc-connect-${width}-${theme}.png`), fullPage: false });
         }
       });
+
+test("leaving Overview retains its pane and limits Connect to the place on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await open(page, "light");
+  await expect(page.getByRole("region", { name: "Overview", exact: true }).getByTestId("mail-connection-status")).toBeVisible();
+  await goToMail(page, "Inbox");
+  await expect(page.getByRole("region", { name: "Inbox", exact: true })).toBeVisible();
+  const inactive = page.locator('section[aria-label="Overview"]');
+  await expect(inactive).toBeAttached();
+  await expect(inactive).toBeHidden();
+  await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toHaveCount(1);
+  await expect(page.getByTestId("kyc-connects")).toHaveText("0");
+});
 
 test("Mail stays in the place that was chosen during sideways drag and sideways scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 852 });
