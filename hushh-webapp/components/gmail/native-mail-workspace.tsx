@@ -47,8 +47,8 @@ export function NativeMailLayer(props: { active: boolean; title: string; section
   confirmation?: MailNativeConfirmation; webChild?: boolean; fallback: ReactNode }) {
   const scope = useContext(MailPresentation);
   if (!scope?.enabled || !props.active) return props.fallback;
-  const tabs = (["overview", "followups", "receipts"] as const).map(view => ({ key: view,
-    label: view === "overview" ? "Overview" : view === "followups" ? "Follow-ups" : "Receipts", selected: gmailWorkspaceTab(scope.model.view) === view,
+  const tabs = (["overview", "followups"] as const).map(view => ({ key: view,
+    label: view === "overview" ? "Overview" : "Follow-ups", selected: gmailWorkspaceTab(scope.model.view) === view,
     run: () => scope.model.selectView(view),
   }));
   return <NativeWorkspaceSurface {...props} owner={scope.model.owner!} workspace="mail" current={scope.current}

@@ -79,7 +79,7 @@ final class NativeDrawerModel: ObservableObject {
     var pendingSequence: Int?
     var choose: ((String, String?, String?) -> Bool)?
     var close: (() -> Void)?
-    var requestDelete: ((NativeDrawerRow, NativeDrawerProjection) -> Void)?
+    var requestChatConfirmation: ((NativeDrawerRow, NativeDrawerProjection) -> Void)?
     private let menus = NSHashTable<NativeDrawerMenuControl>.weakObjects()
     private var retiringMenus = [ObjectIdentifier: NativeDrawerMenuControl]()
     func registerMenu(_ menu: NativeDrawerMenuControl) { menus.add(menu) }
@@ -171,9 +171,9 @@ final class NativeDrawerModel: ObservableObject {
     }
     func showDetails(_ row: NativeDrawerRow, mode: String, from state: NativeDrawerProjection) {
         guard currentMenuRow(row, in: state) else { return }
-        if mode == "delete" {
-            guard row.deleteActionId != nil, interactionEnabled, !choicePending else { return }
-            requestDelete?(row, state)
+        if mode == "delete" || mode == "clear" {
+            guard (mode == "clear" ? row.clearMainActionId : row.deleteActionId) != nil else { return }
+            requestChatConfirmation?(row, state)
             return
         }
         details(row)
@@ -462,7 +462,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
     private var readmissionTimeout: DispatchWorkItem?
     private var retirementCompletions = [() -> Void]()
     private var detached = false
-    private var deleteConfirmation: HushhNativeChromePresenter?
+    private var chatConfirmation: HushhNativeChromePresenter?
     var isolation: ((Bool) -> Void)?
     var invalidateInteractions: (() -> Void)?
     var requestReadmission: (() -> Void)?
@@ -562,7 +562,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
         view.addGestureRecognizer(pan)
         model.close = { [weak self] in self?.close() }
         model.navigationDidSettle = { [weak self] in self?.schedulePresentationCompletion() }
-        model.requestDelete = { [weak self] row, state in self?.confirmDelete(row, from: state) }
+        model.requestChatConfirmation = { [weak self] row, state in self?.confirmChatAction(row, from: state) }
         applyAppearance()
         pose(0)
     }
@@ -629,7 +629,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
     func update(_ projection: NativeDrawerProjection) {
         guard !motion.retired, model.projection.identity == projection.identity else { return }
         if projection.updateSequence != model.projection.updateSequence || !projection.open || !projection.enabled {
-            deleteConfirmation?.retire {}
+            chatConfirmation?.retire {}
         }
         let changedOpen = model.projection.open != projection.open
         let contentHandoff = changedOpen && projection.family == "profile" &&
@@ -751,11 +751,15 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
         guard !intentPending, !awaitingReadmission, model.projection.allows(action: "close", row: nil) else { return }
         settle(open: false, userIntent: true)
     }
-    private func confirmDelete(_ row: NativeDrawerRow, from state: NativeDrawerProjection) {
-        guard deleteConfirmation == nil, presentedViewController == nil, model.interactionEnabled,
-              let action = row.deleteActionId, model.projection.allows(action: "row", row: action) else { return }
+    private func confirmChatAction(_ row: NativeDrawerRow, from state: NativeDrawerProjection) {
+        guard chatConfirmation == nil, presentedViewController == nil, model.interactionEnabled,
+              let action = row.clearMainActionId ?? row.deleteActionId, model.projection.allows(action: "row", row: action) else { return }
         view.endEditing(true)
-        let alert = UIAlertController(title: "Delete chat?", message: "This chat will be removed from your history.", preferredStyle: .alert)
+        let clearing = row.clearMainActionId != nil
+        let alert = UIAlertController(title: clearing ? "Clear main chat?" : "Delete chat?",
+            message: clearing
+                ? "This permanently clears the messages in Main chat. Your saved Memory and other chats stay untouched."
+                : "This chat will be removed from your history.", preferredStyle: .alert)
         let presenter = HushhNativeChromePresenter(parent: self, controller: alert, updateSequence: state.updateSequence) { [weak self] _, sequence in
             guard let self, !self.motion.retired, self.model.interactionEnabled,
                   self.model.projection.identity == state.identity,
@@ -764,11 +768,13 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
             _ = self.model.choice("row", row: action)
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak presenter] _ in presenter?.choose(nil) })
-        alert.addAction(UIAlertAction(title: "Delete chat", style: .destructive) { [weak presenter] _ in presenter?.choose("delete") })
+        alert.addAction(UIAlertAction(title: clearing ? "Clear chat" : "Delete chat", style: .destructive) { [weak presenter] _ in
+            presenter?.choose(clearing ? "clear" : "delete")
+        })
         alert.overrideUserInterfaceStyle = model.projection.appearance == "dark" ? .dark : .light
-        deleteConfirmation = presenter
+        chatConfirmation = presenter
         presenter.didRetire = { [weak self, weak presenter] in
-            if self?.deleteConfirmation === presenter { self?.deleteConfirmation = nil }
+            if self?.chatConfirmation === presenter { self?.chatConfirmation = nil }
         }
         presenter.present()
     }
@@ -870,7 +876,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
         presentationDidSettle = nil
         requestReadmission = nil
         requestRecovery = nil
-        model.requestDelete = nil
+        model.requestChatConfirmation = nil
         model.search = ""; model.clearDetails()
         invalidateInteractions = nil
         model.update(model.projection.cleared)
@@ -878,7 +884,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
         // Removing a trigger/host does not prove UIKit's menu disappeared.
         // Keep containment until its disappearance animator completes.
         model.dismissMenus { [self] in
-            if let deleteConfirmation { deleteConfirmation.retire { [self] in detachRetiredPresentation() } }
+            if let chatConfirmation { chatConfirmation.retire { [self] in detachRetiredPresentation() } }
             else { detachRetiredPresentation() }
         }
     }
@@ -1128,18 +1134,22 @@ struct NativeDrawerContent: View {
     }
     private func pinnedOne(_ row: NativeDrawerRow) -> some View {
         let accent = Color(uiColor: HushhNativeControlAppearance.color(model.projection.accentHex) ?? .systemOrange)
-        return Button { model.choice("row", row: row.id) } label: {
-            HStack(spacing: 6) {
-                HStack(spacing: 0) { Text("hu"); Text("ssh").foregroundStyle(accent) }.font(.headline.bold())
-                Text(row.label).font(.headline)
-                Spacer(minLength: 4)
-                if let detail = row.detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-                if let waiting = row.trailing { Text(waiting).font(.caption.bold()).monospacedDigit().foregroundStyle(accent) }
-            }.padding(.horizontal, 14).frame(minHeight: 44)
-                .background(Color(uiColor: row.selected == true ? .secondarySystemFill : .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.plain).disabled(!row.enabled)
-            .accessibilityLabel(row.label).accessibilityValue([row.detail, row.trailing.map { "\($0) waiting" }].compactMap { $0 }.joined(separator: ", "))
-            .accessibilityAddTraits(row.selected == true ? .isSelected : []).accessibilityIdentifier("native-history-row-one-stream")
+        return HStack(spacing: 0) {
+            Button { model.choice("row", row: row.id) } label: {
+                HStack(spacing: 6) {
+                    HStack(spacing: 0) { Text("hu"); Text("ssh").foregroundStyle(accent) }.font(.headline.bold())
+                    Text(row.label).font(.headline)
+                    Spacer(minLength: 4)
+                    if let detail = row.detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+                    if let waiting = row.trailing { Text(waiting).font(.caption.bold()).monospacedDigit().foregroundStyle(accent) }
+                }.padding(.leading, 14).padding(.trailing, row.clearMainActionId == nil ? 14 : 0).frame(minHeight: 44)
+            }.buttonStyle(.plain).disabled(!row.enabled || row.pending == true)
+                .accessibilityLabel(row.label).accessibilityValue([row.detail, row.trailing.map { "\($0) waiting" }].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(row.selected == true ? .isSelected : []).accessibilityIdentifier("native-history-row-one-stream")
+            if row.clearMainActionId != nil {
+                NativeDrawerRowMenu(model: model, row: row).frame(width: 44, height: 44)
+            }
+        }.background(Color(uiColor: row.selected == true ? .secondarySystemFill : .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14))
     }
     private func historyLabel(_ label: String) -> Text {
         guard let query = model.projection.historySearch?.query.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1661,9 +1671,10 @@ struct NativeDrawerRowMenu: UIViewRepresentable {
             }
             actions.append(UIMenu(title: "Category", image: UIImage(systemName: "tag"), children: choices))
         }
-        if row.deleteActionId != nil {
-            actions.append(UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak button, weak model] _ in
-                button?.afterDismissal { model?.showDetails(row, mode: "delete", from: state) }
+        if row.deleteActionId != nil || row.clearMainActionId != nil {
+            let clearing = row.clearMainActionId != nil
+            actions.append(UIAction(title: clearing ? "Clear chat" : "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak button, weak model] _ in
+                button?.afterDismissal { model?.showDetails(row, mode: clearing ? "clear" : "delete", from: state) }
             })
         }
         button.menu = UIMenu(children: actions)

@@ -46,6 +46,19 @@ UPSERT_EXPORT_V2 = """INSERT INTO consent_exports(
                          expires_at=EXCLUDED.expires_at,export_id=EXCLUDED.export_id"""
 
 
+async def delete_purchase_export(connection: Any, *, owner_user_id: str, request_id: str) -> None:
+    """Remove the stored export of an ended purchase in the caller's transaction.
+
+    A purchase owns exactly one request, so this never reaches a free grant or
+    another purchase. Refresh jobs follow by cascade. Safe to repeat.
+    """
+    await connection.execute(
+        "DELETE FROM consent_exports WHERE grant_id=$1 AND user_id=$2",
+        request_id,
+        owner_user_id,
+    )
+
+
 STAGED_REFRESH_CANDIDATES = """SELECT e.consent_token,e.scope,e.expires_at,e.scope_handle,
                              e.envelope_version,e.refresh_policy,p.consent_token_hash,
                              (NULLIF(e.wrapped_key_bundle->>'wrapped_export_key','') IS NOT NULL

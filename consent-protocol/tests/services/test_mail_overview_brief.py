@@ -197,6 +197,10 @@ def test_a_supported_follow_up_keeps_the_mails_own_person_date_and_source():
     assert (source.account, source.message_id) == (ACCOUNT, "g-promise")
     assert item["evidence"][0]["source_id"] == item["action"]["source_id"]
     assert item["evidence"][0]["sender_address"] == _promise_rows()[0]["from_address"]
+    # The moment, not only the day, so a screen can say "7:57 am".
+    sent = datetime.fromisoformat(item["evidence"][0]["at"])
+    assert sent.tzinfo is not None
+    assert sent.date().isoformat() == item["evidence"][0]["on"]
     assert "g-promise" not in json.dumps(item) and "th-a" not in json.dumps(item)
 
 
@@ -919,6 +923,56 @@ def test_a_number_in_an_update_must_come_from_its_quotes():
     result = verify_brief(_raw(updates=[inflated]), packet, owner_user_id=OWNER, account=ACCOUNT)
     assert result["updates"] == []
     assert result["rejected"] == {"number_not_in_quote": 1}
+
+
+def _order_found(subject="Your order FB9921", title="Collect order FB9921"):
+    said = "Your order is ready at the shop and will be kept for you until 26 December 2026."
+    row = _row(
+        "o1",
+        name="Fernbank Books",
+        address="orders@fernbank.example.com",
+        subject=subject,
+        text=said,
+    )
+    packet = build_packet([row], now=NOW)
+    proof = {"ref": packet.messages[0].ref, "quote": said}
+    found = {"thread": packet.messages[0].thread, "title": title}
+    line = "Kept at the shop until 26 December 2026."
+    update = found | {"kind": "received", "line": line, "after": proof, "action": "none"}
+    reminder = found | {
+        "kind": "deadline",
+        "reason": line,
+        "date": "2026-12-26",
+        "date_text": "26 December 2026",
+        "evidence": [proof],
+    }
+    return mail_overview_brief.verify_items(
+        _raw(updates=[update]) | {"reminders": [reminder]},
+        packet,
+        owner_user_id=OWNER,
+        account=ACCOUNT,
+    )
+
+
+def test_an_order_number_from_the_subject_does_not_throw_the_finding_away():
+    result = _order_found()
+    assert [row["title"] for row in result["updates"]] == ["Collect order FB9921"]
+    assert [row["event_date"] for row in result["reminders"]] == ["2026-12-26"]
+    assert result["rejected"] == {}
+
+
+@pytest.mark.parametrize(
+    ("subject", "title"),
+    [
+        ("Your order FB9921", "Collect order FB9922"),
+        # A reply carries the subject of an earlier email, which may no longer be true.
+        ("Re: Your order FB9921", "Collect order FB9921"),
+    ],
+)
+def test_a_number_the_cited_email_did_not_write_itself_is_still_refused(subject, title):
+    result = _order_found(subject, title)
+    assert result["updates"] == [] and result["reminders"] == []
+    assert result["rejected"] == {"number_not_in_quote": 2}
 
 
 def test_a_thank_you_is_offered_only_for_an_approval_or_confirmation():
