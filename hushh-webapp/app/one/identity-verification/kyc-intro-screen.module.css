@@ -159,7 +159,7 @@
   cursor: pointer;
   transition:
     background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
-    transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
 }
 
 .continueButton:hover {
@@ -167,7 +167,7 @@
 }
 
 .continueButton:active {
-  transform: scale(0.99);
+  opacity: 0.9;
 }
 
 .continueButton:focus-visible {
@@ -179,9 +179,5 @@
   .skipButton,
   .continueButton {
     transition: none;
-  }
-
-  .continueButton:active {
-    transform: none;
   }
 }
