@@ -35,14 +35,14 @@ export function ResearchLanding() {
                 <FileText className="size-4" />
               </div>
               <div className="min-w-0 flex-1">
-                <span className="block text-[15px] font-medium text-foreground transition-opacity group-hover:opacity-80">
+                <span className="block text-one-label font-medium text-foreground transition-opacity group-hover:opacity-80">
                   PCHP Specification
                 </span>
-                <span className="mt-0.5 block text-sm leading-5 text-muted-foreground">
+                <span className="mt-0.5 block text-one-caption text-muted-foreground">
                   Protocol, scopes, encryption, and conformance.
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-1 text-sm font-medium text-muted-foreground">
+              <div className="flex shrink-0 items-center gap-1 text-one-action font-medium text-muted-foreground">
                 <span className="hidden sm:inline">Read</span>
                 <ArrowRight className="size-4" />
               </div>
@@ -56,9 +56,9 @@ export function ResearchLanding() {
               <li key={post.slug}>
                 <Link
                   href={`${ROUTES.BLOG}/${post.slug}`}
-                  className="group flex min-h-11 items-center justify-between gap-4 py-2.5 text-[15px] font-medium text-foreground"
+                  className="group flex min-h-11 items-center justify-between gap-4 py-2.5 text-one-label font-medium text-foreground"
                 >
-                  <span>{post.title}</span>
+                  <span className="min-w-0">{post.title}</span>
                   <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                 </Link>
               </li>

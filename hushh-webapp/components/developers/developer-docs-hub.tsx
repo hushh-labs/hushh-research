@@ -211,9 +211,9 @@ function RuntimeValueRow({
 }) {
   if (isMobile) {
     return (
-      <SurfaceInset className="min-w-0 space-y-3">
+      <SurfaceInset className="min-w-0 max-w-full space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-muted-foreground">
+          <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-muted-foreground">
             {label}
           </p>
           <MorphyButton
@@ -227,7 +227,7 @@ function RuntimeValueRow({
             Copy
           </MorphyButton>
         </div>
-        <div className="rounded-[18px] border border-border/60 bg-background/85 px-3 py-3 font-mono text-[12px] leading-6 text-foreground break-all">
+        <div className="max-w-full min-w-0 rounded-[18px] border border-border/60 bg-background/85 px-3 py-3 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-foreground break-all">
           {value}
         </div>
       </SurfaceInset>
@@ -252,11 +252,11 @@ function RuntimeValueRow({
 
 function CodeList({ values }: { values: readonly string[] }) {
   return (
-    <div className="divide-y divide-border/60 rounded-2xl border border-border/60 bg-background/70">
+    <div className="min-w-0 max-w-full divide-y divide-border/60 rounded-2xl border border-border/60 bg-background/70">
       {values.map((value) => (
         <code
           key={value}
-          className="block overflow-x-auto px-3 py-2.5 text-xs text-foreground"
+          className="block max-w-full min-w-0 overflow-x-auto px-3 py-2.5 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-foreground"
         >
           {value}
         </code>
@@ -267,13 +267,13 @@ function CodeList({ values }: { values: readonly string[] }) {
 
 function PublicToolCatalog() {
   return (
-    <div className="divide-y divide-border/60 rounded-[var(--app-radius-lg)] border border-border/60 bg-background/55">
+    <div className="min-w-0 max-w-full divide-y divide-border/60 rounded-[var(--app-radius-lg)] border border-border/60 bg-background/55">
       {PUBLIC_MCP_TOOLS.map((tool) => (
-        <div key={tool.name} className="space-y-1 px-4 py-3">
-          <code className="block min-w-0 text-xs font-semibold text-foreground">
+        <div key={tool.name} className="min-w-0 space-y-1 px-4 py-3">
+          <code className="block min-w-0 break-words font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] font-semibold text-foreground">
             {tool.name}
           </code>
-          <p className="text-sm leading-5 text-muted-foreground">
+          <p className="text-one-body text-muted-foreground">
             {tool.summary}
           </p>
         </div>
@@ -296,15 +296,15 @@ function SnippetCard({
   copyLabel: string;
 }) {
   return (
-    <SurfaceInset className="min-w-0 space-y-4">
-      <div className="space-y-1">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          <p className="text-sm leading-6 text-muted-foreground">
+    <SurfaceInset className="min-w-0 max-w-full space-y-4">
+      <div className="min-w-0 space-y-1">
+        <div className="min-w-0 space-y-1">
+          <h3 className="text-one-heading font-semibold text-foreground">{title}</h3>
+          <p className="text-one-body text-muted-foreground">
             {description}
           </p>
           {note ? (
-            <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground/80">
+            <p className="text-one-caption uppercase tracking-[0.14em] text-muted-foreground/80">
               {note}
             </p>
           ) : null}
@@ -312,14 +312,14 @@ function SnippetCard({
       </div>
       <div
         data-slot="developer-code-editor"
-        className="min-w-0 w-full overflow-hidden rounded-2xl border border-black/30 bg-[#272822] shadow-sm"
+        className="min-w-0 max-w-full w-full overflow-hidden rounded-2xl border border-black/30 bg-[#272822] shadow-sm"
       >
-        <div className="flex h-10 items-center justify-between border-b border-white/10 bg-black/15 px-3">
-          <div className="flex items-center gap-2" aria-hidden="true">
-            <span className="size-2 rounded-full bg-[#f92672]" />
-            <span className="size-2 rounded-full bg-[#fd971f]" />
-            <span className="size-2 rounded-full bg-[#a6e22e]" />
-            <span className="ml-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[#f8f8f2]/55">
+        <div className="flex min-h-10 [@media(pointer:coarse)]:min-h-11 items-center justify-between gap-2 border-b border-white/10 bg-black/15 px-3">
+          <div className="flex min-w-0 items-center gap-2" aria-hidden="true">
+            <span className="size-2 shrink-0 rounded-full bg-[#f92672]" />
+            <span className="size-2 shrink-0 rounded-full bg-[#fd971f]" />
+            <span className="size-2 shrink-0 rounded-full bg-[#a6e22e]" />
+            <span className="ml-1 truncate font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] uppercase tracking-[0.14em] text-[#f8f8f2]/55">
               {title}
             </span>
           </div>
@@ -327,7 +327,7 @@ function SnippetCard({
             variant="none"
             effect="fade"
             size="sm"
-            className="size-7 min-h-0 rounded-lg p-0 text-[#f8f8f2]/75 hover:bg-white/10 hover:text-[#f8f8f2]"
+            className="size-7 min-h-0 [@media(pointer:coarse)]:size-11 shrink-0 rounded-lg p-0 text-[#f8f8f2]/75 hover:bg-white/10 hover:text-[#f8f8f2]"
             onClick={() => copyText(code, copyLabel)}
             aria-label={`Copy ${copyLabel}`}
             title={`Copy ${copyLabel}`}
@@ -335,8 +335,12 @@ function SnippetCard({
             <ClipboardCopy className="size-3.5" />
           </MorphyButton>
         </div>
-        <div className="min-w-0 w-full overflow-x-auto overscroll-x-contain">
-          <pre className="min-w-max whitespace-pre px-4 py-4 font-mono text-xs leading-6 text-[#f8f8f2]">
+        <div
+          data-no-route-swipe
+          data-swipe-views-horizontal-scroll
+          className="min-w-0 max-w-full w-full overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]"
+        >
+          <pre className="min-w-max whitespace-pre px-4 py-4 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-[#f8f8f2]">
             <code>{code}</code>
           </pre>
         </div>
@@ -379,11 +383,11 @@ function DeveloperSectionShell({
       >
         <AccordionItem value={sectionId} className="border-b-0">
           <AccordionTrigger className="py-4 hover:no-underline">
-            <div className="space-y-1 text-left">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-muted-foreground">
+            <div className="min-w-0 space-y-1 text-left">
+              <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                 {section.label}
               </p>
-              <p className="text-base font-semibold tracking-tight text-foreground">
+              <p className="text-one-heading font-semibold text-foreground">
                 {section.summary}
               </p>
             </div>
@@ -535,19 +539,19 @@ function AccessWorkspace({
         </SurfaceCardHeader>
         <SurfaceCardContent className="space-y-5">
           <SurfaceInset className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary/80">
+            <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-primary/80">
               Current Hussh account
             </p>
-            <p className="text-sm font-semibold text-foreground">
+            <p className="text-one-label font-semibold text-foreground">
               {signedInDisplayName || signedInEmail || "Signed-in user"}
             </p>
             {signedInEmail ? (
-              <p className="text-sm leading-6 text-muted-foreground">
+              <p className="text-one-body text-muted-foreground">
                 Developer access will be created for{" "}
                 <code>{signedInEmail}</code>.
               </p>
             ) : (
-              <p className="text-sm leading-6 text-muted-foreground">
+              <p className="text-one-body text-muted-foreground">
                 Developer access will be created for the Hussh account currently
                 signed in on this page.
               </p>
@@ -581,7 +585,7 @@ function AccessWorkspace({
                 Switch account
               </MorphyButton>
               {accessError ? (
-                <p className="text-sm leading-6 text-destructive">
+                <p className="text-one-body text-destructive">
                   {accessError}
                 </p>
               ) : null}
@@ -629,7 +633,7 @@ function AccessWorkspace({
       </SurfaceCardHeader>
       <SurfaceCardContent className="space-y-5">
         {accessError ? (
-          <p className="rounded-2xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm leading-6 text-destructive">
+          <p className="rounded-2xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-one-body text-destructive">
             {accessError}
           </p>
         ) : null}
@@ -652,38 +656,38 @@ function AccessWorkspace({
           />
 
           {workspaceTab === "overview" ? (
-            <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
-              <SurfaceInset className="grid gap-4 lg:grid-cols-2">
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary/80">
+            <div className="min-w-0 space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
+              <SurfaceInset className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="min-w-0 space-y-2">
+                  <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-primary/80">
                     App Identity
                   </p>
-                  <h3 className="text-lg font-semibold text-foreground">
+                  <h3 className="text-one-title font-semibold text-foreground">
                     {access.app?.display_name || "Hussh developer app"}
                   </h3>
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    Agent id: <code>{access.app?.agent_id}</code>
+                  <p className="text-one-body text-muted-foreground">
+                    Agent id: <code className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">{access.app?.agent_id}</code>
                   </p>
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    Contact mail: <code>{access.app?.contact_email}</code>
+                  <p className="text-one-body text-muted-foreground">
+                    Contact mail: <code className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">{access.app?.contact_email}</code>
                   </p>
                 </div>
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary/80">
+                <div className="min-w-0 space-y-2">
+                  <p className="text-one-caption font-semibold uppercase tracking-[0.18em] text-primary/80">
                     Access Model
                   </p>
                   {DEVELOPER_ACCESS_NOTES.map((note) => (
                     <p
                       key={note}
-                      className="text-sm leading-6 text-muted-foreground"
+                      className="text-one-body text-muted-foreground"
                     >
                       {note}
                     </p>
                   ))}
                 </div>
               </SurfaceInset>
-              <div className="space-y-3">
-                <p className="text-sm font-semibold text-foreground">
+              <div className="min-w-0 space-y-3">
+                <p className="text-one-heading font-semibold text-foreground">
                   Current token
                 </p>
                 <RuntimeValueRow
@@ -693,21 +697,21 @@ function AccessWorkspace({
                   isMobile={isMobile}
                 />
                 {revealedToken ? (
-                  <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-sm leading-6 text-amber-900 dark:text-amber-200">
+                  <div className="rounded-2xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-one-body text-amber-900 dark:text-amber-200">
                     <p className="font-medium">New token revealed once</p>
                     <p className="mt-1">
                       Save this now. It will not be shown again after you leave
                       this page.
                     </p>
-                    <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
-                      <code className="block max-w-full overflow-x-auto whitespace-nowrap rounded-lg bg-background/80 px-3 py-2 text-xs">
+                    <div className="mt-3 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
+                      <code className="block max-w-full min-w-0 overflow-x-auto whitespace-nowrap rounded-lg bg-background/80 px-3 py-2 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">
                         {revealedToken}
                       </code>
                       <MorphyButton
                         variant="none"
                         effect="glass"
                         size="sm"
-                        className="w-full sm:w-auto"
+                        className="w-full shrink-0 sm:w-auto"
                         onClick={() =>
                           copyText(revealedToken, "Developer token")
                         }
@@ -719,12 +723,12 @@ function AccessWorkspace({
                   </div>
                 ) : null}
               </div>
-              <SurfaceInset className="space-y-3">
+              <SurfaceInset className="min-w-0 space-y-3">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-foreground">
+                  <p className="text-one-heading font-semibold text-foreground">
                     OAuth for remote connectors
                   </p>
-                  <p className="text-sm leading-6 text-muted-foreground">
+                  <p className="text-one-body text-muted-foreground">
                     Use authorization code with S256 PKCE. OAuth signs a
                     connector in; each information request still needs its own
                     consent.
@@ -738,19 +742,19 @@ function AccessWorkspace({
                       copyLabel="OAuth client ID"
                       isMobile={isMobile}
                     />
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-one-caption text-muted-foreground">
                       Secret prefix: {oauthClient.client_secret_prefix}
                     </p>
                   </>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
+                  <p className="text-one-body text-muted-foreground">
                     Create a client before registering its callback URI.
                   </p>
                 )}
                 {revealedClientSecret ? (
-                  <div className="rounded-[18px] border border-amber-500/20 bg-amber-500/5 p-3 text-sm">
+                  <div className="rounded-[18px] border border-amber-500/20 bg-amber-500/5 p-3 text-one-body">
                     <p className="font-medium">Client secret — shown once</p>
-                    <code className="mt-2 block overflow-x-auto rounded-lg bg-background/80 p-2 text-xs">
+                    <code className="mt-2 block max-w-full min-w-0 overflow-x-auto rounded-lg bg-background/80 p-2 font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">
                       {revealedClientSecret}
                     </code>
                     <MorphyButton
@@ -778,7 +782,7 @@ function AccessWorkspace({
                 </MorphyButton>
                 <div className="space-y-2">
                   <label
-                    className="text-sm font-medium"
+                    className="text-one-label font-medium"
                     htmlFor="oauth-redirect-uris"
                   >
                     Registered redirect URIs
@@ -791,9 +795,9 @@ function AccessWorkspace({
                     }
                     placeholder="https://connector.example.com/oauth/callback"
                     rows={3}
-                    className="w-full rounded-[14px] border border-border bg-background px-3 py-2 text-sm"
+                    className="w-full rounded-[14px] border border-border bg-background px-3 py-2 text-one-body"
                   />
-                  <p className="text-xs leading-5 text-muted-foreground">
+                  <p className="text-one-caption text-muted-foreground">
                     One exact HTTPS URI per line. Loopback HTTP is allowed only
                     for local development.
                   </p>
@@ -812,17 +816,17 @@ function AccessWorkspace({
           ) : null}
 
           {workspaceTab === "tokens" ? (
-            <div className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-150">
-              <p className="text-sm font-semibold text-foreground">
+            <div className="min-w-0 space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-150">
+              <p className="text-one-heading font-semibold text-foreground">
                 Self-serve credentials
               </p>
-              <SurfaceInset className="space-y-3">
+              <SurfaceInset className="min-w-0 space-y-3">
                 {PUBLIC_MCP_AUTHENTICATION.selfServeMethods.map((method) => (
                   <div className="space-y-1" key={method.id}>
-                    <p className="text-sm font-semibold text-foreground">
+                    <p className="text-one-label font-semibold text-foreground">
                       {method.label}
                     </p>
-                    <p className="text-sm leading-6 text-muted-foreground">
+                    <p className="text-one-body text-muted-foreground">
                       {method.detail}
                     </p>
                   </div>
@@ -839,7 +843,7 @@ function AccessWorkspace({
                   copyLabel="OAuth scope"
                   isMobile={isMobile}
                 />
-                <p className="text-xs leading-5 text-muted-foreground">
+                <p className="text-one-caption text-muted-foreground">
                   {PUBLIC_MCP_AUTHENTICATION.partnerOnlyMethod.label} is limited
                   to operations-provisioned partner integrations. It is not a
                   self-serve grant and does not issue refresh tokens.
@@ -871,7 +875,7 @@ function AccessWorkspace({
                   <RefreshCcw className="size-4" />
                   Rotate token
                 </MorphyButton>
-                <code className="text-xs text-muted-foreground">
+                <code className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] text-muted-foreground">
                   Prefix: {access.active_token?.token_prefix}
                 </code>
               </div>
@@ -1004,15 +1008,15 @@ function AccessWorkspace({
           ) : null}
 
           {workspaceTab === "contract" ? (
-            <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
-              <SurfaceInset className="space-y-3">
-                <p className="text-sm font-semibold text-foreground">
+            <div className="min-w-0 space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-150">
+              <SurfaceInset className="min-w-0 space-y-3">
+                <p className="text-one-heading font-semibold text-foreground">
                   Public beta tools
                 </p>
                 <CodeList values={PUBLIC_TOOL_NAMES} />
               </SurfaceInset>
-              <SurfaceInset className="space-y-3">
-                <p className="text-sm font-semibold text-foreground">
+              <SurfaceInset className="min-w-0 space-y-3">
+                <p className="text-one-heading font-semibold text-foreground">
                   Dynamic scope grammar
                 </p>
                 <CodeList values={PUBLIC_SCOPE_PATTERNS} />
@@ -1411,33 +1415,33 @@ export function DeveloperDocsHub({
         </AppPageHeaderRegion>
 
         <AppPageContentRegion className="mt-4 min-w-0 space-y-4">
-          <div className="min-w-0 space-y-6">
+          <div className="min-w-0 max-w-full space-y-6">
             <section
               id="start"
-              className="scroll-mt-24 py-5"
+              className="min-w-0 max-w-full scroll-mt-24 py-5"
             >
               <div className="space-y-1">
-                <h2 className="text-base font-semibold tracking-tight text-foreground sm:text-lg">
+                <h2 className="text-one-heading font-semibold text-foreground">
                   Connect in three steps
                 </h2>
-                <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                <p className="max-w-3xl text-one-body text-muted-foreground">
                   Add the endpoint, keep the credential in your host’s secret
                   store, then let each person approve the scope they choose.
                 </p>
               </div>
-              <div className="mt-5 space-y-4">
-                <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+              <div className="mt-5 min-w-0 max-w-full space-y-4">
+                <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-2">
                   <SnippetCard
                     title="1. Add the endpoint"
                     description="Paste this into a host that supports Streamable HTTP MCP."
                     code={mcpSnippets.remote}
                     copyLabel="Remote MCP config"
                   />
-                  <SurfaceInset className="space-y-3">
-                    <p className="text-sm font-semibold text-foreground">
+                  <SurfaceInset className="min-w-0 max-w-full space-y-3">
+                    <p className="text-one-heading font-semibold text-foreground">
                       One connection. One lifecycle.
                     </p>
-                    <p className="text-sm leading-6 text-muted-foreground">
+                    <p className="text-one-body text-muted-foreground">
                       The endpoint always publishes the same five public tools.
                       A login identifies your app; it never substitutes for
                       consent.
@@ -1448,23 +1452,23 @@ export function DeveloperDocsHub({
                       copyLabel="Remote MCP URL"
                       isMobile={isMobile}
                     />
-                    <dl className="grid gap-3 border-t border-border/60 pt-3">
-                      <div className="space-y-1">
-                        <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                    <dl className="grid min-w-0 gap-3 border-t border-border/60 pt-3">
+                      <div className="min-w-0 space-y-1">
+                        <dt className="text-one-caption font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                           2. Authenticate
                         </dt>
-                        <dd className="text-sm leading-6 text-foreground">
+                        <dd className="text-one-body text-foreground">
                           Choose a self-serve developer token or OAuth
                           authorization code with S256 PKCE and rotating refresh
                           tokens. Both use Authorization: Bearer and scope{" "}
-                          <code>{PUBLIC_MCP_AUTHENTICATION.scope}</code>.
+                          <code className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)]">{PUBLIC_MCP_AUTHENTICATION.scope}</code>.
                         </dd>
                       </div>
-                      <div className="space-y-1">
-                        <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                      <div className="min-w-0 space-y-1">
+                        <dt className="text-one-caption font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                           3. Request consent
                         </dt>
-                        <dd className="text-sm leading-6 text-foreground">
+                        <dd className="text-one-body text-foreground">
                           Discover available scopes, request one, then poll only
                           at the returned interval.
                         </dd>
@@ -1478,11 +1482,11 @@ export function DeveloperDocsHub({
                   className="border-0"
                 >
                   <AccordionItem value="advanced-start" className="border-b-0">
-                    <AccordionTrigger className="py-4 text-sm font-semibold hover:no-underline">
+                    <AccordionTrigger className="py-4 text-one-label font-semibold hover:no-underline">
                       Advanced: REST API and npm bridge
                     </AccordionTrigger>
                     <AccordionContent>
-                      <div className="grid min-w-0 gap-4 pb-4 lg:grid-cols-2">
+                      <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 pb-4 lg:grid-cols-2">
                         <SnippetCard
                           title="REST base"
                           description="Use direct HTTP only when you need manual control over discovery, consent requests, and polling."
@@ -1504,20 +1508,20 @@ export function DeveloperDocsHub({
 
             <section
               aria-labelledby="developer-reference-heading"
-              className="border-0"
+              className="min-w-0 max-w-full border-0"
             >
               <header className="space-y-1 px-1 py-4 sm:px-2">
                 <h2
                   id="developer-reference-heading"
-                  className="text-base font-semibold tracking-tight text-foreground"
+                  className="text-one-heading font-semibold text-foreground"
                 >
                   Reference
                 </h2>
-                <p className="text-sm leading-6 text-muted-foreground">
+                <p className="text-one-body text-muted-foreground">
                   MCP, scopes, API, access, and troubleshooting.
                 </p>
               </header>
-              <div>
+              <div className="min-w-0 max-w-full">
                 <DeveloperSectionShell
                   sectionId="mcp"
                   mobileOpenSections={mobileOpenSections}
@@ -1532,7 +1536,7 @@ export function DeveloperDocsHub({
                     />
                   }
                 >
-                  <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+                  <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
                     <div className="min-w-0 space-y-4">
                       {mcpSnippets.primaryExamples.map((example) => (
                         <SnippetCard
@@ -1600,11 +1604,11 @@ export function DeveloperDocsHub({
                           </MorphyButton>
                         </div>
                         <PublicToolCatalog />
-                        <SurfaceInset className="space-y-2">
-                          <p className="text-sm font-semibold text-foreground">
+                        <SurfaceInset className="min-w-0 space-y-2">
+                          <p className="text-one-heading font-semibold text-foreground">
                             MuleSoft and Agentforce
                           </p>
-                          <p className="text-sm leading-6 text-muted-foreground">
+                          <p className="text-one-body text-muted-foreground">
                             Publish the Exchange projection in MuleSoft, then
                             keep the Hussh credential in MuleSoft’s upstream
                             connection. Salesforce authenticates to MuleSoft;
@@ -1614,7 +1618,7 @@ export function DeveloperDocsHub({
                       </SurfaceCardContent>
                     </SurfaceCard>
                   </div>
-                  <div className="grid min-w-0 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+                  <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
                     {mcpSnippets.hostExamples.map((example) => (
                       <SnippetCard
                         key={example.id}
@@ -1725,12 +1729,12 @@ export function DeveloperDocsHub({
                     />
                   }
                 >
-                  <div className="grid gap-4 md:grid-cols-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
                     <SurfaceCard className="min-w-0">
                       <SurfaceCardHeader>
                         <SurfaceCardTitle>What the user sees</SurfaceCardTitle>
                       </SurfaceCardHeader>
-                      <SurfaceCardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
+                      <SurfaceCardContent className="space-y-3 text-one-body text-muted-foreground">
                         <p>
                           Consent prompts show your app display name, support
                           link, and policy link so the user understands who is
@@ -1749,7 +1753,7 @@ export function DeveloperDocsHub({
                           What the developer gets
                         </SurfaceCardTitle>
                       </SurfaceCardHeader>
-                      <SurfaceCardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
+                      <SurfaceCardContent className="space-y-3 text-one-body text-muted-foreground">
                         <p>
                           One self-serve app per Hussh account, one active
                           token, and the same contract surfaced through remote
@@ -1787,7 +1791,7 @@ export function DeveloperDocsHub({
                               Why dynamic?
                             </MorphyButton>
                           </TooltipTrigger>
-                          <TooltipContent className="max-w-xs text-sm leading-6">
+                          <TooltipContent className="max-w-xs text-one-body">
                             Dynamic scopes let the backend publish only the
                             domains and paths the user actually has, rather than
                             pretending every user has the same information graph.
@@ -1801,21 +1805,21 @@ export function DeveloperDocsHub({
                     <SurfaceCardContent className="space-y-5 pt-6">
                       <CodeList values={PUBLIC_SCOPE_PATTERNS} />
                       {liveDocsLoading ? (
-                        <div className="grid gap-3 lg:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
                           <Skeleton className="h-28 rounded-3xl" />
                           <Skeleton className="h-28 rounded-3xl" />
                         </div>
                       ) : liveDocs?.scopes?.length ? (
-                        <div className="grid gap-3 lg:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
                           {liveDocs.scopes.map((scope) => (
                             <SurfaceInset
                               key={scope.name}
                               className="min-w-0 space-y-2"
                             >
-                              <p className="text-sm font-semibold text-foreground">
+                              <p className="text-one-label font-semibold text-foreground">
                                 {scope.name}
                               </p>
-                              <p className="text-sm leading-6 text-muted-foreground">
+                              <p className="text-one-body text-muted-foreground">
                                 {scope.description}
                               </p>
                             </SurfaceInset>
@@ -1831,11 +1835,11 @@ export function DeveloperDocsHub({
                           value="payload-examples"
                           className="border-b-0"
                         >
-                          <AccordionTrigger className="py-4 text-sm font-semibold hover:no-underline">
+                          <AccordionTrigger className="py-4 text-one-label font-semibold hover:no-underline">
                             Response examples
                           </AccordionTrigger>
                           <AccordionContent>
-                            <div className="grid min-w-0 gap-4 pb-4 xl:grid-cols-2">
+                            <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 pb-4 xl:grid-cols-2">
                               {DEVELOPER_SAMPLE_PAYLOADS.map((sample) => (
                                 <SnippetCard
                                   key={sample.title}
@@ -1867,17 +1871,17 @@ export function DeveloperDocsHub({
                     />
                   }
                 >
-                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     {CONSENT_FLOW_STEPS.map((step, index) => (
                       <SurfaceCard key={step.title} className="min-w-0">
                         <SurfaceCardContent className="space-y-3 pt-6">
-                          <span className="text-xs font-semibold text-muted-foreground">
+                          <span className="text-one-caption font-semibold text-muted-foreground">
                             {String(index + 1).padStart(2, "0")}
                           </span>
-                          <h3 className="text-base font-semibold text-foreground">
+                          <h3 className="text-one-heading font-semibold text-foreground">
                             {step.title}
                           </h3>
-                          <p className="text-sm leading-6 text-muted-foreground">
+                          <p className="text-one-body text-muted-foreground">
                             {step.detail}
                           </p>
                         </SurfaceCardContent>
@@ -1912,7 +1916,7 @@ export function DeveloperDocsHub({
                         description={mode.summary}
                         trailing={
                           integrationTab === mode.id ? (
-                            <span className="text-sm font-semibold text-foreground">
+                            <span className="text-one-action font-semibold text-foreground">
                               Selected
                             </span>
                           ) : undefined
@@ -1938,7 +1942,7 @@ export function DeveloperDocsHub({
                     />
                   }
                 >
-                  <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+                  <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
                     <SurfaceCard className="min-w-0">
                       <SurfaceCardContent className="space-y-3 pt-6">
                         <SettingsGroup
@@ -1950,19 +1954,19 @@ export function DeveloperDocsHub({
                             <SettingsRow
                               key={endpoint.path}
                               leading={
-                                <span className="font-mono text-xs font-semibold text-muted-foreground">
+                                <span className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] font-semibold text-muted-foreground">
                                   {endpoint.method}
                                 </span>
                               }
                               title={
-                                <code className="text-xs sm:text-[13px]">
+                                <code className="font-mono text-[length:var(--one-type-caption-size)] leading-[var(--one-type-caption-line)] break-all">
                                   {endpoint.path}
                                 </code>
                               }
                               description={
                                 <div className="space-y-1">
                                   <p>{endpoint.purpose}</p>
-                                  <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground/80">
+                                  <p className="text-one-caption uppercase tracking-[0.14em] text-muted-foreground/80">
                                     {endpoint.auth}
                                   </p>
                                 </div>
@@ -2018,7 +2022,7 @@ export function DeveloperDocsHub({
                             value={item.question}
                           >
                             <AccordionTrigger>{item.question}</AccordionTrigger>
-                            <AccordionContent className="text-sm leading-6 text-muted-foreground">
+                            <AccordionContent className="text-one-body text-muted-foreground">
                               {item.answer}
                             </AccordionContent>
                           </AccordionItem>
@@ -2026,16 +2030,16 @@ export function DeveloperDocsHub({
                       </Accordion>
                     </SurfaceCardContent>
                   </SurfaceCard>
-                  <SurfaceInset className="space-y-3">
-                    <p className="text-sm font-semibold text-foreground">
+                  <SurfaceInset className="min-w-0 space-y-3">
+                    <p className="text-one-heading font-semibold text-foreground">
                       Quick checks
                     </p>
-                    <p className="text-sm leading-6 text-muted-foreground">
+                    <p className="text-one-body text-muted-foreground">
                       If remote MCP fails, confirm the developer token is
                       active, the environment URL matches the page you are
                       using, and the user has a populated indexed PKM.
                     </p>
-                    <p className="text-sm leading-6 text-muted-foreground">
+                    <p className="text-one-body text-muted-foreground">
                       If a scope request fails, discover the user’s scopes again
                       instead of retrying a hardcoded domain string.
                     </p>
