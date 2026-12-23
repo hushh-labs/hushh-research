@@ -643,7 +643,19 @@ import { useOneLocationConsentActions } from "@/lib/consent/use-one-location-con
 import { useDeferredConsentDeclines } from "@/lib/consent/deferred-consent-decline";
 import { DriveRecentSharing, type SelectedDriveSearchFile } from "@/components/agent/drive-background-search";
 import { canReviewDriveMemory, DriveReadMemoryAction } from "@/components/agent/drive-read-memory-action";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent,
+  snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
+import {
+  resolveSuggestionDisabledReason,
+  resolveSuggestionRefusalFeedback,
+  resolveVoiceBlockedReason,
+  resolveVoiceUnavailableLabel,
+  type GuardedTurnRefusalReason,
+  type SuggestionBlockState,
+} from "@/lib/agent/chat-composer-feedback";
 import { useVault } from "@/lib/vault/vault-context";
 import { useGoogleConnectorTransitionReview } from "@/components/connections/google-connector-transition-review";
 import { loadCustomConnectorSnapshot } from "@/lib/connections/custom-connector-configuration";
@@ -1903,7 +1915,11 @@ export function AgentChatWorkspace({
     getVaultOwnerToken,
   } = useVault();
   const oneDisplayName = useOneDisplayName();
-  const vaultSessionEpoch = snapshotVaultSessionEpoch();
+  const vaultSessionEpoch = useSyncExternalStore(
+    subscribeVaultSessionEpoch,
+    snapshotVaultSessionEpoch,
+    snapshotVaultSessionEpoch,
+  );
   const isWorkspaceMountedRef = useRef(true);
   useEffect(() => {
     isWorkspaceMountedRef.current = true;
@@ -3243,30 +3259,22 @@ export function AgentChatWorkspace({
   const liveVoiceEnabled = useOneVoiceLiveEnabled();
   const voiceCommandsEnabled = useOneVoiceCommandsEnabled();
   const voiceReadiness = useOneVoiceReadiness();
-  const azureVoiceHosting =
-    voiceReadiness.deploymentTarget === "user_azure" ||
-    voiceReadiness.deploymentTarget === "azure";
-  const checkingVoice = voiceReadiness.status === "unknown" && voiceReadiness.microphoneOwner !== "none";
-  const voiceUnavailableLabel = liveVoiceEnabled || voiceCommandsEnabled
-    ? undefined
-    : checkingVoice
-      ? "Checking voice connection…"
-      : azureVoiceHosting
-        ? "Voice isn’t available on this setup right now. You can type instead."
-        : voiceReadiness.status === "resolved" && voiceReadiness.serverStatus === "not_configured"
-          ? "Voice isn’t set up right now. You can type instead."
-          : "Voice isn’t available right now. You can type instead.";
+  const voiceUnavailableLabel = resolveVoiceUnavailableLabel({
+    liveVoiceEnabled,
+    voiceCommandsEnabled,
+    signedIn: Boolean(applicationOwnerId),
+    readinessStatus: voiceReadiness.status,
+    microphoneOwner: voiceReadiness.microphoneOwner,
+    deploymentTarget: voiceReadiness.deploymentTarget,
+    serverStatus: voiceReadiness.status === "resolved" ? voiceReadiness.serverStatus : undefined,
+  });
   const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!voiceUnavailableLabel) {
-      setVoiceUnavailableNotice(null);
-    }
-  }, [voiceUnavailableLabel]);
+  const [voiceNoticeSeq, setVoiceNoticeSeq] = useState(0);
   useEffect(() => {
     if (!voiceUnavailableNotice || typeof window === "undefined") return;
     const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 5000);
     return () => window.clearTimeout(timer);
-  }, [voiceUnavailableNotice]);
+  }, [voiceUnavailableNotice, voiceNoticeSeq]);
   useEffect(() => {
     if (input.length > 0 && voiceUnavailableNotice) {
       setVoiceUnavailableNotice(null);
@@ -3876,6 +3884,24 @@ export function AgentChatWorkspace({
     applicationOwnerId && agentVoiceEnabled ? voiceUnavailableNotice : null;
   const canToggleVoice =
     agentVoiceEnabled && !openingConversationId && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+  const voiceBlockedReason = resolveVoiceBlockedReason({
+    openingConversation: Boolean(openingConversationId),
+    recoveryInspectionPending,
+    isVoiceConnecting,
+    emailDraftOpen,
+  });
+  const activeVoiceUnavailableReason = voiceBlockedReason ?? voiceUnavailableLabel;
+  const visibleComposerVoiceStatus =
+    composerVoiceStatus ?? (agentVoiceEnabled ? voiceUnavailableNotice : null);
+  useEffect(() => {
+    if (!activeVoiceUnavailableReason) {
+      setVoiceUnavailableNotice(null);
+      return;
+    }
+    setVoiceUnavailableNotice((current) =>
+      current ? activeVoiceUnavailableReason : null,
+    );
+  }, [activeVoiceUnavailableReason]);
   const createNewChatDisabled =
     isChatLoading ||
     isStreaming ||
@@ -9884,7 +9910,7 @@ export function AgentChatWorkspace({
             label: toolEvent.label,
             routeBefore: pathname,
             resultSummary:
-              "Unlock One and confirm the target circle before sending a Circle message.",
+              "Unlock your vault and confirm the target circle before sending a Circle message.",
           };
         }
         try {
@@ -11371,7 +11397,7 @@ export function AgentChatWorkspace({
               finalizationWatchdog.markTextStreaming();
             } else if (output.settling) {
               finalizationWatchdog.markSettling(hasVisibleAnswer || turnHasRenderedAnswer);
-            } else if (hasVisibleAnswer) {
+            } else if (hasVisibleAnswer && !output.awaitingAnswer) {
               finalizationWatchdog.markTextSettled(true);
             } else {
               finalizationWatchdog.noteProgress();
@@ -14419,13 +14445,13 @@ export function AgentChatWorkspace({
     locationShareSubmission?: symbol;
     offerToLiveTurn?: boolean;
     isSuggestionCurrent?: () => boolean;
-    onRefused?: () => void;
+    onRefused?: (reason?: GuardedTurnRefusalReason) => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
     const kept = await keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     if (!kept || isSuggestionCurrent?.() === false) {
-      onRefused?.();
+      onRefused?.(!kept ? "secret_held" : "suggestion_blocked");
       return false;
     }
     const [submittedText = "", ...attachmentTexts] = kept;
@@ -14607,7 +14633,7 @@ export function AgentChatWorkspace({
       mediaAttachments,
       offerToLiveTurn,
       // Keep the composer callback local to this operation, never on the wire.
-      onSlotRefused: pendingSlot && !isSuggestionCurrent ? onRefused : undefined,
+      onSlotRefused: pendingSlot && !isSuggestionCurrent ? () => onRefused?.("slot_refused") : undefined,
     });
     return true;
   };
@@ -14721,14 +14747,17 @@ export function AgentChatWorkspace({
   const startConversationalVoice = requestAgentConversation;
 
   const handleComposerVoiceAction = useCallback(() => {
-    if (voiceUnavailableLabel) {
-      setVoiceUnavailableNotice(voiceUnavailableLabel);
-      toast.info(voiceUnavailableLabel);
+    const reason = activeVoiceUnavailableReason;
+    if (reason || !canToggleVoice) {
+      const message = reason ?? "Voice isn’t available right now. You can type instead.";
+      setVoiceUnavailableNotice(message);
+      setVoiceNoticeSeq((seq) => seq + 1);
+      toast.info(message);
       return;
     }
     setVoiceUnavailableNotice(null);
     startConversationalVoice();
-  }, [startConversationalVoice, voiceUnavailableLabel]);
+  }, [activeVoiceUnavailableReason, canToggleVoice, startConversationalVoice]);
 
   // The single agent bar always works. Before the vault is unlocked it runs the
   // informational tier (help + navigation), so the access banner is a soft,
@@ -15109,10 +15138,24 @@ export function AgentChatWorkspace({
   // controls while the secret guard runs, even when the composer was empty.
   const submittingResponseScope = useRef<typeof responseScope | null>(null);
   const [pendingSuggestionScope, setPendingSuggestionScope] = useState<typeof responseScope | null>(null);
-  const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy;
+  const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy ||
+    Boolean(openingConversationId) || isQueueWarmingWait || queuedPrompts.length > 0 || outgoingPrompts.length > 0;
   const latestSuggestionBlocked = useRef(suggestionBlocked);
   latestSuggestionBlocked.current = suggestionBlocked;
+  const suggestionBlockState: SuggestionBlockState = {
+    voiceBusy: isVoiceConnecting || voiceActive,
+    recoveryPending: recoveryInspectionPending,
+    openingConversation: Boolean(openingConversationId),
+    turnBusy: responseActionBusy || isQueueWarmingWait || queuedPrompts.length > 0 || outgoingPrompts.length > 0,
+  };
+  const latestSuggestionBlockStateRef = useRef(suggestionBlockState);
+  latestSuggestionBlockStateRef.current = suggestionBlockState;
+  const suggestionBusy = pendingSuggestionScope === responseScope;
   const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope;
+  const suggestionDisabledReason = resolveSuggestionDisabledReason({
+    ...suggestionBlockState,
+    submitting: suggestionBusy,
+  });
   useEffect(() => {
     setSelectedFollowUp(null);
   }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
@@ -15139,6 +15182,8 @@ export function AgentChatWorkspace({
           <AgentPromptSuggestions
             prompts={getWelcomePrompts(0)}
             disabled={suggestionsDisabled}
+            busy={suggestionBusy}
+            disabledReason={suggestionDisabledReason}
             onPromptSelect={handleWelcomePromptSelect}
           />
         </div>
@@ -15675,15 +15720,22 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
+    if (!prompt.trim()) return;
+    if (submittingResponseScope.current === responseScope) return;
     const current = () =>
       latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
     if (
       !current() ||
-      !prompt.trim() ||
       suggestionsDisabled ||
-      latestSuggestionBlocked.current ||
-      submittingResponseScope.current === responseScope
+      latestSuggestionBlocked.current
     ) {
+      const feedback = resolveSuggestionRefusalFeedback({
+        ...latestSuggestionBlockStateRef.current,
+        vaultCurrent: isVaultSessionEpochCurrent(vaultSessionEpoch),
+        scopeCurrent: latestResponseScope.current === responseScope,
+        savedToComposer: false,
+      });
+      toast.info(feedback);
       return;
     }
     submittingResponseScope.current = responseScope;
@@ -15708,9 +15760,19 @@ export function AgentChatWorkspace({
     setPendingDriveSearchSelection(null);
     setLongPromptAttachment(null);
     setComposerExpanded(false);
-    const restorePrompt = () => {
+    const restorePrompt = (reason?: GuardedTurnRefusalReason) => {
       clearSelectedFollowUp();
-      if (current()) setInput((draft) => draft || prompt);
+      const canRestoreToComposer = current();
+      if (canRestoreToComposer) setInput((draft) => draft || prompt);
+      if (reason === "suggestion_blocked") {
+        const feedback = resolveSuggestionRefusalFeedback({
+          ...latestSuggestionBlockStateRef.current,
+          vaultCurrent: isVaultSessionEpochCurrent(vaultSessionEpoch),
+          scopeCurrent: latestResponseScope.current === responseScope,
+          savedToComposer: canRestoreToComposer,
+        });
+        toast.info(feedback);
+      }
     };
     void enqueueGuardedTurn({
       typedText: prompt,
@@ -15816,6 +15878,8 @@ export function AgentChatWorkspace({
         name={displayName}
         prompts={welcomePrompts}
         disabled={suggestionsDisabled}
+        busy={suggestionBusy}
+        disabledReason={suggestionDisabledReason}
         onPromptSelect={handleWelcomePromptSelect}
       />
     );
@@ -16003,7 +16067,7 @@ export function AgentChatWorkspace({
                   mirrorFinalizationWatchdog.markTextStreaming();
                 } else if (output.settling) {
                   mirrorFinalizationWatchdog.markSettling(hasVisibleAnswer || mirrorHasRenderedAnswer);
-                } else if (hasVisibleAnswer) {
+                } else if (hasVisibleAnswer && !output.awaitingAnswer) {
                   mirrorFinalizationWatchdog.markTextSettled(true);
                 } else {
                   mirrorFinalizationWatchdog.noteProgress();
@@ -16942,27 +17006,34 @@ export function AgentChatWorkspace({
     longPromptAttachment !== null ||
     pendingMediaAttachments.length > 0;
   const composerShowsStop = Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend);
-  const voiceUnavailable = Boolean(voiceUnavailableLabel);
+  const voiceUnavailable = Boolean(activeVoiceUnavailableReason);
+  const micDisabled = !canToggleVoice;
+  const micUnavailableVisual = voiceUnavailable || micDisabled;
+  const micDescription = voiceUnavailableNotice ?? activeVoiceUnavailableReason ?? undefined;
+  const micTitle = activeVoiceUnavailableReason ?? "Start voice mode";
   const rootLeadingVoiceButton = agentVoiceEnabled && compactRootComposer ? (
     <ShellActionSurface
       type="button"
       data-native-voice-control-id="one_voice_agent_chat_start"
       data-testid="one-voice-agent-chat-start"
       data-agent-composer-action="mic"
-      data-agent-composer-primary={!voiceUnavailable || undefined}
-      data-voice-unavailable={voiceUnavailable || undefined}
+      data-agent-composer-primary={!micUnavailableVisual || undefined}
+      data-voice-unavailable={micUnavailableVisual || undefined}
+      ripple={!micDisabled}
       className={
-        voiceUnavailable
-          ? "text-[color:var(--app-secondary-label)] opacity-80"
-          : "text-[color:var(--app-accent-fg)]"
+        micDisabled
+          ? "text-[color:var(--app-secondary-label)] opacity-60"
+          : voiceUnavailable
+            ? "text-[color:var(--app-secondary-label)] opacity-80"
+            : "text-[color:var(--app-accent-fg)]"
       }
-      disabled={!canToggleVoice}
+      aria-disabled={micDisabled || undefined}
       onClick={() => {
         void handleComposerVoiceAction();
       }}
       aria-label="Start voice mode"
-      aria-description={voiceUnavailableNotice ?? undefined}
-      title="Start voice mode"
+      aria-description={micDescription}
+      title={micTitle}
     >
       <AudioLines className="size-4" />
     </ShellActionSurface>
@@ -16975,19 +17046,22 @@ export function AgentChatWorkspace({
           data-native-voice-control-id="one_voice_agent_chat_start"
           data-testid="one-voice-agent-chat-start"
           data-agent-composer-action="mic"
-          data-voice-unavailable={voiceUnavailable || undefined}
+          data-voice-unavailable={micUnavailableVisual || undefined}
+          ripple={!micDisabled}
           className={
-            voiceUnavailable
-              ? "text-[color:var(--app-secondary-label)] opacity-80"
-              : "text-[color:var(--ios-account-label)]"
+            micDisabled
+              ? "text-[color:var(--app-secondary-label)] opacity-60"
+              : voiceUnavailable
+                ? "text-[color:var(--app-secondary-label)] opacity-80"
+                : "text-[color:var(--ios-account-label)]"
           }
-          disabled={!canToggleVoice}
+          aria-disabled={micDisabled || undefined}
           onClick={() => {
             void handleComposerVoiceAction();
           }}
           aria-label="Start voice mode"
-          aria-description={voiceUnavailableNotice ?? undefined}
-          title="Start voice mode"
+          aria-description={micDescription}
+          title={micTitle}
         >
           <ProfilePaneMicrophoneIcon size={20} />
         </ShellActionSurface>
@@ -18850,6 +18924,8 @@ export function AgentChatWorkspace({
                       selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
                     }
                     disabled={suggestionsDisabled}
+                    busy={suggestionBusy}
+                    disabledReason={suggestionDisabledReason}
                     onSelect={submitSuggestedPrompt}
                   />
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
@@ -20210,12 +20286,12 @@ export function AgentChatWorkspace({
                     </button>
                   </div>
                 ) : null}
-                {composerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
+                {visibleComposerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
                   <div
                     data-testid="agent-chat-voice-unavailable-inline"
                     className="flex min-w-0 items-center justify-center px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
                   >
-                    <span role="status">{composerVoiceStatus}</span>
+                    <span role="status" aria-live="polite">{visibleComposerVoiceStatus}</span>
                   </div>
                 ) : null}
               </AgentDockExtrasPortal>
