@@ -104,7 +104,11 @@ def _raise_service_error(exc: Exception) -> None:
 @router.get("")
 async def get_profile_discovery(firebase_uid: str = Depends(require_firebase_auth)):
     try:
-        return {"job": _status_only(await _service().status(user_id=firebase_uid))}
+        return {"job": _status_only(await _service().status(user_id=firebase_uid)), "enabled": True}
+    except ProfileDiscoveryError as exc:
+        if exc.status_code == 404:
+            return {"job": None, "enabled": False}
+        _raise_service_error(exc)
     except Exception as exc:  # noqa: BLE001
         _raise_service_error(exc)
 

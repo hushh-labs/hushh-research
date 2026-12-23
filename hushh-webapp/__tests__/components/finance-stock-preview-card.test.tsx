@@ -166,8 +166,8 @@ describe("Finance stock analysis in chat", () => {
     const dialog = await screen.findByRole("dialog", { name: "NVDA analysis" });
     expect(within(dialog).getByText("What to consider")).toBeVisible();
     expect(within(dialog).getAllByText("Detailed investment rationale").length).toBeGreaterThan(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Full debate and research" }));
-    expect(within(dialog).getByText("Debate transcript unavailable for this run.")).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Full research breakdown" }));
+    expect(within(dialog).getByText("Research notes unavailable for this run.")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Detailed record and sources" }));
     expect(within(dialog).getByText("Saved decision record")).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close detail panel" }));

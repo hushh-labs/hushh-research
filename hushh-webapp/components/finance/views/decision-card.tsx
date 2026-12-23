@@ -451,7 +451,7 @@ function AgentVoteBar({ entries }: { entries: [string, string][] }) {
   };
 
   return (
-    <ChartPanel title="Agent votes" icon={Scale} accentClassName="text-accent-strong">
+    <ChartPanel title="Research checks" icon={Scale} accentClassName="text-accent-strong">
       <ChartContainer config={voteChartConfig} className="h-[240px] w-full">
         <BarChart
           accessibilityLayer
@@ -848,7 +848,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         {pickSourceDisplayLabel ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-border pb-4">
             <Badge variant="outline" className="border-accent-border bg-transparent text-accent-strong">
-              Debate source
+              Research source
             </Badge>
             <p className="text-sm font-medium text-foreground">{pickSourceDisplayLabel}</p>
           </div>

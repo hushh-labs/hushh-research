@@ -43,10 +43,15 @@ export function holdingTableColumns(
         </div>;
       },
     },
-    { id: "shares", header: () => <span className={numeric}>Shares</span>, cell: ({ row }) => {
-      const vm = toHoldingViewModel(row.original, total);
-      return <span className={numeric}>{vm.isCash && vm.shares === 0 ? "—" : vm.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>;
-    } },
+    {
+      id: "shares",
+      accessorFn: (row) => toHoldingViewModel(row, total).shares,
+      header: () => <span className={numeric}>Shares</span>,
+      cell: ({ row }) => {
+        const vm = toHoldingViewModel(row.original, total);
+        return <span className={numeric}>{vm.isCash && vm.shares === 0 ? "—" : vm.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })}</span>;
+      },
+    },
     { accessorKey: "price", header: () => <span className={numeric}>Price</span>, cell: ({ row }) => {
       const vm = toHoldingViewModel(row.original, total);
       const basisLabel = !vm.isCash ? formatBasisBadge(vm.priceBasis, statementDateLabel) : null;
@@ -73,12 +78,23 @@ export function holdingTableColumns(
     } },
     { accessorKey: "market_value", header: () => <span className={numeric}>Market value</span>, cell: ({ row }) =>
       <span className={cn(numeric, "font-semibold")}>{money(toHoldingViewModel(row.original, total).marketValue, row.original.currency || row.original.iso_currency_code)}</span> },
-    { id: "weight", header: () => <span className={numeric}>Weight</span>, cell: ({ row }) => {
-      const weight = toHoldingViewModel(row.original, total).portfolioWeightPct;
-      return <span className={cn(numeric, "text-muted-foreground")}>{weight === null ? "—" : `${weight.toFixed(1)}%`}</span>;
-    } },
-    { id: "gain_loss", header: () => <span className={numeric}>Gain / loss</span>, cell: ({ row }) =>
-      <HoldingGainLoss className={numeric} holding={toHoldingViewModel(row.original, total)} /> },
+    {
+      id: "weight",
+      accessorFn: (row) => toHoldingViewModel(row, total).portfolioWeightPct ?? -1,
+      header: () => <span className={numeric}>Weight</span>,
+      cell: ({ row }) => {
+        const weight = toHoldingViewModel(row.original, total).portfolioWeightPct;
+        return <span className={cn(numeric, "text-muted-foreground")}>{weight === null ? "—" : `${weight.toFixed(1)}%`}</span>;
+      },
+    },
+    {
+      id: "gain_loss",
+      accessorFn: (row) => toHoldingViewModel(row, total).gainLossValue ?? Number.NEGATIVE_INFINITY,
+      header: () => <span className={numeric}>Gain / loss</span>,
+      cell: ({ row }) => (
+        <HoldingGainLoss className={numeric} holding={toHoldingViewModel(row.original, total)} showPercentage />
+      ),
+    },
   ];
   if (onEntries) columns.push({ id: "entries", header: "Entries", cell: ({ row }) =>
     <ShellActionSurface variant="icon" className="size-11 border-transparent bg-transparent shadow-none"

@@ -368,13 +368,17 @@ export async function streamNativeCloudChat(input: {
           )
             .catch(() => ({ status: "unavailable", reason: "source_unavailable" }))
             .then(async result => {
-              if (!active() || !admittedPod) return;
+              if (!active() || !admittedPod || signal?.aborted) return;
+              // Decouple callback POST teardown from SSE close so completed portfolio context
+              // callbacks finish cleanly without logging browser ERR_ABORTED noise on 204s.
               const reply = await ApiService.ownerPodRequest("agent-chat/portfolio-context", {
-                method: "POST", headers: request.headers, signal, cache: "no-store",
+                method: "POST", headers: request.headers, signal: AbortSignal.timeout(15_000), cache: "no-store",
                 body: JSON.stringify({ threadId: conversationId, runId,
                   requestId: portfolioContext.requestId, result }),
               }, false, undefined, admittedPod, active);
-              await reply.body?.cancel().catch(() => undefined);
+              if (reply.status !== 204 && reply.status !== 205) {
+                await reply.body?.cancel().catch(() => undefined);
+              }
             }).catch(() => undefined); // The admitted tool has a bounded timeout.
         }
       }
@@ -393,11 +397,11 @@ export async function streamNativeCloudChat(input: {
           : Promise.resolve({ status: "unavailable" as const, code: "invalid_plaid_request" }))
           .catch(() => ({ status: "unavailable" as const, code: "plaid_client_failed" }))
           .then(async result => {
-            if (!active() || !admittedPod) return;
+            if (!active() || !admittedPod || signal?.aborted) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/plaid-context", {
               method: "POST",
               headers: request.headers,
-              signal,
+              signal: AbortSignal.timeout(15_000),
               cache: "no-store",
               body: JSON.stringify({
                 threadId: conversationId,
@@ -406,7 +410,9 @@ export async function streamNativeCloudChat(input: {
                 result,
               }),
             }, false, undefined, admittedPod, active);
-            await reply.body?.cancel().catch(() => undefined);
+            if (reply.status !== 204 && reply.status !== 205) {
+              await reply.body?.cancel().catch(() => undefined);
+            }
           })
           .catch(() => undefined);
       }
@@ -429,12 +435,14 @@ export async function streamNativeCloudChat(input: {
         sentReceiptRequests.add(read.requestId);
         void pending
           .then(async result => {
-            if (!active() || !admittedPod) return;
+            if (!active() || !admittedPod || signal?.aborted) return;
             const reply = await ApiService.ownerPodRequest("agent-chat/receipt-context", {
-              method: "POST", headers: request.headers, signal, cache: "no-store",
+              method: "POST", headers: request.headers, signal: AbortSignal.timeout(15_000), cache: "no-store",
               body: JSON.stringify({ threadId: conversationId, runId, requestId: read.requestId, result }),
             }, false, undefined, admittedPod, active);
-            await reply.body?.cancel().catch(() => undefined);
+            if (reply.status !== 204 && reply.status !== 205) {
+              await reply.body?.cancel().catch(() => undefined);
+            }
           })
           .catch(() => undefined); // The agent's read has its own time limit.
       }

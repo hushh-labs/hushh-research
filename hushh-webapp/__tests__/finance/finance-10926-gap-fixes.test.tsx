@@ -282,6 +282,6 @@ describe("Issue #10926 remaining gap fixes", () => {
       null,
     );
     expect(growthForAgg.score).toBeGreaterThan(presForAgg.score);
-    expect(growthForAgg.fitReason).toContain("aggressive growth persona");
+    expect(growthForAgg.fitReason).toContain("growth-oriented persona");
   });
 });
