@@ -21,6 +21,7 @@
  * - Cached vault presence selects the gate UI; it never authorizes access.
  */
 
+import { VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
@@ -479,8 +480,8 @@ export function VaultLockGuard({ children }: VaultLockGuardProps) {
       dismissible={false}
       surfaceVariant="hard_gate"
       enableGeneratedDefault={!skipGeneratedDefaultUnlock}
-      title="Unlock One"
-      description="Unlock to continue."
+      title={VAULT_UNLOCK_TITLE}
+      description="Open your private information to continue."
       onSuccess={() => undefined}
       // Escape hatch for the HARD gate only: a user who forgot their vault
       // password has no other way out (the focused credential surface

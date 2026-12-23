@@ -1247,7 +1247,7 @@ handoff and stops Voice. It neither changes RSVP nor prepares/sends Mail.
 | --- | --- |
 | Bridge cancelled | **Calendar review was cancelled.** |
 | Queued boundary | **Continue this invitation review in One Chat. Nothing has been changed or sent.** |
-| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock to continue this invitation review.**; **State the invitation request again.** |
+| Invalid auth/request | **Sign in, unlock and state the invitation request again.**; **Sign in and unlock your vault to continue this invitation review.**; **State the invitation request again.** |
 | Existing conversation | **Continue this invitation review in the existing One Chat conversation.** |
 | Calendar read result | **I found {count} calendars. Their names are on screen.**; optional **Ask for the next page to see more.** |
 | Event detail result | **I opened that event's details on screen.** |
