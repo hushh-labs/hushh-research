@@ -2,7 +2,7 @@
 
 [Operations](../README.md) · [CI and releases](../releases/ci.md)
 
-**Status:** Built, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
+**Status:** Provisioned and smoke-verified, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
 
 When GitHub has no Linux runners free, PR Validation can run its Linux lanes on
 Google Cloud Build instead. Nothing else changes: the same commit, the same
@@ -108,7 +108,7 @@ matching success instead of running again. If your access is missing, the
 command stops and says: ask to be added to `developers@hushh.ai`. That group
 membership is the only thing to request; nobody gets individual grants.
 
-Without a terminal, open Cloud Build in the Cloud Console for `hushh-pda-dev`
+Without a terminal, open Cloud Build in the Cloud Console for `hussh-ci-compute`
 with your own Google sign-in to watch builds and read logs.
 
 ## Cost and quota
@@ -119,28 +119,28 @@ with your own Google sign-in to watch builds and read logs.
   pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
   machines fit only 4 at once and further builds wait in the Cloud Build queue,
   so create the private pool before using the mirror at scale.
-- Logs and results live in `gs://hussh-ci-cloudbuild-logs-dev` for 14 days.
+- Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
 
-## One-time setup (needs approval)
+## One-time setup (provisioned)
 
-Nothing here has been applied. A person with project admin rights runs it after
-the founder approves, following the
+The dedicated zero-secret GCP CI compute project `hussh-ci-compute` (project
+number `834516781809`) is provisioned and smoke-verified (build
+`ac4e4636-4da0-4090-8447-3bd2d7f27fe9`). Isolating CI compute in its own
+zero-secret project keeps pull request code away from `hushh-pda-dev`,
+production/UAT secrets, Cloud Run, Cloud SQL, and KMS without changing existing
+triggers on `hushh-pda-dev`. Any future infrastructure or IAM changes still
+follow the
 [safe infra preflight](../../../.agents/skills/repo-operations/references/safe-infra-change-preflight.md).
 Names match `ci_compute_backend` in `config/ci-governance.json`.
 
-**Decide first.** `roles/cloudbuild.builds.editor` lets its holder start builds
-under a default Cloud Build identity, and the default compute identity in
-`hushh-pda-dev` holds `roles/editor`. Before any grant, either use a dedicated
-CI project with no other resources (recommended; change `project` in the
-policy), or enforce the organization policies
-`constraints/cloudbuild.useBuildServiceAccount` and
-`constraints/cloudbuild.useComputeServiceAccount` on `hushh-pda-dev` after
-confirming no existing trigger relies on a default identity. Prove it with a
-negative control: a build without `--service-account` must be refused.
+The worker service account requires both `roles/storage.objectUser` and
+`roles/storage.legacyBucketWriter` strictly on `gs://hussh-ci-cloudbuild-logs-ci`
+(bare `roles/storage.objectCreator` is insufficient for Cloud Build `GCS_ONLY`
+log bucket validation and flushing).
 
 ```bash
-P=hushh-pda-dev; R=us-central1; N=621416509462
-BUCKET=gs://hussh-ci-cloudbuild-logs-dev
+P=hussh-ci-compute; R=us-central1; N=834516781809
+BUCKET=gs://hussh-ci-cloudbuild-logs-ci
 WORKER=hussh-ci-cloudbuild-worker@$P.iam.gserviceaccount.com
 SUBMITTER=hussh-ci-cloudbuild-submitter@$P.iam.gserviceaccount.com
 GROUP=group:developers@hushh.ai
@@ -151,14 +151,18 @@ gcloud storage buckets create "$BUCKET" --project="$P" --location="$R" \
 printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":14}}]}' > lifecycle.json
 gcloud storage buckets update "$BUCKET" --lifecycle-file=lifecycle.json
 
-# Worker: runs pull request code, may only write logs and results.
+# Worker: runs pull request code; scoped strictly to the CI log bucket.
+# Cloud Build GCS_ONLY log buckets require roles/storage.objectUser plus
+# roles/storage.legacyBucketWriter on the bucket to validate and flush logs.
 gcloud iam service-accounts create hussh-ci-cloudbuild-worker --project="$P"
 gcloud storage buckets add-iam-policy-binding "$BUCKET" \
-  --member="serviceAccount:$WORKER" --role=roles/storage.objectCreator
+  --member="serviceAccount:$WORKER" --role=roles/storage.objectUser
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member="serviceAccount:$WORKER" --role=roles/storage.legacyBucketWriter
 
 # Submitter: what PR Validation signs in as.
 gcloud iam service-accounts create hussh-ci-cloudbuild-submitter --project="$P"
-gcloud projects add-iam-policy-binding "$P" \
+gcloud projects add-iam-policy-binding "$P" --condition=None \
   --member="serviceAccount:$SUBMITTER" --role=roles/cloudbuild.builds.editor
 gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="serviceAccount:$SUBMITTER" --role=roles/iam.serviceAccountUser
@@ -178,7 +182,7 @@ gcloud iam service-accounts add-iam-policy-binding "$SUBMITTER" --project="$P" \
   --member="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github-actions-ci-mirror/attribute.repository/hushh-labs/hushh-research"
 
 # Developers: group bindings only, never user: bindings.
-gcloud projects add-iam-policy-binding "$P" --member="$GROUP" --role=roles/cloudbuild.builds.editor
+gcloud projects add-iam-policy-binding "$P" --condition=None --member="$GROUP" --role=roles/cloudbuild.builds.editor
 gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
   --member="$GROUP" --role=roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="$GROUP" --role=roles/storage.objectViewer
