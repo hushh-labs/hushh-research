@@ -9614,9 +9614,9 @@
           "playbook_id": "route.one.setup",
           "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
           "screen": "one_setup_hub",
-          "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+          "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
           "proactivity": "on_entry",
-          "primary_action_id": "setup.open_cloud",
+          "primary_action_id": "setup.hub_continue",
           "happy_path_action_ids": [
             "setup.open_cloud",
             "setup.open_gmail",
@@ -12677,5 +12677,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "bbbd31e480a6a5e33e911a99125266485f464287f2ba4713dea0a938cfff3277"
+  "content_sha256": "2253232ae2e9c005c34d9377f467be84a51a2c84e2782cc887172ca4c166c685"
 }

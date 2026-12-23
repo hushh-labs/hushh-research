@@ -9,8 +9,8 @@ import {
 describe("agent welcome prompts", () => {
   it("leads Set 0 with the first-run curiosity + everyday mix and rotates without immediate repeats", () => {
     expect(getWelcomePrompts(0)).toEqual([
-      "How does the world subscribe to me with PCHP?",
-      "What can Puppy One run locally on my own device?",
+      "What can you help me with today?",
+      "Which bills are due soon?",
       "Who has access to my information right now?",
     ]);
 
@@ -23,8 +23,8 @@ describe("agent welcome prompts", () => {
 
   it("offers grounded curiosity and everyday prompts across the deck", () => {
     expect(ALL_WELCOME_PROMPTS).toEqual([
-      "How does the world subscribe to me with PCHP?",
-      "What can Puppy One run locally on my own device?",
+      "What can you help me with today?",
+      "Which bills are due soon?",
       "Who has access to my information right now?",
       "What's on my calendar this week?",
       "Which emails need a reply?",
@@ -43,7 +43,7 @@ describe("agent welcome prompts", () => {
 
   it("never advertises an ungrounded capability or uses em/en dashes", () => {
     const text = ALL_WELCOME_PROMPTS.join("\n").toLowerCase();
-    for (const unsupported of ["drive", "bank", "share my"]) {
+    for (const unsupported of ["drive", "bank", "share my", "pchp", "puppy one"]) {
       expect(text).not.toContain(unsupported);
     }
     expect(ALL_WELCOME_PROMPTS.join("\n")).not.toMatch(/[—–]/);
