@@ -24,7 +24,9 @@ export function useLocationConversationTurn(
     onConversationReply((message, displayedQuestion) => {
       const current = active.current;
       if (!current?.respond || displayedQuestion !== current.text) return false;
-      if (!current.respond(message, displayedQuestion)) return false;
+      const answer = current.respond(message, displayedQuestion);
+      // Nothing changed on the card: the chat says which button to tap.
+      if (answer !== true) return answer;
       // A retry or an unchanged duration still opens a new answer in the transcript.
       setReplyNumber((previous) => previous + 1);
       return true;

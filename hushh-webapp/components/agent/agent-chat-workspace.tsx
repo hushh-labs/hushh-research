@@ -4,7 +4,7 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import {
@@ -88,8 +88,15 @@ import {
   typedYesDecision,
   type ChatActivity,
   type ConfirmedAnswer,
-  type PendingCardAnswer,
+  type PendingApproval,
+  TYPED_APPROVAL_WINDOW_MS,
+  calendarRunsWhenAsked,
+  tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
+import { approvalTier } from "@/lib/agent/approval-policy";
+import { createTodo } from "@/lib/services/todo-list-pkm-service";
+import { isChatConnectionAction, runChatConnectionAction } from "@/lib/agent/chat-connection-actions";
+import { AskProposalMessageContext, AskProposalRegistryContext, openAskProposals, type AskProposalRegistry } from "@/lib/agent/ask-proposal-registry";
 import {
   connectCardContinuation,
   connectCardSentText,
@@ -290,6 +297,7 @@ import {
   isBareAffirmativeReviewReply,
   isBareNegativeReviewReply,
   isBareReviewReply,
+  readTypedReply,
 } from "@/lib/agent/mcp-review-typed-reply";
 import { serverNow } from "@/lib/agent/server-clock";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
@@ -2939,7 +2947,11 @@ export function AgentChatWorkspace({
     origin: CardOrigin;
     /** A connection card kept only until its request in flight finishes. */
     finishing?: boolean;
+    /** The turn and time it appeared, so a much later yes is not read as an answer to it. */
+    turn: number;
+    stagedAtMs: number;
   } | null>(null);
+  const turnCountRef = useRef(0);
   // The one record of where each person on a connection card stands. The ref answers a second
   // tap or a typed "no" before React renders; both always change together.
   const [connectStatuses, setConnectStatuses] = useState<ConnectCardStatuses>(NO_CONNECT_STATUSES);
@@ -5200,11 +5212,17 @@ export function AgentChatWorkspace({
   const locationChatContinuation = useRef<{ proposalId: string; context: MainLocationContinuation } | null>(null);
   const [locationSendHost, setLocationSendHost] = useState<HTMLDivElement | null>(null);
   const locationReply = useRef<{ proposalId: string; handle: LocationConversationReply } | null>(null);
+  // Information request cards register here, so a typed yes has one route to them.
+  const askProposalsRef = useRef<AskProposalRegistry>({
+    ownerId: null,
+    get conversationId() { return conversationIdRef.current; },
+    open: new Map(),
+  });
+  askProposalsRef.current.ownerId = applicationOwnerId;
   const rememberLocationReply = useCallback((proposalId: string, handle: LocationConversationReply | null) => {
     if (handle) locationReply.current = { proposalId, handle };
     else if (locationReply.current?.proposalId === proposalId) locationReply.current = null;
   }, []);
-  const liveLocationEnable = useRef<{ proposalId: string; current: () => boolean } | null>(null);
   const shareSubmission = useRef<{ id: symbol; proposed: boolean } | null>(null);
   const liveDirectShare = useRef<{ id: string; share: DirectLocationShare } | null>(null);
   useEffect(() => {
@@ -5225,12 +5243,6 @@ export function AgentChatWorkspace({
     proposal: NonNullable<AgentMessage["locationChatProposal"]>; outcome: "completed" | "cancelled";
   } | null>(null);
   const handlingLocationReply = useRef<string | null>(null);
-  const claimLocationEnable = useCallback((proposalId: string) => {
-    const ticket = liveLocationEnable.current;
-    if (ticket?.proposalId !== proposalId) return false;
-    liveLocationEnable.current = null;
-    return ticket.current();
-  }, []);
   const writeLocationConversationText = useCallback((proposalId: string, text: string) => {
     if (!locationChatScreenActive.current || !isVaultSessionEpochCurrent(vaultSessionEpoch) ||
         workspaceOwnerIdRef.current !== applicationOwnerId) return;
@@ -5242,8 +5254,8 @@ export function AgentChatWorkspace({
     const applyLocationText = (current: AgentMessage[]) => {
       const answer = current.findLast(message => message.role === "assistant" &&
         (message.locationReplyFor === proposalId || message.locationChatProposal?.id === proposalId));
-      if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
-      return current.map(message => message === answer ? { ...message, locationChatText: text,
+      if (!answer || (answer.locationQuestion ?? answer.locationChatText) === text || answer.receiptRedacted) return current;
+      return current.map(message => message === answer ? { ...message, locationChatText: text, locationQuestion: undefined,
         locationTextScope: scope,
         ...(message.locationReplyFor ||
           (message.locationChatProposal?.action === "stop" &&
@@ -5284,7 +5296,6 @@ export function AgentChatWorkspace({
       upsertAgentChatHistoryConversation({ userId: applicationOwnerId, conversationId: thread, vaultKey,
         messages: agentMessagesToStoredMessages(messagesRef.current, thread) });
       liveLocationOrigin.current = null;
-      liveLocationEnable.current = null;
       liveDirectShare.current = null;
       shareSubmission.current = null;
       locationReply.current = null;
@@ -9033,7 +9044,7 @@ export function AgentChatWorkspace({
       }
       window.requestAnimationFrame(() => {
         const confirmButton = transcriptRef.current?.querySelector<HTMLButtonElement>(
-          '[data-testid="agent-calendar-proposal-confirm"]:not(:disabled), [data-testid="specialist-directive-confirm"]:not(:disabled), [data-testid="connect-person-send"]:not(:disabled)',
+          '[data-testid="agent-calendar-proposal-confirm"]:not(:disabled), [data-testid="specialist-directive-confirm"]:not(:disabled), [data-testid="connect-person-send"]:not(:disabled), [data-testid="ask-proposal-send"]:not(:disabled), [data-testid="location-chat-confirm"]:not(:disabled)',
         );
         confirmButton?.focus({ preventScroll: true });
       });
@@ -9098,7 +9109,7 @@ export function AgentChatWorkspace({
     setPendingAppAction(current => current === pending ? null : current);
   };
 
-  const showConnectReceipt = (sent: ConnectCardPerson[]) => {
+  const showConnectReceipt = (sent: ConnectCardPerson[], proposalId?: string) => {
     if (!sent.length) return;
     appendMessage({
       id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
@@ -9133,7 +9144,7 @@ export function AgentChatWorkspace({
     const { settled, sent, declined } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
     if (!settled) return;
     closeConnectCard(open.pending);
-    showConnectReceipt(sent);
+    showConnectReceipt(sent, id.proposalId);
     if (open.card.resume && !open.pending.finishing) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
         connectorContinuation: connectCardContinuation(declined),
@@ -9167,8 +9178,13 @@ export function AgentChatWorkspace({
       });
     }
     // A newer card took this one's place. What was sent is still said.
-    if (outcome.kind === "sent" && !open) showConnectReceipt([person]);
+    if (outcome.kind === "sent" && !open) showConnectReceipt([person], id.proposalId);
     answerConnectCard(pending, [person], outcome);
+  };
+
+  /** One answer for everyone still waiting on the card. Each request succeeds or fails alone. */
+  const sendAllFromConnectCard = (pending: NonNullable<typeof pendingAppAction>, people: ConnectCardPerson[]) => {
+    for (const person of people) void sendFromConnectCard(pending, person);
   };
 
   /**
@@ -9181,7 +9197,7 @@ export function AgentChatWorkspace({
     const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
     if (!pending || !card) return;
     const { sending, sent } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
-    showConnectReceipt(sent);
+    showConnectReceipt(sent, pending.event.callId);
     if (!sending.length) {
       closeConnectCard(pending);
       return;
@@ -9247,51 +9263,60 @@ export function AgentChatWorkspace({
     });
   };
 
+  /** The Location card that owns the latest reply, when it can take a typed answer now. */
+  const liveLocationCard = () => {
+    const card = locationReply.current;
+    const answer = messagesRef.current.findLast(message => message.role === "assistant");
+    return card && answer && liveLocationOrigin.current?.id === card.proposalId && liveLocationOrigin.current.current() &&
+      (answer.locationReplyFor ?? answer.locationChatProposal?.id) === card.proposalId &&
+      (answer.locationChatText || answer.locationReplyFor || answer.locationChatProposal?.id === card.proposalId)
+      ? { ...card, question: answer.locationQuestion ?? answer.locationChatText } : null;
+  };
+
+  const askWhichCard = (text: string) => {
+    echoTypedReply(text, "which-card");
+    pulseActiveReviewCard();
+    replyInChat("More than one card is waiting. Tap the button on the one you mean.");
+  };
+
+  const openAsks = () => openAskProposals(askProposalsRef.current, messagesRef.current.findLast(
+    message => message.role === "assistant" && !message.renderAsPlainAssistantMessage)?.id);
+
+  /** The connection card, with who on it is still waiting for an answer. */
+  const waitingConnectCard = () => {
+    const pending = pendingAppActionRef.current;
+    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
+    if (!pending || !card) return null;
+    const id = connectCardId(pending);
+    const asked = card.people.filter((person) => person.relationship === "none");
+    const { unanswered } = connectCardProgress(connectStatusesRef.current, id, asked);
+    // With nothing to answer, or another question open, the words are for One.
+    return { pending, id, unanswered, forOne: !asked.length || card.otherQuestion || Boolean(pending.finishing) };
+  };
+
   /**
-   * A bare typed yes or no while app or specialist cards wait. The composer
-   * text is the person's own message, never retrieved content. A yes confirms
-   * the single waiting card through the tap's own path; two or more cards get
-   * a question; consent, sign-in, credentials, money, mail and sharing cards
-   * stay tap only.
+   * The one place a typed yes or no reaches a waiting card. The composer text is the person's
+   * own message, never retrieved content. A yes confirms the single waiting card through the
+   * tap's own path. With two or more cards it asks which one. A card in the tap-only tier is
+   * pointed at and never run.
    */
-  const handleSpecialistOrAppActionBareReply = (text: string, otherCards = 0): boolean => {
+  const answerWaitingCards = (text: string, otherCards = 0): boolean => {
     const directive = pendingSpecialistDirectiveRef.current;
     const appAction = pendingAppActionRef.current;
+    const connect = waitingConnectCard();
+    const asks = openAsks();
     const affirmative = isBareAffirmativeReviewReply(text);
     const conversation = conversationIdRef.current;
     const last = lastTypedConfirmationRef.current;
     const repeat = affirmative && last && repeatedConfirmation(last, conversation, Date.now()) ? last : null;
-    if (!directive && !appAction && otherCards === 0) {
-      if (!repeat) return false;
+    const appCard = appAction && !connect ? appAction : null;
+    const connectCard = connect && !connect.forOne ? connect : null;
+    if (!directive && !appCard && !connectCard && !asks.length && otherCards === 0) {
+      if (!repeat || connect) return false;
       repeatTypedConfirmation(text, repeat, conversation);
       return true;
     }
-
-    const personCard = appAction
-      ? connectPersonCard(appAction.event.actionId, appAction.event.slots)
-      : null;
-    if (appAction && personCard && !directive && otherCards === 0) {
-      const waiting = personCard.people.filter((person) => person.relationship === "none");
-      // With nothing to tap, or another question open, the words are for One.
-      if (!waiting.length || personCard.otherQuestion || appAction.finishing) return false;
-      const id = connectCardId(appAction);
-      const { unanswered } = connectCardProgress(connectStatusesRef.current, id, waiting);
-      if (affirmative) {
-        pulseActiveReviewCard(unanswered.length
-          ? "Tap Send request on the card to send it."
-          : "That request is already on its way.");
-        return true;
-      }
-      if (!isBareNegativeReviewReply(text)) return false;
-      echoTypedReply(text, "connect-card-no-thanks");
-      // Only people nobody has answered for. A request already on its way finishes and says so.
-      if (!answerConnectCard(appAction, unanswered, { kind: "declined" })) {
-        pulseActiveReviewCard("That request is already on its way.");
-      }
-      return true;
-    }
-
-    if (specialistBusyRef.current || appActionBusyRef.current) {
+    if ((directive || appCard) && (specialistBusyRef.current || appActionBusyRef.current)) {
       if (repeat) {
         repeatTypedConfirmation(text, repeat, conversation);
         return true;
@@ -9300,35 +9325,61 @@ export function AgentChatWorkspace({
       return true;
     }
 
+    // No owner means no preference to read: fail closed to a tap.
+    const requireTapConfirmation = !applicationOwnerId ||
+      readVoicePreferences(applicationOwnerId).requireTapConfirmation;
+    const card = (
+      proposalId: string, label: string, typed: boolean, expiresAtMs: number | null = null,
+    ): PendingApproval => ({
+      proposalId, label, expiresAtMs, ownerId: applicationOwnerId, conversationId: conversation,
+      answer: typed ? "typed_ok" : "tap_only",
+    });
     const calendarPayload = directive?.delegateAgentId === "agent_calendar"
       ? directive.directive.payload as Record<string, unknown>
       : null;
-    const calendarTyped = Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload));
-    const cards: PendingCardAnswer[] = [
-      ...Array.from({ length: otherCards }, (): PendingCardAnswer => "tap_only"),
-      ...(directive ? [calendarTyped ? "typed_ok" as const : "tap_only" as const] : []),
-      ...(appAction
-        ? [typedYesAllowed(appAction.event.actionId ?? "", {
-            trustedActivationRequired: appAction.event.trustedActivationRequired === true,
-            // No owner means no preference to read: fail closed to a tap.
-            requireTapConfirmation: !applicationOwnerId ||
-              readVoicePreferences(applicationOwnerId).requireTapConfirmation,
-          }) ? "typed_ok" as const : "tap_only" as const]
-        : []),
+    const cards: PendingApproval[] = [
+      ...Array.from({ length: otherCards }, (_, index) => card(`review-${index}`, "Allow once", false)),
+      ...(liveLocationCard() ? [card("location", "the button", false)] : []),
+      ...(directive ? [card("directive", String(directive.directive.payload.confirmLabel ?? "Confirm"),
+        Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload)))] : []),
+      ...(connectCard ? [card(connectCard.id.proposalId,
+        connectCard.unanswered.length > 1 ? `Send all ${connectCard.unanswered.length}` : "Send request",
+        typedYesAllowed("connect.send_request", { trustedActivationRequired: false, requireTapConfirmation }))] : []),
+      ...(appCard ? [card(appCard.event.callId, appCard.event.label || "Run",
+        typedYesAllowed(appCard.event.actionId ?? "", {
+          trustedActivationRequired: appCard.event.trustedActivationRequired === true, requireTapConfirmation,
+        }, appCard.event.slots) &&
+          // After another turn, a yes most likely answers what One said last.
+          (appCard.turn === turnCountRef.current ||
+            approvalTier(appCard.event.actionId, appCard.event.slots) !== "smart_approval"),
+        appCard.stagedAtMs + TYPED_APPROVAL_WINDOW_MS)] : []),
+      ...asks.map((ask) => card(ask.messageId, ask.label, ask.ready && !ask.paid &&
+        typedYesAllowed("consent.request", { trustedActivationRequired: false, requireTapConfirmation }))),
     ];
 
     if (!affirmative) {
       const isCancel = isBareNegativeReviewReply(text) || isNaturalCancelReply(text);
       // Cancelling is always safe, so it works even on a card that needs a tap to confirm.
+      if (cards.length === 1 && connectCard) {
+        if (!isBareNegativeReviewReply(text)) return false;
+        echoTypedReply(text, "connect-card-no-thanks");
+        // Only people nobody has answered for. A request already on its way finishes and says so.
+        if (!answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })) {
+          pulseActiveReviewCard("That request is already on its way.");
+        }
+        return true;
+      }
+      // An information request has nothing to cancel until it is sent, so One answers.
+      if (cards.length === 1 && asks.length) return false;
       if (isCancel && cards.length === 1 && directive && calendarPayload) {
         echoTypedReply(text, "calendar-cancel-reply");
         cancelCalendarDirective();
         return true;
       }
-      if (isCancel && cards.length === 1 && appAction) {
+      if (isCancel && cards.length === 1 && appCard) {
         echoTypedReply(text, "app-action-cancel-reply");
         setPendingAppAction(null);
-        void appAction.cancel?.().catch(() => undefined);
+        void appCard.cancel?.().catch(() => undefined);
         replyInChat("Cancelled.");
         return true;
       }
@@ -9339,14 +9390,54 @@ export function AgentChatWorkspace({
       return true;
     }
 
-    const decision = typedYesDecision(cards);
+    const decision = typedYesDecision(cards, { ownerId: applicationOwnerId, conversationId: conversation, nowMs: Date.now() });
+    if (decision.kind === "none") return false;
     if (decision.kind === "ask_which") {
+      askWhichCard(text);
+      return true;
+    }
+    if (connectCard && !connectCard.unanswered.length) {
+      pulseActiveReviewCard("That request is already on its way.");
+      return true;
+    }
+    if (asks[0]?.sending) {
+      echoTypedReply(text, "ask-already-sending");
+      replyInChat("That request is already on its way.");
+      return true;
+    }
+    // "Send all 3" answers a card with three people on it and nothing else.
+    const reply = readTypedReply(text);
+    const count = reply?.kind === "yes" ? reply.count : undefined;
+    if (count !== undefined && count !== (connectCard?.unanswered.length ?? 1)) {
+      echoTypedReply(text, "count-differs");
       pulseActiveReviewCard();
-      replyInChat("More than one card is waiting. Tap Confirm on the one you mean.");
+      replyInChat(tapToConfirm(decision.card.label));
       return true;
     }
     if (decision.kind !== "confirm") {
-      pulseActiveReviewCard("This one needs a tap. Tap Confirm on the card.");
+      const prompt = decision.kind === "expired"
+        ? `This has been waiting a while. Check it, then tap ${decision.card.label}.`
+        : tapToConfirm(decision.card.label);
+      pulseActiveReviewCard(prompt);
+      // The request card has no line of its own for this.
+      if (asks.length) {
+        echoTypedReply(text, "tap-needed");
+        replyInChat(prompt);
+      }
+      return true;
+    }
+
+    if (connectCard) {
+      echoTypedReply(text, "connect-card-send");
+      sendAllFromConnectCard(connectCard.pending, connectCard.unanswered);
+      return true;
+    }
+
+    const [ask] = asks;
+    if (ask) {
+      echoTypedReply(text, "ask-proposal-send");
+      replyInChat(`Sending your request to ${ask.personName}.`);
+      ask.submit();
       return true;
     }
 
@@ -9379,13 +9470,13 @@ export function AgentChatWorkspace({
       return true;
     }
 
-    if (appAction) {
+    if (appCard) {
       const record: ConfirmedAnswer = {
         conversationId: conversation, settledAtMs: null, result: Promise.resolve(""), ownMessageIds: new Set(),
       };
       lastTypedConfirmationRef.current = record;
       echoTypedReply(text, "app-action-confirm-reply", record);
-      record.result = confirmAppActionCard(appAction).finally(() => { record.settledAtMs = Date.now(); });
+      record.result = confirmAppActionCard(appCard).finally(() => { record.settledAtMs = Date.now(); });
       void record.result.then(summary => {
         if (conversationIdRef.current === conversation) replyInChat(summary, record);
       });
@@ -9417,8 +9508,8 @@ export function AgentChatWorkspace({
       if (!actionableMcpReviewsRef.current.has(review.reference.directiveId)) return false;
       if (!review.isCurrent() || !(Date.parse(review.reference.expiresAt) > serverNow())) return false;
       // With another card also waiting, a yes cannot say which one it means.
-      if (pendingSpecialistDirectiveRef.current || pendingAppActionRef.current) {
-        return handleSpecialistOrAppActionBareReply(text, 1);
+      if (pendingSpecialistDirectiveRef.current || pendingAppActionRef.current || openAsks().length || liveLocationCard()) {
+        return answerWaitingCards(text, 1);
       }
       pulseActiveReviewCard();
       appendMessage({
@@ -9431,7 +9522,7 @@ export function AgentChatWorkspace({
       });
       return true;
     }
-    return handleSpecialistOrAppActionBareReply(text);
+    return answerWaitingCards(text);
   };
 
   const runAgentTurn = async (
@@ -9594,6 +9685,7 @@ export function AgentChatWorkspace({
     // replace the card in place instead of wiping it mid-turn.
     // A connection card is the exception; see retireConnectCard.
     retireConnectCard();
+    turnCountRef.current += 1;
     pendingMcpReviewsRef.current = [];
     setPendingMcpReviews([]);
     setBrowserTaskAnchors({});
@@ -9610,6 +9702,9 @@ export function AgentChatWorkspace({
     const nativeReviews: AgentChatToolEvent[] = [];
     // Owner-requested navigation and chat changes wait for the reply to settle.
     const afterReply: AgentChatToolEvent[] = [];
+    /** Requests in this turn that "Always allow" covers, by call. */
+    /** A Calendar event with no guests, created once the reply settles. */
+    let askedCalendarEvent: (SpecialistDirectiveEvent & { sourceAssistantMessageId: string }) | null = null;
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -10242,7 +10337,22 @@ export function AgentChatWorkspace({
           };
         }
         const summary = title ? `Removed task: ${title}.` : "Task removed.";
-        toast.success(summary);
+        const { todo } = removal;
+        const undo = todo.type === "automatic" || !vaultKey || !token ? null : { userId, vaultKey, vaultOwnerToken: token };
+        // One the person wrote can be put back as it was. One from Mail or Calendar comes from there.
+        toast.success(summary, !undo ? undefined : {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => void createTodo(
+              { title: todo.title, date: todo.date, time: todo.time, notes: todo.notes },
+              undo,
+            ).then(({ result }) => {
+              if (result.success) toast.success("Task restored.");
+              else toast.error("Couldn’t restore the task. Try again from Tasks.");
+            }).catch(() => toast.error("Couldn’t restore the task. Try again from Tasks.")),
+          },
+        });
         return {
           status: "succeeded",
           actionId: toolEvent.actionId,
@@ -10305,6 +10415,23 @@ export function AgentChatWorkspace({
           label: toolEvent.label,
           routeBefore: pathname,
           resultSummary: summary,
+        };
+      }
+
+      if (isChatConnectionAction(toolEvent.actionId)) {
+        const outcome = await runChatConnectionAction({
+          actionId: toolEvent.actionId,
+          slots: toolEvent.slots,
+          ownerId: userId,
+          idToken: await ApiService.getFirebaseIdToken().catch(() => null),
+          isCurrent: reviewIsCurrent,
+        });
+        return {
+          status: outcome.status,
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: outcome.summary,
         };
       }
 
@@ -10953,11 +11080,38 @@ export function AgentChatWorkspace({
       }
     };
 
-    // Runs the one owner-requested navigation or chat change after the reply
-    // has settled, then reports what really happened with a way back.
+    // Runs what the owner asked for after the reply has settled: first anything that needs
+    // no question, each with its own receipt, then at most one navigation or chat change.
     const runAfterReplyActions = async () => {
-      const pending = afterReply.splice(0);
-      if (!pending.length || turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
+      const queued = afterReply.splice(0);
+      const calendarEvent = askedCalendarEvent;
+      askedCalendarEvent = null;
+      if (turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
+      if (calendarEvent) {
+        const vaultToken = getVaultOwnerToken();
+        if (vaultToken) enqueueCalendarDirective(calendarEvent, vaultToken, userId, { asked: true });
+        else setPendingSpecialistDirective(calendarEvent);
+      }
+      const asked = queued.filter((event) => event.autoRun === true);
+      for (const event of asked) {
+        if (turnStopped || !reviewIsCurrent()) return;
+        const result = await executeFrontendTool(event).catch(() => null);
+        if (!reviewIsCurrent()) return;
+        const done = result?.status === "succeeded";
+        const summary = result?.resultSummary ||
+          (done || result?.status === "started" ? "Done." : "I couldn’t do that. Try again in a moment.");
+        appendMessage({
+          id: `msg-${Date.now()}-asked-${crypto.randomUUID()}`,
+          role: "assistant",
+          text: summary,
+          ...stampNow(),
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+          ...(done ? { actionReceipt: "completed" as const } : {}),
+        });
+      }
+      const pending = queued.filter((event) => !asked.includes(event));
+      if (!pending.length || !reviewIsCurrent()) return;
       const [event] = pending;
       if (!event || pending.length > 1) {
         toast.info("This reply named more than one place. Tell me which one to open.");
@@ -11004,6 +11158,8 @@ export function AgentChatWorkspace({
           toolEvent.slots ?? {},
         );
         setPendingAppAction({
+          turn: turnCountRef.current,
+          stagedAtMs: Date.now(),
           anchorMessageId: messagesRef.current.findLast(
             (item) => item.id !== "agent-greeting",
           )?.id,
@@ -11219,7 +11375,6 @@ export function AgentChatWorkspace({
     let turnStopped = false;
     let stopSettlement: Promise<void> | undefined;
     let settledTurnCacheAndNotice = false;
-    let locationEnableIssued = false;
     const receiveScheduleProposal = (proposal: FileScheduleProposal | PodScheduleReview) => {
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
@@ -11276,10 +11431,6 @@ export function AgentChatWorkspace({
         if (terms && current()) liveDirectShare.current = { id: primaryProposal.id, share: { ...terms, current: () =>
           current() && shareSubmission.current === submission && liveLocationOrigin.current?.id === primaryProposal.id &&
           latestVisibleTurnIdRef.current === debugTurnId } };
-      }
-      if (options.directLocationComposer && !locationEnableIssued && typedLocationEnableAuthority(text) === proposal.action && current()) {
-        locationEnableIssued = true;
-        liveLocationEnable.current = { proposalId: proposal.id, current };
       }
       warmLocationChatCache(userId, getVaultOwnerToken());
       updateMessage(assistantMessageId, (message) => {
@@ -12024,8 +12175,11 @@ export function AgentChatWorkspace({
               agentToolEventToVisibleStreamEvent("start", toolEvent),
             );
           },
-          onToolWaiting: (toolEvent) => {
+          onToolWaiting: (arrived) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+            // "Tap to confirm" is the owner's own setting, so it wins over running by itself.
+            const toolEvent = arrived.autoRun && readVoicePreferences(userId).requireTapConfirmation
+              ? { ...arrived, autoRun: undefined, requiresConfirmation: true } : arrived;
             if (toolEvent.raw?.toolName !== "propose_style_settings")
               appendDebugEvent(debugTurnId, "tool_waiting", toolEvent);
             const silentMemoryTool = isSilentMemoryToolEvent(toolEvent);
@@ -12365,7 +12519,12 @@ export function AgentChatWorkspace({
                 });
               }
             }
-            if (calendarDirective) {
+            if (calendarDirective && !calendarSlot && calendarRunsWhenAsked(calendarDirective.directive.payload, userId) &&
+                !calendarProposalReviewError(calendarDirective.directive.payload)) {
+              askedCalendarEvent = { ...calendarDirective, sourceAssistantMessageId: assistantMessageId };
+              setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
+            } else if (calendarDirective) {
+              askedCalendarEvent = null;
               setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
               if (calendarDirective.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
             }
@@ -13400,6 +13559,8 @@ export function AgentChatWorkspace({
       const callKey = toolEvent.callId || `${toolEvent.actionId}-${turnId}`;
       if (executedNavCalls.has(callKey)) return;
       setPendingAppAction({
+        turn: turnCountRef.current,
+        stagedAtMs: Date.now(),
         anchorMessageId: messagesRef.current.findLast(
           (item) => item.id !== "agent-greeting",
         )?.id,
@@ -14194,6 +14355,8 @@ export function AgentChatWorkspace({
       run: () => Promise<DelegateResult>;
       onFailure?: (error: unknown) => void;
       failureText?: (error: unknown) => string;
+      /** The owner's message already asked for it, so there is no choice to echo. */
+      asked?: boolean;
     },
   ) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -14206,7 +14369,7 @@ export function AgentChatWorkspace({
     const label = String(payload.confirmLabel ?? "Confirm");
     const resultMessageId = `msg-${crypto.randomUUID()}-${options.scope}-result`;
 
-    appendMessage({
+    if (!options.asked) appendMessage({
       id: `msg-${crypto.randomUUID()}-${options.scope}-confirm`,
       role: "user",
       text: label,
@@ -14261,9 +14424,11 @@ export function AgentChatWorkspace({
     directive: SpecialistDirectiveEvent,
     token: string,
     userId: string,
+    { asked = false }: { asked?: boolean } = {},
   ) => {
     const confirmedChatEpoch = chatSessionRef.current.value;
     return enqueueReviewedDirective(directive, {
+      asked,
       scope: "calendar",
       pendingText: "Scheduling…",
       doneText: "Calendar updated.",
@@ -14964,23 +15129,38 @@ export function AgentChatWorkspace({
       return false;
     }
     const [submittedText = "", ...attachmentTexts] = kept;
-    const activeLocation = locationReply.current;
-    const lastLocationAnswer = messagesRef.current.findLast(message => message.role === "assistant");
+    const activeLocation = liveLocationCard();
     if (directLocationComposer && submittedText === typedText && !attachments.length && locationChatScreenActive.current &&
         !isStreaming && !isChatLoading && !pendingSpecialistDirective && !pendingMcpReviewsRef.current.length &&
-        isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId &&
-        lastLocationAnswer && activeLocation && liveLocationOrigin.current?.id === activeLocation.proposalId && liveLocationOrigin.current.current() &&
-        (lastLocationAnswer.locationReplyFor ?? lastLocationAnswer.locationChatProposal?.id) === activeLocation.proposalId &&
-        (lastLocationAnswer.locationChatText || lastLocationAnswer.locationReplyFor || lastLocationAnswer.locationChatProposal?.id === activeLocation.proposalId)) {
+        isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId && activeLocation) {
       const proposalId = activeLocation.proposalId;
+      if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
+      const connect = waitingConnectCard();
+      if (isBareAffirmativeReviewReply(submittedText) && (openAsks().length ||
+          (connect ? !connect.forOne && connect.unanswered.length : pendingAppActionRef.current))) {
+        askWhichCard(submittedText.trim());
+        return true;
+      }
       const dispatched = dispatchLocationComposerReply({
         proposalId,
         submittedText,
-        displayedQuestion: lastLocationAnswer.locationChatText,
+        displayedQuestion: activeLocation.question,
         handle: activeLocation.handle,
         pendingLockRef: handlingLocationReply,
       });
       if (dispatched.status === "refused") { onRefused?.(); return false; }
+      if (dispatched.status === "tap") {
+        // The card is unchanged, and stays the one the next message answers.
+        const prompt = tapToConfirm(dispatched.button);
+        const said = { ...stampNow(), status: "done" as const, locationReplyFor: proposalId };
+        setMessages((current) => [...current,
+          { id: crypto.randomUUID(), role: "user", text: submittedText.trim(), ...said },
+          { id: crypto.randomUUID(), role: "assistant", text: prompt, locationChatText: prompt,
+            locationQuestion: activeLocation.question, ...said, renderAsPlainAssistantMessage: true },
+        ]);
+        pulseActiveReviewCard();
+        return true;
+      }
       if (dispatched.status === "handled") {
         const userReplyMessage: AgentMessage = {
           id: crypto.randomUUID(),
@@ -15100,43 +15280,6 @@ export function AgentChatWorkspace({
     }
     // An explicit answer to the active Location review keeps its audience snapshot.
     shareSubmission.current = locationShareSubmission ? { id: locationShareSubmission, proposed: false } : null;
-    // Hands-free voice & free-text confirmation for a mounted AskProposalCard:
-    // replying "yes send" / "send it" / "confirm" submits the visible proposal
-    // directly instead of forcing a manual tap on the card.
-    const trimmedConfirm = submittedText.trim();
-    if (
-      attachments.length === 0 &&
-      /^(?:yes|yeah|yep|sure|ok|okay|confirm|go ahead|send|send it|yes[, ]+send(?: it| the request| now)?|please send(?: it)?|do it|send the request)[.!?\s]*$/i.test(
-        trimmedConfirm,
-      ) &&
-      typeof window !== "undefined"
-    ) {
-      const detail: { handled?: boolean; personName?: string } = { handled: false };
-      window.dispatchEvent(new CustomEvent("hushh:confirm-active-ask-proposal", { detail }));
-      if (detail.handled) {
-        const userStamp = stampNow();
-        setMessages((current) => [
-          ...current,
-          {
-            id: `msg-${userStamp.sentAtMs}-confirm-user`,
-            role: "user",
-            text: trimmedConfirm,
-            ...userStamp,
-            status: "done",
-          },
-          {
-            id: `msg-${userStamp.sentAtMs + 1}-confirm-assistant`,
-            role: "assistant",
-            text: detail.personName
-              ? `Sending your request to ${detail.personName}.`
-              : "Sending your request.",
-            ...stampNow(),
-            status: "done",
-          },
-        ]);
-        return true;
-      }
-    }
     const submittedAttachments = attachments.map((item, index) =>
       attachmentTexts[index] === item.text ? item : createAgentTextAttachment(attachmentTexts[index] ?? "", item.name),
     );
@@ -18156,6 +18299,7 @@ export function AgentChatWorkspace({
       <AgentConsentContinuationContext.Provider value={consentContinuationContextValue}>
       <ConsentCardPhaseContext.Provider value={consentCardPhaseFor}>
       <AgentTranscriptRevealContext.Provider value={revealInTranscript}>
+      <AskProposalRegistryContext.Provider value={askProposalsRef.current}>
       <WorkspaceSplitPaneProvider scopeKey={conversationId ?? "draft"}>
       <div
         ref={chatGestureSurfaceRef}
@@ -18787,6 +18931,7 @@ export function AgentChatWorkspace({
                     <A2uiFollowUpsRetiredContext.Provider
                       value={message.id !== latestVisibleMessage?.id}
                     >
+                    <AskProposalMessageContext.Provider value={message.id}>
                     <AgentBubble
                       message={
                         message.role === "assistant" &&
@@ -19273,6 +19418,7 @@ export function AgentChatWorkspace({
                         }
                       }}
                     />
+                    </AskProposalMessageContext.Provider>
                     </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>
                   )}
@@ -19367,7 +19513,6 @@ export function AgentChatWorkspace({
                         (latestLocationAnswer.locationReplyFor ?? latestLocationAnswer.locationChatProposal?.id) === message.locationChatProposal.id
                         ? locationSendHost : null}
                       onContinuationChange={rememberLocationContinuation}
-                      claimEnable={resumedLocation ? undefined : claimLocationEnable}
                       claimDirectShare={freshLocation && !resumedLocation ? claimDirectShare : undefined}
                       afterSetup={resumedLocation}
                       isFreshProposal={Boolean(freshLocation && !resumedLocation)}
@@ -19475,8 +19620,8 @@ export function AgentChatWorkspace({
                     key={pendingAppAction.event.callId}
                     people={pendingConnectCard.people}
                     statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pendingAppAction), person)}
-                    onSend={(person) => void sendFromConnectCard(pendingAppAction, person)}
-                    onDecline={(person) => { answerConnectCard(pendingAppAction, [person], { kind: "declined" }); }}
+                    onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}
+                    onDecline={(people) => { answerConnectCard(pendingAppAction, people, { kind: "declined" }); }}
                     onOpenConnect={() => router.push(ROUTES.CONNECT)}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}
@@ -20898,6 +21043,7 @@ export function AgentChatWorkspace({
             : undefined
         }
       />
+      </AskProposalRegistryContext.Provider>
       </AgentTranscriptRevealContext.Provider>
       </ConsentCardPhaseContext.Provider>
       </AgentConsentContinuationContext.Provider>

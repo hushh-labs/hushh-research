@@ -72,6 +72,9 @@ import {
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import { settleMainLocationBatch } from "@/lib/agent/main-chat-location-batch";
 import { exactDirectSharePlans, exactDirectShareTargets, formatLocationClockTime, literalShareProposal, locationChoiceFromReply, locationConfirmActionLabel, locationDurationReply, locationPlanGroups, locationPlanSentence, locationReviewDecision, locationReviewText, locationTextPage, nextLocationTextPage, parseQuickAudienceReply, parseShareAudienceModeReply, sameDirectShareRecipients, stripUniqueMaskedPhone, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { locationApprovalTier } from "@/lib/agent/approval-policy";
+import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
+import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 
@@ -262,7 +265,6 @@ type PanelProps = {
     remainingProposals?: readonly MainLocationProposal[],
   ) => void;
   onContinuationChange?: (proposalId: string, context: MainLocationContinuation | null) => void;
-  claimEnable?: (proposalId: string) => boolean;
   claimDirectShare?: (proposal: MainLocationProposal) => DirectLocationShare | null;
   onFirstUse?: (proposal: MainLocationProposal) => Promise<boolean>;
   onOpenLocation?: () => void;
@@ -599,7 +601,7 @@ async function resolveExplicitCompanionAskAudience(
   return { targets: deduped, unmatched };
 }
 
-function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, companionProposals, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onOpenLocation, afterSetup, isFreshProposal, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
+function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, companionProposals, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimDirectShare, onOpenLocation, afterSetup, isFreshProposal, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
   firstObservation: { settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null;
   nearViewport: boolean;
   childConversation: { onConversationText?: (text: string) => void; onConversationReply?: (handle: LocationConversationReply | null) => void };
@@ -2402,11 +2404,16 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       });
     return () => { active = false; };
   }, [ownerId, unresolvedTierNamesKey]);
-  // Direct-in-words execution for unambiguous single-recipient stop commands (P18 / Row 77).
+  // Ending or shortening a share, or turning a request away, runs on the owner's own request.
+  // A new end time only counts once the prepared times show every share ending sooner.
+  const endsSmsAlert = selected.some((target) => Boolean(target.grant && isSmsTriggeredGrant(target.grant)));
+  const approvalFacts = { changes: plans ?? [], endsSmsAlert };
+  const runsOnRequest = proposal.autoExecute === true && intent.action === proposal.action && !companionProposals?.length &&
+    ["stop", "decline", "set_duration"].includes(intent.action) &&
+    locationApprovalTier(intent, approvalFacts) === "auto_execute";
   useEffect(() => {
     if (
-      proposal.autoExecute !== true ||
-      intent.action !== "stop" ||
+      !runsOnRequest ||
       stage !== "review" ||
       !allowReview ||
       !plans?.length ||
@@ -2420,7 +2427,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     autoStopExecutedRef.current = true;
     void withPending((version) => commit(version));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowReview, busy, error, intent.action, plans, proposal.autoExecute, stage, staleReview]);
+  }, [allowReview, busy, error, plans, runsOnRequest, stage, staleReview]);
   useEffect(() => {
     if (
       stage !== "review" ||
@@ -2531,7 +2538,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const handle: LocationConversationReply = (text, displayedQuestion) => {
       if (!alive.current || busyRef.current) return false;
       if (displayedQuestion !== undefined && displayedQuestion !== question) return false;
-      const decision = locationReviewDecision(text);
+      const decision = locationReviewDecision(text, intent.action.startsWith("share"));
       const page = stage === "choose" ? choicePage : stage === "settled" && isReadList(intent.action) ? activityPage : null;
       if (page?.hasPages) {
         const next = nextLocationTextPage(text, page);
@@ -2682,10 +2689,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       }
       if (decision !== "confirm") return false;
       if (viewCanOfferAsk && currentChoice) { switchViewToAsk(currentChoice.label); return true; }
-      if (inRecovery) { void withPending(recoverConversation); return true; }
+      if (inRecovery) return recoveryConfirmLabel ? { tap: recoveryConfirmLabel } : false;
       // Same as Try again: only prepares a fresh review, which still needs its own yes.
       if (stage === "review" && staleReview && plans?.length && !failedLabels.length) { reprepareStaleReview(); return true; }
       if (stage !== "review" || !reviewedText || !plans?.length || failedLabels.length) return false;
+      if (locationYesNeedsTap(ownerId, intent, approvalFacts)) {
+        return conversationalConfirmLabel ? { tap: conversationalConfirmLabel } : false;
+      }
       setMembersPage(null);
       void withPending(version => commit(version));
       return true;
@@ -2693,14 +2703,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     onConversationReply(proposal.id, handle);
     return () => onConversationReply(proposal.id, null);
   });
-
-  useEffect(() => {
-    if (paused || !conversational || !allowReview || !ownerId || !token || !inRecovery || stage === "device-paused" ||
-        (proposal.action !== "enable_location" && proposal.action !== "enable_device_location")) return;
-    if (!afterSetup && claimEnable?.(proposal.id)) void withPending(recoverConversation);
-    // The live composer grants one attempt. Re-mounting or refreshing cannot mint another.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   useEffect(() => {
     if (!allowReview || paused || !ownerId || !token || stage !== "device-permission") return;
@@ -3289,6 +3291,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       onFinished={reportChildFinished}
       autoApprovalIntent={proposal.action === "enable_auto_approve" ? "enable" : proposal.action === "disable_auto_approve" ? "disable" : undefined}
       autoApprovalHours={proposal.action === "enable_auto_approve" ? proposal.durationHours : undefined}
+      autoExecute={proposal.autoExecute === true}
       suggestedAutoApprovalCircles={proposal.action === "enable_auto_approve" ? proposal.circles : undefined}
       suggestedCircleName={proposal.circles?.[0]} suggestedPersonName={proposal.people?.[0]}
       initialPlaceDraft={initialPlaceDraft}
