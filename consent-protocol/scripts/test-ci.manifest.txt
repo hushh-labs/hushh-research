@@ -1957,3 +1957,10 @@ tests/test_finance_200x_logos_filters_parity.py
 tests/test_person_lookup.py
 tests/test_chat_task_state.py
 tests/test_chat_reliability_journeys.py
+
+# December QA contracts for chat history, finance and location.
+tests/agents/test_location_agent_tools.py
+tests/test_finance_qa_21dec_regressions.py
+tests/test_finance_wave2_alphaagents_and_commit.py
+tests/test_one_chat_continuous_history_and_wave0.py
+tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
