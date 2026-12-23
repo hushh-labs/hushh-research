@@ -276,7 +276,9 @@ async def _attach_prepared_draft_proposal(
     cc: str = "",
     bcc: str = "",
     thread_id: str = "",
+    card_id: str = "",
 ) -> dict[str, Any]:
+    """``card_id`` names the card this draft was saved from. The saved draft takes its place."""
     from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
 
     pod_actions = pod_mailbox_actions()
@@ -295,6 +297,7 @@ async def _attach_prepared_draft_proposal(
             },
             draft_id=draft_id,
             thread_id=thread_id,
+            **({"draft_key": card_id} if card_id else {}),
         )
     except (GmailDeliveryError, GmailApiError):
         logger.info("one_adk.prepared_draft_proposal_skipped reason=unavailable_or_invalid")
@@ -308,7 +311,8 @@ async def _attach_prepared_draft_proposal(
         {
             k: v
             for k, v in existing.items()
-            if not (
+            if k != card_id
+            and not (
                 isinstance(v, dict)
                 and (
                     (draft_id and v.get("draft_id") == draft_id)
@@ -334,7 +338,22 @@ async def _attach_prepared_draft_proposal(
         "sent": False,
         "proposal_id": pid,
         "envelope_sha256": digest,
+        **({"card_proposal_id": card_id} if card_id else {}),
     }
+
+
+def _card_being_saved(tool_context: ToolContext, fields: dict[str, str]) -> str:
+    """The open card's draft, when what was saved is exactly what that card shows."""
+    from hushh_mcp.one_adk.pending_email_draft import (  # noqa: PLC0415
+        envelope_digest,
+        screen_draft_digest,
+    )
+
+    on_screen = screen_draft_digest(tool_context.state.get)
+    prepared = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+    if not on_screen or not isinstance(prepared, dict) or envelope_digest(fields) != on_screen:
+        return ""
+    return next((pid for pid, entry in prepared.items() if not entry.get("draft_id")), "")
 
 
 async def gmail_manage_drafts(
@@ -489,6 +508,16 @@ async def gmail_manage_drafts(
                         cc=cc or "",
                         bcc=bcc or "",
                         thread_id=str(res.get("thread_id") or thread_id or "").strip(),
+                        card_id=_card_being_saved(
+                            tool_context,
+                            {
+                                "to": effective_to,
+                                "cc": cc or "",
+                                "bcc": bcc or "",
+                                "subject": effective_subject,
+                                "body": effective_body,
+                            },
+                        ),
                     )
             return res
 

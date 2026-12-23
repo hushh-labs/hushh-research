@@ -11741,7 +11741,7 @@ export function AgentChatWorkspace({
             const typedSend = getTypedEmailSendOutcome(toolEvent);
             const openDraft = emailDraftCardValueRef.current;
             if (typedSend && openDraft?.proposalId === typedSend.proposalId) {
-              // The owner sent this draft by typing. Its card becomes the record of that send.
+              // The owner sent or saved this draft by typing. Its card becomes the record of that.
               handleEmailSendStarted(openDraft, {
                 status: typedSend.status, actionId: typedSend.proposalId,
               });

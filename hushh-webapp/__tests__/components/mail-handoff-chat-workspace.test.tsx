@@ -238,6 +238,7 @@ describe("a draft the owner sends by typing", { timeout: 30000 }, () => {
     ["sent", "one-email-history-sent", "Mail sent"],
     ["already_sent", "one-email-history-sent", "Mail sent"],
     ["outcome_unknown", "one-email-history-outcome_unknown", "Check Sent Mail before sending again."],
+    ["draft_saved", "one-email-history-saved", "Saved in Gmail Drafts. Not sent."],
   ])("closes the card on %s and leaves one record of it", async (status, testId, words) => {
     await openThenType({ status, proposal_id: DRAFT_ID });
     await waitFor(() => expect(screen.queryByTestId("one-email-draft-send")).toBeNull());
