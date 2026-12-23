@@ -47,6 +47,14 @@ name: Ship Android to Google Play Store
         required: false
         default: false
         type: boolean
+      release_status:
+        description: "Google Play release status (completed by default; draft is allowed on non-production tracks to stage a bundle and unlock Play Console policy declarations)"
+        required: false
+        default: completed
+        type: choice
+        options:
+          - completed
+          - draft
       notes:
         description: "Optional release notes / summary of changes"
         required: false
@@ -71,6 +79,7 @@ env:
   ANDROID_PACKAGE_NAME: com.hussh.app
   BACKEND_TARGET: ${{ inputs.backend_target || 'stage_dark' }}
   TARGET_TRACK: ${{ inputs.track }}
+  RELEASE_STATUS: ${{ inputs.release_status || 'completed' }}
   NODE_OPTIONS: --max-old-space-size=8192
 
 concurrency:
@@ -133,8 +142,17 @@ jobs:
             internal|internalsharing|production) ;;
             *) echo "Refusing unsupported Google Play track." >&2; exit 1 ;;
           esac
+          EFFECTIVE_RELEASE_STATUS="${RELEASE_STATUS:-completed}"
+          case "$EFFECTIVE_RELEASE_STATUS" in
+            completed|draft) ;;
+            *) echo "Refusing unsupported Google Play release_status '${EFFECTIVE_RELEASE_STATUS}'." >&2; exit 1 ;;
+          esac
           if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$BACKEND_TARGET" != "production" ]; then
             echo "Public Android upload is blocked unless backend_target=production (got backend_target=${BACKEND_TARGET}). Verify production routing and customer data transition first." >&2
+            exit 1
+          fi
+          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$EFFECTIVE_RELEASE_STATUS" = "draft" ]; then
+            echo "Refusing draft release_status on public production track." >&2
             exit 1
           fi
 
@@ -944,7 +962,7 @@ jobs:
           packageName: ${{ env.ANDROID_PACKAGE_NAME }}
           releaseFiles: hushh-webapp/android/app/build/outputs/bundle/release/app-release.aab
           tracks: ${{ env.TARGET_TRACK }}
-          status: completed
+          status: ${{ env.RELEASE_STATUS }}
           changesNotSentForReview: ${{ inputs.changes_not_sent_for_review }}
 
       - name: Publish job summary
@@ -963,6 +981,7 @@ jobs:
             printf '## Hushh One Android Play Store Ship\n\n'
             printf -- '- **Backend Target**: `%s`\n' "$BACKEND_TARGET"
             printf -- '- **Target Track**: `%s`\n' "$TARGET_TRACK"
+            printf -- '- **Release Status**: `%s`\n' "$RELEASE_STATUS"
             printf -- '- **Changes Not Sent For Review**: `%s`\n' "${CHANGES_NOT_SENT:-false}"
             printf -- '- **Version Name**: `%s` (Release Clock: `UTC`)\n' "${VERSION_NAME:-unknown}"
             printf -- '- **Version Code**: `%s`\n' "$VERSION_CODE"
