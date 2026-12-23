@@ -97,6 +97,26 @@ describe("chat finalization watchdog and settled clean-EOF recovery", () => {
         "AGENT_STREAM_INCOMPLETE",
       );
     });
+
+    it("reports a dropped connection until the answer to a tool call has settled", async () => {
+      const lead =
+        'event: start\ndata: {"sessionId":"conv-tool"}\n\n' +
+        'event: activity\ndata: {"label":"ask_email_agent","phase":"start","callId":"c1","tool":"ask_email_agent"}\n\n' +
+        'data: {"id":"e1","author":"one","content":{"parts":[{"text":"Let me check your inbox."}]}}\n\n';
+      const result =
+        'event: activity\ndata: {"label":"ask_email_agent","phase":"result","callId":"c1","tool":"ask_email_agent"}\n\n';
+      const answer =
+        'data: {"id":"e2","author":"one","content":{"parts":[{"text":" You have 3 urgent emails."}]}}\n\n';
+
+      for (const frames of [lead, lead + result]) {
+        await expect(readNativeAdkTurn(sseResponse(frames), () => undefined)).rejects.toThrow(
+          "AGENT_STREAM_INCOMPLETE",
+        );
+      }
+      const output = await readNativeAdkTurn(sseResponse(lead + result + answer), () => undefined);
+      expect(output.status).toBe("complete");
+      expect(output.settledText).toContain("You have 3 urgent emails.");
+    });
   });
 
   describe("(b) hanging tail after settled text triggers bounded watchdog", () => {
