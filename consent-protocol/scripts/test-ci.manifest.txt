@@ -1862,6 +1862,7 @@ tests/test_pod_prefix_storage_gateway.py
 tests/test_pod_capability_broker.py
 tests/test_pod_activation_and_upgrade_clearance.py
 tests/services/test_pod_workspace_9511.py
+tests/services/test_pod_workspace_jobs_wave2.py
 tests/test_pooled_sandbox_cutover.py
 
 # Wave 17 Dev Horizontal Umbrella Cell scale-out and 14-day two-key source-pod retirement policy.
