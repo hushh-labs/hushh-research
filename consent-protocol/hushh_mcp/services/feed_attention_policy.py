@@ -503,7 +503,7 @@ def select_attention(
             continue
         subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
         action_needed = is_action_required_case(case)
-        if not case.protected and not action_needed and subagent_pref == "workspace":
+        if not case.protected and subagent_pref == "workspace":
             result.suppressed.append(case.id)
             continue
         if action_needed:
