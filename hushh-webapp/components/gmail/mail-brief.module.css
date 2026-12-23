@@ -262,16 +262,25 @@
 .badge:active { opacity: 0.7; }
 .focusHeading:focus { outline: none; }
 .cardSender {
+  position: relative;
   grid-area: sender;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   margin: 0;
   padding-inline-end: 10px;
-  overflow: hidden;
   color: var(--app-secondary-label);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 550;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* On a phone the mailbox has its own line, in the height the sender already has. A wide card has room beside it. */
+.cardSender > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cardSender > [aria-hidden] { display: none; }
+@container (min-width: 560px) {
+  .cardSender { flex-direction: row; gap: 4px; }
+  .cardSender > [aria-hidden] { display: inline; flex: none; }
 }
 .cardTitle {
   grid-area: title;

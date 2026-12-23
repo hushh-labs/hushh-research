@@ -152,7 +152,7 @@ for (const width of [375, 1280]) {
     await open(page, width, "light", "full");
     const card = page.getByTestId("attention-card").filter({ hasText: "Confirm the venue booking" });
     const trigger = card.getByTestId("attention-open");
-    const sender = card.getByTestId("attention-sender");
+    const sender = card.getByTestId("attention-sender").locator("span").first();
     const heading = card.getByTestId("attention-title");
     await expect(card.getByTestId("attention-meta")).toHaveText("2 tasks · overdue");
     await expect(sender).toHaveCSS("text-overflow", "ellipsis");
@@ -457,7 +457,7 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
 // that could not be read named without hiding the others.
 for (const width of [360, 393, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`All Mail ${theme} at ${width}px shows source in details and keeps sender lines clear`, async ({ page }, testInfo) => {
+    test(`All Mail ${theme} at ${width}px names each mailbox and keeps the sender readable`, async ({ page }, testInfo) => {
       const errors = await open(page, width, theme, "allmail");
       await expect(page.getByTestId("mail-brief")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -482,7 +482,11 @@ for (const width of [360, 393, 768, 1440]) {
       await show(page, "followups");
       for (const card of await page.getByTestId("followups-list").getByTestId("attention-card").all()) {
         const sender = card.getByTestId("attention-sender");
-        await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
+        const shown = await sender.getByTestId("attention-mailbox").innerText();
+        // The address is whole, and the sender beside it keeps enough room to be read.
+        const cut = await sender.evaluate((line) => { const [name, , box] = [...line.children] as HTMLElement[]; return { name: name!.clientWidth, whole: name!.scrollWidth, line: line.clientWidth, box: box!.scrollWidth - box!.clientWidth }; });
+        expect(cut.box, shown).toBeLessThanOrEqual(1);
+        expect(cut.name).toBeGreaterThanOrEqual(Math.min(cut.whole, cut.line * 0.35));
         const senderAvatar = card.getByTestId("attention-sender-avatar");
         await expect(senderAvatar.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
         await expect(card.getByTestId("attention-mailbox-avatar")).toHaveCount(0);
@@ -494,6 +498,7 @@ for (const width of [360, 393, 768, 1440]) {
         expect(mailboxFace).toContain("<svg");
         faces.set(mailbox, mailboxFace);
         await expect(page.getByTestId("attention-detail").getByRole("button", { name: new RegExp(mailbox.replaceAll(".", "\\.")) })).toBeVisible();
+        expect(shown).toContain(mailbox);
         firstTwo.push(mailbox);
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("attention-detail")).toHaveCount(0);
