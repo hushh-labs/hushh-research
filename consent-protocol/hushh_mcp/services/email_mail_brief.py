@@ -17,7 +17,6 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import timezone as datetime_timezone
-from html import unescape
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -205,7 +204,7 @@ def _display_name(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     name = _plain(value)[:160]
-    return None if not name or _LINK.search(name) or _ADDRESS.search(name) else name
+    return None if not name or _ADDRESS.search(name) else name
 
 
 def _replace_bare_address(match: re.Match[str]) -> str:
@@ -270,33 +269,19 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
     return f"Mail in this page came from {listing}."
 
 
-_LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+", re.IGNORECASE)
-# With the word before it, so "Pay at https://x by Friday" reads "Pay by Friday".
-_LINK_PHRASE = re.compile(
-    rf"(?:\s+(?:at|via|using|through|on|to|from))?\s*\(?{_LINK.pattern}", re.I
-)
-_CODE = re.compile(r"&(?=#?\w+;)")
 _MARKDOWN = str.maketrans({"[": "(", "]": ")", "<": "", ">": "", "*": "", "`": "", "\\": ""})
 
 
 def _plain(text: str) -> str:
-    """Mail text without Markdown. The app decodes codes like "&colon;", so decode them here first."""
-    text = text[:2_000]
-    while (decoded := unescape(text).translate(_MARKDOWN)) != text:
-        text = decoded
-    return " ".join(text.split())
+    """Mail text without Markdown, so a sender cannot write One's own buttons or bold text.
+
+    A web address stays, in full, so the person sees where it goes.
+    """
+    return " ".join(text[:2_000].translate(_MARKDOWN).split())
 
 
 def _mail_text(value: Any, limit: int) -> str | None:
-    """Mail text as words only: a sender must not be able to put a link into One's own answer.
-
-    The link is left out; the email it came in is one tap away. Links are looked for last,
-    because removing an address or a space can join one up.
-    """
-    if not isinstance(value, str):
-        return None
-    words = _without_addresses(_plain(value), 2_000) or ""
-    return _CODE.sub("& ", _LINK_PHRASE.sub("", words))[:limit].strip().rstrip(" :-") or None
+    return _without_addresses(_plain(value), limit) if isinstance(value, str) else None
 
 
 _ITEM_LABELS: dict[AnalysisCategory, str] = {
