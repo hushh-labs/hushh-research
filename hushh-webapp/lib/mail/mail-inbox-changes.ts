@@ -40,6 +40,8 @@ function whyOf(error: unknown): ChangeFailure {
  */
 export class MailInboxChanges {
   private changes = new Map<string, Change>();
+  /** What Gmail has confirmed of a conversation while changes to it are still on their way. */
+  private confirmed = new Map<string, Change | undefined>();
   /** When the read that gave each row began. One list may be newer than another. */
   private readAt = new WeakMap<InboxItem, number>();
   private jobs = new Map<string, Promise<ChangeOutcome>>();
@@ -72,24 +74,26 @@ export class MailInboxChanges {
 
   readonly run = (action: MailInboxAction, items: readonly InboxItem[], after?: Promise<ChangeOutcome>): Promise<ChangeOutcome> => {
     const effect = effects[action];
-    const before = new Map(items.map((item) => [item.thread_ref, this.changes.get(item.thread_ref)]));
+    const over = (previous: Change | undefined, item: InboxItem, settledAt?: number): Change =>
+      ({ ...(previous && this.applies(previous, item) ? previous : undefined), ...effect, source: item.source, at: at(item), settledAt });
     const earlier = items.flatMap((item) => this.jobs.get(item.thread_ref) ?? []);
     for (const item of items) {
-      const previous = before.get(item.thread_ref);
-      this.changes.set(item.thread_ref, { ...(previous && this.applies(previous, item) ? previous : undefined), ...effect, source: item.source, at: at(item), settledAt: undefined });
+      const previous = this.changes.get(item.thread_ref);
+      if (!this.jobs.has(item.thread_ref)) this.confirmed.set(item.thread_ref, previous);
+      this.changes.set(item.thread_ref, over(previous, item));
     }
     this.emit();
 
     const job = this.send(action, items, earlier, after).then((outcome) => {
       for (const item of items) {
+        if (!outcome.failed.includes(item)) this.confirmed.set(item.thread_ref, over(this.confirmed.get(item.thread_ref), item, Date.now()));
         // A later change to the same conversation decides what it shows.
         if (this.jobs.get(item.thread_ref) !== job) continue;
         this.jobs.delete(item.thread_ref);
-        if (outcome.failed.includes(item)) {
-          const previous = before.get(item.thread_ref);
-          if (previous) this.changes.set(item.thread_ref, previous);
-          else this.changes.delete(item.thread_ref);
-        } else this.changes.set(item.thread_ref, { ...this.changes.get(item.thread_ref)!, settledAt: Date.now() });
+        const known = this.confirmed.get(item.thread_ref);
+        this.confirmed.delete(item.thread_ref);
+        if (known) this.changes.set(item.thread_ref, known);
+        else this.changes.delete(item.thread_ref);
       }
       this.emit();
       return outcome;
