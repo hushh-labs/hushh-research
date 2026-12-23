@@ -11,7 +11,7 @@ export type EmailDeliveryHistoryItem = {
   id: string;
   instruction: string;
   draft: EmailDraft;
-  status: "sending" | "sent" | "failed" | "outcome_unknown";
+  status: "sending" | "sent" | "saved" | "failed" | "outcome_unknown";
   /** Opaque server action retained to reconcile this exact send attempt. */
   actionId?: string | null;
   /** Restored from action metadata after reload; no draft or mail content is stored. */
@@ -45,6 +45,8 @@ function statusCopy(item: EmailDeliveryHistoryItem): string {
       return "Sending in the background…";
     case "sent":
       return "Mail sent";
+    case "saved":
+      return "Saved in Gmail Drafts. Not sent.";
     case "outcome_unknown":
       return item.errorMessage || "Gmail delivery is not confirmed";
     default:

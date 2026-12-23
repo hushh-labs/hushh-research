@@ -816,6 +816,11 @@ def _open_draft_harness(monkeypatch, gmail_answers):
     answers = iter(gmail_answers)
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/drafts"):
+            return httpx.Response(200, json={"id": "saved-1", "message": {"threadId": "t-1"}})
+        if request.method == "POST" and request.url.path.endswith("/drafts/send"):
+            accepted.append("saved-1")
+            return httpx.Response(200, json={"id": f"msg-{len(accepted)}"})
         if not request.url.path.endswith("/messages/send"):
             return httpx.Response(404, json={})
         answer = next(answers, "ok")
@@ -997,3 +1002,40 @@ async def test_typing_never_sends_a_card_that_cannot_be_compared(monkeypatch, ca
     assert "card" in result["message"]
     # The owner's own tap still sends what they see.
     assert await draft.card(key) == "sent"
+
+
+@pytest.mark.asyncio
+async def test_a_draft_saved_by_typing_is_still_sent_once(monkeypatch) -> None:
+    """Saving takes the card's place: the card is told, and only one of the two can be sent."""
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+
+    shown = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    for first in ("card", "saved"):
+        draft = _open_draft_harness(monkeypatch, ())
+        key = (await draft.open())["proposal_id"]
+        assert "Gmail Drafts" in pending_email_draft_instruction(draft.ctx.state.get)
+        saved = await workspace_tools.gmail_manage_drafts(draft.ctx, action="create", **shown)
+        assert (saved["status"], draft.accepted) == ("draft_saved", [])
+        closes = _mail_draft_tool_response("gmail_manage_drafts", saved)
+        assert closes == {"status": "draft_saved", "proposal_id": key}
+        draft.show()  # The app closed the card.
+        if first == "card":
+            assert await draft.card(key) == "sent"
+            assert await draft.typed(saved["proposal_id"]) == "already_sent"
+        else:
+            assert await draft.typed(saved["proposal_id"]) == "sent"
+            assert await draft.card(key) == "EMAIL_ACTION_ALREADY_USED"
+        assert len(draft.accepted) == 1
+
+
+@pytest.mark.asyncio
+async def test_saving_another_email_leaves_the_card_open(monkeypatch) -> None:
+    from hushh_mcp.one_adk.native_chat_output import _mail_draft_tool_response
+
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    saved = await workspace_tools.gmail_manage_drafts(
+        draft.ctx, action="create", to="sam@example.com", subject="Lunch", body="Monday?"
+    )
+    assert _mail_draft_tool_response("gmail_manage_drafts", saved) is None
+    assert await draft.typed(key) == "sent"

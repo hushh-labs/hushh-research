@@ -1642,7 +1642,7 @@ _EMAIL_SEND_READINESS = frozenset(
     }
 )
 _EMAIL_PRIMARY_ACTIONS = frozenset({"send", "save_draft", "schedule"})
-_TYPED_MAIL_SEND_STATUSES = frozenset({"sent", "already_sent", "outcome_unknown"})
+_TYPED_MAIL_SEND_STATUSES = frozenset({"sent", "already_sent", "outcome_unknown", "draft_saved"})
 _MAIL_PROPOSAL_ID_RE = re.compile(r"gmod_[A-Za-z0-9_-]{16,64}")
 
 
@@ -1658,14 +1658,14 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         return None
     payload = _unwrap_tool_dict(raw)
     if tool_name == _TYPED_MAIL_SEND_TOOL:
-        # Only which draft and what happened: the card for that draft must stop offering Send.
-        if (
-            payload is None
-            or payload.get("status") not in _TYPED_MAIL_SEND_STATUSES
-            or not _MAIL_PROPOSAL_ID_RE.fullmatch(str(payload.get("proposal_id") or ""))
-        ):
+        # Only which card and what happened: that card must stop offering Send.
+        if payload is None or payload.get("status") not in _TYPED_MAIL_SEND_STATUSES:
             return None
-        return {"status": payload["status"], "proposal_id": payload["proposal_id"]}
+        saved = payload["status"] == "draft_saved"
+        card = str(payload.get("card_proposal_id" if saved else "proposal_id") or "")
+        if not _MAIL_PROPOSAL_ID_RE.fullmatch(card):
+            return None
+        return {"status": payload["status"], "proposal_id": card}
     if payload is None or payload.get("status") != "draft_opened":
         return None
 

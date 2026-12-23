@@ -387,9 +387,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         draft_payload: dict[str, Any],
         draft_id: str = "",
         thread_id: str = "",
+        draft_key: str = "",
         require_access: RequireAccess | None = None,
     ) -> dict[str, Any]:
-        """Bind a saved Gmail draft or prepared envelope to a server-verified send proposal."""
+        """Bind a saved Gmail draft or prepared envelope to a server-verified send proposal.
+
+        ``draft_key`` names the chat draft this was saved from, so only one of them is sent.
+        """
         if user_id != self._owner:
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         clean_draft_id = str(draft_id or "").strip()
@@ -435,6 +439,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "envelope_sha256": digest,
                 "google_sub": bound.account_subject,
                 "credential_id": bound.credential_id,
+                **({"draft_key": draft_key} if draft_key else {}),
             },
         )
         if require_access is not None:

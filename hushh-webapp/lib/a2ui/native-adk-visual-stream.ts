@@ -24,8 +24,8 @@ const MAIL_DRAFT_TOOLS = new Set([
   "open_gmail_information_request_reply",
   "gmail_manage_drafts",
 ]);
-// "draft_opened" opens the card. The others say a typed "Confirm and send" already used that draft.
-const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown"]);
+// "draft_opened" opens the card. The others say that draft was sent, or saved in Gmail, by typing.
+const MAIL_DRAFT_STATUSES = new Set(["draft_opened", "sent", "already_sent", "outcome_unknown", "draft_saved"]);
 export type NativeMailDraftToolName =
   | "open_gmail_email_draft"
   | "open_gmail_reply_draft"

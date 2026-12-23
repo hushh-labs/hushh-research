@@ -670,10 +670,10 @@ function mailProposalId(value: unknown): string | null {
   return typeof value === "string" && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(value) ? value : null;
 }
 
-/** A typed "Confirm and send" that sent, or may have sent, the draft One had prepared. */
+/** What typing did to the draft on the card: sent it, may have sent it, or saved it in Gmail. */
 export function getTypedEmailSendOutcome(
   event: AgentChatToolEvent | null,
-): { proposalId: string; status: "sent" | "outcome_unknown" } | null {
+): { proposalId: string; status: "sent" | "outcome_unknown" | "saved" } | null {
   if (event?.raw?.toolName !== "gmail_manage_drafts") return null;
   let result: unknown = event.raw.result;
   if (typeof result === "string") {
@@ -687,6 +687,7 @@ export function getTypedEmailSendOutcome(
   const proposalId = mailProposalId(proposal_id);
   if (!proposalId) return null;
   if (status === "sent" || status === "already_sent") return { proposalId, status: "sent" };
+  if (status === "draft_saved") return { proposalId, status: "saved" };
   return status === "outcome_unknown" ? { proposalId, status } : null;
 }
 
