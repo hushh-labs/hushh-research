@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from hushh_mcp.operons.mail.currency import currency_exponent, is_valid_receipt_currency
 
+MAX_ROWS = 20 * 200 * 13  # Mailboxes, emails per month, months touched by a rolling year.
 SCHEMA = "inbox_receipt_analysis.v1"
 _FORBIDDEN = re.compile(
     r"https?:|www\.|@|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", re.I
@@ -25,7 +26,7 @@ def _shape(value, keys):
 
 
 def _count(value):
-    _require(type(value) is int and 0 <= value <= 4000)
+    _require(type(value) is int and 0 <= value <= MAX_ROWS)
     return value
 
 
@@ -100,7 +101,7 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
     )
     through = _day(value["through"])
     matched = sum(_count(value[key]) for key in ("counted", "unclear", "excluded"))
-    _require(matched <= 4000)
+    _require(matched <= MAX_ROWS)
     totals = value["currency_totals"]
     _require(isinstance(totals, list) and len(totals) <= 200)
     by_currency = {}

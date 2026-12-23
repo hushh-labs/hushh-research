@@ -64,13 +64,44 @@ describe("Inbox receipt chat", () => {
     }
   });
 
+  it("reads 12 calendar months once across overlapping requests and totals before truncation", async () => {
+    const run = setup();
+    mocks.read.mockImplementation(async (_box, first: Date) => {
+      if (first.getMonth() === 11) return month;
+      const payment = { ...row("old", "2.00"), shop: "Cafe", received_at: new Date(2026, first.getMonth(), 1, 12).toISOString() };
+      return { counted: 1, not_counted: 0, rows: [payment], net: [{ currency: "USD", amount: "2.00" }], partial: first.getMonth() === 4 };
+    });
+    const [year, march] = await Promise.all([
+      run("receipt_spending", { ...query, from_date: "2026-01-01" }),
+      run("receipt_spending", { ...query, from_date: "2026-03-01", to_date: "2026-04-01" }),
+    ]);
+    expect(mocks.read).toHaveBeenCalledTimes(12);
+    expect(mocks.answers).toHaveBeenCalledOnce();
+    expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2026, 2, 1), expect.any(AbortSignal), new Date(2026, 3, 1));
+    expect(year).toMatchObject({ counted: 15, partial: true, truncated: true, currency_totals: [
+      { currency: "USD", net_amount: "127.00" }, { currency: "EUR", net_amount: "7.00" },
+    ] });
+    expect(march).toMatchObject({ counted: 1, partial: false, currency_totals: [{ net_amount: "2.00" }] });
+  });
+
+  it("filters the oldest month to the requested days and refuses a failed month", async () => {
+    const run = setup();
+    const payment = { ...row("prior", "2.00"), received_at: new Date(2025, 11, 23, 12).toISOString() };
+    const earlier = { ...payment, received_at: new Date(2025, 11, 22, 12).toISOString() };
+    mocks.read.mockResolvedValueOnce({ counted: 2, not_counted: 0, rows: [earlier, payment], net: [{ currency: "USD", amount: "4.00" }], partial: false });
+    expect(await run("receipt_spending", { ...query, from_date: "2025-12-23", to_date: "2026-01-01" }))
+      .toMatchObject({ counted: 1, currency_totals: [{ net_amount: "2.00" }] });
+    mocks.read.mockResolvedValueOnce(month).mockRejectedValueOnce(new Error("Gmail failed"));
+    expect(await run("receipt_spending", { ...query, from_date: "2026-11-01" })).toMatchObject({ status: "unavailable" });
+  });
+
   it("reports unsupported ranges and failed answer storage without a scanner", async () => {
     const run = setup();
-    expect(await run("receipt_spending", { ...query, from_date: "2026-11-01" })).toMatchObject({ status: "unsupported", reason: "range_unavailable" });
+    expect(await run("receipt_spending", { ...query, from_date: "2025-12-01" })).toMatchObject({ status: "unsupported", reason: "range_unavailable" });
     expect(mocks.read).not.toHaveBeenCalled();
     mocks.answers.mockRejectedValue(new Error("vault read failed"));
     expect(await run("receipt_spending", query)).toMatchObject({ status: "unavailable", reason: "mail_unavailable" });
-    expect(mocks.read).toHaveBeenCalledOnce();
+    expect(mocks.read).not.toHaveBeenCalled();
   });
 
   it("preserves partial coverage and refuses inconsistent Inbox totals", async () => {

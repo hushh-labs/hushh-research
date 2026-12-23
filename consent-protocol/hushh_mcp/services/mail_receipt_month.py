@@ -622,8 +622,14 @@ def add_up(readings: list[Reading]) -> dict[str, Any]:
     }
 
 
-async def _read(session: ReceiptReadSession, since: int) -> tuple[list[Reading], bool]:
-    ids = await session.list_ids(f"{RECEIPTS_QUERY} after:{since}", _MAX_EMAILS)
+async def _read(
+    session: ReceiptReadSession, since: int, before: int | None = None
+) -> tuple[list[Reading], bool]:
+    # Gmail's after is exclusive. Recheck bounds before grouping purchases and refunds.
+    query = f"{RECEIPTS_QUERY} after:{max(0, since - 1)}"
+    if before is not None:
+        query += f" before:{before}"
+    ids = await session.list_ids(query, _MAX_EMAILS)
     readings: list[Reading] = []
     partial = len(ids) == _MAX_EMAILS
     try:
@@ -636,7 +642,7 @@ async def _read(session: ReceiptReadSession, since: int) -> tuple[list[Reading],
                     except (GmailApiError, ValueError):
                         partial = True  # One broken email must not hide the rest.
                         continue
-                    if reading:
+                    if reading and since <= reading.at and (before is None or reading.at < before):
                         readings.append(reading)
     except TimeoutError:
         partial = True
@@ -649,12 +655,15 @@ async def receipts_since(
     user_id: str,
     account_id: str,
     since: datetime,
+    before: datetime | None = None,
     require_access: RequireAccess,
 ) -> dict[str, Any]:
     async with service.read_session(
         user_id=user_id, require_access=require_access, expected_account=account_id
     ) as session:
-        readings, partial = await _read(session, int(since.timestamp()))
+        readings, partial = await _read(
+            session, int(since.timestamp()), int(before.timestamp()) if before else None
+        )
         await session.require_current()
     result = {**add_up(readings), "partial": partial}
     _logger.info(

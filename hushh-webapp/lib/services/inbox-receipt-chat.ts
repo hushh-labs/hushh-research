@@ -7,7 +7,7 @@ import { combineAbortSignals, createTimeoutSignal } from "@/lib/utils/abort-sign
 import { MailInboxService } from "./mail-inbox-service";
 import { privateMailAccounts } from "./private-google-connections";
 
-const dayIn = (zone: string, date: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+const calendar = (timeZone: string) => new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
 const label = (shop: string) => shop && !/https?:|www\.|@|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/i.test(shop) ? shop.slice(0, 100) : "Unknown merchant";
 const range = (r: ReceiptAnalysisRequest) => ({ from: r.from_date, to: r.to_date, timezone: r.timezone, end_exclusive: true });
 const base = (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => ({
@@ -15,7 +15,8 @@ const base = (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => ({
 });
 
 export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptAnalysisRequest, month: ReceiptMonthTotal, today: string) {
-  const rows = month.rows.map(row => ({ row, day: dayIn(request.timezone, new Date(row.received_at)) }))
+  const date = calendar(request.timezone);
+  const rows = month.rows.map(row => ({ row, day: date.format(new Date(row.received_at)) }))
     .filter(({ day }) => day >= request.from_date && day < request.to_date && day <= today);
   const counted = rows.filter(({ row }) => !row.not_counted && row.money);
   const sum = (items: typeof counted) => {
@@ -45,7 +46,7 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
     counted: counted.length, unclear: rows.filter(({ row }) => row.not_counted && row.answer !== "left_out").length,
     excluded: rows.filter(({ row }) => row.answer === "left_out").length, currency_totals: totals };
   if (operation === "list_recent_receipts") {
-    const ordered = [...rows].sort((a, b) => b.day.localeCompare(a.day));
+    const ordered = [...rows].sort((a, b) => Date.parse(b.row.received_at) - Date.parse(a.row.received_at));
     return { ...common, truncated: ordered.length > limit, results: ordered.slice(0, limit).map(({ row, day }) => ({
       merchant: label(row.shop), date: day, status: row.answer === "left_out" ? "excluded" : row.not_counted || !row.money ? "unclear" : row.money.minor < 0 ? "refunded" : "paid",
       currency: !row.not_counted && row.money ? row.money.currency : null,
@@ -72,56 +73,104 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
   return { ...common, truncated, results };
 }
 
-/** Read the same bounded, rule-based Inbox month once per private chat turn. No snapshot sync. */
+/** Month boundaries follow the device calendar, including DST and February 29. */
+function shifted(start: Date, months: number) {
+  return new Date(start.getFullYear(), start.getMonth() + months, 1);
+}
+
+function combineMonths(months: ReceiptMonthTotal[]): ReceiptMonthTotal {
+  const net = new Map<string, number>();
+  for (const month of months) {
+    for (const { currency, minor } of month.net) {
+      net.set(currency, (net.get(currency) ?? 0) + minor);
+    }
+  }
+  return {
+    net: [...net].map(([currency, minor]) => ({ currency, minor })),
+    counted: months.reduce((n, month) => n + month.counted, 0),
+    not_counted: months.reduce((n, month) => n + month.not_counted, 0),
+    partial: months.some(month => month.partial),
+    rows: months.flatMap(month => month.rows),
+  };
+}
+
+/** Share only within this private turn. Never persist raw mail or start a background scan. */
 export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: AbortSignal) {
   const guard = receiptStoreGuard(session);
-  const current = () => !signal.aborted && guard();
   const now = new Date();
   const start = monthStart(now);
-  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
-  let pending: Promise<ReceiptMonthTotal> | undefined;
-  const load = async () => {
-    const timeout = createTimeoutSignal(45_000);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const date = calendar(zone);
+  const oldest = shifted(start, -12);
+  oldest.setDate(Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
+  const cache = new Map<number, Promise<ReceiptMonthTotal>>();
+  let queue = Promise.resolve();
+  let deadline = 0;
+
+  async function inventory(abort: AbortSignal) {
+    const accounts = await privateMailAccounts(abort);
+    const boxes = accounts.filter(a => a.status === "connected" && a.capabilities.read)
+      .map(a => ({ account: a.accountId, connection: a.credentialId, address: a.email ?? "" }));
+    if (!guard() || !boxes.length) throw new Error("No readable mailbox.");
+    const store = receiptAnswerStore({ ...session, isCurrent: guard });
+    const answers = await Promise.all(boxes.map(box => store.read(box, abort)));
+    return { boxes, answers: Object.assign({}, ...answers), partial: boxes.length !== accounts.length };
+  }
+  let mail: ReturnType<typeof inventory> | undefined;
+
+  async function load(first: Date) {
+    const remaining = deadline - Date.now();
+    if (!guard() || signal.aborted || remaining <= 0) throw new Error("Receipt read expired.");
+    const timeout = createTimeoutSignal(remaining);
     const stop = new AbortController();
     const budget = combineAbortSignals([signal, timeout.signal, stop.signal]);
     try {
-      if (!current()) throw new Error("Receipt authority changed.");
-      const accounts = await privateMailAccounts(budget.signal);
-      const boxes = accounts.filter(a => a.status === "connected" && a.capabilities.read)
-        .map(a => ({ account: a.accountId, connection: a.credentialId, address: a.email ?? "" }));
-      if (!current() || !boxes.length) throw new Error("No readable mailbox.");
-      const store = receiptAnswerStore({ ...session, isCurrent: current });
-      // The pod serializes these reads. Never fan out more scans after the turn ends.
+      const { boxes, answers, partial } = await (mail ??= inventory(budget.signal));
       const read = [];
       for (const box of boxes) {
         budget.signal.throwIfAborted();
-        if (!current()) throw new Error("Receipt authority changed.");
-        const [month, answers] = await Promise.all([
-          MailInboxService.receiptsSince(box, start, budget.signal), store.read(box, budget.signal),
-        ]);
-        read.push({ box, month, answers });
+        if (!guard()) throw new Error("Receipt authority changed.");
+        const month = first < start
+          ? await MailInboxService.receiptsSince(box, first < oldest ? oldest : first, budget.signal, shifted(first, 1))
+          : await MailInboxService.receiptsSince(box, first, budget.signal);
+        read.push({ box, month });
       }
-      if (!current()) throw new Error("Receipt authority changed.");
       budget.signal.throwIfAborted();
-      const month = applyAnswers(addMailboxes(read), Object.assign({}, ...read.map(item => item.answers)));
-      return { ...month, partial: month.partial || boxes.length !== accounts.length };
+      if (!guard()) throw new Error("Receipt authority changed.");
+      const month = applyAnswers(addMailboxes(read), answers);
+      return { ...month, partial: month.partial || partial };
     } finally {
       stop.abort();
       budget.cleanup();
       timeout.cleanup();
     }
-  };
+  }
+
+  function readMonth(first: Date) {
+    const key = first.getTime();
+    const existing = cache.get(key);
+    if (existing) return existing;
+    // The private pod serializes Gmail reads. A failed month invalidates the requested total.
+    const pending = queue.then(() => load(first));
+    queue = pending.then(() => undefined, () => undefined);
+    cache.set(key, pending);
+    return pending;
+  }
+
   return async (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => {
     const unsupported = (reason: string) => ({ ...base(operation, request), status: "unsupported", reason });
     if (request.group_by === "category" || request.group_by === "product" || request.attention || operation === "most_frequently_purchased_products") return unsupported("detail_unavailable");
-    // The Inbox read covers the device's current month, not an arbitrary historical period.
-    const zone = request.timezone;
-    if (new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone ||
-        request.from_date < dayIn(zone, start) || request.to_date > dayIn(zone, end)) return unsupported("range_unavailable");
+    if (calendar(request.timezone).resolvedOptions().timeZone !== zone ||
+        request.from_date < date.format(oldest) || request.from_date > date.format(now) ||
+        request.to_date > date.format(shifted(start, 1))) return unsupported("range_unavailable");
     try {
-      const month = await (pending ??= load());
-      if (!current()) throw new Error("Receipt authority changed.");
-      return inboxReceiptResult(operation, request, month, dayIn(zone, now));
+      deadline ||= Date.now() + 45_000;
+      const months = [];
+      for (let first = start; date.format(shifted(first, 1)) > request.from_date; first = shifted(first, -1)) {
+        if (date.format(first) < request.to_date) months.push(await readMonth(first));
+      }
+      if (!guard() || signal.aborted) throw new Error("Receipt authority changed.");
+      return inboxReceiptResult(operation, request, combineMonths(months), date.format(now));
     } catch {
       return { ...base(operation, request), status: "unavailable", reason: "mail_unavailable" };
     }

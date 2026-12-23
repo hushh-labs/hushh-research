@@ -57,3 +57,8 @@ it("reads an answer that is still being saved", async () => {
   void answers.save(box, "one", paid());
   expect(Object.keys(await answers.read(box, new AbortController().signal))).toEqual(["one"]);
 });
+
+it("retains owner decisions across a leap year", () => {
+  const prior = paid("2023-03-01T00:00:00Z");
+  expect(withAnswer({ prior }, "other", null, Date.parse("2024-03-01T12:00:00Z"))).toEqual({ prior });
+});

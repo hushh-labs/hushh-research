@@ -81,6 +81,7 @@ class ReceiptRead(BaseModel):
     invoice_index: int | None = Field(default=None, ge=0, le=1)
     # When the month began where the owner is. Only "month" reads it.
     since: int | None = Field(default=None, ge=0, le=2**32)
+    before: int | None = Field(default=None, ge=0, le=2**32)
     owner_category_vocabulary: list[str] = Field(
         default_factory=list, max_length=MAX_OWNER_VOCABULARY
     )
@@ -280,8 +281,21 @@ async def receipt_read(
         raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
     now = datetime.now(timezone.utc)
     since = datetime.fromtimestamp(body.since, timezone.utc) if body.since is not None else None
-    if (operation == "month") != (since is not None) or (
-        since and not timedelta(days=-1) <= now - since <= timedelta(days=33)
+    before = datetime.fromtimestamp(body.before, timezone.utc) if body.before is not None else None
+    # Historical reads have an exclusive end. Never turn a lookback into an unbounded scan.
+    if (
+        (operation == "month") != (since is not None)
+        or (
+            before is not None
+            and (since is None or before <= since or before > now + timedelta(days=1))
+        )
+        or (
+            since is not None
+            and (
+                not timedelta(days=-1) <= now - since <= timedelta(days=367)
+                or (before or now) - since > timedelta(days=33)
+            )
+        )
     ):
         raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
     if operation == "scan" and _SCANS.locked():
@@ -352,6 +366,7 @@ async def receipt_read(
                             user_id=claims["user_id"],
                             account_id=account_id,
                             since=since,
+                            before=before,
                             require_access=current,
                         )
                         result = await asyncio.to_thread(sealed_month, result, connection)
