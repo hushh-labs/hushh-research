@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ArrowBendUpLeft, ChevronDown, Paperclip } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { emailPage } from "@/lib/mail/email-page";
 import { splitQuotedHistory } from "@/lib/mail/email-quoted";
 import { openIntent } from "@/lib/mail/open-intent";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -13,6 +14,7 @@ import { formatMailMoment, formatMailTime } from "@/lib/mail/mail-overview-copy"
 import { readableEmailText } from "@/lib/mail/readable-email-text";
 import { MailFollowupsService, type MailConversationPage } from "@/lib/services/mail-followups-service";
 import { downloadFileBlob } from "@/lib/utils/native-download";
+import { MailEmailFrame } from "./mail-email-frame";
 import { MailLinkedText } from "./mail-linked-text";
 import styles from "./mail-thread.module.css";
 
@@ -35,7 +37,7 @@ type Props = {
 type Email = Pick<MailConversationPage["items"][number], "source" | "subject" | "sender" | "received_at"> &
   Partial<MailConversationPage["items"][number]> & { preview?: string };
 /** One email's text read on its own: an older one, or the rest of one that was cut short. */
-type Text = { state: "loading" | "failed" } | { state: "ready"; body: string; body_truncated: boolean; files: string[] };
+type Text = { state: "loading" | "failed" } | { state: "ready"; body: string; html?: string; body_truncated: boolean; files: string[] };
 
 /** A conversation longer than this folds its middle. */
 const UNFOLDED = 5;
@@ -62,13 +64,14 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
   /** The email that was opened: its row while loading, then its row in the conversation. */
   const known = useRef<HTMLElement>(null);
   const seenAt = useRef<number | null>(null);
+  const [heights] = useState(() => new Map<string, number>());
 
   const readText = useCallback((from: string, signal: AbortSignal | null) => {
     if (!signal) return;
     const keep = (text: Text) => { if (!signal.aborted) setTexts((now) => ({ ...now, [from]: text })); };
     keep({ state: "loading" });
     mail.open(mailbox, from, signal).then(
-      ({ body, body_truncated, files }) => keep({ state: "ready", body, body_truncated, files }),
+      ({ body, html, body_truncated, files }) => keep({ state: "ready", body, html, body_truncated, files }),
       () => keep({ state: "failed" }),
     );
   }, [mailbox, mail]);
@@ -79,9 +82,9 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
     lifetime.current = signal;
     setRead({});
     let early = false;
-    mail.conversation(mailbox, source, signal, ({ body, body_truncated, files }) => {
+    mail.conversation(mailbox, source, signal, ({ body, html, body_truncated, files }) => {
       early = true;
-      setTexts((now) => ({ ...now, [source]: { state: "ready", body, body_truncated, files } }));
+      setTexts((now) => ({ ...now, [source]: { state: "ready", body, html, body_truncated, files } }));
     }).then(
       (page) => {
         if (signal.aborted) return;
@@ -193,7 +196,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
-            <Words body={body} state={text?.state} unreadable={email.unreadable}
+            <Words source={email.source} heights={heights} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
               cut={text?.state === "ready" ? text.body_truncated : email.body_truncated}
               onRead={() => readText(email.source, lifetime.current)} />
             {(text?.state === "ready" ? text.files : email.files ?? []).map((name, at) => (
@@ -240,7 +243,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
           {first?.state === "ready" ? (
             <div className={styles.message}>
               <p className={styles.quiet}>{formatMailMoment(receivedAt ?? null) ?? "\u00a0"}</p>
-              <Words body={first.body} state="ready" cut={first.body_truncated} onRead={() => undefined} />
+              <Words source={source} heights={heights} body={first.body} html={first.html} state="ready" cut={first.body_truncated} onRead={() => undefined} />
             </div>
           ) : <Waiting label="Loading conversation" />}
         </div>
@@ -314,9 +317,12 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-/** What the sender wrote, with the history they quoted behind a button. */
-function Words({ body, state, unreadable, cut, onRead }: {
+/** What the sender wrote, formatted as they sent it, with the history they quoted behind a button. */
+function Words({ source, heights, body, html, state, unreadable, cut, onRead }: {
+  source: string;
+  heights: Map<string, number>;
   body?: string;
+  html?: string;
   /** How reading this one email on its own stands, when that was needed. */
   state?: Text["state"];
   unreadable?: boolean;
@@ -325,6 +331,7 @@ function Words({ body, state, unreadable, cut, onRead }: {
 }) {
   const [quotedOpen, setQuotedOpen] = useState(false);
   const { fresh, quoted } = useMemo(() => splitQuotedHistory(readableEmailText(body ?? "")), [body]);
+  const page = useMemo(() => (html ? emailPage(html, !quoted || quotedOpen) : null), [html, quoted, quotedOpen]);
   if (state !== "ready" && (unreadable || body === undefined)) {
     return state === "failed" || (unreadable && !state)
       ? <Problem text="Couldn’t read this email." onRetry={onRead} />
@@ -332,15 +339,15 @@ function Words({ body, state, unreadable, cut, onRead }: {
   }
   return (
     <>
-      {fresh ? <div className={styles.words}><MailLinkedText text={fresh} /></div> : <p className={styles.quiet}>This email has no text.</p>}
-      {quoted ? (
+      {page ? <MailEmailFrame key={page.document} page={page.document} source={source} heights={heights} /> : fresh ? <div className={styles.words}><MailLinkedText text={fresh} /></div> : <p className={styles.quiet}>This email has no text.</p>}
+      {quoted && (!page || page.quotes) ? (
         <button type="button" className={styles.link} aria-expanded={quotedOpen} onClick={() => setQuotedOpen(!quotedOpen)}>
           {quotedOpen ? "Hide quoted text" : "Show quoted text"}
         </button>
       ) : null}
-      {quoted && quotedOpen ? <div className={styles.quoted}><MailLinkedText text={quoted} /></div> : null}
-      {cut && state !== "loading" ? <p className={styles.quiet}>Showing part of this email.</p> : null}
-      {cut && state === "failed" ? <button type="button" className={styles.link} onClick={onRead}>Show the rest</button> : null}
+      {quoted && quotedOpen && !page ? <div className={styles.quoted}><MailLinkedText text={quoted} /></div> : null}
+      {cut && !page && state !== "loading" ? <p className={styles.quiet}>Showing part of this email.</p> : null}
+      {cut && !page && state === "failed" ? <button type="button" className={styles.link} onClick={onRead}>Show the rest</button> : null}
     </>
   );
 }

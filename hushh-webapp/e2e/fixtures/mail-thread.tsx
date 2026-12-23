@@ -15,8 +15,20 @@ const newest = (n: number) => email(n, {
   files: ["Lease for the second floor, signed by both parties, final.pdf"],
   body: "Hi Sam,\n\nThe signed copy is attached. https://example.test/a/very/long/address/that/should/never/widen/the/page\n\nThanks,\nDaniel\n\nOn Thu, 6 Nov, Sam Rivera wrote:\n> Could you send the signed copy?",
 });
+const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="120"><rect width="600" height="120" fill="#0b5c4a"/></svg>')}`;
+/** A newsletter as they are written: a table 600px wide, with colours, a button and a picture. */
+const formatted = `<style>.button{background:#0b5c4a;color:#fff;padding:14px 40px;border-radius:6px;text-decoration:none}</style>
+  <script>document.body.dataset.ran = "yes"</script>
+  <table width="600" align="center" cellpadding="0" cellspacing="0" bgcolor="#e8f1ee"><tr><td><img src="${picture}" width="600" height="120" alt="Fern Coffee"></td></tr>
+  <tr><td align="center" style="padding:32px"><h1 id="title">Your card is ready</h1><p>${long}</p><a class="button" href="https://example.test/card">See your card</a></td></tr></table>`;
 const pages: Record<string, MailConversationPage> = {
   "one email": { truncated: false, earlier: [], items: [newest(1)] },
+  "formatted": { truncated: false, earlier: [], items: [email(1, { html: formatted })] },
+  "formatted reply": { truncated: false, earlier: [], items: [email(1, {
+    body: "New words\n\nOn Thu, 6 Nov, Sam wrote:\n> Old words",
+    html: `<h1>New words</h1><div style="height:300px"></div><div class="gmail_quote">On Thu, 6 Nov, Sam wrote:<blockquote style="height:200px">Old words</blockquote></div>`,
+  })] },
+  "sized by the window": { truncated: false, earlier: [], items: [email(1, { html: '<table style="height:100vh"><tr><td>Hi</td></tr></table>' })] },
   "short": { truncated: false, earlier: [], items: [email(1), email(2, { body: "", unreadable: true }), newest(3)] },
   "long": {
     truncated: true, items: [...Array.from({ length: 9 }, (_, i) => email(i + 6)), newest(15)],

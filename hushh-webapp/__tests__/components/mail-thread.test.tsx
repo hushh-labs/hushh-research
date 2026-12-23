@@ -151,3 +151,24 @@ it("takes each file from the email it came with", async () => {
   fireEvent.click(screen.getAllByRole("button", { name: "Terms.txt" })[0]!);
   await waitFor(() => expect(document).toHaveBeenLastCalledWith(box, "m1", "Terms.txt", expect.anything()));
 });
+
+it("shows a formatted email in a frame that runs no scripts, and folds its quoted history", async () => {
+  show({ truncated: false, items: [message("m1", {
+    body: "New words\n\nOn Thu, 6 Nov, Sam wrote:\n> Old words", body_truncated: true,
+    html: '<b>New words</b><div class="gmail_quote">On Thu, 6 Nov, Sam wrote:<blockquote>Old words</blockquote></div>',
+  })] });
+  const frame = await screen.findByTitle("Email");
+  expect(frame.getAttribute("sandbox")).not.toContain("allow-scripts");
+  expect(frame.getAttribute("srcdoc")).toContain("<b>New words</b>");
+  expect(frame.getAttribute("srcdoc")).not.toContain("Old words");
+  // The formatted email is whole even where its text was cut.
+  expect(screen.queryByText("Showing part of this email.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show quoted text" }));
+  expect(screen.getByTitle("Email").getAttribute("srcdoc")).toContain("Old words");
+});
+
+it("shows an email without formatting as text", async () => {
+  show({ truncated: false, items: [message("m1", { html: "<div>Words of m1</div>" })] });
+  expect(await screen.findByText("Words of m1")).toBeVisible();
+  expect(screen.queryByTitle("Email")).toBeNull();
+});
