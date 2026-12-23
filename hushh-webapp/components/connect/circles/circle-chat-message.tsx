@@ -207,30 +207,30 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               onCloseAutoFocus={(event) => { if (selecting.current) { event.preventDefault(); selecting.current = false; } }}>
               {!deleted ? <MessageReactionMenu disabled={busy} onSelect={(emoji) => { void react(emoji); }}
                 onMore={() => { selecting.current = true; setPickerOpen(true); }} /> : null}
-              {!deleted && !message.failed ? <DropdownMenuItem className="min-h-11" disabled={replyDisabled} onSelect={() => { selecting.current = true; onReply?.(message); }}><ArrowBendUpLeft weight="fill" aria-hidden="true" />Reply</DropdownMenuItem> : null}
-              {messagesLane && !deleted && !message.failed && message.content?.text?.trim() ? <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-circles-copy-text" onSelect={() => { void copyText(); }}><Copy aria-hidden="true" />Copy text</DropdownMenuItem> : null}
+              {!deleted && !message.failed ? <DropdownMenuItem className="min-h-11 text-one-label" disabled={replyDisabled} onSelect={() => { selecting.current = true; onReply?.(message); }}><ArrowBendUpLeft weight="fill" aria-hidden="true" />Reply</DropdownMenuItem> : null}
+              {messagesLane && !deleted && !message.failed && message.content?.text?.trim() ? <DropdownMenuItem className="min-h-11 text-one-label" data-voice-control-id="messages-circles-copy-text" onSelect={() => { void copyText(); }}><Copy aria-hidden="true" />Copy text</DropdownMenuItem> : null}
               {!deleted && !message.failed && onToggleStar ? (
-                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onToggleStar(message.id); }}>
+                <DropdownMenuItem className="min-h-11 text-one-label" onSelect={() => { selecting.current = true; onToggleStar(message.id); }}>
                   <Star weight={starred ? "fill" : "regular"} aria-hidden="true" />
                   {starred ? "Unstar" : "Star"}
                 </DropdownMenuItem>
               ) : null}
               {!deleted && !message.failed && onTogglePin ? (
-                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onTogglePin(message.id); }}>
+                <DropdownMenuItem className="min-h-11 text-one-label" onSelect={() => { selecting.current = true; onTogglePin(message.id); }}>
                   {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
                   {pinned ? "Unpin" : "Pin"}
                 </DropdownMenuItem>
               ) : null}
-              {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
-              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => {
+              {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11 text-one-label" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
+              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11 text-one-label" onSelect={() => {
                 if (!visible || layoutBlocked) return;
                 selecting.current = true;
                 const selection = { session, id: message.id };
                 infoReturnFocus.current = selection;
                 setInfoSelection(selection);
               }}><Info aria-hidden="true" />Message info</DropdownMenuItem> : null}
-              <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
-              {own && !deleted ? <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
+              <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
+              {own && !deleted ? <DropdownMenuItem className="min-h-11 text-one-label" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>
           </DropdownMenu> : null}
         </div>

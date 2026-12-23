@@ -49,7 +49,7 @@ import {
   SectionCard,
   StatusPill,
 } from "@hushh/morphy/ui/surface-primitives";
-import { PersonProfileHero, PersonProfileTaskContent, PersonProfileEmptyState } from "./person-profile-hero";
+import { PersonProfileHero, PersonProfileTaskContent } from "./person-profile-hero";
 import {
   PersonRequestHistorySheet,
   PersonSharedWithYouSheet,
@@ -1157,7 +1157,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           className={embedded ? "flex flex-col items-start gap-2" : "flex min-h-[50vh] flex-col items-center justify-center gap-2"}
           data-native-route="native-route-person-profile"
         >
-          <p className="text-sm text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
+          <p className="text-one-body text-muted-foreground" role={publicProfileUnavailable ? "alert" : "status"}>
             {publicProfileUnavailable ? "This profile is unavailable." : "Loading profile…"}
           </p>
           {publicProfileUnavailable && !profileMissing ? <Button type="button" variant="none" onClick={() => setPublicReloadToken((value) => value + 1)}>Try again</Button> : null}
@@ -1193,10 +1193,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 </ShellActionSurface>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
                   Remove connection
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                   Block user
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1218,12 +1218,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                    <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                       Block user
                     </DropdownMenuItem>
                     {/* The server only accepts a report on a request this person sent. */}
                     {reportableRequestId ? (
-                      <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                      <DropdownMenuItem className="text-one-label [@media(pointer:coarse)]:min-h-11" onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
                         Report user
                       </DropdownMenuItem>
                     ) : null}
@@ -1576,11 +1576,11 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                   />
                 </SettingsGroup>
               ) : (
-                <PersonProfileEmptyState
-                  icon={<LockKeyhole />}
-                  label="Nothing shared yet"
-                  description="Information this person shares with you appears here."
-                />
+                <SectionCard className={styles.empty}>
+                  <span className={styles.emptyIcon} aria-hidden="true"><LockKeyhole /></span>
+                  <p className="text-one-body text-muted-foreground">Nothing shared yet</p>
+                  <p className="sr-only">Information this person shares with you appears here.</p>
+                </SectionCard>
               )}
             </section>
 
@@ -1700,7 +1700,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                   </SettingsGroup>
                 );
               })() : (
-                <PersonProfileEmptyState icon={<FileText />} label="No requests yet" />
+                <SectionCard className={styles.empty}>
+                  <span className={styles.emptyIcon} aria-hidden="true"><FileText /></span>
+                  <p className="text-one-body text-muted-foreground">No requests yet</p>
+                </SectionCard>
               )}
             </section>
           </>

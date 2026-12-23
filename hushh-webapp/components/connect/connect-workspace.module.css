@@ -1,28 +1,28 @@
 .workspace,
 .circleCreateDetails {
   --page-inline-gutter-standard: 24px;
-  --type-row-label-size: 14px;
-  --type-row-label-weight: 550;
-  --type-row-label-line: 21px;
-  --type-row-label-compact-size: 14px;
-  --type-row-label-compact-weight: 550;
-  --type-row-label-compact-line: 21px;
-  --type-row-description-size: 12px;
-  --type-row-description-weight: 400;
-  --type-row-description-line: 18px;
-  --type-row-description-compact-size: 12px;
-  --type-row-description-compact-line: 18px;
-  --type-section-label-size: 14px;
-  --type-section-label-weight: 600;
-  --type-section-label-line: 22px;
-  --type-form-label-size: 14px;
-  --type-form-label-weight: 550;
-  --type-form-label-line: 21px;
-  --type-input-value-size: 14px;
-  --type-input-value-line: 22px;
-  --foundation-title1-size: 16px;
-  --foundation-title1-weight: 600;
-  --foundation-title1-line: 22px;
+  --type-row-label-size: var(--one-type-label-size);
+  --type-row-label-weight: var(--one-type-label-weight);
+  --type-row-label-line: var(--one-type-label-line);
+  --type-row-label-compact-size: var(--one-type-label-size);
+  --type-row-label-compact-weight: var(--one-type-label-weight);
+  --type-row-label-compact-line: var(--one-type-label-line);
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-weight: var(--one-type-caption-weight);
+  --type-row-description-line: var(--one-type-caption-line);
+  --type-row-description-compact-size: var(--one-type-caption-size);
+  --type-row-description-compact-line: var(--one-type-caption-line);
+  --type-section-label-size: var(--one-type-heading-size);
+  --type-section-label-weight: var(--one-type-heading-weight);
+  --type-section-label-line: var(--one-type-heading-line);
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-weight: var(--one-type-label-weight);
+  --type-form-label-line: var(--one-type-label-line);
+  --type-input-value-size: var(--one-type-body-size);
+  --type-input-value-line: var(--one-type-body-line);
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-weight: var(--one-type-title-weight);
+  --foundation-title1-line: var(--one-type-title-line);
   font-family: var(--font-app-body), system-ui, sans-serif;
 }
 .workspace {
@@ -48,28 +48,28 @@
 }
 .workspace :global([data-slot="settings-row-title"]),
 .workspace :global([data-profile-role="name"]) {
-  font-size: 14px;
-  font-weight: 550;
-  line-height: 21px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
 }
 .workspace :global([data-slot="settings-row-description"]),
 .workspace :global([data-profile-role="description"]) {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
 }
 .workspace :global([data-slot="settings-group-heading"]) {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
 }
 .workspace :global([data-profile-role="action"]) {
-  --type-compact-button-label-size: 12px;
-  --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 18px;
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 18px;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-weight: var(--one-type-action-weight);
+  --type-compact-button-label-line: var(--one-type-action-line);
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-action-line);
 }
 .workspace :global([data-row-layout="person-compact"]) {
   min-height: 72px;
@@ -98,9 +98,9 @@
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
   border-radius: 14px;
   background: var(--app-card-surface-default-solid);
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 22px;
+  font-size: var(--one-type-body-size);
+  font-weight: var(--one-type-body-weight);
+  line-height: var(--one-type-body-line);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 /* Refined hairline search perimeter; accent focus without harsh black boxes. */
@@ -123,9 +123,9 @@
 }
 .connectionViews {
   gap: 9px;
-  --type-form-label-size: 14px;
-  --type-form-label-weight: 550;
-  --type-form-label-line: 21px;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-weight: var(--one-type-label-weight);
+  --type-form-label-line: var(--one-type-label-line);
 }
 .viewTabs {
   width: 100%;
@@ -137,25 +137,25 @@
   padding: 0 4px;
   min-width: 20px;
   color: var(--app-secondary-label);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
+  line-height: var(--one-type-caption-line);
   text-align: center;
 }
 .listMeta {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-body-size);
+  line-height: var(--one-type-body-line);
   color: var(--app-secondary-label);
 }
 .utilityAction {
-  --type-compact-button-label-size: 12px;
-  --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 18px;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-weight: var(--one-type-action-weight);
+  --type-compact-button-label-line: var(--one-type-action-line);
   min-height: 44px;
   gap: 7px;
   padding-inline: 0;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
   color: var(--app-accent);
 }
 .rosterSearch {
@@ -170,7 +170,7 @@
   align-items: center;
   gap: 5px;
   min-height: 44px;
-  font-size: 12px;
+  font-size: var(--one-type-caption-size);
   color: var(--app-secondary-label);
 }
 .circleSearch {
@@ -194,25 +194,25 @@
   gap: 12px;
 }
 .circleHeading :is(h2, h3) {
-  --foundation-title3-size: 14px;
-  --foundation-title3-weight: 600;
-  --foundation-title3-line: 22px;
+  --foundation-title3-size: var(--one-type-heading-size);
+  --foundation-title3-weight: var(--one-type-heading-weight);
+  --foundation-title3-line: var(--one-type-heading-line);
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
+  line-height: var(--one-type-heading-line);
 }
 .circleHeading h3 {
-  --foundation-title3-size: 14px;
-  --foundation-title3-weight: 600;
-  --foundation-headline-size: 14px;
-  --foundation-headline-line: 22px;
-  --foundation-headline-weight: 600;
-  --foundation-headline-tracking: normal;
-  font-size: 14px;
-  font-weight: 600;
+  --foundation-title3-size: var(--one-type-heading-size);
+  --foundation-title3-weight: var(--one-type-heading-weight);
+  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-line: var(--one-type-heading-line);
+  --foundation-headline-weight: var(--one-type-heading-weight);
+  --foundation-headline-tracking: var(--one-type-heading-tracking);
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
   color: var(--app-secondary-label);
 }
 .circleRow {
@@ -236,17 +236,17 @@
 }
 .circleOpen strong {
   display: block;
-  font-size: 14px;
-  font-weight: 550;
-  line-height: 21px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
   overflow-wrap: anywhere;
 }
 .circleOpen small {
   display: block;
   margin-top: 3px;
   color: var(--app-secondary-label);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 .circleOpen > span {
   flex: 1;
@@ -273,13 +273,13 @@
   min-height: 44px;
   align-items: center;
   gap: 9px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--one-type-heading-size);
+  font-weight: var(--one-type-heading-weight);
   text-align: left;
 }
 .optional {
-  font-size: 12px;
-  font-weight: 400;
+  font-size: var(--one-type-caption-size);
+  font-weight: var(--one-type-caption-weight);
   color: var(--app-secondary-label);
 }
 .ideaRow {
@@ -297,21 +297,21 @@
 }
 .ideaRow strong {
   display: block;
-  font-size: 14px;
-  font-weight: 550;
-  line-height: 21px;
+  font-size: var(--one-type-label-size);
+  font-weight: var(--one-type-label-weight);
+  line-height: var(--one-type-label-line);
 }
 .ideaRow small {
   display: block;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
   color: var(--app-secondary-label);
   margin-top: 3px;
 }
 .workspace :global([data-testid="one-location-circle-detail-flow"] h1) {
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 22px;
+  font-size: var(--one-type-title-size);
+  font-weight: var(--one-type-title-weight);
+  line-height: var(--one-type-title-line);
 }
 @media (max-width: 620px) {
   .workspace {
@@ -332,7 +332,7 @@
   .workspace :global([data-testid="connect-search-row"] input),
   .rosterSearch input,
   .circleSearch input {
-    font-size: 16px;
+    font-size: var(--one-type-input-mobile-floor);
   }
 }
 @media (max-width: 350px) {
@@ -363,7 +363,7 @@
   flex: 1;
   flex-direction: column;
   font-family: var(--font-app-body), system-ui, sans-serif;
-  --type-input-value-size: 16px;
+  --type-input-value-size: var(--one-type-input-mobile-floor);
 }
 .circleGroup {
   overflow: hidden;
@@ -399,7 +399,7 @@
   gap: 5px;
   background: var(--app-destructive);
   color: var(--app-on-accent);
-  font-size: 12px;
+  font-size: var(--one-type-action-size);
 }
 
 .swipeAction[data-action="delete"] {
@@ -484,26 +484,26 @@
 }
 
 .utilityLabel {
-  --type-section-label-size: 12px;
-  --type-section-label-weight: 550;
-  --type-section-label-line: 18px;
-  --type-compact-button-label-size: 12px;
-  --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 18px;
-  font-size: 12px;
-  font-weight: 550;
-  line-height: 18px;
+  --type-section-label-size: var(--one-type-action-size);
+  --type-section-label-weight: var(--one-type-action-weight);
+  --type-section-label-line: var(--one-type-action-line);
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-weight: var(--one-type-action-weight);
+  --type-compact-button-label-line: var(--one-type-action-line);
+  font-size: var(--one-type-action-size);
+  font-weight: var(--one-type-action-weight);
+  line-height: var(--one-type-action-line);
 }
 .workspace
   :global(
     section[data-testid^="connection-source-"]
       [data-slot="settings-group-heading"]
   ) {
-  --type-section-label-size: 12px;
-  --type-section-label-weight: 600;
-  --type-section-label-line: 18px;
-  font-size: 12px;
-  line-height: 18px;
+  --type-section-label-size: var(--one-type-caption-size);
+  --type-section-label-weight: var(--one-type-heading-weight);
+  --type-section-label-line: var(--one-type-caption-line);
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
 }
 .workspace :global([data-relationship]) {
   min-width: 88px;
@@ -554,14 +554,14 @@
 }
 
 .quietAction {
-  --type-compact-button-label-size: 12px;
-  --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 19px;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-weight: var(--one-type-action-weight);
+  --type-compact-button-label-line: var(--one-type-action-line);
 }
 @media (max-width: 620px) {
   .utilityAction,
   .utilityLabel {
-    --type-compact-button-label-size: 12px;
-    --type-section-label-size: 12px;
+    --type-compact-button-label-size: var(--one-type-action-size);
+    --type-section-label-size: var(--one-type-action-size);
   }
 }
