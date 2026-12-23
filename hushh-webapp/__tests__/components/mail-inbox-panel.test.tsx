@@ -18,7 +18,7 @@ vi.mock("@/components/gmail/mail-inbox", () => ({
 }));
 vi.mock("@/components/gmail/mail-composer", () => ({ MailComposer: (props: unknown) => { composer(props); return null; } }));
 vi.mock("@/lib/mail/private-mail-session", () => ({
-  usePrivateMailSession: () => ({ viewAll: true, readableLanes: [{ mailbox: lane(work) }, { mailbox: lane(home) }], mailItems: [] }),
+  usePrivateMailSession: () => ({ viewAll: true, lanes: [{ mailbox: lane(work) }, { mailbox: lane(home) }], mailItems: [] }),
 }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({}) }));

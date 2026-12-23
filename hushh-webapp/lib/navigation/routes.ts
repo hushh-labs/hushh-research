@@ -310,7 +310,7 @@ export const ROUTES = {
  * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
  * sends every existing `workspace=kyc` link there.
  */
-export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "inbox", "overview", "important", "promotions", "followups", "sent", "drafts", "receipts"] as const;
+export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "inbox", "overview", "followups", "sent", "drafts", "receipts"] as const;
 export type GmailDeepLinkWorkspace = (typeof GMAIL_DEEP_LINK_WORKSPACES)[number];
 
 /** The Mail view a `workspace` query names, or undefined for anything else. */

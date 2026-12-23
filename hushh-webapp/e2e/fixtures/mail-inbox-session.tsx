@@ -32,9 +32,9 @@ const followups = [
 ];
 setItems(() => followups);
 
-let chosen: string | null = null;
+let chosen: readonly string[] = [];
 const listeners = new Set<() => void>();
-const choose = (slot: string) => { chosen = slot === "all" ? null : slot; listeners.forEach((listener) => listener()); };
+const choose = (slots: string | readonly string[]) => { chosen = slots === "all" ? [] : [slots].flat(); listeners.forEach((listener) => listener()); };
 const tasksOf = (tasks: TodoItem[]) => Promise.resolve({ tasks });
 const saved = tasksOf(followups);
 
@@ -42,13 +42,14 @@ export const MAX_MAIL_ACCOUNTS = 3;
 export const useMailOnScreen = () => undefined;
 export function usePrivateMailSession() {
   const overview = useOverviewSession();
-  const slot = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => chosen);
-  const viewAll = accounts.length > 1 && !slot;
+  const picked = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => chosen);
+  const on = picked.length ? accounts.filter((row) => picked.includes(row.accountId)) : accounts;
+  const viewAll = on.length > 1;
   const lanes = accounts.map((mailbox) => ({ mailbox, brief: overview.brief, updating: false, error: false }));
   return {
     ...overview, private: true, resolving: false, revalidating: false, inventoryFailed: false, custodyUpgradeRequired: false, custodyUpgradeEmail: null,
-    accounts, expired: [], reconnectMailbox: null, selected: accounts.find((row) => row.accountId === slot) ?? accounts[0]!,
-    viewAll, lanes: viewAll ? lanes : [], readableLanes: lanes, owner: "synthetic-owner", decisionsReady: true, decisionsFailed: false,
+    accounts, expired: [], reconnectMailbox: null, selected: on[0]!, shown: on.map((row) => row.accountId),
+    viewAll, lanes: viewAll ? lanes.filter((lane) => on.includes(lane.mailbox)) : [], readableLanes: lanes, owner: "synthetic-owner", decisionsReady: true, decisionsFailed: false,
     attentionCounts: Object.fromEntries(accounts.map(({ accountId, credentialId }) =>
       [accountId, needsOwner(overview.brief?.attention ?? [], overview.mailItems, { account: accountId, connection: credentialId }, new Date())])), savedTasks: saved, allMailTasks: saved, choose, refresh: () => undefined,
     rememberRecent: () => undefined, enterMail: () => () => undefined,

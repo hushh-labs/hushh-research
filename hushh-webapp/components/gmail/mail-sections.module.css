@@ -1,4 +1,4 @@
-/* The controls under the Inbox's banner: list, mailbox, search, Select, density, Compose. One height, one surface. */
+/* The controls under the Inbox's banner: list, search, Select, density, Compose. One height, one surface. */
 .controls { min-height: 44px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 .row[hidden] { display: none; }
@@ -20,26 +20,22 @@
 .menu { padding-inline: 14px 10px; }
 .menu svg, .control svg { flex: none; width: 20px; height: 20px; }
 .menu svg:last-child { width: 14px; height: 14px; color: var(--app-secondary-label); }
-/* Whose mail this is: by name where there is room, as an icon on a phone. Blue once it is one mailbox of several. */
-.mailbox { font: inherit; font-size: 14px; font-weight: 550; }
-.mailbox span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mailbox[data-on], .mailbox[data-on] svg:last-child { color: var(--app-accent-deep); }
-.mailbox[data-on] { background: var(--app-accent-tint); }
-:global(.dark) .mailbox[data-on], :global(.dark) .mailbox[data-on] svg:last-child { color: var(--app-accent-bright); }
+/* Blue once a mailbox is left out. A wide screen has room to say whose mail is left. */
+.menu span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 550; }
+.menu[data-on] { background: var(--app-accent-tint); }
+.menu[data-on], .menu[data-on] svg:last-child { color: var(--app-accent-deep); }
+:global(.dark) .menu[data-on], :global(.dark) .menu[data-on] svg:last-child { color: var(--app-accent-bright); }
 .menu:active, .control:active { opacity: 0.6; }
 .control:disabled { opacity: 0.4; cursor: default; }
 :is(.menu, .control):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
-@media (width >= 768px) {
-  .mailbox svg:first-child { display: none; }
-}
 .search { flex: 1 1 0; min-width: 0; }
 .compose { flex: none; }
-.choices[data-slot="dropdown-menu-content"] { width: min(280px, calc(100vw - 32px)); }
+.choices[data-slot="dropdown-menu-content"] { width: min(320px, calc(100vw - 32px)); }
 .choices b { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
 
 @media (width < 768px) {
   .menu { padding-inline: 12px 8px; }
-  .mailbox span { display: none; }
+  .menu span { display: none; }
   .compose { display: contents; }
   .compose > button {
     position: fixed;
@@ -51,9 +47,4 @@
     padding-inline: 18px;
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
   }
-}
-/* The whole of "Search mail" still fits beside them. */
-@media (width < 360px) {
-  .mailbox { padding: 0; }
-  .mailbox svg:last-child { display: none; }
 }

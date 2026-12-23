@@ -20,7 +20,7 @@ export function toLine(to: string, own: string): string {
 }
 
 const NOTHING: Record<MailSection, string> = {
-  inbox: "Your inbox is empty.", important: "Nothing important in your inbox.", promotions: "No promotions in your inbox.", receipts: "No receipts in your mail.",
+  inbox: "Your inbox is empty.", receipts: "No receipts in your mail.",
   sent: "No sent emails.", drafts: "No drafts.",
 };
 

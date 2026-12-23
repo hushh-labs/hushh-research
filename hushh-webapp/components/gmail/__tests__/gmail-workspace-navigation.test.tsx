@@ -21,12 +21,12 @@ describe("Gmail workspace navigation", () => {
 
   it("has three tabs, and a menu for the lists under Inbox", () => {
     const onChange = vi.fn(), onSnoozed = vi.fn();
-    render(<><MailTabs value="important" onChange={onChange} /><MailControls value="important" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
+    render(<><MailTabs value="sent" onChange={onChange} /><MailControls value="sent" onChange={onChange} counts={{ inbox: 1204, drafts: 2 }} snoozed={{ count: 3, onOpen: onSnoozed }} compose={<button type="button">Compose</button>} /></>);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Inbox", "Follow-ups"]);
-    expectMailPlace("Important");
-    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Important", "Promotions", "Receipts", "Sent", "Drafts, 2"]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Sent" }));
-    expect(onChange).toHaveBeenLastCalledWith("sent");
+    expectMailPlace("Sent");
+    expect(openMailMenu().map((item) => item.getAttribute("aria-label"))).toEqual(["Main, 1,204 unread", "Receipts", "Sent", "Drafts, 2"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Receipts" }));
+    expect(onChange).toHaveBeenLastCalledWith("receipts");
     openMailMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Snoozed, 3" }));
     expect(onSnoozed).toHaveBeenCalledOnce();
@@ -48,7 +48,7 @@ describe("Gmail workspace navigation", () => {
   it("puts every list under the Inbox tab, and never offers KYC as one", () => {
     expect(gmailWorkspaceView("kyc")).toBe("overview");
     expect(gmailWorkspaceTab("followups")).toBe("followups");
-    for (const place of ["inbox", "important", "promotions", "receipts", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
+    for (const place of ["inbox", "receipts", "sent", "drafts"] as const) expect(gmailWorkspaceTab(place)).toBe("inbox");
   });
 
   it("keeps the Overview and Follow-ups mounted as one panel, and hides it over the lists", () => {
@@ -74,7 +74,7 @@ describe("Where the owner is in Mail", () => {
     const { select, open } = useMailWorkspacePlace(value, setValue, true);
     return <div data-app-scroll-root="true">
       <p>At {value}</p>
-      {(["inbox", "important", "sent", "followups", "overview"] as const).map((next) => <button key={next} type="button" onClick={() => select(next)}>Go {next}</button>)}
+      {(["inbox", "sent", "followups", "overview"] as const).map((next) => <button key={next} type="button" onClick={() => select(next)}>Go {next}</button>)}
       <button type="button" onClick={() => open("followups")}>See the follow-up</button>
     </div>;
   }
@@ -117,7 +117,7 @@ describe("Where the owner is in Mail", () => {
   });
 
   it("opens the Inbox on Main, whichever list was open last", () => {
-    render(<Mail start="important" />);
+    render(<Mail start="sent" />);
     press("Go followups");
     press("Go inbox");
     at("inbox");

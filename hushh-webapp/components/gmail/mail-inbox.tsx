@@ -378,6 +378,9 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
   };
   // The place already open is a way out of a choice or a search. For another one, the place to come back to is the list's, not the email's or the results' on screen now.
   const goTo = (next: MailPlace) => {
+    // Leaving a search in the same press as switching mailboxes must not bring it back.
+    const held = kept.get(epoch);
+    if (held) kept.set(epoch, { ...held, search: null });
     if (next !== section) return onSection?.(next, { place: search ? 0 : opened ? place.current.top : undefined });
     if (!search && !opened && !chosen) return;
     if (search && own.snapshot().status === "failed") void own.load();

@@ -21,7 +21,7 @@ export const boxOf = (mailbox: PrivateMailAccount): FollowupMailbox => ({
   account: mailbox.accountId, connection: mailbox.credentialId, address: mailbox.email ?? "",
 });
 
-/** The Inbox of the mailbox on screen, or of every readable one in All Mail. */
+/** The Inbox of the mailbox on screen, or of every one that is switched on. */
 export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: {
   mailbox: PrivateMailAccount;
   section: MailPlace;
@@ -49,7 +49,7 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
     if (!saved.success) throw new Error("That did not save. Try again.");
   } : undefined), [userId, vaultKey, vaultOwnerToken]);
   const answers = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptAnswerStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
-  const boxes = session?.viewAll ? session.readableLanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
+  const boxes = session?.viewAll ? session.lanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
   return (
     <>
       <MailInbox boxes={boxes} section={section} onSection={onSection} tasks={session?.mailItems}

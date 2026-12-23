@@ -622,7 +622,7 @@ export function PrivateMailOverview({
           account={followed.account}
           connection={followed.connection}
           verifiedAddress={followed.address || undefined}
-          allMailAccounts={viewAll ? session.accounts : undefined}
+          allMailAccounts={viewAll ? lanes.map((lane) => lane.mailbox) : undefined}
           savedTasks={viewAll ? session.allMailTasks : session.savedTasks}
           known={decided}
           days={emailDays([...(cards ?? []), ...(brief.data?.attention ?? [])])}

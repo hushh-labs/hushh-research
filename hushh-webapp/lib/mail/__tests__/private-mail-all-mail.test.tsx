@@ -35,6 +35,10 @@ function Probe() {
       <p>{`working:${session.selected?.accountId ?? "none"}`}</p>
       <p>{`lanes:${session.lanes.map((lane) => `${lane.mailbox.accountId}=${lane.error ? "error" : lane.brief?.coverage.messages ?? "waiting"}`).join(",")}`}</p>
       <button onClick={() => session.choose("A")}>choose A</button>
+      <p>{`shown:${session.shown.join(",")}`}</p>
+      <button onClick={() => session.choose(["A", "C"])}>choose A and C</button>
+      <button onClick={() => session.choose(["A", "B", "C"])}>choose every one</button>
+      <button onClick={() => session.choose([])}>choose none</button>
       <button onClick={() => session.choose("all")}>choose all</button>
     </>
   );
@@ -79,4 +83,37 @@ it("a single mailbox is never All Mail", async () => {
   await screen.findByText("working:A");
   expect(screen.getByText("all:false")).toBeDefined();
   expect(screen.getByText("lanes:")).toBeDefined();
+});
+
+it("shows any mix of mailboxes together, remembers it, and drops one that is gone", async () => {
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  const { unmount } = render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("lanes:A=1,B=1,C=1");
+  fireEvent.click(screen.getByText("choose A and C"));
+  await screen.findByText("lanes:A=1,C=1");
+  expect(screen.getByText("shown:A,C")).toBeDefined();
+  // Mail always shows at least one.
+  fireEvent.click(screen.getByText("choose none"));
+  expect(screen.getByText("shown:A,C")).toBeDefined();
+  unmount();
+  mocks.list.mockResolvedValue([box("A"), box("B")]);
+  const again = render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A");
+  expect(screen.getByText("all:false")).toBeDefined();
+  expect(screen.getByText("working:A")).toBeDefined();
+  again.unmount();
+  // With none of them left, every mailbox is shown rather than nothing.
+  mocks.list.mockResolvedValue([box("B"), box("D")]);
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:B,D");
+});
+
+it("saves every mailbox as all, so one connected later is shown too", async () => {
+  mocks.list.mockResolvedValue([box("A"), box("B"), box("C")]);
+  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
+  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
+  await screen.findByText("shown:A,B,C");
+  fireEvent.click(screen.getByText("choose every one"));
+  await waitFor(() => expect(Object.values({ ...localStorage })).toContain("all"));
 });
