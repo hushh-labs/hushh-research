@@ -489,8 +489,8 @@ html.native-keyboard-inset.kb-open
   --type-large-page-title-line: 34px;
   --type-large-page-title-weight: 600;
   --type-large-page-title-tracking: normal;
-  --type-page-title-size: 16px;
-  --type-page-title-line: 22px;
+  --type-page-title-size: 28px;
+  --type-page-title-line: 34px;
   --type-page-title-weight: 600;
   --type-page-title-tracking: normal;
   --type-agent-title-size: 28px;
@@ -501,8 +501,8 @@ html.native-keyboard-inset.kb-open
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 550;
   --type-navigation-title-tracking: normal;
-  --type-major-section-title-size: 14px;
-  --type-major-section-title-line: 20px;
+  --type-major-section-title-size: 20px;
+  --type-major-section-title-line: 25px;
   --type-major-section-title-weight: 600;
   --type-major-section-title-tracking: normal;
   --type-section-title-weight: 600;
@@ -557,8 +557,8 @@ html.native-keyboard-inset.kb-open
   --type-eyebrow-line: 16px;
   --type-eyebrow-weight: 400;
   --type-eyebrow-tracking: 0.04em;
-  --type-tab-label-size: 12px;
-  --type-tab-label-line: 16px;
+  --type-tab-label-size: 11px;
+  --type-tab-label-line: 13px;
   --type-tab-label-weight: 550;
   --type-tab-label-tracking: 0;
   --type-agent-tab-label-size: 15px;
