@@ -88,6 +88,14 @@ Current inventory policy:
   `/one/kai/optimize`, `/one/location/check-in/hotel`, `/one/profile/google/oauth/return`,
   `/one/profile/integrations`, `/one/profile/pkm-agent-lab`, `/one/puppy`,
   `/research`, `/research/protocol`, and `/welcome`.
+- All non-redirect layouts need a classification, including hidden pages and
+  flows. Wallet scans (`/c/[token]`), email unsubscribe links
+  (`/email/unsubscribe/[token]`), public location views
+  (`/one/location/view/[token]`), referral introductions (`/r/[slug]`) and the
+  browser sign-in handoff (`/products/hushh-tech/launch`) stay on the web.
+  Legacy `/one/location/request/[token]` links forward to the public view.
+  Native apps translate `/one/location/invite/[token]` to the required
+  `/circle/join` surface with the token in the `invite` query parameter.
 - New parity exceptions are not accepted unless this document and the route inventory change in the same PR.
 
 Nested route families are classified explicitly even when they render through a shared web workspace. The profile family uses `/one/profile/<panel>` routes with the shared `native-route-profile` marker; dynamic detail identifiers remain query-backed fixtures in `native-route-inventory.json` so Capacitor static export does not require unbounded dynamic paths.
