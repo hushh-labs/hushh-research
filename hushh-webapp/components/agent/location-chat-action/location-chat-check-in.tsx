@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { MainLocationContinuation, MainLocationProposal } from "@/lib/agent/main-chat-location";
-import { ROUTES } from "@/lib/navigation/routes";
+import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { readLastKnownFix } from "@/lib/one-location/location-grant-memory";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
 import { OneLocationService } from "@/lib/one-location/service";
@@ -1031,7 +1031,10 @@ function NearbyReview({
         }
         if (/^(?:switch|change)(?: venue| place)?$/.test(cleaned)) {
           setSwitchingVenue(true);
-          return true;
+          return {
+            handled: true,
+            immediateReplyText: "Choose a new nearby place below to switch your check-in.",
+          };
         }
         return false;
       }
@@ -1039,7 +1042,7 @@ function NearbyReview({
       if (!places.length) {
         if (decision === "cancel" || /^(?:close|cancel)$/.test(cleaned)) {
           onBack();
-          return true;
+          return { handled: true, immediateReplyText: "Closed check-in." };
         }
         if (decision === "confirm" || /^(?:retry|try again)$/.test(cleaned)) {
           setReloadSeq((seq) => seq + 1);
@@ -1050,7 +1053,7 @@ function NearbyReview({
 
       if (decision === "cancel" || /^(?:close|cancel|never ?mind)$/.test(cleaned)) {
         onBack();
-        return true;
+        return { handled: true, immediateReplyText: "Closed check-in." };
       }
 
       const explicitDuration = parseExplicitNearbyDurationReply(text);
@@ -1058,7 +1061,16 @@ function NearbyReview({
         selectedDurationMinutesRef.current = explicitDuration;
         setSelectedDurationMinutes(explicitDuration);
         setError(undefined);
-        return true;
+        const activeChoiceId = selectedChoiceIdRef.current;
+        const chosenIndex = activeChoiceId !== "" ? Number(activeChoiceId) : Number.NaN;
+        const chosen = Number.isInteger(chosenIndex) ? places[chosenIndex] : undefined;
+        const chosenLabel = chosen ? chosen.name || chosen.text : null;
+        return {
+          handled: true,
+          immediateReplyText: chosenLabel
+            ? `Selected ${formatNearbyDurationLabel(explicitDuration)} at ${chosenLabel}. Reply "yes" or tap Check in here to confirm.`
+            : `Selected ${formatNearbyDurationLabel(explicitDuration)}. Choose a nearby place above before checking in.`,
+        };
       }
 
       const ordinalMatch = cleaned.match(/^(?:#?\s*)?([1-6])(?:\s*(?:st|nd|rd|th))?$/);
@@ -1071,8 +1083,12 @@ function NearbyReview({
           setSelectedChoiceId(pickedId);
           const activeDuration = selectedDurationMinutesRef.current;
           if (!isSupportedNearbyDuration(activeDuration)) {
-            setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
-            return true;
+            const guidance = "Choose 30 minutes, 1 hour, or 2 hours before checking in.";
+            setError(guidance);
+            return {
+              handled: true,
+              immediateReplyText: `Selected ${picked.name || picked.text}. ${guidance}`,
+            };
           }
           void submitVenueCheckIn(picked, activeDuration);
           return true;
@@ -1088,12 +1104,14 @@ function NearbyReview({
         const chosen = Number.isInteger(chosenIndex) ? places[chosenIndex] : undefined;
         const activeDuration = selectedDurationMinutesRef.current;
         if (!chosen) {
-          setError("Choose a nearby place above before checking in.");
-          return true;
+          const guidance = "Choose a nearby place above before checking in.";
+          setError(guidance);
+          return { handled: true, immediateReplyText: guidance };
         }
         if (!isSupportedNearbyDuration(activeDuration)) {
-          setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
-          return true;
+          const guidance = "Choose 30 minutes, 1 hour, or 2 hours before checking in.";
+          setError(guidance);
+          return { handled: true, immediateReplyText: guidance };
         }
         void submitVenueCheckIn(chosen, activeDuration);
         return true;
@@ -1109,8 +1127,12 @@ function NearbyReview({
         setSelectedChoiceId(matchedId);
         const activeDuration = selectedDurationMinutesRef.current;
         if (!isSupportedNearbyDuration(activeDuration)) {
-          setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
-          return true;
+          const guidance = "Choose 30 minutes, 1 hour, or 2 hours before checking in.";
+          setError(guidance);
+          return {
+            handled: true,
+            immediateReplyText: `Selected ${matched.place.name || matched.place.text}. ${guidance}`,
+          };
         }
         void submitVenueCheckIn(matched.place, activeDuration);
         return true;
@@ -1295,8 +1317,19 @@ function NearbyReview({
           await submitVenueCheckIn(venue, chosenDuration);
         }}
         map={
-          <Button asChild size="sm" variant="outline">
-            <Link href={ROUTES.ONE_LOCATION_CHECK_IN} prefetch={false}>
+          <Button asChild size="compact" variant="outline" className="h-auto min-h-11 min-w-11 px-4 py-2">
+            <Link
+              href={buildNearbyCheckInHref({
+                durationMinutes:
+                  durationRequest.status === "default" && selectedDurationMinutes === 60
+                    ? undefined
+                    : selectedDurationMinutes ??
+                      (durationRequest.status === "unsupported"
+                        ? durationRequest.requestedMinutes
+                        : undefined),
+              })}
+              prefetch={false}
+            >
               Open check-in
             </Link>
           </Button>

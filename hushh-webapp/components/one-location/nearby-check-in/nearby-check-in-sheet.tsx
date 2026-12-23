@@ -661,6 +661,7 @@ function savePlaceCandidate(
 
 export function NearbyCheckInSheet({
   open,
+  initialRequestedDurationMinutes = null,
   ownerId,
   vaultOwnerToken,
   vaultKey = null,
@@ -676,6 +677,12 @@ export function NearbyCheckInSheet({
   portalContainer,
 }: {
   open: boolean;
+  /**
+   * Optional duration (in minutes) carried from a voice or chat handoff.
+   * Supported values (30, 60, 120) preselect that duration; unsupported values
+   * require explicit reselection rather than silently defaulting to 60 minutes.
+   */
+  initialRequestedDurationMinutes?: number | null;
   /** Bootstrap can run before the parent reveals the map and sheet together. */
   presentationReady?: boolean;
   onStartupReadyChange?: (ready: boolean) => void;
@@ -744,7 +751,22 @@ export function NearbyCheckInSheet({
   const [viewState, setViewState] = useState<NearbyCheckInViewState>("loading");
   const [state, setState] =
     useState<OneLocationNearbyPresenceState>(EMPTY_NEARBY_STATE);
-  const [durationMinutes, setDurationMinutes] = useState<30 | 60 | 120>(60);
+  const resolvedInitialDuration: 30 | 60 | 120 | null =
+    initialRequestedDurationMinutes == null
+      ? 60
+      : isCheckInDuration(initialRequestedDurationMinutes)
+        ? initialRequestedDurationMinutes
+        : null;
+  const unsupportedRequestedDurationMinutes =
+    initialRequestedDurationMinutes != null &&
+    Number.isFinite(initialRequestedDurationMinutes) &&
+    initialRequestedDurationMinutes > 0 &&
+    !isCheckInDuration(initialRequestedDurationMinutes)
+      ? Math.round(initialRequestedDurationMinutes)
+      : null;
+  const [durationMinutes, setDurationMinutes] = useState<30 | 60 | 120 | null>(
+    resolvedInitialDuration,
+  );
   const [resumingPausedUpdates, setResumingPausedUpdates] = useState(false);
   const [pauseResumeRev, setPauseResumeRev] = useState(0);
   const [allowConnectionRequests, setAllowConnectionRequests] = useState(false);
@@ -1292,7 +1314,7 @@ export function NearbyCheckInSheet({
     setAllowConnectionRequests(false);
     setAddTimeOpen(false);
     setAddTimeBusy(null);
-    setDurationMinutes(60);
+    setDurationMinutes(resolvedInitialDuration);
     setBusy(null);
     setCompletedCheckIn(null);
     setSavePlaceCandidateState(null);
@@ -1311,7 +1333,7 @@ export function NearbyCheckInSheet({
       mutationInFlightRef.current = false;
       searchGenerationRef.current += 1;
     };
-  }, [ownerId, publishState, vaultOwnerToken]);
+  }, [ownerId, publishState, resolvedInitialDuration, vaultOwnerToken]);
 
   useEffect(() => {
     savePlaceGenerationRef.current += 1;
@@ -1339,7 +1361,7 @@ export function NearbyCheckInSheet({
     setAllowConnectionRequests(false);
     setAddTimeOpen(false);
     setAddTimeBusy(null);
-    setDurationMinutes(60);
+    setDurationMinutes(resolvedInitialDuration);
     setCompletedCheckIn(null);
     setSavePlaceCandidateState(null);
     setLocationError(null);
@@ -1372,7 +1394,7 @@ export function NearbyCheckInSheet({
       presenceReadGenerationRef.current += 1;
       searchGenerationRef.current += 1;
     };
-  }, [captureAndLoadPlaces, loadPresence, onStartupReadyChange, open, ownerId, vaultOwnerToken]);
+  }, [captureAndLoadPlaces, loadPresence, onStartupReadyChange, open, ownerId, resolvedInitialDuration, vaultOwnerToken]);
 
   useEffect(() => {
     onSearchAreaChange?.(
@@ -1772,7 +1794,8 @@ export function NearbyCheckInSheet({
       !ownerId ||
       !vaultOwnerToken ||
       !point ||
-      !selectedPlace
+      !selectedPlace ||
+      durationMinutes === null
     ) {
       return;
     }
@@ -3528,7 +3551,8 @@ export function NearbyCheckInSheet({
                     <MorphyCombobox
                       data-location-type-role="input"
                       aria-labelledby="nearby-check-in-duration-label"
-                      value={String(durationMinutes)}
+                      value={durationMinutes !== null ? String(durationMinutes) : ""}
+                      placeholder="Choose a duration"
                       options={DURATIONS.map((duration) => ({
                         value: String(duration.value),
                         label: duration.label,
@@ -3547,10 +3571,18 @@ export function NearbyCheckInSheet({
                     data-testid="nearby-visible-until"
                     className="mt-1.5 text-xs text-muted-foreground"
                   >
-                    Visible for{" "}
-                    {DURATIONS.find((d) => d.value === durationMinutes)?.label ?? "1 hour"}
-                    , until{" "}
-                    {formatClockTime((clockNowMs || Date.parse("2026-01-01T00:00:00Z")) + durationMinutes * 60_000)}.
+                    {durationMinutes !== null ? (
+                      <>
+                        Visible for{" "}
+                        {DURATIONS.find((d) => d.value === durationMinutes)?.label ?? "1 hour"}
+                        , until{" "}
+                        {formatClockTime((clockNowMs || Date.parse("2026-01-01T00:00:00Z")) + durationMinutes * 60_000)}.
+                      </>
+                    ) : unsupportedRequestedDurationMinutes !== null ? (
+                      `Nearby check-ins support 30 minutes, 1 hour, or 2 hours (${unsupportedRequestedDurationMinutes} minutes isn’t available). Choose a duration above.`
+                    ) : (
+                      "Choose 30 minutes, 1 hour, or 2 hours above."
+                    )}
                   </p>
                 </section>
 
@@ -3597,7 +3629,8 @@ export function NearbyCheckInSheet({
                     capturing ||
                     searching ||
                     !point ||
-                    !selectedPlace
+                    !selectedPlace ||
+                    durationMinutes === null
                   }
                   onClick={() => void checkIn()}
                 >
