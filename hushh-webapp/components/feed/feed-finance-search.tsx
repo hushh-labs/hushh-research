@@ -84,7 +84,7 @@ function UnlockedFinanceSearch({ capture, initialRecords, onRecords, scope, quer
         .map(([id, item]) => {
           const connectionName = item.institution_name || "Linked institution";
           const status = item.status === "active" ? "Active" :
-            item.status === "needs_relink" ? "Sign-in needed" : "Check connection";
+            item.status === "needs_relink" ? "Reconnect needed" : "Check connection";
           return {
             kind: "institution" as const,
             href: feedInstitutionHref(id),

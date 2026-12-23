@@ -684,7 +684,7 @@ function MailPageContent({
         classification_confidence: saved!.confidence, category_confidence: saved!.category ? 1 : null,
         merchant_domain: resolveSavedReceiptMerchantBrand(saved!.brand, saved!.merchant)?.logoDomain ?? null,
       } satisfies ReceiptListItem, source_evidence: [], email_excerpt: null,
-      live_unavailable: "Saved receipt details are available. Reconnect Mail or sync again to load the original email and source evidence." });
+      live_unavailable: "Saved receipt details are available. Reconnect Gmail or sync again to load the original email and source evidence." });
       if (saved && (detailSnapshot?.sync?.unavailable.includes(sourceId) || !locator || !gmail.presentation.isConnected || (!isNetworkOnline()))) {
         ensureCurrent(); return savedDetail();
       }
@@ -1018,8 +1018,8 @@ function MailPageContent({
         toast.error(
           callbackSettlement.message ||
             (callbackSettlement.outcome === "cancelled"
-              ? "Mail connection was cancelled."
-              : "Mail connection could not be completed."),
+              ? "Gmail connection was cancelled."
+              : "Gmail connection could not be completed."),
         );
         return;
       }
@@ -1056,7 +1056,7 @@ function MailPageContent({
       clearOnboardingConnectorIntent();
       const statusSatisfiesPurpose = statusSatisfiesAttemptPurpose(status);
       if (statusSatisfiesPurpose) {
-        toast.success("Mail connected. You can finish setup when ready.");
+        toast.success("Gmail connected. You can finish setup when ready.");
       } else {
         if (!callbackSettlement) {
           GmailReceiptsService.recordConsentFailure({
@@ -1116,7 +1116,7 @@ function MailPageContent({
           }
           clearOnboardingConnectorIntent();
           if (statusSatisfiesAttemptPurpose(status)) {
-            toast.success("Mail connected. You can finish setup when ready.");
+            toast.success("Gmail connected. You can finish setup when ready.");
           } else {
             toast.error(
               "Google authorization finished, but Mail is still connecting. Check again in a moment.",
@@ -1129,8 +1129,8 @@ function MailPageContent({
       toast.error(
         settlement.message ||
           (settlement.outcome === "cancelled"
-            ? "Mail connection was cancelled."
-            : "Mail connection could not be completed."),
+            ? "Gmail connection was cancelled."
+            : "Gmail connection could not be completed."),
       );
     };
 
@@ -1318,7 +1318,7 @@ function MailPageContent({
             }).catch(() => undefined), operationDeadline);
           }
 
-          toast.success("Mail connected. You can read and send after reviewing each email.");
+          toast.success("Gmail connected. You can read and send after reviewing each email.");
           return true;
         } catch (error) {
           if (isPrivateRequiredRefusal(error)) {
@@ -1327,7 +1327,7 @@ function MailPageContent({
           }
           const message = sanitizeGmailUserMessage(error, {
             fallback:
-              "We couldn't connect Mail right now. Please try again in a moment.",
+              "We couldn't connect Gmail right now. Please try again in a moment.",
           });
           console.warn(
             "[ProfileReceiptsPage] Failed to connect Gmail from native:",
@@ -1465,7 +1465,7 @@ function MailPageContent({
         setGmailActionBusy(null);
         const message = sanitizeGmailUserMessage(error, {
           fallback:
-            "We couldn't start Mail connection right now. Please try again in a moment.",
+            "We couldn't start Gmail connection right now. Please try again in a moment.",
         });
         console.warn(
           "[ProfileReceiptsPage] Failed to start Gmail OAuth:",
@@ -1589,13 +1589,13 @@ function MailPageContent({
     if (journeyVariant !== "onboarding") {
       return {
         status: "blocked",
-        summary: "Open Mail setup before connecting Mail.",
+        summary: "Open Mail setup before connecting Gmail.",
       };
     }
     if (gmailActionBusy !== null) {
       return {
         status: "blocked",
-        summary: "Mail connection is already being prepared.",
+        summary: "Gmail connection is already being prepared.",
       };
     }
     return handleConnectGmail().then((opened) => {
@@ -1603,13 +1603,13 @@ function MailPageContent({
         return {
           status: "blocked",
           summary:
-            "Use the Connect Mail button to open the secure Mail connection window.",
+            "Use the Connect Gmail button to open the secure Gmail connection window.",
         };
       }
       return {
         status: "started",
         summary:
-          "Mail connection is open in its secure window. Finish setup after it verifies.",
+          "Gmail connection is open in its secure window. Finish setup after it verifies.",
       };
     });
   });
@@ -1654,12 +1654,12 @@ function MailPageContent({
             return Boolean(receiptAccountKey && (await withDeadline(receiptStoreVersion(owner, receiptAccountKey).catch(() => null), operationDeadline))?.revision);
           })(),
           {
-            loading: "Disconnecting Mail...",
-            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Mail disconnected. Saved receipts stay; reconnect to open the originals." : "Mail disconnected. Receipts deleted.",
+            loading: "Disconnecting Gmail...",
+            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Gmail disconnected. Saved receipts stay; reconnect to open the originals." : "Gmail disconnected. Receipts deleted.",
             error: (error) =>
               sanitizeGmailUserMessage(error, {
                 fallback:
-                  "We couldn't disconnect Mail right now. Please try again in a moment.",
+                  "We couldn't disconnect Gmail right now. Please try again in a moment.",
               }),
             variant: "destructive",
           },
@@ -1733,7 +1733,7 @@ function MailPageContent({
       if (receiptConnectionLostRef.current) {
         // Syncing cannot work until Mail is reconnected, so start that.
         setReceiptSyncFeedback({
-          message: "Reconnect Mail to continue syncing your receipts.",
+          message: "Reconnect Gmail to continue syncing your receipts.",
           tone: "error",
         });
         void handleConnectGmail();
@@ -1756,7 +1756,7 @@ function MailPageContent({
       );
       if (loaded === null || !isCurrent()) return;
       if (!loaded && receiptConnectionLostRef.current) {
-        setReceiptSyncFeedback({ message: "Reconnect Mail to continue syncing your receipts.", tone: "error" });
+        setReceiptSyncFeedback({ message: "Reconnect Gmail to continue syncing your receipts.", tone: "error" });
         return;
       }
       if (!loaded) {
@@ -1838,8 +1838,8 @@ function MailPageContent({
         : "Sync receipts"
       : "Sync unavailable"
     : connectorState === "needs_reauthentication" || gmail.status?.revoked
-      ? "Reconnect Mail"
-      : "Connect Mail";
+      ? "Reconnect Gmail"
+      : "Connect Gmail";
   const receiptsVoiceSurfaceMetadata = useMemo(() => {
     const receiptsWorkspaceForVoice =
       journeyVariant === "onboarding" ||
@@ -1851,7 +1851,7 @@ function MailPageContent({
               id: "open_gmail_connector",
               label: primaryActionLabel,
               purpose:
-                "starts Mail connection or reconnection from this Mail workspace.",
+                "starts Gmail connection or reconnection from this Mail workspace.",
               actionId: null,
               role: "button",
               voiceAliases: [
@@ -1932,7 +1932,7 @@ function MailPageContent({
               : []),
             ...(journeyVariant === "onboarding" && !privateMail ? [{
               id: "disconnect_gmail",
-              label: "Disconnect Mail",
+              label: "Disconnect Gmail",
               purpose:
                 "disconnects Mail sync while keeping already saved receipts available.",
               role: "button",
@@ -1944,7 +1944,7 @@ function MailPageContent({
               id: "open_gmail_connector",
               label: primaryActionLabel,
               purpose:
-                "starts Mail connection or reconnection from this receipts page.",
+                "starts Gmail connection or reconnection from this receipts page.",
               actionId:
                 journeyVariant === "onboarding" ? "setup.connect_gmail" : null,
               role: "button",
@@ -1961,7 +1961,7 @@ function MailPageContent({
               id: "retry_gmail_status",
               label: "Retry Mail status",
               purpose:
-                "rechecks the saved Mail connection without opening Google consent.",
+                "rechecks the saved Gmail connection without opening Google consent.",
               role: "button",
               voiceAliases: [
                 "retry gmail status",
@@ -1978,7 +1978,7 @@ function MailPageContent({
                 id: "finish_gmail_setup",
                 label: "Finish Mail setup",
                 purpose:
-                  "records the verified Mail connection and returns to setup.",
+                  "records the verified Gmail connection and returns to setup.",
                 actionId: "setup.finish_gmail",
                 role: "button",
                 voiceAliases: ["finish gmail setup", "finish gmail"],
@@ -2016,7 +2016,7 @@ function MailPageContent({
       title: "Receipts",
       purpose:
         journeyVariant === "onboarding"
-          ? "Connect Mail, review receipt-based purchase signals, then explicitly finish Mail setup."
+          ? "Connect Gmail, review receipt-based purchase signals, then explicitly finish Mail setup."
           : "This page keeps receipt sync and recent Mail receipts together in one view.",
       sections: [
         {
@@ -2086,7 +2086,7 @@ function MailPageContent({
                   fallback:
                     "We couldn't update your receipts right now. Please try again in a moment.",
                   authFallback:
-                    "Reconnect Mail to continue syncing your receipts.",
+                    "Reconnect Gmail to continue syncing your receipts.",
                 },
               )
             : null,
@@ -2265,7 +2265,7 @@ function MailPageContent({
                 effect="fade"
                 onClick={() => void handleConnectGmail()}
               >
-                Reconnect Mail
+                Reconnect Gmail
               </Button>
             </SurfaceInset>
           ) : null}
@@ -2394,7 +2394,7 @@ function MailPageContent({
   if (!isConnected || journeyVariant === "onboarding") {
     nativeRoot.push({ key: "connection", rows: [
       { key: "status", label: loadingStatus ? oauthCompletionPending ? "Finishing Gmail connection" : "Checking your Gmail status" : statusSummary.title,
-        detail: loadingStatus ? "Your Mail connection details will appear here when ready." : [statusSummary.detail, statusSummary.helper].filter(Boolean).join("\n") || undefined, pending: loadingStatus },
+        detail: loadingStatus ? "Your Gmail connection details will appear here when ready." : [statusSummary.detail, statusSummary.helper].filter(Boolean).join("\n") || undefined, pending: loadingStatus },
       ...(!loadingStatus && !isConnected ? [{ key: "connect", label: primaryActionLabel, enabled: gmailActionBusy === null,
         web: true, run: () => handleConnectGmail() }] : []),
       ...(gmail.statusError ? [{ key: "retry-status", label: "Try again", enabled: !loadingStatus, run: () => refreshGmailStatus({ force: true, reconcile: false }) }] : []),
@@ -2403,7 +2403,7 @@ function MailPageContent({
   if (isConnected && (workspace === "overview" || workspace === "followups")) {
     const items = mailBrief.brief.data?.attention ?? [];
     nativeRoot.push({ key: "account", rows: [
-      { key: "connected", label: "Mail connected", symbol: "checkmark.circle" },
+      { key: "connected", label: "Gmail connected", symbol: "checkmark.circle" },
       { key: "reconnect", label: "Reconnect", enabled: gmailActionBusy === null && !loadingStatus, web: true, run: () => handleConnectGmail() },
       { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null && !loadingStatus, run: () => setShowDisconnectConfirm(true) },
     ] }, { key: "attention", title: workspace === "followups" ? "Follow-ups" : "Needs your attention", rows: [
@@ -2443,7 +2443,7 @@ function MailPageContent({
     if (showReceiptPlaceholders) nativeRoot.push({ key: "receipt-loading", rows: [{ key: "loading", label: "Loading receipts…", pending: true }] });
     if (isConnected && hasSealedReceiptAccess && receiptConnectionLost) nativeRoot.push({ key: "receipt-reconnect", rows: [
       { key: "reconnect-copy", label: "Mail needs to be reconnected before it can sync your receipts." },
-      { key: "reconnect", label: "Reconnect Mail", web: true, run: () => handleConnectGmail() },
+      { key: "reconnect", label: "Reconnect Gmail", web: true, run: () => handleConnectGmail() },
     ] });
     if (isConnected && hasSealedReceiptAccess && receiptListError && !receiptRestoreFailed && !receiptConnectionLost && !hasVerifiedReceiptSnapshot && !loadingReceipts)
       nativeRoot.push({ key: "receipt-list-error", rows: [
@@ -2601,7 +2601,7 @@ function MailPageContent({
                   disabled={receiptSyncInProgress || gmailActionBusy !== null}
                   className="w-full sm:w-auto sm:min-w-[150px]"
                   data-voice-control-id="disconnect_gmail"
-                  data-voice-label="Disconnect Mail"
+                  data-voice-label="Disconnect Gmail"
                   data-voice-purpose="disconnects Mail sync while keeping stored receipts available."
                 >
                   Disconnect
@@ -2679,7 +2679,7 @@ function MailPageContent({
               actionId={isConnected ? "setup.finish_gmail" : "setup.skip_gmail"}
               purpose={
                 isConnected
-                  ? "records verified Mail connection and returns to setup."
+                  ? "records verified Gmail connection and returns to setup."
                   : "returns to setup without recording Mail as complete."
               }
               variant={isConnected ? "blue-gradient" : "none"}
@@ -2687,7 +2687,7 @@ function MailPageContent({
               supportingText={
                 isConnected
                   ? undefined
-                  : "You can connect Mail from setup whenever you are ready."
+                  : "You can connect Gmail from setup whenever you are ready."
               }
             />
           ) : null}
@@ -2814,7 +2814,7 @@ function MailPageContent({
       >
         <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal}`}>
           <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect Mail?</AlertDialogTitle>
+            <AlertDialogTitle>Disconnect Gmail?</AlertDialogTitle>
             <AlertDialogDescription>
               Stops Mail access and receipt sync, and deletes Mail receipts and
               summaries from Hussh. Information saved to private memory stays.
@@ -2863,7 +2863,7 @@ function MailPageContent({
   // The KYC screen has no native presentation of its own: with no owner the native layer stays off and the web screen shows.
   return <NativeMailRoute frame={nativeFrame} model={{ owner: standaloneKyc || privateMail ? null : userId, onboarding: journeyVariant === "onboarding", view: workspace,
     selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || workspace === "kyc" && !isConnected || workspace === "receipts" && !(hasSealedReceiptAccess && (hasVerifiedReceiptSnapshot || visibleReceipts.length > 0 || Boolean(visibleSavedRows?.length))), webChild: showVaultUnlock || nativeReceiptDetails || nativeHistory, root: nativeRoot,
-    confirmation: showDisconnectConfirm ? { title: "Disconnect Mail?", description: "Stops Mail access and receipt sync, and deletes Mail receipts and summaries from Hussh. Information saved to private memory stays.",
+    confirmation: showDisconnectConfirm ? { title: "Disconnect Gmail?", description: "Stops Mail access and receipt sync, and deletes Mail receipts and summaries from Hussh. Information saved to private memory stays.",
       confirm: { key: "disconnect-confirm", label: "Disconnect", destructive: true, enabled: gmailActionBusy !== "disconnect", pending: gmailActionBusy === "disconnect", run: async () => { await handleDisconnectGmail(); } },
       cancelLabel: "Keep connected", cancel: () => setShowDisconnectConfirm(false) } : undefined }}>{content}</NativeMailRoute>;
 }

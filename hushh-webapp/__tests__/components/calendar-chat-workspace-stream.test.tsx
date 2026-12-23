@@ -1744,7 +1744,7 @@ it("does not read primary invitations when the selected account disappears from 
   const view = workspace();
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Show selected invitations" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   expect(reads).not.toHaveBeenCalled();
   expect(connect).toHaveBeenCalledWith(expect.objectContaining({ accountId: "account-b" }));
   view.unmount();
@@ -1769,13 +1769,13 @@ it("starts a fresh reconnect after capability renewal and invalidates the old at
   const connect = vi.spyOn(connections, "connectCalendarInPlace").mockReturnValue({ surface: "native", result: new Promise(() => {}) });
   const props = { owner: fixture.auth.user, ownerId: "owner", payload: { accountId: "account-b" }, onResult: vi.fn(), onClose: vi.fn() };
   const view = render(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-first-capability" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   const first = connect.mock.calls[0][0];
   expect(first.isCurrent?.()).toBe(true);
   view.rerender(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-next-capability" />);
   expect(first.isCurrent?.()).toBe(false);
   expect(first.signal?.aborted).toBe(true);
-  const reconnect = await screen.findByRole("button", { name: "Reconnect Calendar" });
+  const reconnect = await screen.findByRole("button", { name: "Reconnect Google Calendar" });
   expect(reconnect).toBeEnabled();
   fireEvent.click(reconnect);
   expect(connect).toHaveBeenCalledTimes(2);
