@@ -501,12 +501,37 @@ class _Words:
             and getattr(event, "invocation_id", None) != self.turn
             and (text := _extract_user_content_text(getattr(event, "content", None)))
         ]
+        # What One said last, before the owner's current message.
+        last = self._prior[-1][0] if self._prior else ""
+        self._reply = "\n".join(
+            str(getattr(part, "text", None) or "")
+            for event in self._events
+            if last
+            and getattr(event, "author", None) != "user"
+            and getattr(event, "invocation_id", None) == last
+            and not getattr(event, "partial", False)
+            for part in getattr(getattr(event, "content", None), "parts", None) or ()
+            if not getattr(part, "thought", False)
+        ).casefold()
         self._last_review = str(read_private(context.state.get, _LAST_REVIEW) or "")
         self.owner = "\n".join([*(text for _, text in self._prior), self.current])
 
     def follows(self, turn: str) -> bool:
         """Whether the current message is the owner's very next one after that turn."""
         return bool(turn) and bool(self._prior) and self._prior[-1][0] == turn
+
+    def answers_offer(self, turns: Collection[str], names: Collection[str], address: str) -> bool:
+        """Whether the current message comes right after this address was put to the owner.
+
+        One may answer an edit in words alone and ask about the same address again. That
+        reply counts when it shows the person and the mailbox the server offered earlier.
+        """
+        if any(self.follows(turn) for turn in turns):
+            return True
+        domain = address.rpartition("@")[2].casefold()
+        words = {word for name in names for word in normalize_spoken_name(name).split()}
+        said = set(normalize_spoken_name(self._reply).split())
+        return bool(turns) and f"({domain})" in self._reply and bool(words & said)
 
     def _since(self, stops: set[str]) -> list[str]:
         texts: list[str] = []
@@ -897,7 +922,12 @@ def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alon
     ]
     if not taken and mine:
         taken = [row["email"] for row in from_named_source(rows, quote)]
-    if not taken and len(rows) == 1 and any(words.follows(turn) for turn in earlier):
+    shown_as = [guest.name, *(str(row.get("name") or "") for row in rows)]
+    if (
+        not taken
+        and len(rows) == 1
+        and words.answers_offer(earlier, shown_as, str(rows[0].get("email") or ""))
+    ):
         # One suggestion and the owner's very next words: a plain yes, or a quoted pick of it.
         agreed = owner_answer.approves(words.current, about)
         elsewhere = any(owner_answer.picks(quote, n, position=n) for n in range(2, 6))
@@ -973,7 +1003,7 @@ def _contact_settled(pick: ContactPick, guest: Guest, words: _Words, evidence: _
     about = offered_words(pick.searched, [dict(mine, source=CONTACTS)])
     return (
         len(pick.options) == 1
-        and any(words.follows(turn) for turn in last_shown)
+        and words.answers_offer(last_shown, [pick.searched], pick.email)
         and owner_answer.approves(words.current, about)
     )
 
