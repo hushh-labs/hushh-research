@@ -532,6 +532,9 @@ class PodSessionAuthority:
 
     # -- revocation -----------------------------------------------------------------
 
+    def is_trusted(self, subject_id: str) -> bool:
+        return self._store.is_trusted(_clean(subject_id))
+
     async def revoke_subject(
         self, subject_id: str, *, at_version: Optional[int] = None, reason: str = ""
     ) -> TombstoneRecord:
@@ -540,11 +543,17 @@ class PodSessionAuthority:
             at_version if at_version is not None else max(1, self._store.highest_version(subject))
         )
         try:
-            return await self._store.record_tombstone(
+            tombstone = await self._store.record_tombstone(
                 subject, at_version=int(version), reason=reason
             )
         except PodAuthorityError as exc:
             raise PodSessionRefused(exc.code, exc.detail, status=400) from exc
+        if not self._store.is_trusted(subject):
+            from hushh_mcp.services.pod_subject_work import end_subject_work
+
+            if end_subject_work(subject):
+                logger.info("pod_session.revoked_during_a_step")
+        return tombstone
 
     # -- reporting ------------------------------------------------------------------
 
