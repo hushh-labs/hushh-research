@@ -206,7 +206,7 @@ export const ONE_NAME_QUESTION = "What would you like to call me?";
 export function welcomeText(displayName: string): string {
   const greeting = displayName && displayName !== "there" ? `Hi ${displayName}, I'm One.` : "Hi, I'm One.";
   // The name card right below asks the question, so the welcome does not repeat it.
-  return `${greeting} I do your daily work for you, with a team of agents: mail, meetings, money, files.`;
+  return `${greeting} I help with your daily work: mail, meetings, money, and files.`;
 }
 
 export function focusQuestionText(name: string | null, nameSkipped: boolean): string {
