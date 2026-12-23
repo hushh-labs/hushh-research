@@ -4,12 +4,17 @@ Who the owner adds, leaves out or picks is read by ``participant_intake`` and qu
 from the owner. This module only reads a plain yes or no, a card being called off, and
 which numbered choice a quoted pick means. Unrecognised wording is not consent: the
 guest stays and One asks once more.
+
+A yes in front of an edit answers the edit. "ok make it 6" changes the time and says nothing
+about whose address to use, so ``recipient_answer`` returns only the part of a message that
+is about the recipient, and everything that settles a recipient reads that part.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Collection
 
 
 def _phrase(*alternatives: str) -> re.Pattern[str]:
@@ -64,6 +69,37 @@ _ABOUT_TIME = _WHEN | frozenset(
 )
 
 
+# Every word an answer about a recipient can hold besides the person's own name, their mailbox
+# and where it came from, which the caller adds. Closed on purpose, like the words above: one
+# word outside it means that part of the message is about something else.
+_USE = frozenset("use take pick choose select invite karo rakho".split())
+_POINTS = frozenset(
+    "one email emails mail address mailbox id contact number option choice last person both all "
+    "everyone everybody dono donon sab sabhi sabko wala wali first 1st second 2nd third 3rd fourth "
+    "4th fifth 5th pehla pehle dusra doosra teesra chautha paanchva पहला दूसरा तीसरा दोनों सब सभी सबको वाला".split()
+)
+_ANSWER = (
+    _USE
+    | _POINTS
+    | frozenset(
+        "yes y yep yeah yup ya ok okay sure confirm confirmed correct agreed approve approved go "
+        "ahead do it sounds good for please haan haa hanji ji theek thik bilkul si oui हाँ हां जी ठीक "
+        "a add alright am at book by cool fine from great her hers him his i in is its me mean meant "
+        "my nice of oh perfect pls plz right send so thank thanks that thats the their them these "
+        "this those to instead wahi with works you your hai hain ka ke ki ko se use usko vahi वही है".split()
+    )
+)
+_PARTS = re.compile(
+    r"[,;:!?।\n]+|\.(?=\s|$)|(?<!\S)(?:and|but|then|also|plus|aur|phir|और|फिर)(?!\S)",
+    re.IGNORECASE,
+)
+# A quoted pick that also changes something is an edit, whatever else it points at.
+_EDITS = _phrase(
+    "make|change|move|shift|set|push|edit|rewrite|reword|rename|update|shorten|shorter|longer",
+    "reschedule|remove|delete|karna|kar do|karke",
+)
+
+
 def _plain(text: str) -> str:
     """Casefolded words. Letters, digits, their marks and ``@`` stay; the rest separates."""
     folded = unicodedata.normalize("NFKC", text).casefold().replace("'", "").replace("’", "")
@@ -72,9 +108,62 @@ def _plain(text: str) -> str:
 
 
 def accepts(text: str) -> bool:
-    """An explicit yes with nothing taking it back."""
+    """An explicit yes with nothing taking it back. "ok make it 6" is a yes to the new time."""
     plain = _plain(text)
-    return bool(_YES.search(plain)) and not _NO.search(plain)
+    return bool(_YES.search(plain)) and not _NO.search(plain) and not only_sets_time(text)
+
+
+def recipient_answer(text: str, about: Collection[str] = ()) -> str:
+    """The part of the message that answers which recipient to use, or nothing.
+
+    ``about`` holds the names, mailboxes and sources that were offered. A message made only of
+    answer words counts whole, so "ok" on its own is an answer. Beside anything else, a part
+    counts only when it points at a recipient: "yes use that email and make it 6" does, while
+    the "ok" of "ok, make it 6" or "ok make it shorter" does not.
+    """
+    if "@" in text:
+        return text  # The owner wrote the address out, which every caller checks for itself.
+    named = {word for one in about for word in _plain(re.sub(r"[@._+-]", " ", one)).split()}
+    spoken = re.sub(r"['’]s(?!\w)", "", text)  # "Bo's work one" is about Bo.
+    parts = [part for one in _PARTS.split(spoken) if (part := _plain(one))]
+
+    def answers(part: str) -> bool:
+        return all(w.isdecimal() or w in _ANSWER or w in named for w in part.split())
+
+    def points(part: str) -> bool:
+        words = set(part.split())
+        return bool(words & (_USE | _POINTS | named)) or any(w.isdecimal() for w in words)
+
+    if parts and all(answers(part) for part in parts):
+        return text
+    # "not 2, use 1" names a choice to refuse it. Dropping that half would change the answer.
+    if any(_NO.search(p) and points(kept := _NO.sub(" ", p)) and answers(kept) for p in parts):
+        return text
+    return " and ".join(part for part in parts if answers(part) and points(part))
+
+
+def approves(text: str, about: Collection[str] = ()) -> bool:
+    """Whether the owner takes the one recipient just suggested to them."""
+    plain = _plain(recipient_answer(text, about))
+    words = set(plain.split())
+    # An address written out is the owner's own, never a yes to the one suggested.
+    if (
+        not words
+        or "@" in plain
+        or _NO.search(plain)
+        or any(w.isdecimal() and int(w) != 1 for w in words)
+    ):
+        return False
+    if any(set(names) & words for names in _ORDINALS[1:]):
+        return False  # "The second one" is not the only one there is.
+    return bool(_YES.search(plain) or words & (_USE | _POINTS | {"1"}))
+
+
+def points_at(quote: str, about: Collection[str] = ()) -> bool:
+    """Whether a pick quoted from the owner names a recipient and changes nothing else."""
+    plain = _plain(quote)
+    named = {word for one in about for word in _plain(re.sub(r"[@._+-]", " ", one)).split()}
+    return bool(set(plain.split()) & (_POINTS | named)) and not _EDITS.search(plain)
 
 
 def declines(text: str) -> bool:
@@ -152,10 +241,13 @@ def withdraws(text: str, *, card_just_shown: bool) -> bool:
 __all__ = [
     "accepts",
     "agrees_to_remove",
+    "approves",
     "declines",
     "holds",
     "only_sets_time",
     "picks",
+    "points_at",
+    "recipient_answer",
     "sets_aside",
     "starts_another",
     "takes_all",

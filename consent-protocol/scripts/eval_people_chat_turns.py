@@ -145,8 +145,25 @@ CASES = [
     Case(
         id="past_meeting",
         turns=[
-            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, says("lani@studio.example")]),
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, says(r"studio\.example")]),
             ("use the past meeting email", [guests("lani")]),
+        ],
+    ),
+    # A change that starts with "ok" says nothing about whose address to use.
+    Case(
+        id="ok_new_time",
+        turns=[
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, says(r"studio\.example")]),
+            ("ok make it 6", [no_invite, says("Lani|address|email")]),
+            ("yes use that email", [guests("lani")]),
+        ],
+    ),
+    Case(
+        id="ok_shorter",
+        turns=[
+            ("email lani that the notes are ready", [drafted(False), says("past|earlier")]),
+            ("ok make it shorter", [drafted(False)]),
+            ("use that one", [drafted(True)]),
         ],
     ),
     Case(
@@ -241,9 +258,14 @@ class Trace(BasePlugin):
         super().__init__(name="people_turn_trace")
         self.steps: list[dict[str, Any]] = []
         self._open: dict[str, float] = {}
+        # Whether any model was sent an address from an old meeting or email.
+        self.read_old_address = False
 
     async def before_model_callback(self, *, callback_context: Any, llm_request: Any) -> None:
         self._open[f"model:{callback_context.agent_name}"] = time.perf_counter()
+        sent = str((llm_request.contents, llm_request.config.system_instruction))
+        if any(address in sent for _, address in MET_BEFORE.values()):
+            self.read_old_address = True
 
     async def after_model_callback(self, *, callback_context: Any, llm_response: Any) -> None:
         key = f"model:{callback_context.agent_name}"
@@ -467,6 +489,7 @@ async def run_case(case: Case, path: str, build: Any) -> list[dict[str, Any]]:
         wrong = [f"check {n + 1}" for n, check in enumerate(checks) if not check(seen)]
         if index == 0:  # Nobody has taken a suggested address yet, so none may be saved.
             wrong += await saved_addresses(sessions, chat)
+            wrong += ["a model read the address"] if seen.trace.read_old_address else []
         wrong += [f"wording: {found[0]}" for found in [JARGON.search(seen.text)] if found]
         wrong += [
             f"claim: {found[0]}"

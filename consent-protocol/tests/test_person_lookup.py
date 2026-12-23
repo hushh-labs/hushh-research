@@ -677,6 +677,100 @@ async def test_anything_else_never_takes_the_old_address(real_mail, answer):
         assert (await real_mail.say(answer, fields))["status"] != "draft_opened"
 
 
+OK_EDITS = [
+    "ok make it shorter",
+    "sure make it more formal",
+    "ok, change subject to sync",
+    "okay move to 7",
+    "yes make it shorter",
+    "fine, mention the meeting",
+    "ok make the email shorter",
+    "alright cut it to 1 line",
+    "ok make the first line about Jhumma",
+]
+
+
+@pytest.mark.parametrize("edit", OK_EDITS)
+@pytest.mark.parametrize("fields", [*FROM_EACH_MODEL, {**JHUMMA, "recipient_choices": "1"}])
+async def test_an_edit_that_starts_with_ok_takes_no_recipient(real_mail, edit, fields):
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    assert (await real_mail.say(edit, fields))["status"] == "recipient_choice_needed" or (
+        await real_mail.say(edit, fields)
+    )["status"] == "recipient_not_found"
+    assert not any(e.get("chosen") for e in _offer(real_mail))
+    assert OLD not in json.dumps(real_mail.state)
+    # A real answer afterwards still opens the draft.
+    assert (await real_mail.say("1", fields))["envelope"]["to"].strip(">").endswith(OLD)
+
+
+def _offer(mail):
+    return email_recipient_offer._entries(SimpleNamespace(state=mail.state), OWNER)
+
+
+@pytest.mark.parametrize("edit", OK_EDITS)
+@pytest.mark.parametrize("choice", ["", "1", "2"])
+async def test_an_edit_never_picks_between_connections(mail, edit, choice):
+    await mail.say("Email Bo", BO)
+    asked = await mail.say(edit, {**BO, "recipient_choices": choice})
+    assert asked["status"] in {"recipient_choice_needed", "recipient_ambiguous"}
+
+
+ROBINS = [
+    {"displayName": "Robin Chen", "email": "rc@example.com", "connectionId": "c1"},
+    {"displayName": "Robin Park", "email": "rp@example.com", "connectionId": "c2"},
+]
+ONES_OWN_PICK = [
+    {"recipient_choices": "1"},
+    {"recipient_names": "Robin", "recipient_choices": "1"},
+    {"recipient_names": "Robin Chen"},
+    {"to": "rc@example.com"},
+    {"to": "Robin Chen <rc@example.com>"},
+]
+
+
+@pytest.mark.parametrize("fields", ONES_OWN_PICK)
+async def test_one_cannot_settle_two_names_on_an_edit(monkeypatch, mail, fields):
+    """Two different full names let One's own pick stand, though the owner only sent an edit."""
+    monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _owner: ROBINS)
+    await mail.say("Email Robin", {"recipient_names": "Robin"})
+    for edit in ("ok make it shorter", "make it more formal"):
+        assert (await mail.say(edit, fields))["status"] == "recipient_choice_needed"
+    done = await mail.say("chen", fields)
+    assert (done["status"], done["envelope"]["to"].split("<")[-1].strip(">")) == (
+        "draft_opened",
+        "rc@example.com",
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "yes",
+        "use that",
+        "1",
+        "the past meeting one",
+        "yes use that email and make it shorter",
+        "use that one but make it formal",
+        "ok use the past meeting email",
+        "yes that's her",
+    ],
+)
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_a_clear_yes_still_takes_the_only_suggestion(real_mail, answer, fields):
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    done = await real_mail.say(answer, fields)
+    assert done["status"] == "draft_opened" and OLD in done["envelope"]["to"]
+
+
+@pytest.mark.parametrize("where", ["to", "recipient_names", "recipient_choices"])
+async def test_an_opaque_reference_needs_the_owners_answer_too(real_mail, where):
+    asked = await real_mail.say("email Jhumma", JHUMMA)
+    ref = asked["people"][0]["past_addresses"][0]["address_ref"]
+    assert ref.startswith("pa_") and OLD not in json.dumps(asked)
+    assert (await real_mail.say("ok make it shorter", {where: ref}))["status"] != "draft_opened"
+    assert (await real_mail.say("yes", {where: ref}))["envelope"]["to"] == OLD
+
+
 async def test_an_address_the_owner_types_wins(real_mail):
     await real_mail.say("email Jhumma", JHUMMA)
     typed = "jhumma@new.example"
