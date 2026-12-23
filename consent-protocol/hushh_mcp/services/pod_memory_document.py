@@ -25,8 +25,10 @@ import hashlib
 import logging
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property, lru_cache
 from typing import Any, Final
 
 logger = logging.getLogger(__name__)
@@ -37,8 +39,12 @@ MEMORY_DOCUMENT_KIND: Final = "pod_memory_document_v1"
 MAX_MEMORY_DOCUMENT_CHARS: Final = 96_000
 _CORE_MARKERS: Final = ("<!-- PAGE: memory", "<!-- PAGE: identity", "<!-- PAGE: soul")
 _WRITE_ATTEMPTS: Final = 4
-_MAX_DELETION_FENCE_ENTRIES: Final = 128
+_MAX_DELETION_FENCE_ENTRIES: Final = 512
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
+# Indic case endings join the word ("ঢাকা" becomes "ঢাকায়"), so matching also tries shorter forms.
+_INDIC_BLOCK: Final = ("\u0900", "\u0dff")
+_MIN_INDIC_STEM_CHARS: Final = 4
+_MAX_INDIC_SUFFIX_CHARS: Final = 3
 _MARKER_LINE_RE: Final = re.compile(r"^\s*<!--\s*PAGE:.*?-->\s*$")
 _HEADING_LINE_RE: Final = re.compile(r"^\s*#{1,6}\s+")
 _FENCE_STOPWORDS: Final = frozenset(
@@ -118,6 +124,17 @@ _FENCE_STOPWORDS: Final = frozenset(
         "status",
         "hidden",
     }
+) | frozenset(
+    # Hindi, Bengali and Telugu words too common to identify one fact.
+    unicodedata.normalize("NFKC", word)
+    for word in (
+        "है हैं हूँ हूं था थी थे हो का की के को से में पर और या यह वह मैं मेरा मेरी मेरे मुझे आप आपका "
+        "उनका उनकी एक भी नहीं तो ने लिए साथ रहता रहती रहते करता करती करते काम पसंद नाम शहर पता "
+        "যে এই সেই আমি আমার আমাকে তার তিনি আপনি আপনার এবং ও বা না হয় হলো ছিল আছে আছেন করি করেন "
+        "করে থাকি থাকেন জন্য থেকে সঙ্গে একটি কাজ পছন্দ নাম শহর ঠিকানা "
+        "నేను నా నాకు నన్ను మీరు మీ అతను ఆమె మరియు లేదా ఈ ఆ ఒక ఉంది ఉన్నాను ఉన్నారు ఉంటాను ఉంటారు "
+        "చేస్తాను చేస్తారు కోసం నుండి తో లో కాదు పని ఇష్టం పేరు నగరం చిరునామా"
+    ).split()
 )
 
 
@@ -134,6 +151,12 @@ class DeletionFenceEntry:
     epoch: int
     token_hashes: tuple[str, ...]
     value_hashes: tuple[str, ...] = ()
+    #: Matching words needed. 0 keeps the English rule, whose common words are listed above.
+    min_match: int = 0
+
+    @property
+    def needed(self) -> int:
+        return self.min_match or (1 if len(self.token_hashes) == 1 else 2)
 
     def to_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -142,6 +165,8 @@ class DeletionFenceEntry:
         }
         if self.value_hashes:
             record["values"] = list(self.value_hashes)
+        if self.min_match:
+            record["min_match"] = self.min_match
         return record
 
     @classmethod
@@ -163,7 +188,20 @@ class DeletionFenceEntry:
             return None
         if not tokens and not values:
             return None
-        return cls(epoch=epoch, token_hashes=tuple(tokens), value_hashes=tuple(values))
+        raw_min = raw.get("min_match")
+        min_match = (
+            raw_min
+            if isinstance(raw_min, int)
+            and not isinstance(raw_min, bool)
+            and 0 < raw_min <= len(tokens)
+            else 0
+        )
+        return cls(
+            epoch=epoch,
+            token_hashes=tuple(tokens),
+            value_hashes=tuple(values),
+            min_match=min_match,
+        )
 
 
 @dataclass(frozen=True)
@@ -175,21 +213,28 @@ class MemoryDeletionFence:
     epoch: int = 0
     entries: tuple[DeletionFenceEntry, ...] = ()
 
+    @cached_property
+    def _entries_by_hash(self) -> dict[str, tuple[int, ...]]:
+        index: dict[str, list[int]] = {}
+        for position, entry in enumerate(self.entries):
+            for token_hash in {*entry.token_hashes, *entry.value_hashes}:
+                index.setdefault(token_hash, []).append(position)
+        return {token_hash: tuple(positions) for token_hash, positions in index.items()}
+
     def matches_text(self, text: str) -> bool:
         """True when ``text`` carries a deleted fact suppressed by this fence."""
         if not text or not self.entries:
             return False
         text_hashes = _hash_tokens(self.hushh_id, _extract_all_tokens(text))
-        if not text_hashes:
-            return False
-        for entry in self.entries:
+        by_hash = self._entries_by_hash
+        candidates = {i for h in text_hashes for i in by_hash.get(h, ())}
+        for entry in (self.entries[i] for i in candidates):
             if entry.value_hashes and all(h in text_hashes for h in entry.value_hashes):
                 return True
-            if not entry.token_hashes:
-                continue
-            needed = 1 if len(entry.token_hashes) == 1 else 2
-            matched = sum(1 for h in entry.token_hashes if h in text_hashes)
-            if matched >= needed:
+            if (
+                entry.token_hashes
+                and sum(1 for h in entry.token_hashes if h in text_hashes) >= entry.needed
+            ):
                 return True
         return False
 
@@ -224,13 +269,41 @@ def _cache_deletion_fence(fence: MemoryDeletionFence) -> MemoryDeletionFence:
     return fence
 
 
+@lru_cache(maxsize=4096)
+def _is_word_char(char: str) -> bool:
+    # Vowel signs are marks, which ``\w`` leaves out, so it would cut Indic words apart.
+    return unicodedata.category(char)[0] in "LMN"
+
+
+def _words(text: str) -> list[str]:
+    """Lowercase words in any script. ASCII text gives the same words as ``_TOKEN_RE``."""
+    if text.isascii():
+        return _TOKEN_RE.findall(text.lower())
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    # Zero-width joiners change only how a word is drawn.
+    folded = folded.replace("\u200c", "").replace("\u200d", "")
+    return "".join(ch if _is_word_char(ch) else " " for ch in folded).split()
+
+
+def _indic_stems(word: str) -> list[str]:
+    if not _INDIC_BLOCK[0] <= word[0] <= _INDIC_BLOCK[1]:
+        return []
+    shortest = max(_MIN_INDIC_STEM_CHARS, len(word) - _MAX_INDIC_SUFFIX_CHARS)
+    return [word[:end] for end in range(shortest, len(word))]
+
+
 def _extract_all_tokens(text: str) -> set[str]:
-    return {tok for tok in _TOKEN_RE.findall(text.lower()) if len(tok) >= 2 or tok.isdigit()}
+    words = set(_words(text))
+    if not text.isascii():
+        # Fingerprints saved before this rule hold only the ASCII pieces of a word.
+        words.update(_TOKEN_RE.findall(text.lower()))
+        words.update([stem for word in tuple(words) for stem in _indic_stems(word)])
+    return {word for word in words if len(word) >= 2 or word.isdigit()}
 
 
 def _meaningful_tokens(text: str) -> list[str]:
     seen: list[str] = []
-    for tok in _TOKEN_RE.findall(text.lower()):
+    for tok in _words(text):
         if tok in _FENCE_STOPWORDS:
             continue
         if len(tok) < 3 and not any(ch.isdigit() for ch in tok):
@@ -242,6 +315,13 @@ def _meaningful_tokens(text: str) -> list[str]:
 
 def _is_specific_single_token(token: str) -> bool:
     return len(token) >= 4 or any(ch.isdigit() for ch in token)
+
+
+def _min_match(tokens: list[str]) -> int:
+    """Half the words when any is not ASCII: no list covers every language's common words."""
+    if len(tokens) < 2 or all(tok.isascii() for tok in tokens):
+        return 0
+    return max(2, (len(tokens) + 1) // 2)
 
 
 def _hash_token(hushh_id: str, token: str) -> str:
@@ -375,6 +455,7 @@ def _compute_next_deletion_fence(
             epoch=next_epoch,
             token_hashes=tuple(_hash_token(hushh_id, t) for t in token_list),
             value_hashes=tuple(_hash_token(hushh_id, t) for t in value_distinctive),
+            min_match=_min_match(token_list),
         )
         new_entries.append(entry)
 
