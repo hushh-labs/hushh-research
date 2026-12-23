@@ -306,9 +306,10 @@ export const ROUTES = {
 
 /**
  * Names a link may carry in `/one/gmail?workspace=...`. Overview is the page's
- * own default, so it never needs a link. `kyc` is not a Mail tab: personal-detail
- * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
- * sends every existing `workspace=kyc` link there.
+ * own default, so it never needs a link. `receipts` is an old name that opens the
+ * Overview. `kyc` is not a Mail tab: personal-detail requests are answered on their
+ * own screen (`ROUTES.ONE_KYC`), and the Mail page sends every existing
+ * `workspace=kyc` link there.
  */
 export const GMAIL_DEEP_LINK_WORKSPACES = ["kyc", "followups", "receipts"] as const;
 export type GmailDeepLinkWorkspace = (typeof GMAIL_DEEP_LINK_WORKSPACES)[number];

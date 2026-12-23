@@ -143,7 +143,8 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     const composer = puppy.getByRole("textbox", { name: "Message Puppy One" });
     await expect(composer).toBeEnabled();
     expect(await composer.evaluate(typeMetrics)).toEqual(await opening.getByRole("textbox").evaluate(typeMetrics));
-    expect((await composer.evaluate(typeMetrics)).size).toBe("16px");
+    // The shared composer is 0.9375rem on desktop, 16px on phones to prevent focus zoom.
+    expect((await composer.evaluate(typeMetrics)).size).toBe(width < 640 ? "16px" : "15px");
     await composer.fill("Compare the chat spacing.");
     await composer.press("Enter");
     await expect(puppy.getByRole("button", { name: "Copy answer" })).toBeVisible();
@@ -159,7 +160,10 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     expect(await assistant.evaluate(insets)).toEqual(await page.getByTestId("opening-assistant").evaluate(insets));
     const assistantFill = await assistant.evaluate(element => getComputedStyle(element).backgroundColor);
     expect(assistantFill).toBe(await page.getByTestId("opening-assistant").evaluate(element => getComputedStyle(element).backgroundColor));
-    expect(assistantFill).not.toBe("rgba(0, 0, 0, 0)");
+    // Both assistants use the shared, unboxed document canvas.
+    expect(assistantFill).toBe("rgba(0, 0, 0, 0)");
+    await expect(assistant).toHaveCSS("background-image", "none");
+    await expect(assistant).toHaveCSS("box-shadow", "none");
     expect(await user.locator("..").locator("..").evaluate(element => getComputedStyle(element).rowGap)).toBe("20px");
     const paragraphs = (element: Element) => Array.from(element.querySelectorAll("p,li"), child => {
       const style = getComputedStyle(child);
