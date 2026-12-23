@@ -291,12 +291,6 @@ function notificationTapTarget(data) {
   if (type === "personal_agent_ready" || type === "personal_agent_updated" || type === "personal_agent_failed") {
     return "/";
   }
-  if (type === "connection_request") {
-    const reqId = String(data?.request_id || "").trim();
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reqId)
-      ? `/one/consent?tab=pending&requestId=${encodeURIComponent(reqId)}`
-      : "/one/connect";
-  }
   if (type === "location_access_request") {
     const reqId = String(data?.request_id || "").trim();
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reqId)) {

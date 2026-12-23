@@ -84,11 +84,8 @@ describe("omnichannel 1-tap subagent deep-link targets", () => {
     expect(buildNotificationTapTarget({ type: "personal_agent_ready" })).toBe("/");
   });
 
-  it("validates UUIDs strictly for connection, location request, and circle joins", () => {
-    expect(
-      buildNotificationTapTarget({ type: "connection_request", request_id: VALID_UUID }),
-    ).toBe(`/one/consent?tab=pending&requestId=${VALID_UUID}`);
-    expect(buildNotificationTapTarget({ type: "connection_request" })).toBe("/one/connect");
+  it("preserves connection_request -> /one/feed and validates UUIDs for location requests and circle joins", () => {
+    expect(buildNotificationTapTarget({ type: "connection_request" })).toBe("/one/feed");
 
     expect(
       buildNotificationTapTarget({ type: "location_access_request", request_id: VALID_UUID }),
