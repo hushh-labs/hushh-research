@@ -130,8 +130,10 @@ def test_durable_projection_preserves_saved_portfolio_surface_for_portfolio_cont
     )
     projected = durable_external_read_projection(session)
     dumped = projected.model_dump_json()
-    # Private portfolio numbers must remain redacted, while PII-free finance_portfolio card persists.
-    assert "$123,456" not in dumped
+    # The finished answer persists in the owner's encrypted session (#11535). The raw tool
+    # result behind it stays redacted, and the PII-free finance_portfolio card persists.
+    assert "Here is your portfolio worth $123,456." in dumped
+    assert "NVDA" not in dumped
     assert "surf_port_1" in dumped
     assert "finance_portfolio" in dumped
 
