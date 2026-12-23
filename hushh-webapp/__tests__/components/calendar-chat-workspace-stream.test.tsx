@@ -21,6 +21,8 @@ import { reduceChatOnboarding } from "@/lib/agent/chat-onboarding/chat-onboardin
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { ChatMemoryMessage } from "@/lib/agent/chat-memory-runtime";
+import { WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 
 beforeEach(() => resetCalendarChatFixture());
@@ -521,14 +523,25 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
   });
 
   it.each([
-    ["opening", "connecting", "Connecting"],
+    ["opening", "connecting", "wake lineup"],
     ["done", "answering", "Done"],
     ["milestone", "milestone", "Done"],
-  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
+  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, expected) => {
     fixture.presenceMoments = { opening: moment === "opening", done: moment === "done", milestone: moment === "milestone" };
     const view = workspace();
     const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
     await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));
+    const wakeLines = new Set<string>([WAKE_LINE_FIRST, ...AGENT_WAKE_MESSAGES.slice(1)]);
+    const label = expected === "wake lineup"
+      ? await waitFor(() => {
+          const pill = view.container.querySelector("[data-agent-chat-identity-pill]");
+          expect(pill).toHaveAttribute("data-agent-state", "starting");
+          const statusId = pill?.getAttribute("aria-describedby");
+          const text = statusId ? document.getElementById(statusId)?.textContent?.trim() ?? "" : "";
+          expect(wakeLines.has(text)).toBe(true);
+          return text;
+        })
+      : expected;
     expect(await screen.findAllByText(label)).toHaveLength(1);
     // The label is the header's job. The transcript carries no status text.
     const transcript = view.container.querySelector("[data-one-transcript-viewport]");
