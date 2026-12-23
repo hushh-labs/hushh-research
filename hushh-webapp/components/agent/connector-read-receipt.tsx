@@ -588,6 +588,7 @@ function GoogleConnectorSetupCard({
 
   // BUG-010: Single-state connecting view (one centered indicator + Cancel only).
   if (isConnecting) {
+    const connectingBrand = connectorBrandFor(experience.provider);
     return (
       <section
         aria-label={`${label} connection`}
@@ -597,7 +598,7 @@ function GoogleConnectorSetupCard({
       >
         <div className="flex flex-col items-center justify-center gap-2.5 text-center">
           <div className="flex items-center gap-2">
-            <ConnectorBrandMark brand={connectorBrandFor(experience.provider)} size="sm" />
+            {connectingBrand ? <ConnectorBrandMark brand={connectingBrand} size="sm" /> : null}
             <p role="status" className="font-medium text-foreground">
               {`Signing in to ${label}…`}
             </p>

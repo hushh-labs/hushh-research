@@ -17517,7 +17517,7 @@ export function AgentChatWorkspace({
               ownerId: applicationOwnerId,
               conversationId,
               assistantId: goalPlanReview.assistantId,
-              state: outcome.state === "dismissed" ? "dismissed" : "confirmed",
+              state: "state" in outcome && outcome.state === "dismissed" ? "dismissed" : "confirmed",
               receiptGoalId: "goalId" in outcome ? outcome.goalId : undefined,
             });
           }
