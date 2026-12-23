@@ -9,23 +9,22 @@ import { ROUTES } from "@/lib/navigation/routes";
 import styles from "./mail-workspace.module.css";
 
 /**
- * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
+ * Overview and Follow-ups are the two Mail tabs. `kyc` is not one of
  * them: it names the KYC request-and-review screen, which is its own route and
  * is never offered here.
  */
 export type GmailWorkspace = "overview" | "followups" | "receipts" | "kyc";
-export type GmailWorkspaceTab = Exclude<GmailWorkspace, "kyc">;
+export type GmailWorkspaceTab = Exclude<GmailWorkspace, "receipts" | "kyc">;
 
 const OPTIONS = [
   { value: "overview", label: "Overview", href: ROUTES.GMAIL },
   { value: "followups", label: "Follow-ups", href: ROUTES.GMAIL },
-  { value: "receipts", label: "Receipts", href: ROUTES.GMAIL },
 ] as const;
 const TAB_SET_ID = "gmail-workspace";
 
-/** The Mail tab a value selects; `kyc` is not a tab, so it falls back to Overview. */
+/** The Mail tab a value selects. `kyc` is not a tab and `receipts` is an old link, so both open the Overview. */
 export function gmailWorkspaceTab(workspace: GmailWorkspace): GmailWorkspaceTab {
-  return workspace === "kyc" ? "overview" : workspace;
+  return workspace === "followups" ? "followups" : "overview";
 }
 
 export function GmailWorkspaceNavigation({
