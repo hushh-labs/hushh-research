@@ -1443,23 +1443,32 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     # A suggested address the owner took is settled here, whatever One passes with the call.
     with_history = [g for g in guests if g.open and g.lookup.get("past_addresses")]
     open_lists = [g for g in guests if g.open and g.offered and _offers(g.lookup)]
+    taken_as: dict[int, str] = {}
     for guest in with_history:
         alone = all(one is guest for one in open_lists)
         address = _took_past_address(guest, words, evidence, alone=alone)
-        rows_of = guest.lookup["past_addresses"]
-        if any(r["email"] == address and r.get("source") == CONTACTS for r in rows_of):
+        row = next((r for r in guest.lookup["past_addresses"] if r["email"] == address), None)
+        if row is None:
+            continue
+        # One may pass the name it read beside the address. That is still this guest.
+        taken_as[id(guest)] = str(row.get("name") or "")
+        if row.get("source") == CONTACTS:
             # Kept by reference under the same grant, like any other chosen contact.
             held_binding = contacts_grant()
             _settle(guest, "", "contact")
             guest.contact_ref = hold_contact_guest(context, address, held_binding)
             opened[guest.contact_ref] = address
-        elif address:
-            _settle(guest, address, "history")
+        else:
+            _settle(guest, address, "history", taken_as[id(guest)])
     claimed: set[int] = set()
     added: set[int] = set()
 
     def claim(name: str) -> Guest:
-        guest = _find(guests, name, claimed)
+        guest = _find(guests, name, claimed) or next(
+            # The name shown beside an address and its reference are one guest, passed twice.
+            (one for one in guests if _same(name, taken_as.get(id(one), ""))),
+            None,
+        )
         if guest is None:
             guest = Guest(name=name)
             guests.append(guest)
