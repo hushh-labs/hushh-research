@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { authErrorMessage, collisionSignInMessage } from "@/components/onboarding/AuthStep";
+import {
+  authErrorMessage,
+  collisionFallbackMessage,
+  collisionSignInMessage,
+} from "@/components/onboarding/AuthStep";
 
 describe("authErrorMessage account collision copy", () => {
   it("uses the correct word 'email' in the different-credential collision message", () => {
@@ -20,5 +24,13 @@ describe("collisionSignInMessage", () => {
   it("returns null when the existing provider is not an OAuth provider", () => {
     expect(collisionSignInMessage(["password"])).toBeNull();
     expect(collisionSignInMessage([])).toBeNull();
+  });
+});
+
+describe("collisionFallbackMessage", () => {
+  it("points to the on-screen provider options when no provider name comes back", () => {
+    expect(collisionFallbackMessage({ code: "auth/account-exists-with-different-credential" })).toBe(
+      "An account already exists with this email using a different sign-in method. Try continuing with Google, Apple, or Microsoft.",
+    );
   });
 });

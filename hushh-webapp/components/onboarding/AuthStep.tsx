@@ -138,18 +138,25 @@ export function collisionSignInMessage(methods: readonly string[]): string | nul
   return provider ? `This email already uses ${provider}. Continue with ${provider}.` : null;
 }
 
+const COLLISION_FALLBACK_HINT = "Try continuing with Google, Apple, or Microsoft.";
+
+export function collisionFallbackMessage(error: unknown): string {
+  return `${authErrorMessage(error)} ${COLLISION_FALLBACK_HINT}`;
+}
+
 async function signInFailureMessage(error: unknown): Promise<string> {
   const fallback = authErrorMessage(error);
   if (!error || typeof error !== "object" || (error as { code?: unknown }).code !== "auth/account-exists-with-different-credential") {
     return fallback;
   }
+  const collisionFallback = collisionFallbackMessage(error);
   const email = (error as { customData?: { email?: unknown } }).customData?.email;
-  if (typeof email !== "string" || !email) return fallback;
+  if (typeof email !== "string" || !email) return collisionFallback;
   try {
     const methods = await fetchSignInMethodsForEmail(auth, email);
-    return collisionSignInMessage(methods) ?? fallback;
+    return collisionSignInMessage(methods) ?? collisionFallback;
   } catch {
-    return fallback;
+    return collisionFallback;
   }
 }
 
