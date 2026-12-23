@@ -51,6 +51,7 @@ _PERSON_FIELDS = (
     "omitted_choices",
     "directory_matches",
     "suggestions",
+    "past_addresses",
     "searched",
     "unavailable",
     "unchecked",

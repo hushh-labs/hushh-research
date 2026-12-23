@@ -528,7 +528,7 @@ async def test_resolve_directory_none_names_the_directory():
         ctx, people.ResolvePersonInput(spoken_name="Zed", pool="directory")
     )
     assert result.status == "none"
-    assert result.spoken_facts == ["Nobody in the Hussh directory matches that name."]
+    assert result.spoken_facts == ["Nobody in people you can search matches that name."]
 
 
 async def test_resolve_maps_service_errors_to_rejected():
@@ -1308,7 +1308,7 @@ async def test_resolve_person_reports_truncation_instead_of_the_only_match():
     assert pages == [1, 2, 3]  # bounded: never the whole directory
     assert result.status == "truncated" and result.truncated is True
     assert result.needs == "repeat_name"
-    assert result.spoken_facts[0].startswith("Lots of people in the Hussh directory match that")
+    assert result.spoken_facts[0].startswith("Lots of people in people you can search match that")
     assert result.spoken_facts[0].endswith("Say their full name, or pick one of those.")
     # What was seen is still offered, so "the second one" can be picked.
     assert ctx.entities.offered_person_ids and len(ctx.entities.offered_person_ids) == len(

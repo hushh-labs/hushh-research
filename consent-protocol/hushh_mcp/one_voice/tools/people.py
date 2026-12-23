@@ -582,7 +582,7 @@ async def resolve_person(ctx: ToolContext, args: ResolvePersonInput) -> ToolResu
     ranked = rank_candidates(target, pool)
     revision = ctx.entities.offer_people([item.user_id for item in ranked])
     candidates = [_candidate(item) for item in ranked]
-    where = "your connections" if args.pool == "connections" else "the Hussh directory"
+    where = "your connections" if args.pool == "connections" else "people you can search"
     common: dict[str, Any] = {
         "spoken_name": names[0],
         "pool": args.pool,

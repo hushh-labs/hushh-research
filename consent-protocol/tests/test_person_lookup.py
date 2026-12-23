@@ -76,19 +76,19 @@ async def test_similar_missing_and_unavailable_are_three_different_answers(world
     assert similar.status == "similar_name_needs_clarification"
     assert similar.suggestions[0]["name"] == "Nalia Shore"
     assert missing.status == "not_found"
-    assert missing.searched == ("connections", "hussh_directory")
+    assert missing.searched == ("connections", "people_on_hussh")
 
     world.side_effect = TimeoutError("synthetic")
     [unknown] = await person_lookup.lookup_people(OWNER, ["Zed"], directory_names=["Zed"])
     assert unknown.status == "search_unavailable_or_timeout"
-    assert unknown.unavailable == ("hussh_directory",)
+    assert unknown.unavailable == ("people_on_hussh",)
     assert unknown.searched == ("connections",) and not unknown.unchecked
 
 
 async def test_a_name_the_owner_did_not_say_never_leaves_the_roster(world):
     [person] = await person_lookup.lookup_people(OWNER, ["Dev"], directory_names=[])
     assert person.status == "not_found" and person.searched == ("connections",)
-    assert person.unchecked == ("hussh_directory",) and not person.unavailable
+    assert person.unchecked == ("people_on_hussh",) and not person.unavailable
     world.assert_not_called()
 
 
@@ -252,14 +252,13 @@ async def test_people_question_reports_an_unconnected_hussh_member(monkeypatch, 
     monkeypatch.setattr(
         action_tools, "_information_read_user_id", AsyncMock(return_value=(OWNER, None))
     )
-    monkeypatch.setattr(person_lookup, "owner_said", lambda _context, names: names)
     monkeypatch.setattr(
         "hushh_mcp.services.pod_information_discovery.private_information_discovery",
         lambda _owner: SimpleNamespace(
             client=SimpleNamespace(read=world), list_connections=lambda **_: ROSTER
         ),
     )
-    result = await action_tools.list_my_connections(SimpleNamespace(state={}), query="Dev")
+    result = await action_tools.list_my_connections(_said("do you know Dev?"), query="Dev")
     assert result["connections"] == []
     assert result["people"][0]["status"] == "discoverable_unconnected"
 
@@ -478,3 +477,206 @@ def test_two_mailboxes_that_look_alike_get_different_hints():
     )
     shown = email_recipient_offer.without_addresses(person)["choices"]
     assert [c["mailbox_hint"] for c in shown] == ["b…11 (example.com)", "b…24 (example.com)"]
+
+
+# --- One order of sources, for every surface -------------------------------------------
+
+PAST = {
+    "Jhumma": [{"name": "Jhumma Roy", "email": "jhumma@past.example", "source": "past_meeting"}]
+}
+
+
+@pytest.fixture
+def past(monkeypatch):
+    """The owner's own past meetings, mail and contacts, as one synthetic read."""
+    read = AsyncMock(side_effect=lambda _c, _o, names: {n: PAST[n] for n in names if n in PAST})
+    monkeypatch.setattr("hushh_mcp.one_adk.people_context.past_addresses", read)
+    return read
+
+
+def _asked_past(past):
+    return [name for call in past.await_args_list for name in call.args[2]]
+
+
+async def _look(context, *names):
+    from hushh_mcp.one_adk.people_context import reach
+
+    return await person_lookup.lookup_people(OWNER, list(names), **reach(context, OWNER, names))
+
+
+@pytest.mark.parametrize(
+    ("limit", "directory", "history"),
+    [
+        ("", True, True),
+        (", no directory", False, True),
+        (", only in my connections", False, False),
+        (", no one outside my connections", False, False),
+        (", mutuals only", True, False),
+    ],
+)
+async def test_each_limit_decides_which_sources_are_asked(world, past, limit, directory, history):
+    [person] = await _look(_said(f"find Jhumma{limit}"), "Jhumma")
+    assert world.called is directory
+    assert bool(_asked_past(past)) is history
+    assert (person.status == "address_from_history") is history
+    if not directory:
+        assert person.unchecked == (person_lookup.DIRECTORY,)
+
+
+async def test_mutuals_only_never_shows_a_stranger(monkeypatch, world):
+    rows = [
+        {"name": "Dev Kumar", "relationship": "none", "mutualConnections": 0},
+        {"name": "Dev Patel", "relationship": "none", "mutualConnections": 2},
+    ]
+    world.side_effect = lambda *_a, **_k: {"projection": {"status": "observed", "items": rows}}
+    [person] = await _look(_said("find Dev, only my mutuals"), "Dev")
+    assert [p["name"] for p in person.directory] == ["Dev Patel"]
+    # Without the counts nobody can be ruled in or out, so it is not an answer.
+    for row in rows:
+        row.pop("mutualConnections")
+    [person] = await _look(_said("find Dev, only my mutuals"), "Dev")
+    assert person.status == "search_unavailable_or_timeout"
+
+
+async def test_a_mutual_connection_is_listed_before_a_stranger(world):
+    rows = [
+        {"name": "Dev Kumar", "relationship": "none", "mutualConnections": 0},
+        {"name": "Dev Patel", "relationship": "none", "mutualConnections": 2},
+    ]
+    world.side_effect = lambda *_a, **_k: {"projection": {"status": "observed", "items": rows}}
+    [person] = await _look(_said("find Dev"), "Dev")
+    assert [p["name"] for p in person.directory] == ["Dev Patel", "Dev Kumar"]
+
+
+async def test_a_connection_is_never_replaced_by_an_old_address(world, past):
+    PAST_ARI = {"Ari": [{"name": "Ari", "email": "ari@old.example", "source": "past_email"}]}
+    past.side_effect = lambda *_a: PAST_ARI
+    [ari] = await _look(_said("email Ari"), "Ari")
+    assert (ari.status, ari.address, ari.history) == ("matched_unique", "ari@example.com", ())
+    past.assert_not_awaited()
+
+
+async def test_a_name_the_owner_did_not_say_reads_no_history(world, past):
+    [person] = await _look(_said("email the team"), "Jhumma")
+    assert person.status == "not_found" and _asked_past(past) == []
+
+
+async def test_a_people_question_shows_where_an_old_address_is_from_and_not_the_address(
+    world, past
+):
+    people = await action_tools._connection_query_people(
+        _said("do you know Jhumma"), OWNER, ROSTER, "Jhumma"
+    )
+    [row] = people[0]["past_addresses"]
+    assert row["source"] == "past_meeting" and row["mailbox_hint"] == "j… (past.example)"
+    assert "jhumma@" not in json.dumps(people)
+
+
+def test_no_people_reply_may_claim_someone_is_not_on_hussh():
+    """The rule every surface shares. Refusals written in code follow it too."""
+    assert "Never say someone is not on Hussh" in person_lookup.PLAIN_REPLY
+    lookup = SimpleNamespace(
+        list_connections=lambda user_id: [], search_directory=lambda *a, **k: {"items": []}
+    )
+    for text, said in [
+        ("find Roop's address", "couldn't find Roop in your connections or among people"),
+        ("find Roop's address, only my connections", "only checked your connections"),
+    ]:
+        with pytest.raises(action_tools.ConsentLifecycleError) as refused:
+            action_tools._resolve_person_for_information(lookup, OWNER, "Roop", _said(text))
+        message = str(refused.value)
+        assert said in message
+        assert "directory" not in message.lower() and "not on Hussh" not in message
+
+
+# --- An email to someone known only from the owner's own past ---------------------------
+
+JHUMMA = {"recipient_names": "Jhumma"}
+OLD = "jhumma@past.example"
+
+
+class RealMail(Mail):
+    """The same chat with its earlier turns kept, as a real session keeps them."""
+
+    events: list = []
+
+    async def say(self, text, *calls):
+        self.turn += 1
+        content = types.Content(role="user", parts=[types.Part(text=text)])
+        turn = f"turn-{self.turn}"
+        context = SimpleNamespace(
+            state=self.state,
+            user_content=content,
+            invocation_id=turn,
+            session=SimpleNamespace(id="s", events=self.events),
+        )
+        result = None
+        for fields in calls:
+            result = await agent_tree.open_gmail_email_draft(
+                text, context, subject="Hi", body="Hello", **fields
+            )
+            if result["status"] != "draft_opened":
+                assert "@" not in json.dumps(result)
+        event = SimpleNamespace(author="user", invocation_id=turn, content=content)
+        self.events = [*self.events, event]
+        return result
+
+
+@pytest.fixture
+def real_mail(monkeypatch, world, past):
+    return RealMail(monkeypatch)
+
+
+# What Hydrogen did (passed only the name) and what Helium did (passed an address it had read).
+FROM_EACH_MODEL = [JHUMMA, {"to": OLD}, {"to": f"Jhumma <{OLD}>"}]
+
+
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_no_model_drafts_to_an_old_address_before_the_owner_takes_it(real_mail, fields):
+    asked = await real_mail.say("email Jhumma the notes", fields)
+    assert asked["status"] in {"recipient_not_found", "recipient_choice_needed"}
+    [person] = asked["people"]
+    assert person["status"] == "address_from_history"
+    [offered] = person["past_addresses"]
+    assert offered["number"] == 1 and offered["mailbox_hint"] == "j… (past.example)"
+    # A second call in the same turn is the model answering itself.
+    again = await real_mail.say("make it shorter", fields)
+    assert again["status"] != "draft_opened"
+
+
+@pytest.mark.parametrize("first", FROM_EACH_MODEL)
+@pytest.mark.parametrize("then", [*FROM_EACH_MODEL, {**JHUMMA, "recipient_choices": "1"}])
+@pytest.mark.parametrize("answer", ["1", "yes", "haan"])
+async def test_either_model_can_finish_what_the_other_asked(real_mail, first, then, answer):
+    await real_mail.say("email Jhumma the notes", first)
+    done = await real_mail.say(answer, then)
+    assert (done["status"], done["envelope"]["to"].split("<")[-1].strip(">")) == (
+        "draft_opened",
+        OLD,
+    )
+    # Settled for this chat: the next email to the same person asks nothing.
+    more = await real_mail.say("email Jhumma again", JHUMMA)
+    assert (more["status"], more["envelope"]["to"]) == ("draft_opened", OLD)
+
+
+async def test_the_source_can_be_named_instead_of_a_number(real_mail, past):
+    rows = [*PAST["Jhumma"], {"name": "Jhumma", "email": "jh@mail.example", "source": "past_email"}]
+    past.side_effect = lambda *_a: {"Jhumma": rows}
+    asked = await real_mail.say("email Jhumma", JHUMMA)
+    assert [one["number"] for one in asked["people"][0]["past_addresses"]] == [1, 2]
+    done = await real_mail.say("use the past meeting email", JHUMMA)
+    assert done["envelope"]["to"] == OLD
+
+
+@pytest.mark.parametrize("answer", ["no", "make it shorter", "wait, not that one"])
+async def test_anything_else_never_takes_the_old_address(real_mail, answer):
+    await real_mail.say("email Jhumma", JHUMMA)
+    for fields in FROM_EACH_MODEL:
+        assert (await real_mail.say(answer, fields))["status"] != "draft_opened"
+
+
+async def test_an_address_the_owner_types_wins(real_mail):
+    await real_mail.say("email Jhumma", JHUMMA)
+    typed = "jhumma@new.example"
+    done = await real_mail.say(f"use {typed}", {"to": typed})
+    assert (done["status"], done["envelope"]["to"]) == ("draft_opened", typed)

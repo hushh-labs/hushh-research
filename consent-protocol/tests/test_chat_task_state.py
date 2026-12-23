@@ -33,7 +33,7 @@ PEOPLE = [
         "name": "Dev",
         "status": "discoverable_unconnected",
         "directory_matches": [{"name": "Dev Kumar", "relationship": "none"}],
-        "searched": ["connections", "hussh_directory"],
+        "searched": ["connections", "people_on_hussh"],
     },
 ]
 
@@ -65,7 +65,7 @@ def test_people_and_sources_reach_the_next_turn_as_data():
     facts = _facts(state)
     assert [person["name"] for person in facts["people"]] == ["Bo", "Dev"]
     assert facts["people"][0]["choices"] == PEOPLE[0]["choices"]
-    assert facts["sources_searched"] == ["connections", "hussh_directory", "gmail"]
+    assert facts["sources_searched"] == ["connections", "people_on_hussh", "gmail"]
     # A newer lookup replaces the older answer for the same person.
     _record(state, people=[{"name": "bo", "status": "matched_unique", "matched_name": "Bo Reed"}])
     assert [person["status"] for person in _facts(state)["people"]] == [
@@ -195,7 +195,7 @@ def test_a_tool_that_failed_is_never_a_searched_source(status):
     _record(state, people=PEOPLE)
     for name in ("gmail_search_mail", "search_my_contacts"):
         _record(state, name=name, **({"status": status} if status else {}))
-    assert _facts(state)["sources_searched"] == ["connections", "hussh_directory"]
+    assert _facts(state)["sources_searched"] == ["connections", "people_on_hussh"]
     counts = state[chat_task_state.STATE_CHAT_TRACE]
     assert counts["unavailable.gmail"] == counts["unavailable.google_contacts"] == 1
     assert "searched.gmail" not in counts
@@ -207,7 +207,7 @@ def test_a_directory_outage_leaves_connections_as_searched():
         "name": "Dev",
         "status": "search_unavailable_or_timeout",
         "searched": ["connections"],
-        "unavailable": ["hussh_directory"],
+        "unavailable": ["people_on_hussh"],
     }
     _record(state, status="ok", people=[row])
     facts = _facts(state)
@@ -260,7 +260,7 @@ def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
     for expected in (
         "model=gemini-helium",
         "status.ambiguous:1",
-        "searched.hussh_directory:1",
+        "searched.people_on_hussh:1",
         "memory=supplied",
         "account_read=not_offered",
         "review_gate=blocked open_guests=1 guest_revision=2",

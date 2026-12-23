@@ -4,16 +4,22 @@ A refusal never carries an address, and nothing One is told may stand in for the
 own pick. So the choices One reads out are numbered and kept here, as opaque refs with no
 address, and a number or ref opens a draft only when a later message from the owner takes
 that choice. Kept with One's private facts, bound to the owner and the conversation.
+
+An address from the owner's own past meetings, mail or contacts is offered the same way. It
+is no connection to look up again, so its entry keeps the address, still never shown to One.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from typing import Any
 
 from hushh_mcp.one_adk.contacts_tool import mailbox_hint
 from hushh_mcp.one_adk.email_draft_choices import RecipientPick, choice_ref
+from hushh_mcp.one_adk.people_context import remember_person
+from hushh_mcp.one_adk.person_history import from_named_source
 from hushh_mcp.one_adk.person_lookup import CONNECTIONS, PersonLookup, _choice
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name, split_spoken_names
@@ -97,6 +103,20 @@ def _taken(
     return bool(address) and _picked(address, entry["name"], choices, text)
 
 
+def _took_suggestion(
+    context: Any, entry: dict[str, Any], peers: list[dict[str, Any]], text: str, *, only_list: bool
+) -> bool:
+    """Whether the owner took a past address: its source by name, or a yes to the only one."""
+    from hushh_mcp.agents.calendar import owner_answer
+    from hushh_mcp.agents.calendar.guest_review import _Words, typed_addresses
+
+    if not entry.get("email") or owner_answer.declines(text) or typed_addresses(text):
+        return False
+    if (only_list or _named(entry, text)) and from_named_source(peers, text) == [entry]:
+        return True
+    return len(peers) == 1 and owner_answer.accepts(text) and _Words(context).follows(entry["turn"])
+
+
 def _named(entry: dict[str, Any], text: str) -> bool:
     return f" {_group(entry)[1]} " in f" {normalize_spoken_name(text)} "
 
@@ -113,6 +133,9 @@ def take_choices(
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
 
     shown = {ref: _choice(row) for row in rows if (ref := choice_ref(owner, row))}
+    for entry in _entries(context, owner):
+        if entry.get("email"):
+            shown[entry["ref"]] = {"name": entry["shown"], "email": entry["email"]}
     # Someone who is no longer a connection is no longer a choice.
     entries = [entry for entry in _entries(context, owner) if entry["ref"] in shown]
     offered = {key: e for e in reversed(entries) for key in (str(e["number"]), e["ref"])}
@@ -132,12 +155,18 @@ def take_choices(
         groups.setdefault(_group(entry), []).append(entry)
     single = len(open_groups) == 1
     said_by = {
-        group: [e for e in peers if _taken(e, peers, shown, text, only_list=single)]
+        group: [
+            e
+            for e in peers
+            if _taken(e, peers, shown, text, only_list=single)
+            or _took_suggestion(context, e, peers, text, only_list=single)
+        ]
         for group, peers in groups.items()
     }
     taken: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for group, peers in groups.items():
-        mine = [e for e in peers if e in named and e["turn"] != _turn(context)]
+        # A past address the owner took needs nothing more from One.
+        mine = [e for e in peers if (e in named or e.get("email")) and e["turn"] != _turn(context)]
         picked = [entry for entry in mine if entry in said_by[group]]
         # One choice from the owner is one person, however many One passed.
         if len(picked) > 1 and not owner_answer.takes_several(
@@ -165,7 +194,9 @@ def take_choices(
         full = [normalize_spoken_name(shown[peer["ref"]]["name"]) for peer in peers]
         apart = full.count(normalize_spoken_name(shown[entry["ref"]]["name"])) == 1
         alone = len(mine) == 1 and apart and not said_by[_group(entry)]
-        if entry["role"] == "to" and (alone or (everyone and len(mine) == len(peers))):
+        if entry.get("email"):
+            fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
+        elif entry["role"] == "to" and (alone or (everyone and len(mine) == len(peers))):
             rest.append(entry["ref"])
         else:
             fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
@@ -176,12 +207,48 @@ def take_choices(
     for entry in entries:
         choice = shown[entry["ref"]]
         names = frozenset({_group(entry)[1], normalize_spoken_name(choice["name"])})
+        if entry.get("email"):
+            if entry.get("chosen"):
+                remember_person(context, owner, entry["name"], entry["email"], choice["name"])
+                fields = _addressed(fields, entry["role"], names, entry["email"])
+            continue
         if entry.get("chosen") and (entry in named or names & passed):
             picks.append(RecipientPick(entry["role"], names, entry["ref"]))
             if "email" not in choice:
                 entry["chosen"] = False  # They need an address from the owner instead.
     _save(context, owner, entries)
     return fields, picks
+
+
+def _addressed(
+    fields: dict[str, str], role: str, names: frozenset[str], address: str
+) -> dict[str, str]:
+    """The fields with this person's address in place of their name."""
+    fields = dict(fields)
+    for key in _ROLE_FIELDS[role]:
+        left = [
+            token
+            for part in re.split(r"[,;]", fields[key])
+            for token in ([part.strip()] if "@" in part else split_spoken_names(part))
+            if token and normalize_spoken_name(token) not in names
+        ]
+        fields[key] = ", ".join(left)
+    if address.casefold() not in fields[role].casefold():
+        fields[role] = f"{fields[role]}, {address}".strip(", ")
+    return fields
+
+
+def use_settled(
+    fields: dict[str, str], people: dict[str, dict[str, Any]], connected: set[str]
+) -> dict[str, str]:
+    """The call with everyone this chat already settled addressed, so nobody is asked twice."""
+    for role, keys in _ROLE_FIELDS.items():
+        for name in draft_names({key: fields[key] for key in keys}):
+            one = people.get(normalize_spoken_name(name))
+            if one and (not one["connection"] or one["email"].casefold() in connected):
+                key = frozenset({normalize_spoken_name(name)})
+                fields = _addressed(fields, role, key, one["email"])
+    return fields
 
 
 def _hints(choices: tuple[dict[str, str], ...]) -> list[str]:
@@ -206,6 +273,11 @@ def without_addresses(person: PersonLookup) -> dict[str, Any]:
             {"name": choice["name"], **({"mailbox_hint": hint} if hint else {})}
             for choice, hint in zip(person.choices, _hints(person.choices), strict=True)
         ]
+    if person.history:
+        facts["past_addresses"] = [
+            {"name": row["name"], "source": row["source"], "mailbox_hint": hint}
+            for row, hint in zip(person.history, _hints(person.history), strict=True)
+        ]
     return facts
 
 
@@ -215,15 +287,20 @@ def number_choices(
     rows: list[dict[str, Any]],
     people: list[PersonLookup],
     fields: dict[str, str],
+    roles: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], set[str]]:
     """The people as shown to One with every choice numbered, and whose choices those are.
 
-    A choice keeps its number for as long as it is offered.
+    A choice keeps its number for as long as it is offered. ``roles`` places people the call
+    gave only an address for.
     """
     roles = {
-        normalize_spoken_name(name): role
-        for role, keys in reversed(_ROLE_FIELDS.items())
-        for name in draft_names({key: fields[key] for key in keys})
+        **(roles or {}),
+        **{
+            normalize_spoken_name(name): role
+            for role, keys in reversed(_ROLE_FIELDS.items())
+            for name in draft_names({key: fields[key] for key in keys})
+        },
     }
     before = _entries(context, owner)
     known = {(*_group(entry), entry["ref"]): entry for entry in before}
@@ -231,6 +308,17 @@ def number_choices(
     entries = [entry for entry in before if entry.get("chosen")]
     refs = [(ref, _choice(row)) for row in rows if (ref := choice_ref(owner, row))]
     views, numbered = [], set()
+
+    def offer(group: tuple[str, str], name: str, ref: str, **kept: str) -> int:
+        nonlocal used
+        entry = known.get((*group, ref))
+        if entry is None:
+            used += 1
+            entry = {"number": used, "ref": ref, "name": name, "role": group[0]}
+            entry |= {"turn": _turn(context), **kept}
+        entries.append(entry)
+        return int(entry["number"])
+
     for person in people:
         view, key = without_addresses(person), "choices"
         found = list(person.choices)
@@ -245,24 +333,21 @@ def number_choices(
         role = roles.get(normalize_spoken_name(person.name), "to")
         # Each number must mean exactly one connection, or none are numbered.
         if len(found) > 1 and all(len(match) == 1 for match in matches):
+            group = (role, normalize_spoken_name(person.name))
             for shown, [ref] in zip(view[key], matches, strict=False):
-                group = (role, normalize_spoken_name(person.name))
-                entry = known.get((*group, ref))
-                if entry is None:
-                    used += 1
-                    entry = {
-                        "number": used,
-                        "ref": ref,
-                        "name": person.name,
-                        "role": role,
-                        "turn": _turn(context),
-                    }
-                entries.append(entry)
-                shown["number"] = entry["number"]
+                shown["number"] = offer(group, person.name, ref)
             numbered.add(normalize_spoken_name(person.name))
+        for shown, row in zip(view.get("past_addresses", ()), person.history, strict=True):
+            group = (role, normalize_spoken_name(person.name))
+            kept = {"email": row["email"], "shown": row["name"], "source": row["source"]}
+            shown["number"] = offer(group, person.name, _past_ref(owner, row["email"]), **kept)
         views.append(view)
     _save(context, owner, entries)
     return views, numbered
+
+
+def _past_ref(owner: str, address: str) -> str:
+    return "rc_" + hashlib.sha256(f"{owner}\x1fpast\x1f{address}".encode()).hexdigest()[:16]
 
 
 def draft_names(fields: dict[str, str]) -> list[str]:
@@ -285,5 +370,6 @@ __all__ = [
     "open_offer",
     "settled_names",
     "take_choices",
+    "use_settled",
     "without_addresses",
 ]

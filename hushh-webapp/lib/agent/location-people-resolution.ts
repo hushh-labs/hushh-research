@@ -42,7 +42,10 @@ export type ThreeTierResolutionResult = {
   people: LocationPersonLookup[];
   /** People found on Hussh in Connect -> Find people (Tier 2), every candidate included. */
   onHussh: DirectoryPersonMatch[];
-  /** People a completed search did not find (Tier 3, invite to One). */
+  /**
+   * People a completed search did not find (Tier 3, invite to One). A search leaves out
+   * people who chose not to be found, so never tell the owner someone is not on Hussh.
+   */
   notOnHussh: string[];
   /** Names Find people could not check. Never read as "not on Hussh". */
   unchecked: string[];
