@@ -357,7 +357,7 @@ export function executeKaiCommand(
       routeAfter,
       screenBefore: currentScreen,
       screenAfter: "consents",
-      resultSummary: "Opened the consent center.",
+      resultSummary: "Opened Access.",
       data: { command },
     });
   }

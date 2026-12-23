@@ -15,6 +15,8 @@ const settlement = vi.hoisted(() => {
     currentUser: null as { uid: string } | null,
     pendingUid: null as string | null,
     signIn: vi.fn(), begin, complete, admit,
+    emailEnabled: false,
+    handlers: new Map<string, () => Promise<{ status: string }>>(),
     contacts: vi.fn().mockResolvedValue(undefined),
     legal: vi.fn().mockResolvedValue(undefined),
     notify: vi.fn().mockResolvedValue(undefined),
@@ -42,7 +44,7 @@ vi.mock("@/lib/services/auth-service", () => ({ AuthService: {
 vi.mock("@/lib/services/initial-contacts-onboarding-service", () => ({ InitialContactsOnboardingService: { begin: settlement.contacts } }));
 vi.mock("@/lib/services/legal-acceptance-service", () => ({ LegalAcceptanceService: { recordSignInAcceptance: settlement.legal } }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {
-  emailAuthRequest: async () => ({ enabled: false }),
+  emailAuthRequest: async () => ({ enabled: settlement.emailEnabled }),
   getAppReviewModeConfig: async () => ({ enabled: settlement.reviewMode }), notifyFirstWelcome: settlement.notify,
   createAppReviewModeSession: settlement.mint,
 } }));
@@ -57,7 +59,9 @@ vi.mock("@/lib/auth/google-signup-token", () => ({ preloadGoogleSignupAuth: asyn
 vi.mock("@/lib/progress/step-progress-context", () => ({ useStepProgress: () => settlement.progress }));
 vi.mock("@/lib/capacitor/platform", () => ({ isWeb: () => true, isAndroid: () => false }));
 vi.mock("@/lib/testing/native-test", () => ({ getNativeTestConfig: () => settlement.native, useNativeTestConfig: () => settlement.native }));
-vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: () => undefined }));
+vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: (id: string, handler: () => Promise<{ status: string }>) => {
+    settlement.handlers.set(id, handler);
+  } }));
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: () => undefined }));
 vi.mock("@/lib/observability/growth", () => ({ resolveGrowthEntrySurface: () => "login", resolveGrowthJourneyForPath: () => null, trackGrowthFunnelStepCompleted: () => undefined }));
@@ -84,6 +88,8 @@ vi.mock("@/components/onboarding/AuthProviderButton", () => ({
 describe("AuthStep committed provider settlement", () => {
   beforeEach(() => {
     vi.clearAllMocks(); settlement.currentUser = null;
+    settlement.emailEnabled = false;
+    settlement.handlers.clear();
     settlement.native.enabled = false; settlement.native.autoReviewerLogin = false;
     settlement.reviewMode = false;
     settlement.auth.user = null;
@@ -99,6 +105,22 @@ describe("AuthStep committed provider settlement", () => {
     });
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
+
+  it("replaces popup actions, blocks voice confirmation and keeps enabled email sign-in", async () => {
+    settlement.emailEnabled = true;
+    render(createElement(AuthStep, {
+      redirectPath: "/one",
+      browserHandoff: createElement("a", { href: "/login" }, "Open in browser"),
+    }));
+    expect(await screen.findByRole("link", { name: "Open in browser" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Continue with (Apple|Google|Microsoft)/ })).toBeNull();
+    expect(screen.queryByText("Find people I know")).toBeNull();
+    await expect(settlement.handlers.get("auth.sign_in_google")!()).resolves.toMatchObject({ status: "blocked" });
+    expect(settlement.signIn).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with email" }));
+    expect(screen.getByLabelText("Email address")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open in browser" })).toBeNull();
+  });
 
   it("leaves mint-only reviewer authentication to bootstrap, including tap and bridge triggers", async () => {
     settlement.native.enabled = true;
