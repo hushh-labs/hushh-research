@@ -539,7 +539,8 @@ class AdoptionTrust(unittest.TestCase):
         payload = self.payload()
         for account in (
             "",
-            "projects/hushh-pda-dev/serviceAccounts/621416509462-compute@developer.gserviceaccount.com",
+            "projects/hussh-ci-compute/serviceAccounts/834516781809-compute@developer.gserviceaccount.com",
+            "projects/hushh-pda-dev/serviceAccounts/hussh-ci-cloudbuild-worker@hushh-pda-dev.iam.gserviceaccount.com",
         ):
             build = {**self.genuine(payload), "serviceAccount": account}
             self.assertTrue(
