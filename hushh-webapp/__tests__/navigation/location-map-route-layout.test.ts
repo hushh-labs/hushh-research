@@ -29,13 +29,13 @@ describe("Location Your Map route contract", () => {
     expect(resolveTopShellTabSet(ROUTES.ONE_LOCATION_CHECK_IN)).toBeNull();
   });
 
-  it("uses the standard top bar on web for Your Map", () => {
+  it("keeps Your Map immersive on both native and web so the full-bleed map fills the desktop viewport", () => {
     expect(resolveAppRouteLayout(ROUTES.ONE_LOCATION_MAP, "web")).toMatchObject({
-      mode: "standard",
-      persistentChrome: "top-only",
-      pageTopLocalOffset: "-26px",
+      mode: "hidden",
+      persistentChrome: "none",
+      interactionLayerPolicy: { allowedFamilies: [] },
     });
-    expect(resolveTopShellRouteProfile(ROUTES.ONE_LOCATION_MAP, "web").model.mode).toBe("bar");
+    expect(resolveTopShellRouteProfile(ROUTES.ONE_LOCATION_MAP, "web").model.mode).toBe("hidden");
   });
 
   it("keeps Hotel Check-In hidden until a real eligible stay exists", () => {
