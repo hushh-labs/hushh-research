@@ -3044,4 +3044,54 @@ describe("NearbyCheckInSheet", () => {
       ).toBeInTheDocument();
     });
   });
+
+  describe("bare route duration handoff", () => {
+    it("preserves a supported requested duration (30 minutes) instead of defaulting to 60", async () => {
+      render(
+        <NearbyCheckInSheet
+          open
+          initialRequestedDurationMinutes={30}
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      await screen.findByRole("radio", { name: /Stanford University/ });
+      expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
+        /Visible for 30 min/i,
+      );
+      fireEvent.click(screen.getByRole("radio", { name: /Stanford University/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Check in" }));
+
+      await waitFor(() => expect(service.checkInNearby).toHaveBeenCalledTimes(1));
+      expect(service.checkInNearby).toHaveBeenCalledWith(
+        expect.objectContaining({
+          durationMinutes: 30,
+        }),
+      );
+    });
+
+    it("requires explicit duration reselection when handed an unsupported duration (15 minutes)", async () => {
+      render(
+        <NearbyCheckInSheet
+          open
+          initialRequestedDurationMinutes={15}
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      await screen.findByRole("radio", { name: /Stanford University/ });
+      expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
+        /15 minutes isn’t available/i,
+      );
+      fireEvent.click(screen.getByRole("radio", { name: /Stanford University/ }));
+      expect(screen.getByRole("button", { name: "Check in" })).toBeDisabled();
+      expect(service.checkInNearby).not.toHaveBeenCalled();
+    });
+  });
 });
