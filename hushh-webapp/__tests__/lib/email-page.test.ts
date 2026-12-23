@@ -2,14 +2,14 @@ import { expect, it } from "vitest";
 
 import { emailPage } from "@/lib/mail/email-page";
 
-const page = (html: string, quoted = true) => {
-  const made = emailPage(html, quoted);
+const page = (html: string, quoted = true, pictures = true) => {
+  const made = emailPage(html, { quoted, pictures });
   return made && new DOMParser().parseFromString(made.document, "text/html");
 };
 
 it("leaves an email that is only words to the app's own text view", () => {
-  expect(emailPage('<div dir="ltr">Hi Sam,<br>See <a href="https://example.test">this</a>.</div>', true)).toBeNull();
-  expect(emailPage("<p>Thanks</p><img src='https://t.test/o.gif' width='1' height='1'>", true)).toBeNull();
+  expect(emailPage('<div dir="ltr">Hi Sam,<br>See <a href="https://example.test">this</a>.</div>', { quoted: true, pictures: true })).toBeNull();
+  expect(emailPage("<p>Thanks</p><img src='https://t.test/o.gif' width='1' height='1'>", { quoted: true, pictures: true })).toBeNull();
 });
 
 it("keeps the sender's formatting, pictures and styles", () => {
@@ -41,7 +41,28 @@ it("drops pictures nobody can see, and shows the description of one it cannot fe
 
 it("folds the history the sender's mail app marked", () => {
   const html = '<b>New</b><div class="gmail_quote">On Thu, Sam wrote:<blockquote>Old</blockquote></div>';
-  expect(emailPage(html, false)!.quotes).toBe(true);
+  expect(emailPage(html, { quoted: false, pictures: false })!.quotes).toBe(true);
   expect(page(html, false)!.body.textContent).not.toContain("Old");
   expect(page(html, true)!.body.textContent).toContain("Old");
+});
+
+it("fetches nothing until the pictures are asked for", () => {
+  const html = `<style>@media all{td{background:url(https://a.test/style)}}</style><table background="https://a.test/attribute"><tr><td style="background:url('https://a.test/inline')">
+    <picture><source srcset="https://a.test/source"><img src="https://a.test/logo" srcset="https://a.test/logo2 2x" alt="Logo"></picture><img src="data:image/gif;base64,R0" alt=""></td></tr></table>`;
+  const policy = (doc: Document) => doc.head.firstElementChild!.getAttribute("content");
+  const off = page(html, true, false)!;
+  expect(policy(off)).toContain("img-src data:;");
+  expect(off.querySelector("[srcset],[background],img[src^=https]")).toBeNull();
+  expect(off.body.textContent).toContain("Logo");
+  expect(off.querySelectorAll("img")).toHaveLength(1);
+  expect(policy(page(html)!)).toContain("img-src https: data:;");
+});
+
+it("knows which emails have pictures to ask for", () => {
+  const pictures = (html: string) => emailPage(html, { quoted: true, pictures: false })!.pictures;
+  expect(pictures('<b>Hi</b><img src="//a.test/logo">')).toBe(true);
+  expect(pictures(`<p style="background:url('https://a.test/x')">Hi</p>`)).toBe(true);
+  expect(pictures("<style>p{background:url(https://a.test/x)}</style>Hi")).toBe(true);
+  expect(pictures('<b>Hi</b><img src="cid:a"><img src="data:image/gif;base64,R0"><img src="https://t.test/1" width="1" height="1">')).toBe(false);
+  expect(pictures("<style>@import url(https://f.test/a);@font-face{src:url(https://f.test/b)}</style>Hi")).toBe(false);
 });

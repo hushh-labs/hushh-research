@@ -65,6 +65,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
   const known = useRef<HTMLElement>(null);
   const seenAt = useRef<number | null>(null);
   const [heights] = useState(() => new Map<string, number>());
+  /** The emails whose pictures the owner asked for. Kept here so closing one, or the rest loading, does not forget it. */
+  const [pictured, setPictured] = useState<ReadonlySet<string>>(new Set());
 
   const readText = useCallback((from: string, signal: AbortSignal | null) => {
     if (!signal) return;
@@ -123,6 +125,12 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
       if ((email.body === undefined || email.body_truncated) && (!state || state === "failed")) readText(email.source, lifetime.current);
     }
     setOpened(next);
+  }
+
+  function togglePictures(from: string) {
+    const next = new Set(pictured);
+    if (!next.delete(from)) next.add(from);
+    setPictured(next);
   }
 
   /** Reads an older email while the owner reaches for it, at most two at once. */
@@ -196,7 +204,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
-            <Words source={email.source} heights={heights} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
+            <Words source={email.source} heights={heights} pictures={pictured.has(email.source)} onPictures={() => togglePictures(email.source)}
+              body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
               cut={text?.state === "ready" ? text.body_truncated : email.body_truncated}
               onRead={() => readText(email.source, lifetime.current)} />
             {(text?.state === "ready" ? text.files : email.files ?? []).map((name, at) => (
@@ -243,7 +252,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
           {first?.state === "ready" ? (
             <div className={styles.message}>
               <p className={styles.quiet}>{formatMailMoment(receivedAt ?? null) ?? "\u00a0"}</p>
-              <Words source={source} heights={heights} body={first.body} html={first.html} state="ready" cut={first.body_truncated} onRead={() => undefined} />
+              <Words source={source} heights={heights} pictures={pictured.has(source)} onPictures={() => togglePictures(source)}
+                body={first.body} html={first.html} state="ready" cut={first.body_truncated} onRead={() => undefined} />
             </div>
           ) : <Waiting label="Loading conversation" />}
         </div>
@@ -318,9 +328,12 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
 }
 
 /** What the sender wrote, formatted as they sent it, with the history they quoted behind a button. */
-function Words({ source, heights, body, html, state, unreadable, cut, onRead }: {
+function Words({ source, heights, pictures, onPictures, body, html, state, unreadable, cut, onRead }: {
   source: string;
   heights: Map<string, number>;
+  /** Whether the owner asked for this email's pictures. */
+  pictures: boolean;
+  onPictures: () => void;
   body?: string;
   html?: string;
   /** How reading this one email on its own stands, when that was needed. */
@@ -331,7 +344,7 @@ function Words({ source, heights, body, html, state, unreadable, cut, onRead }: 
 }) {
   const [quotedOpen, setQuotedOpen] = useState(false);
   const { fresh, quoted } = useMemo(() => splitQuotedHistory(readableEmailText(body ?? "")), [body]);
-  const page = useMemo(() => (html ? emailPage(html, !quoted || quotedOpen) : null), [html, quoted, quotedOpen]);
+  const page = useMemo(() => (html ? emailPage(html, { quoted: !quoted || quotedOpen, pictures }) : null), [html, quoted, quotedOpen, pictures]);
   if (state !== "ready" && (unreadable || body === undefined)) {
     return state === "failed" || (unreadable && !state)
       ? <Problem text="Couldn’t read this email." onRetry={onRead} />
@@ -339,6 +352,9 @@ function Words({ source, heights, body, html, state, unreadable, cut, onRead }: 
   }
   return (
     <>
+      {page?.pictures ? (
+        <button type="button" className={styles.link} onClick={onPictures}>{pictures ? "Hide images" : "Show images"}</button>
+      ) : null}
       {page ? <MailEmailFrame key={page.document} page={page.document} source={source} heights={heights} /> : fresh ? <div className={styles.words}><MailLinkedText text={fresh} /></div> : <p className={styles.quiet}>This email has no text.</p>}
       {quoted && (!page || page.quotes) ? (
         <button type="button" className={styles.link} aria-expanded={quotedOpen} onClick={() => setQuotedOpen(!quotedOpen)}>
