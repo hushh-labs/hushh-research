@@ -1,5 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => null,
+}));
 
 import { OneAgentRoster } from "@/components/dashboard/one-agent-roster";
 
