@@ -133,7 +133,9 @@ def _took_suggestion(
         return True
     about = offered_words(entry["name"], _as_offered(peers))
     agreed = len(peers) == 1 and owner_answer.approves(text, about)
-    return agreed and _Words(context).follows(entry.get("asked") or entry["turn"])
+    asked = [entry.get("asked") or entry["turn"]]
+    names = [entry["name"], entry["shown"]]
+    return agreed and _Words(context).answers_offer(asked, names, entry["email"])
 
 
 def _as_offered(peers: list[dict[str, Any]]) -> list[dict[str, Any]]:

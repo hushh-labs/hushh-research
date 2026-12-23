@@ -691,6 +691,18 @@ async def test_a_clear_yes_to_the_address_still_takes_it(history, answer):
     assert history.invited() == ["ari@example.com", OLD]
 
 
+@pytest.mark.parametrize(
+    ("said", "booked"),
+    [("6 PM it is. Use Jhumma (`j… (past.example)`)?", True), ("6 PM it is. Add a room?", False)],
+)
+async def test_a_yes_counts_after_one_asks_again_in_words(history, said, booked):
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    history.context("ok make it 6")  # One answered this without calling the tool.
+    reply(history, said)
+    done = await history.say("yes", hour=18, attendee_names=["Ari", "Jhumma"])
+    assert (done["status"] == "confirmation_required") is booked
+
+
 async def test_a_new_hour_is_not_a_numbered_choice(history):
     second = {"name": "Jhumma", "email": "jroy@mail.example", "source": "past_email"}
     history.history = [*history.history, second]

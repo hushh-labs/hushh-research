@@ -771,6 +771,27 @@ async def test_an_opaque_reference_needs_the_owners_answer_too(real_mail, where)
     assert (await real_mail.say("yes", {where: ref}))["envelope"]["to"] == OLD
 
 
+@pytest.mark.parametrize(
+    ("reply", "opens"),
+    [
+        # One answered the edit in words and asked again. This happened on both real models.
+        ("Shorter now. Reply 1 to use Jhumma Roy (`j… (past.example)`) from a meeting.", True),
+        ("Shorter now. Want a warmer sign-off?", False),
+        ("Shorter now. Send it to Bo (`b… (past.example)`)?", False),
+    ],
+)
+@pytest.mark.parametrize("answer", ["use that one", "yes"])
+async def test_a_yes_counts_after_one_asks_again_in_words(real_mail, reply, opens, answer):
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    await real_mail.say("ok make it shorter")
+    content = types.Content(role="model", parts=[types.Part(text=reply)])
+    turn = f"turn-{real_mail.turn}"
+    spoken = SimpleNamespace(author="one", invocation_id=turn, content=content, partial=False)
+    real_mail.events = [*real_mail.events, spoken]
+    done = await real_mail.say(answer, {**JHUMMA, "recipient_choices": "1"})
+    assert (done["status"] == "draft_opened") is opens
+
+
 async def test_an_address_the_owner_types_wins(real_mail):
     await real_mail.say("email Jhumma", JHUMMA)
     typed = "jhumma@new.example"
