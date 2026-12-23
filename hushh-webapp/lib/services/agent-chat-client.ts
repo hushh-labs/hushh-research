@@ -39,6 +39,7 @@ import { Capacitor } from "@capacitor/core";
 import { applyPatch, type Operation } from "fast-json-patch";
 import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { alwaysAllowCategory, approvalTier } from "@/lib/agent/approval-policy";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "@/lib/agent/follow-up-suggestions";
@@ -289,6 +290,10 @@ export type AgentChatToolEvent = {
   /** Sanitized wire operational receipt (tool, provider, status, count, window). */
   adkTrace?: AdkToolTrace;
   requiresConfirmation: boolean;
+  /** The owner asked for it and it is in the automatic tier: run it after the reply. */
+  autoRun?: true;
+  /** The server found "Always allow" for this kind. The app checks its own copy too. */
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   raw: Record<string, unknown>;
 };
@@ -513,6 +518,9 @@ type ParkedAppActionDirective = {
   actionId: string;
   slots: Record<string, unknown>;
   needsConfirmation: boolean;
+  /** The server cleared this as the owner's own request. */
+  cleared?: true;
+  alwaysAllowed?: true;
   trustedActivationRequired: boolean;
   message: string;
 };
@@ -589,6 +597,21 @@ function localClientActionNeedsCard(actionId: string, payload: Record<string, un
   return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
 }
 
+/**
+ * How much of the card this directive still needs. The card goes away only when the server
+ * says the owner asked in their own words AND the action is in the automatic tier here too.
+ * Either side alone keeps it.
+ */
+function directiveApproval(actionId: string, payload: Record<string, unknown> | null, slots: Record<string, unknown>, needsCard: boolean) {
+  const autoRun = needsCard && payload?.needsConfirmation === false && payload.trustedActivationRequired !== true &&
+    approvalTier(actionId, slots) === "auto_execute";
+  return {
+    requiresConfirmation: needsCard && !autoRun,
+    ...(autoRun ? { autoRun: true as const } : {}),
+    ...(payload?.alwaysAllowed === true && alwaysAllowCategory(actionId) ? { alwaysAllowed: true as const } : {}),
+  };
+}
+
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
   threadId: string,
@@ -611,12 +634,13 @@ export function parseNativeClientDirectiveToToolEvent(
         ? slots.confirmLabel.trim()
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
-  const needsConfirmation =
-    directive.kind === "confirm_action" ||
-    directive.kind === "navigate" ||
+  const explicitCard = directive.kind === "confirm_action" || directive.kind === "navigate";
+  const approval = directiveApproval(actionId, explicitCard ? null : payload, slots,
+    explicitCard ||
     payload.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -635,7 +659,7 @@ export function parseNativeClientDirectiveToToolEvent(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "native-adk-v1",
@@ -678,10 +702,11 @@ export function parseStateActionDirective(
         : null;
   const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
-  const needsConfirmation =
+  const approval = directiveApproval(actionId, payload, slots,
     payload?.needsConfirmation === true ||
     localClientActionNeedsCard(actionId, payload) ||
-    action?.execution_policy === "confirm_required";
+    action?.execution_policy === "confirm_required");
+  const needsConfirmation = approval.requiresConfirmation;
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -700,7 +725,7 @@ export function parseStateActionDirective(
     message: describeDirectiveForOwner(actionId, label, slots, {
       requiresConfirmation: needsConfirmation || trustedActivationRequired,
     }),
-    requiresConfirmation: needsConfirmation,
+    ...approval,
     trustedActivationRequired,
     raw: {
       protocol: "ag-ui",
@@ -740,6 +765,8 @@ export function parseParkedAppActionDirective(content: unknown): ParkedAppAction
     slots,
     needsConfirmation:
       needsConfirmation || status === "confirm_pending",
+    ...(directive?.needsConfirmation === false && !needsConfirmation && status === "ready_to_run" ? { cleared: true as const } : {}),
+    ...(directive?.alwaysAllowed === true ? { alwaysAllowed: true as const } : {}),
     trustedActivationRequired:
       directive?.trustedActivationRequired === true ||
       directive?.trusted_activation_required === true,
@@ -4199,8 +4226,12 @@ async function streamAgentChatAttempt(input: {
           emittedParkedDirectiveKeys.add(dedupeKey);
           const action = getKaiActionById(parked.actionId);
           const parkedLabel = action?.label || parked.actionId;
-          const parkedRequiresConfirmation =
-            parked.needsConfirmation || action?.execution_policy === "confirm_required";
+          const approval = directiveApproval(parked.actionId, {
+            ...(parked.cleared ? { needsConfirmation: false } : {}),
+            trustedActivationRequired: parked.trustedActivationRequired,
+            alwaysAllowed: parked.alwaysAllowed,
+          }, parked.slots, parked.needsConfirmation || action?.execution_policy === "confirm_required");
+          const parkedRequiresConfirmation = approval.requiresConfirmation;
           const parkedTrustedActivationRequired =
             parked.trustedActivationRequired ||
             action?.activation_policy === "trusted_activation_required";
@@ -4222,7 +4253,7 @@ async function streamAgentChatAttempt(input: {
                     parkedRequiresConfirmation || parkedTrustedActivationRequired,
                 })
               : parked.message || "One is ready to continue.",
-            requiresConfirmation: parkedRequiresConfirmation,
+            ...approval,
             trustedActivationRequired: parkedTrustedActivationRequired,
             raw: {
               protocol: "ag-ui",

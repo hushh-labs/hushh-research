@@ -57,6 +57,14 @@ from hushh_mcp.one_adk.action_retrieval import (
     retrieval_error,
     search_actions,
 )
+from hushh_mcp.one_adk.approval_policy import (
+    CHAT_CONNECTION_ACTIONS,
+    always_allowed,
+    approval_note,
+    approval_tier,
+    runs_note,
+    runs_when_asked,
+)
 from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
 from hushh_mcp.one_adk.people_offers import offer_connection
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
@@ -4339,9 +4347,9 @@ async def propose_information_request(
     they gave one, otherwise a short reason you infer from the question ("To
     pick a restaurant for dinner"); they can edit it on the card. The server picks the
     closest thing that person makes requestable, from labels only, and parks a
-    proposal; the card shows it with Send and Change. Nothing is sent: the
-    person's tap on that card is the authorization, so do not ask for a spoken
-    yes or call another consent action. If connectorReady is false the owner's
+    proposal; the card shows it with Send and Change. Nothing is sent by
+    this call: the person's answer to that card is the authorization, so do not
+    ask again or call another consent action. If connectorReady is false the owner's
     secure key is not ready and nothing can be asked for yet; tell them to
     unlock their private agent and try again.
     """
@@ -4642,8 +4650,16 @@ async def propose_information_request(
             if paid_matched
             else ""
         )
+        # The card sends it only when it is ready and free; the app checks its own saved choice.
+        sends_now = (
+            connector_ready
+            and not paid_note
+            and not unmatched
+            and always_allowed(tool_context, "consent.request")
+        )
         result = {
             "status": "proposal_ready",
+            **({"always_allowed": True} if sends_now else {}),
             "proposalId": proposal_id,
             "person": {
                 "displayName": display_name,
@@ -4668,12 +4684,17 @@ async def propose_information_request(
             "reasonSource": reason_source,
             "connectorReady": connector_ready,
             "nextStep": (
-                f"Say one short line, for example \"I'll ask {display_name}. Here's what "
+                f"The owner always allows information requests, so the card asks {display_name} by "
+                "itself. Say in one short line that you are asking. Do not say it was sent, and do "
+                "not call another consent action."
+                if sends_now
+                else f"Say one short line, for example \"I'll ask {display_name}. Here's what "
                 "I'd request:\" The card already shows what, why and for how long, with "
                 "Send and Change, so do not repeat it, do not offer to prepare a card, and do "
                 "not say they have not shared anything with you. Never say grant, scope, "
-                "domain or PKM. Do not ask for a spoken yes or call another consent action: "
-                f"their tap on Send is what authorizes it, and nothing is sent until then.{paid_note}"
+                "domain or PKM. Do not call another consent action. "
+                f"{approval_note('consent.request', 'Send', tap_only=bool(paid_note))} "
+                f"Nothing is sent until then.{paid_note}"
                 if connector_ready
                 else "The owner's secure key is not ready yet, so nothing can be asked for. "
                 "Say exactly that in plain words, tell them to unlock their private agent and try "
@@ -5868,9 +5889,9 @@ async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any
         {
             "status": "ok",
             "people": people,
-            "next_step": "Someone matched_unique is already connected, so say so. "
-            f"No request is sent until the owner taps Send request. {PLAIN_REPLY}",
+            "next_step": f"Someone matched_unique is already connected, so say so. {PLAIN_REPLY}",
         },
+        asked=True,
     )
 
 
@@ -6156,6 +6177,12 @@ async def run_app_action(
             ),
         }
 
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    runs_in_chat = (
+        clean_id in CHAT_CONNECTION_ACTIONS
+        and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    )
     available_action_ids = _available_action_ids(tool_context)
     executable_action_ids = _executable_action_ids(tool_context)
     # Navigation actions and server-resolved session lifecycle actions are
@@ -6169,6 +6196,7 @@ async def run_app_action(
         and (executable_action_ids is None or clean_id not in executable_action_ids)
         and not is_navigation_action(entry)
         and clean_id not in GLOBAL_SESSION_ACTION_IDS
+        and not runs_in_chat
     ):
         # A journey entry action is legitimately off-screen right now, but it is
         # not out of reach: start_app_goal navigates to its authored destination
@@ -6229,6 +6257,7 @@ async def run_app_action(
         and current_screen not in action_screens
         and not is_navigation_action(entry)
         and clean_id not in GLOBAL_SESSION_ACTION_IDS
+        and not runs_in_chat
     ):
         label = str(entry.get("label") or clean_id)
         where = sorted(action_screens)[0]
@@ -6289,6 +6318,19 @@ async def run_app_action(
         # typed request runs it. Once this turn has read text the owner did
         # not write, a navigation could be that text's idea: keep the card.
         needs_confirmation = True
+    # The owner asked for something low-risk in their own words, so the app does it and says so.
+    runs_now = (
+        needs_confirmation
+        and not trusted_activation
+        and not typed_navigation
+        and runs_when_asked(tool_context, clean_id, clean_slots)
+    )
+    if runs_now:
+        needs_confirmation = False
+    typed_yes = (
+        approval_tier(clean_id, clean_slots) != "strict_tap_only"
+        and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    )
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
     # The compatibility branch below is intentionally unreachable for the
@@ -6297,6 +6339,7 @@ async def run_app_action(
         _is_backend_direct(clean_id, clean_slots)
         and not needs_confirmation
         and not trusted_activation
+        and not runs_now
     ):
         label = str(entry.get("label") or clean_id)
         return await _run_backend_direct_action(clean_id, clean_slots, tool_context, label=label)
@@ -6339,6 +6382,11 @@ async def run_app_action(
         "slots": resolved_slots,
         "needsConfirmation": needs_confirmation,
         "trustedActivationRequired": trusted_activation,
+        **(
+            {"alwaysAllowed": True}
+            if needs_confirmation and always_allowed(tool_context, clean_id)
+            else {}
+        ),
     }
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:{clean_id}"] = {
         "kind": "action",
@@ -6364,6 +6412,8 @@ async def run_app_action(
             if trusted_activation
             else f"The app will ask the user to confirm {label}."
             if needs_confirmation
+            else runs_note(label)
+            if runs_now
             # Typed chat opens the screen after the reply settles, so the
             # reply is not lost and must not claim an outcome that is pending.
             else (
@@ -6392,7 +6442,13 @@ async def run_app_action(
             f"{label}. Say so once and then stop; do not ask for spoken approval, "
             "propose it again, or claim that it completed before the app reports "
             "the result."
-            if trusted_activation or needs_confirmation
+            if trusted_activation or (needs_confirmation and not typed_yes)
+            else f"The app is showing the person a card for {label}. Say so once and then stop. "
+            f"{approval_note(clean_id, label)} Do not propose it again, or claim that it "
+            "completed before the app reports the result."
+            if needs_confirmation
+            else runs_note(label)
+            if runs_now
             else (
                 f"Say once that you are opening {label}, then end your reply. Do "
                 "not call this action again; the app opens it as your reply ends."
@@ -7075,6 +7131,11 @@ async def continue_app_goal(tool_context: ToolContext) -> dict[str, Any]:
         require_tap_confirmation=_voice_settings(tool_context).get("require_tap_confirmation")
         is True,
     )
+    runs_now = not action_flags["trustedActivationRequired"] and runs_when_asked(
+        tool_context, journey_action_id, slots
+    )
+    if runs_now:
+        action_flags = {**action_flags, "needsConfirmation": False}
     next_run = {
         **run,
         "step_cursor": 1,
@@ -7100,7 +7161,9 @@ async def continue_app_goal(tool_context: ToolContext) -> dict[str, Any]:
     return {
         "status": "preview_started",
         "message": (
-            "The journey's step is open on the screen. It waits for the person's confirmation."
+            runs_note("the step they asked for")
+            if runs_now
+            else "The journey's step is open on the screen. It waits for the person's confirmation."
         ),
         "goal_id": goal_id,
     }

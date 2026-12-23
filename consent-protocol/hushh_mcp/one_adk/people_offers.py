@@ -10,9 +10,10 @@ an information request all show the same card in the same way:
 - Someone the owner said No thanks to is not offered again while that chat's task goes on.
   Asking about them directly shows the card again.
 
-The card is the existing ``connect.send_request`` action. Nothing here sends anything: only
-the owner's tap does, and the hub checks everything again (``request_from_ref``). The model
-sees names and public hints. The sealed reference goes only to the card.
+The card is the existing ``connect.send_request`` action. Nothing here sends anything: the
+owner's tap or typed yes does, or their "Always allow" when they asked to connect. The hub
+checks everything again (``request_from_ref``). The model sees names and public hints. The
+sealed reference goes only to the card.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import time
 from dataclasses import replace
 from typing import Any
 
+from hushh_mcp.one_adk.approval_policy import always_allowed
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_lookup import PersonLookup
@@ -200,8 +202,12 @@ def offer_cards(
     result: dict[str, Any],
     *,
     resume: bool = False,
+    asked: bool = False,
 ) -> dict[str, Any]:
     """``result`` with choices numbered, and the card for whoever is certain put on screen.
+
+    ``asked`` says the owner asked to connect, not only who someone is or for a meeting. Only
+    then can "Always allow connection requests" send without the card's question.
 
     ``result["people"]`` are the facts One reads. ``resume`` says a task is waiting for the
     answer. Any other surface than typed chat gets the facts unchanged.
@@ -257,6 +263,15 @@ def offer_cards(
     if not cards:
         return result
     cards = cards[:_MAX_CARDS]
+    # Something else is being asked too, so a typed yes may not be about the card.
+    other_question = any(
+        view.get(key) for view in views for key in ("choices", "suggestions", "past_addresses")
+    ) or any(
+        view["status"] == "discoverable_unconnected" and len(view["directory_matches"]) > 1
+        for view in views
+        if view.get("directory_matches")
+    )
+    sends_now = asked and not resume and not other_question and always_allowed(context, ACTION_ID)
     context.state[CONNECT_DIRECTIVE] = {
         "kind": "action",
         "payload": {
@@ -265,13 +280,9 @@ def offer_cards(
                 "person": ", ".join(card["name"] for card in cards),
                 "people": cards,
                 "resume": resume,
-                # Something else is being asked too, so a typed yes may not be about the card.
-                "otherQuestion": any(
-                    view.get(key)
-                    for view in views
-                    for key in ("choices", "suggestions", "past_addresses")
-                ),
+                "otherQuestion": other_question,
             },
+            **({"alwaysAllowed": True} if sends_now else {}),
             "needsConfirmation": True,
             "trustedActivationRequired": False,
         },
@@ -280,10 +291,14 @@ def offer_cards(
         **result,
         "profile_card": {
             "shown_for": [card["name"] for card in cards],
-            "note": "Their card is under your reply. If no request is waiting, it has Send "
-            "request and No thanks, and only the owner's tap sends one. Say in one line that "
-            "they are on Hussh and not connected yet, by name, never he or she. Do not claim a "
-            "request was sent."
+            "note": "The owner always allows connection requests, so the app sends this when your "
+            "reply finishes. Say in one line that you are sending it, by name. Do not say it was "
+            "sent."
+            if sends_now
+            else "Their card is under your reply. If no request is waiting, it has Send "
+            "request and No thanks. The owner can tap Send request or reply yes. Say in one line "
+            "that they are on Hussh and not connected yet, by name, never he or she. Do not "
+            "claim a request was sent."
             + (
                 " The owner can also type an email address or leave this person out, and the "
                 "rest of the plan stays as it is."
