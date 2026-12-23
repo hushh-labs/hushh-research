@@ -1,3 +1,5 @@
+import { oneInvitationOrigin } from "@/lib/one/app-origin";
+
 /**
  * The origin a link has to carry when it leaves the app.
  *
@@ -55,7 +57,7 @@ export function resolveShareableAppOrigin(): string | null {
 }
 
 /**
- * Rebase a server-returned `/r/...` referral URL onto the active shareable app
+ * Rebase a server-returned `/r/...` referral URL onto the canonical production or active nonproduction app
  * origin when one is available, so links copied/displayed on `uat.one.hussh.ai`
  * (or any custom web origin) keep the active domain rather than drifting to a
  * hardcoded backend default.
@@ -63,7 +65,7 @@ export function resolveShareableAppOrigin(): string | null {
 export function rebaseReferralLinkToAppOrigin(rawLink: string): string {
   const trimmed = String(rawLink || "").trim();
   if (!trimmed) return "";
-  const origin = resolveShareableAppOrigin();
+  const origin = oneInvitationOrigin(resolveShareableAppOrigin());
   if (!origin) return trimmed;
   try {
     const parsed = new URL(trimmed);

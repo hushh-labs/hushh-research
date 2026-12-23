@@ -51,6 +51,13 @@ type SegmentedPillProps = {
   hapticFeedback?: boolean;
   /** Enables iOS Liquid-Glass C1 spring glide and horizontal scrub across segments. */
   liquidGlide?: boolean;
+  /**
+   * Selects on touch-down instead of on release, for the options it accepts.
+   * Needs `liquidGlide`. A touch the system takes over, or one lifted off the
+   * bar, puts the first selection back. Mouse and keyboard keep selecting on
+   * click, where a press can still be abandoned.
+   */
+  selectOnPress?: (value: string) => boolean;
   className?: string;
   ariaLabel?: string;
 };
@@ -120,6 +127,7 @@ export const SegmentedPill = React.forwardRef<
       ripple = true,
       hapticFeedback = true,
       liquidGlide = false,
+      selectOnPress,
       className,
       ariaLabel = "Segmented selector",
     },
@@ -138,6 +146,11 @@ export const SegmentedPill = React.forwardRef<
     const pendingRelease = React.useRef<{ from: number; velocity: number } | null>(null);
     const [releaseId, settleScrub] = React.useReducer((id: number) => id + 1, 0);
     const suppressScrubClickRef = React.useRef(false);
+    const pressSelectionRef = React.useRef<{
+      pointerId: number;
+      selected: string;
+      previous: string;
+    } | null>(null);
     const scrubStateRef = React.useRef<{
       pointerId: number;
       startX: number;
@@ -277,6 +290,22 @@ export const SegmentedPill = React.forwardRef<
       writeIndicatorTransform(clampedSlot, slotVel * 0.65);
     };
 
+    const undoAbandonedPress = (
+      event: React.PointerEvent<HTMLDivElement>,
+      cancelled: boolean,
+    ) => {
+      const press = pressSelectionRef.current;
+      if (!press || press.pointerId !== event.pointerId) return;
+      if (!cancelled) {
+        // A sideways scrub picks its own target on release.
+        if (scrubStateRef.current?.velocityTracker) return;
+        const bar = event.currentTarget.getBoundingClientRect();
+        if (event.clientY >= bar.top - 8 && event.clientY <= bar.bottom + 8) return;
+      }
+      pressSelectionRef.current = null;
+      if (press.previous !== press.selected) onValueChange(press.previous);
+    };
+
     const finishScrub = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
       const scrub = scrubStateRef.current;
       if (!scrub || scrub.pointerId !== event.pointerId) return;
@@ -309,8 +338,22 @@ export const SegmentedPill = React.forwardRef<
         aria-label={ariaLabel}
         onPointerDown={liquidGlide ? handlePointerDown : undefined}
         onPointerMove={liquidGlide ? handlePointerMove : undefined}
-        onPointerUp={liquidGlide ? (e) => finishScrub(e, false) : undefined}
-        onPointerCancel={liquidGlide ? (e) => finishScrub(e, true) : undefined}
+        onPointerUp={
+          liquidGlide
+            ? (e) => {
+                undoAbandonedPress(e, false);
+                finishScrub(e, false);
+              }
+            : undefined
+        }
+        onPointerCancel={
+          liquidGlide
+            ? (e) => {
+                finishScrub(e, true);
+                undoAbandonedPress(e, true);
+              }
+            : undefined
+        }
         onClickCapture={
           liquidGlide
             ? (e) => {
@@ -381,13 +424,33 @@ export const SegmentedPill = React.forwardRef<
                 clearPressedSegment();
                 event.currentTarget.setAttribute("data-segment-pressed", "true");
                 pressedSegmentRef.current = event.currentTarget;
+                pressSelectionRef.current = null;
+                if (
+                  liquidGlide &&
+                  !isActive &&
+                  event.pointerType !== "mouse" &&
+                  selectOnPress?.(option.value)
+                ) {
+                  pressSelectionRef.current = {
+                    pointerId: event.pointerId,
+                    selected: option.value,
+                    previous: value,
+                  };
+                  onValueChange(option.value);
+                  if (hapticFeedback) appHaptic("selection");
+                }
               }}
               onPointerUp={clearPressedSegment}
               onPointerCancel={clearPressedSegment}
               onPointerLeave={clearPressedSegment}
-              onClick={() => {
+              onClick={(event) => {
                 clearPressedSegment();
                 if (isDisabled) return;
+                // This click only ends the touch that already selected.
+                // Keyboard and assistive clicks report detail 0.
+                const press = pressSelectionRef.current;
+                pressSelectionRef.current = null;
+                if (event.detail > 0 && press?.selected === option.value) return;
                 onValueChange(option.value);
                 if (hapticFeedback && !isActive) appHaptic("selection");
               }}
