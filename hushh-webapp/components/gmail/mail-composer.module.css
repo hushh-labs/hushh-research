@@ -1,0 +1,101 @@
+/* The mail window: one line per field, the message, and one main button that is always in reach. */
+.content { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
+.content > :first-child { margin-bottom: -12px; }
+.content > :has(> .body) { display: flex; flex: 1; flex-direction: column; }
+.line { display: flex; min-width: 0; min-height: 44px; align-items: center; gap: 8px; border-bottom: 1px solid var(--app-separator); }
+.line > label { width: 56px; flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 550; }
+.line > :is(input, select, output) {
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mail-radius-inner);
+  background: transparent;
+  color: var(--app-label);
+  font: inherit;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
+}
+.line > output { min-height: 0; padding-block: 12px; line-height: 20px; overflow-wrap: anywhere; }
+.line > input[readonly] { text-overflow: ellipsis; }
+.line > select { text-overflow: ellipsis; cursor: pointer; }
+.to { padding-inline-end: 68px; }
+.body {
+  width: 100%;
+  min-height: 200px;
+  flex: 1;
+  field-sizing: content;
+  padding: 12px;
+  border: 1px solid var(--app-separator);
+  border-radius: var(--mail-radius);
+  background: transparent;
+  color: var(--app-label);
+  font: inherit;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
+  line-height: 1.55;
+  resize: vertical;
+}
+.body[aria-busy="true"] { color: var(--app-secondary-label); }
+.ask { display: grid; gap: 8px; padding: 12px; border-radius: var(--mail-radius); background: var(--app-neutral-fill); }
+.ask label { color: var(--app-label); font-size: var(--one-type-label-size); font-weight: 550; line-height: 20px; }
+.ask textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--app-separator);
+  border-radius: var(--mail-radius-inner);
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-label);
+  font: inherit;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
+  resize: vertical;
+}
+.footer { display: grid; width: 100%; gap: 8px; }
+/* Above the phone's home bar, unless the keyboard already covers it. */
+@media (max-width: 767px) { .footer { padding-bottom: max(0px, var(--app-safe-area-bottom-effective, 0px) - var(--kb-height, 0px)); } }
+.question { display: grid; gap: 8px; }
+.question p, .note p, .note, .error { margin: 0; font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
+.note { color: var(--app-secondary-label); }
+.error { color: var(--app-destructive, #c62828); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--app-secondary-label); font-size: var(--one-type-label-size); }
+.wait { display: flex; min-height: 44px; align-items: center; gap: 10px; color: var(--app-label); font-size: var(--one-type-caption-size); }
+.wait input { width: 20px; height: 20px; margin: 0; accent-color: var(--app-accent); }
+.when input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--app-separator);
+  border-radius: var(--mail-radius);
+  background: transparent;
+  color: var(--app-label);
+  font: inherit;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
+}
+.send, .danger, .bin, .tool, .link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--mail-radius-button, var(--app-radius-pill));
+  background: transparent;
+  color: var(--app-accent-deep, var(--app-accent));
+  font: inherit;
+  font-size: var(--one-type-action-size);
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+.send { min-width: 112px; padding-inline: 20px; background: var(--app-accent); color: var(--app-accent-fg, #fff); }
+.danger:first-child { margin-inline-start: -8px; }
+.danger { padding-inline: 8px; color: var(--app-destructive, #c62828); }
+.bin { width: 44px; margin-inline-start: auto; color: var(--app-secondary-label); }
+.tool { padding-inline: 4px; }
+.link { padding-inline: 4px; }
+:global(.dark) :is(.tool, .link) { color: #8cbaff; }
+:is(.send, .danger, .bin, .tool, .link):active:not(:disabled) { opacity: 0.75; }
+:is(.send, .danger, .bin, .tool, .link):disabled { opacity: 0.45; cursor: default; }
+:is(.send, .danger, .bin, .tool, .link, .body, .ask textarea, .when input, .line input, .line select):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+/* Inside the field, where the scrolling window cannot cut it off. */
+.line > :is(input, select):focus-visible { outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { :is(.send, .danger, .bin, .tool, .link) { transition: none; } }

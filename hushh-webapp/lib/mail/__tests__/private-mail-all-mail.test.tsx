@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
 
@@ -36,9 +36,6 @@ function Probe() {
       <p>{`lanes:${session.lanes.map((lane) => `${lane.mailbox.accountId}=${lane.error ? "error" : lane.brief?.coverage.messages ?? "waiting"}`).join(",")}`}</p>
       <button onClick={() => session.choose("A")}>choose A</button>
       <button onClick={() => session.choose("all")}>choose all</button>
-      <button onClick={() => session.focusMailbox("B")}>focus B</button>
-      <button onClick={() => session.handoff.put("B", "draft")}>put for B</button>
-      <button onClick={() => { (window as unknown as { taken: unknown[] }).taken = [session.handoff.take("A"), session.handoff.take("B"), session.handoff.take("B")]; }}>take</button>
     </>
   );
 }
@@ -82,20 +79,4 @@ it("a single mailbox is never All Mail", async () => {
   await screen.findByText("working:A");
   expect(screen.getByText("all:false")).toBeDefined();
   expect(screen.getByText("lanes:")).toBeDefined();
-});
-
-it("works in one mailbox without leaving All Mail, and hands a draft only to the mailbox it was asked for", async () => {
-  mocks.list.mockResolvedValue([box("A"), box("B")]);
-  mocks.brief.mockImplementation(async (mailbox: { account: string }) => brief(mailbox.account, 1));
-  render(<PrivateMailSessionProvider><Probe /></PrivateMailSessionProvider>);
-  await screen.findByText("lanes:A=1,B=1");
-  expect(screen.getByText("working:A")).toBeDefined();
-  fireEvent.click(screen.getByText("focus B"));
-  await screen.findByText("working:B");
-  expect(screen.getByText("all:true")).toBeDefined();
-
-  fireEvent.click(screen.getByText("put for B"));
-  act(() => fireEvent.click(screen.getByText("take")));
-  // Another mailbox gets nothing; the right one gets it once.
-  expect((window as unknown as { taken: unknown[] }).taken).toEqual([null, "draft", null]);
 });

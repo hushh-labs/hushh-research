@@ -349,7 +349,7 @@ function WorkflowCard({
             aria-busy={busy}
                 onClick={onSend}
               >
-                Send approved reply
+                Confirm and send
               </Button>
             ) : (
               <Button

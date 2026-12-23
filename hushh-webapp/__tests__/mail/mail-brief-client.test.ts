@@ -401,6 +401,16 @@ describe("what finishes a card", () => {
   });
 });
 
+describe("what an update is about", () => {
+  it("reads an order, a delivery or a payment, and leaves out anything else", () => {
+    const parsed = parseMailBrief({
+      ...brief(),
+      updates: [update({ topic: "order" }), update({ id: "upd_2", topic: "weather" }), update({ id: "upd_3" })],
+    });
+    expect(parsed.updates.map((item) => item.topic)).toEqual(["order", undefined, undefined]);
+  });
+});
+
 describe("how much each item matters", () => {
   it("reads the level the product gave, with its reason", () => {
     const parsed = parseMailBrief({

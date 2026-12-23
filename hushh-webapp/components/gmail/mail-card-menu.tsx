@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { dueReminderTime, localInstant } from "@/lib/mail/mail-reminder-model";
 import { BriefDialog, MenuItem, MenuList, WhenChoices, remindChoices, snoozeOptions } from "./mail-brief-menu";
+import brief from "./mail-brief.module.css";
 import styles from "./mail-reminders.module.css";
 
 export type CardActions = {
@@ -12,17 +13,23 @@ export type CardActions = {
   snooze: (card: AttentionItem, when: Date) => Promise<void>;
   /** Hide the card. It comes back only if there is something new to answer. */
   dismiss: (card: AttentionItem) => Promise<void>;
+  /** Undo a dismissal. */
+  restore: (card: AttentionItem) => Promise<void>;
   /** Add a reminder for the card's due date, as an ordinary reminder with a link to the email. */
   remindDue: (card: AttentionItem, when: Date) => Promise<void>;
   openEmail: (card: AttentionItem) => void;
   track?: (card: AttentionItem) => void;
+  /** Opens "Why this?". */
+  why?: (card: AttentionItem) => void;
   deleteEmail?: (card: AttentionItem) => void;
+  /** Marks what One tracks for this card done. Null when it is not one follow-up. */
+  done?: (card: AttentionItem) => (() => void) | null;
 };
 
 type Mode = "menu" | "snooze" | "remind";
 
 /**
- * What the owner can do with one card: snooze it, be reminded of its due date, open the email or
+ * What the owner can do with one card: ask why it is here, snooze it, be reminded of its due date, open the email or
  * dismiss it. Dismissing and snoozing never complete the request, send anything or change the email.
  */
 export function MailCardMenu({
@@ -32,6 +39,7 @@ export function MailCardMenu({
   canWrite,
   onUnlock,
   onClose,
+  onCloseAutoFocus,
 }: {
   card: AttentionItem | null;
   now: Date;
@@ -39,6 +47,7 @@ export function MailCardMenu({
   canWrite: boolean;
   onUnlock: () => void;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const [mode, setMode] = useState<Mode>("menu");
   const [busy, setBusy] = useState(false);
@@ -67,6 +76,7 @@ export function MailCardMenu({
       setBusy(false);
     }
   };
+  const finish = card && actions.done?.(card);
   const back = () => { setMode("menu"); setError(null); };
   const done = () => {
     if (busy) return;
@@ -82,14 +92,17 @@ export function MailCardMenu({
       }}
       title={mode === "snooze" ? "Snooze" : mode === "remind" ? "Remind me" : "More"}
       description={card?.title}
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       {card && mode === "menu" ? (
         <MenuList label="This card">
+          {finish ? <MenuItem label="Mark done" onSelect={() => { done(); finish(); }} testId="card-done" /> : null}
           <MenuItem label="Snooze" note="Hide it until later" onSelect={() => setMode("snooze")} testId="card-snooze" />
           {dueIsAhead && card.due ? (
             <MenuItem label="Remind me about the due date" note={card.due.label} onSelect={() => setMode("remind")} testId="card-remind" />
           ) : null}
-          <MenuItem label="View email" onSelect={() => { done(); actions.openEmail(card); }} testId="card-open-email" />
+          <MenuItem label="View conversation" onSelect={() => { done(); actions.openEmail(card); }} testId="card-open-email" />
+          {actions.why ? <MenuItem label="Why this?" onSelect={() => { done(); actions.why?.(card); }} /> : null}
           {actions.track ? <MenuItem label="Track" onSelect={() => { done(); actions.track?.(card); }} /> : null}
           {actions.deleteEmail ? <MenuItem label="Delete email" danger onSelect={() => { done(); actions.deleteEmail?.(card); }} /> : null}
           <MenuItem label="Dismiss" note="Hide it. This does not mark it done." danger disabled={busy} onSelect={() => void run(() => actions.dismiss(card))} testId="card-dismiss" />
@@ -105,7 +118,7 @@ export function MailCardMenu({
         <p className={styles.problem} role="alert">
           {error}{" "}
           {!canWrite ? (
-            <button type="button" className={styles.quiet} onClick={onUnlock}>
+            <button type="button" className={brief.link} onClick={onUnlock}>
               Unlock
             </button>
           ) : null}

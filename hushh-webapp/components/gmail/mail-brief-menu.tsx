@@ -14,17 +14,20 @@ export function BriefDialog({
   onOpenChange,
   title,
   description,
+  onCloseAutoFocus,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  onCloseAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }) {
   return (
     <AdaptiveDetailSurface
       open={open}
+      onCloseAutoFocus={onCloseAutoFocus}
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       onOpenChange={onOpenChange}
       title={title}
@@ -86,7 +89,8 @@ export function whenLabel(when: Date, now: Date = new Date()): string {
   return `${day}, ${time}`;
 }
 
-function localInput(when: Date): string {
+/** A time as a `datetime-local` field holds it. */
+export function localInput(when: Date): string {
   return new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
@@ -94,9 +98,12 @@ export type WhenOption = { key: string; label: string; note?: string; when: Date
 
 /** The standard "Later today / Tomorrow / Next week" options with the time each one means. */
 export function snoozeOptions(now: Date): WhenOption[] {
-  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).map((preset) => {
+  const tomorrow = snoozeEnds("tomorrow", now).getTime();
+  return (["later_today", "tomorrow", "next_week"] as SnoozePreset[]).flatMap((preset) => {
     const when = snoozeEnds(preset, now);
-    return { key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when };
+    // Late in the evening "Later today" is tomorrow morning, and on a Sunday so is "Next week".
+    if (preset !== "tomorrow" && when.getTime() === tomorrow) return [];
+    return [{ key: preset, label: SNOOZE_LABEL[preset], note: whenLabel(when, now), when }];
   });
 }
 

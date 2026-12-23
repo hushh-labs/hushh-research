@@ -7,13 +7,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MailHeader, type MailHeaderAccount } from "@/components/gmail/mail-header";
+import { MailboxProvider, MailboxSwitch, type MailHeaderAccount, type MailHeaderProps } from "@/components/gmail/mail-header";
 
 const box = (id: string, over: Partial<MailHeaderAccount> = {}): MailHeaderAccount => ({ id, email: `${id}@example.test`, ...over });
 
-function open(accounts: MailHeaderAccount[], extra: Partial<Parameters<typeof MailHeader>[0]> = {}) {
+function open(accounts: MailHeaderAccount[], extra: Partial<MailHeaderProps> = {}) {
   const handlers = { onChoose: vi.fn(), onAddAccount: vi.fn(), onReconnectAccount: vi.fn() };
-  render(<MailHeader email="a@example.test" attentionCount={4} accounts={accounts} selectedId="a" counts={{ a: 4, b: 2 }} {...handlers} {...extra} />);
+  render(<MailboxProvider value={{ email: "a@example.test", accounts, selectedId: "a", counts: { a: 4, b: 2 }, ...handlers, ...extra }}><MailboxSwitch /></MailboxProvider>);
   fireEvent.keyDown(screen.getByTestId("mail-account-chip"), { key: "Enter" });
   return handlers;
 }
@@ -35,11 +35,11 @@ describe("the mailbox menu", () => {
     expect(three.onChoose).not.toHaveBeenCalled();
   });
 
-  it("leads with All Mail when several mailboxes can be read, shows the total, and chooses it as all", async () => {
-    const menu = open([box("a"), box("b")], { email: "All Mail", selectedId: "all", allMail: { count: 6 } });
-    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("All Mail");
+  it("leads with All mailboxes when several mailboxes can be read, shows the total, and chooses it as all", async () => {
+    const menu = open([box("a"), box("b")], { email: "All mailboxes", selectedId: "all", allMail: { count: 6 } });
+    expect(screen.getByTestId("mail-account-chip")).toHaveTextContent("All mailboxes");
     const all = await screen.findByTestId("mail-account-all");
-    expect(all).toHaveTextContent("All Mail");
+    expect(all).toHaveTextContent("All mailboxes");
     expect(all).toHaveTextContent("6");
     // It is the first thing in the list, ahead of every mailbox, and is the one marked selected.
     const rows = await screen.findAllByRole("menuitemradio");
@@ -49,9 +49,13 @@ describe("the mailbox menu", () => {
     expect(menu.onChoose).toHaveBeenCalledWith("a");
   });
 
-  it("has no All Mail row for a single mailbox", async () => {
-    open([box("a")]);
-    await screen.findAllByTestId("mail-account-option");
-    expect(screen.queryByTestId("mail-account-all")).toBeNull();
+  it("shows nothing for a single mailbox, whose address would say nothing new, and nothing for none", () => {
+    const show = (accounts: MailHeaderAccount[]) => render(<MailboxProvider value={{ email: "a@example.test", accounts, selectedId: "a", onAddAccount: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
+    show([box("a")]);
+    expect(screen.queryByTestId("mail-account-chip")).toBeNull();
+    expect(screen.queryByText("a@example.test")).toBeNull();
+    cleanup();
+    show([]);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

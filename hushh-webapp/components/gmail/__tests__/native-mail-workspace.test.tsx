@@ -33,12 +33,13 @@ function projection(): NativeWorkspaceProjection {
 }
 beforeEach(() => { vi.clearAllMocks(); state.enabled = true; state.covered = false; state.held = true; state.mounted = 0; state.unmounted = 0; state.content = null; });
 describe("Mail presentation contract", () => {
-  it("keeps the existing effect-only saver mounted and binds the three authored workspaces", async () => {
+  it("keeps the existing effect-only saver mounted and binds the authored workspaces", async () => {
     const view = render(<NativeMailRoute model={model()} frame={{ current: null }}><Saver /><p>Complete React Mail</p></NativeMailRoute>);
     const content = projection();
     expect(state.active).toBe(true);
     expect(validNativeWorkspace(content)).toBe(true);
     expect(screen.getByText("Complete React Mail")).not.toBeVisible();
+    expect(content.tabs!.options.map(option => option.label)).toEqual(["Overview", "Follow-ups"]);
     const followups = content.tabs!.options.find(option => option.label === "Follow-ups")!;
     await act(async () => { await state.actions.get(followups.id)!(); });
     expect(state.select).toHaveBeenCalledWith("followups");

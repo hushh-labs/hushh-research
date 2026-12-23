@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { SurfaceInset, SurfaceStack } from "@/components/app-ui/surfaces";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MailHero } from "./mail-hero";
+import { MailTabs } from "./mail-sections";
 import mailStyles from "./mail-workspace.module.css";
 
 /**
@@ -20,7 +21,7 @@ export function GmailWorkspaceSkeleton({
   /** Match the workspace it stands in for; see GmailReceiptsPage. */
   titleVisuallyHidden?: boolean;
 } = {}) {
-  // The workspace can render its illustration before the vault is readable.
+  // The workspace can render its tabs and banner before the vault is readable.
   // Never guess a mailbox count, scan state or first connection here.
   if (titleVisuallyHidden) {
     return (
@@ -36,9 +37,10 @@ export function GmailWorkspaceSkeleton({
           <PageHeader title="Gmail" titleVisuallyHidden titleRole="agent" />
         </AppPageHeaderRegion>
         <AppPageContentRegion>
-          <MailHero variant="overview">
-            <h2>Your mail</h2>
-          </MailHero>
+          <div className={mailStyles.places} inert>
+            <MailTabs value="overview" />
+            <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+          </div>
         </AppPageContentRegion>
       </AppPageShell>
     );

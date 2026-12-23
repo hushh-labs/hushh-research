@@ -32,12 +32,10 @@ describe("the one badge on a card", () => {
 
   it("keeps every fact for Why this?, including the ones the badge did not need", () => {
     expect(cardNotes(important, { starred: true, important: true, reaction })).toEqual([
-      "Important: The renewal is due this week.",
-      "You starred this conversation.",
-      "Your mailbox marks it important too.",
-      "Maya reacted 👍.",
+      { label: "Important", text: "The renewal is due this week." },
+      { label: "Mailbox", text: "You starred this conversation. Your mailbox marks it important too. Maya reacted 👍." },
     ]);
-    expect(cardNotes(undefined, { important: true })).toEqual(["Your mailbox marks it important."]);
+    expect(cardNotes(undefined, { important: true })).toEqual([{ label: "Mailbox", text: "Your mailbox marks it important." }]);
     expect(cardNotes(undefined, undefined)).toEqual([]);
   });
 });
