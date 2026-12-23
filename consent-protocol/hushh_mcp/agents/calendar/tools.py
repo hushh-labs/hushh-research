@@ -4051,6 +4051,59 @@ def _opening_rollover_context(
     return {"rolls_to_next_day": False}
 
 
+_MAX_LISTED_INVITATIONS = 50
+_MAX_LISTED_GUESTS = 5
+_MAX_LISTED_CONFLICTS = 3
+_MAX_LISTED_DESCRIPTION_CHARS = 300
+_LISTED_INVITATION_FIELDS = (
+    "id",
+    "calendar_id",
+    "calendar_name",
+    "title",
+    "start",
+    "end",
+    "location",
+    "response_status",
+    "can_respond",
+    "is_recurring",
+    "has_attachments",
+    "conference_name",
+    "attendees_omitted",
+)
+
+
+def _listed_invitation(event: dict[str, Any], ordinal: int) -> dict[str, Any]:
+    """What One needs to list and compare an invitation. The card reads its own copy."""
+    listed = {
+        "ordinal": ordinal,
+        **{key: event[key] for key in _LISTED_INVITATION_FIELDS if event.get(key)},
+        # False matters here: it means this calendar cannot answer the invitation.
+        "can_respond": event.get("can_respond"),
+    }
+    organizer = event.get("organizer") or {}
+    listed["organizer"] = {
+        key: organizer[key] for key in ("displayName", "email") if organizer.get(key)
+    }
+    guests = [
+        a for a in event.get("attendees") or [] if not a.get("self") and not a.get("resource")
+    ]
+    listed["guest_count"] = len(guests)
+    listed["guests"] = [
+        a.get("display_name") or a.get("email") for a in guests[:_MAX_LISTED_GUESTS]
+    ]
+    conflicts = event.get("conflicts") or []
+    listed["conflict_count"] = len(conflicts)
+    listed["conflicts"] = [
+        {key: c.get(key) for key in ("title", "start", "end")}
+        for c in conflicts[:_MAX_LISTED_CONFLICTS]
+    ]
+    description = " ".join(str(event.get("description") or "").split())
+    if description:
+        listed["description"] = description[:_MAX_LISTED_DESCRIPTION_CHARS]
+        listed["description_truncated"] = len(description) > _MAX_LISTED_DESCRIPTION_CHARS
+    return listed
+
+
 async def calendar_invitations(
     tool_context: ToolContext,
     filter: Literal["pending", "responded", "all"] = "pending",
@@ -4097,7 +4150,18 @@ async def calendar_invitations(
             for e in result["events"]
             if filter == "all" or (e["response_status"] == "needsAction") == (filter == "pending")
         ]
-        offered = events[:250]
+        chosen = next(
+            (
+                e
+                for e in events
+                if selected_event_id
+                and (e["id"], e["calendar_id"]) == (selected_event_id, selected_calendar_id)
+            ),
+            None,
+        )
+        offered = events[:_MAX_LISTED_INVITATIONS]
+        if chosen is not None and chosen not in offered:
+            offered[-1] = chosen
         _remember_offer(
             tool_context,
             key=STATE_INVITATION_OFFER,
@@ -4128,7 +4192,11 @@ async def calendar_invitations(
         tool_context.state["hussh:pending_directive:calendar_invitations"] = directive
         return {
             "status": "completed",
-            "events": [{**e, "ordinal": i + 1} for i, e in enumerate(offered)],
+            "events": [
+                {**e, "ordinal": i} if e is chosen else _listed_invitation(e, i)
+                for i, e in enumerate(offered, start=1)
+            ],
+            "matching_count": len(events),
             "account_email": account,
             "start_at": result["start_at"],
             "end_at": result["end_at"],
@@ -4139,7 +4207,7 @@ async def calendar_invitations(
             "truncated": len(events) > len(offered),
             "complete": result["complete"],
             "directive": directive,
-            "message": "Invitations are shown inside this conversation. No response was changed. Conflicts listed here cover only that invited account; open_calendar_invitation checks every connected account. Use open_calendar_invitation to prepare the owner's requested decision; only their explicit browser confirmation can apply it.",
+            "message": "Invitations are shown inside this conversation. No response was changed. Each event here is a short version: conflict_count is complete, guest_count is too unless attendees_omitted, and calling this again with its calendar_id and id as selected_calendar_id and selected_event_id gives that one in full. When truncated, say how many of matching_count are listed and offer a shorter window. Conflicts listed here cover only that invited account; open_calendar_invitation checks every connected account. Use open_calendar_invitation to prepare the owner's requested decision; only their explicit browser confirmation can apply it.",
         }
 
     return await _run_calendar_read(
