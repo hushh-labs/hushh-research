@@ -139,7 +139,7 @@ it("halts in-place on Stop while running and renders a compact receipt on Close"
   fireEvent.click(stop);
   await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "halt", 1, expect.any(AbortSignal)));
   const close = await screen.findByRole("button", { name: "Close" });
-  expect(screen.getByRole("button", { name: "Resume agent" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Give control to One" })).toBeEnabled();
   fireEvent.click(close);
   await waitFor(() => expect(api.control).toHaveBeenCalledWith(binding, "cancel", 2, expect.any(AbortSignal)));
   expect(await screen.findByTestId("browser-compact-receipt")).toHaveTextContent("Browser task closed.");
@@ -762,6 +762,64 @@ describe("private browser control", () => {
     expect(api.watchFrames).not.toHaveBeenCalled();
   });
 
+  it("offers one handback after takeover and waits for confirmed agent ownership", async () => {
+    const wire = transport();
+    let confirm!: (receipt: ComputerUseSnapshot) => void;
+    wire.releaseControl = vi.fn(() => new Promise<ComputerUseSnapshot>((resolve) => { confirm = resolve; }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    const release = await screen.findByRole("button", { name: "Give control to One" });
+    expect(screen.queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("In control");
+    fireEvent.click(release);
+    expect(release).toBeDisabled();
+    expect(wire.releaseControl).toHaveBeenCalledWith(binding, 2, expect.any(AbortSignal));
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("In control");
+    await act(async () => confirm(snapshot({ controlEpoch: 3, revision: 3 })));
+    expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("One is browsing");
+    expect(screen.getByRole("button", { name: "Take control" })).toBeEnabled();
+    expect(wire.control).toHaveBeenCalledOnce();
+  });
+
+  it.each(["preview", "card"])("rechecks failed handback from the %s without replaying it", async (surface) => {
+    const wire = transport();
+    const owner = snapshot({ phase: "needs_owner", controlOwner: "owner", controlEpoch: 2, revision: 2 });
+    vi.mocked(wire.read).mockResolvedValueOnce(owner).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(owner);
+    vi.mocked(wire.control).mockRejectedValueOnce(new Error("lost receipt"))
+      .mockResolvedValueOnce(snapshot({ controlEpoch: 3, revision: 3 }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    if (surface === "preview") fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Give control to One" }));
+    const check = await screen.findByRole("button", { name: "Check again" });
+    await waitFor(() => expect(check).toBeEnabled());
+    expect(morphyToast.error).toHaveBeenCalledWith(expect.stringContaining("confirm handing control back"));
+    expect(wire.control).toHaveBeenCalledOnce();
+    expect(wire.control).toHaveBeenCalledWith(binding, "resume", 2, expect.any(AbortSignal));
+    expect(wire.read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Give control to One" })).toBeNull();
+    if (surface === "preview") expect(screen.getByTestId("browser-control-ownership-badge")).toHaveTextContent("Unconfirmed");
+    fireEvent.click(check);
+    fireEvent.click(await screen.findByRole("button", { name: "Give control to One" }));
+    expect(await screen.findByRole("button", { name: surface === "preview" ? "Take control" : "Stop" })).toBeEnabled();
+    expect(wire.control).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps handback blocked in both views until pending downloads are saved", async () => {
+    const wire = transport();
+    vi.mocked(wire.read).mockResolvedValue(snapshot({
+      phase: "needs_owner",
+      controlOwner: "owner",
+      downloads: [{ id: "1".repeat(32), name: "report.pdf", size: 12, sha256: "c".repeat(64), mimeType: "application/pdf" }],
+    }));
+    render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+    expect(await screen.findByRole("button", { name: "Give control to One" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Open browser" }));
+    expect(screen.getByRole("button", { name: "Give control to One" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Resume agent" })).toBeNull();
+    expect(wire.control).not.toHaveBeenCalled();
+  });
+
   it("closing the preview stops observation without silently handing control back", async () => {
     const api = transport();
     const context = { clearRect: vi.fn(), drawImage: vi.fn() };
@@ -770,7 +828,7 @@ describe("private browser control", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
     await waitFor(() => expect(api.watchFrames).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Take control" }));
-    await screen.findByRole("button", { name: "Resume agent" });
+    await screen.findByRole("button", { name: "Give control to One" });
     const signal = vi.mocked(api.watchFrames).mock.calls.at(-1)?.[1];
     act(() => fireEvent.click(screen.getByRole("button", { name: "Close browser preview" })));
     expect(signal?.aborted).toBe(true);
@@ -1393,7 +1451,7 @@ it("keeps Take control enabled and Review request visible on Browser tab during 
   );
   fireEvent.click(takeControl);
   await waitFor(() =>
-    expect(within(dock).getByRole("button", { name: "Resume agent" })).toBeEnabled(),
+    expect(within(dock).getByRole("button", { name: "Give control to One" })).toBeEnabled(),
   );
   view.unmount();
 });

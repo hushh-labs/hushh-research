@@ -13146,7 +13146,7 @@ html.native-android [data-agent-settled-row="true"] {
 /* Desktop Chat uses the viewport header rail and the account pane's 430px frame. */
 @media (min-width: 1024px) {
   :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-    :is([data-native-panel-group="profile"], [data-profile-preview]) {
+    :is([data-native-panel-group="profile"], [data-profile-preview], [data-agent-history-drawer], [data-chat-detail-pane][data-app-side-pane]) {
     --app-side-pane-max-width: 430px;
   }
 }
