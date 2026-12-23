@@ -449,11 +449,21 @@ export function SosPanel({
       className="flex min-w-0 w-full flex-col pb-6"
     >
       <header className="space-y-2">
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="ui-text-page-title">
-            SMS
-          </h1>
-          {!recipientsLoading && !noContacts ? (
+        <h1 className="ui-text-page-title">
+          SMS
+        </h1>
+        {noContacts ? (
+          <PageSubtitle data-location-type-role="row-description">
+            Send your location to emergency contacts.
+          </PageSubtitle>
+        ) : null}
+        {recipientsLoading && noContacts ? (
+          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
+        ) : noContacts ? null : (
+          <div className="flex items-center justify-between gap-3">
+            <RowDescription data-testid="sos-recipient-summary" className="min-w-0 flex-1 text-[color:var(--app-label)]">
+              Your SMS circle will receive an alert
+            </RowDescription>
             <button
               type="button"
               onClick={onEditContacts}
@@ -463,16 +473,8 @@ export function SosPanel({
             >
               Edit
             </button>
-          ) : null}
-        </div>
-        {noContacts ? (
-          <PageSubtitle data-location-type-role="row-description">
-            Send your location to emergency contacts.
-          </PageSubtitle>
-        ) : null}
-        {recipientsLoading && noContacts ? (
-          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
-        ) : null}
+          </div>
+        )}
       </header>
 
       {!active && recipientsLoading && noContacts ? (
