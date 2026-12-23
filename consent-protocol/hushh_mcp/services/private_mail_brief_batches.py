@@ -1560,7 +1560,15 @@ class _Run:
                     return
             if self.one_request and self.ledger.scan["state"] == "ready":
                 due = self.read_now or self.ledger.read_after <= self.wall()
-                if self.ledger.first_read and due:
+                if (
+                    self.ledger.first_read
+                    and due
+                    and (
+                        self.read_now
+                        or not self.ledger.read_after
+                        or await mail_group_read.first_read_again(self)
+                    )
+                ):
                     self.read_now = False
                     async for _ in self._read_waiting():
                         yield
@@ -1575,7 +1583,7 @@ class _Run:
             async for _ in self._follow_history():
                 yield
             if self.paused or not self.gap:
-                if not self.paused and self.one_request:
+                if not self.paused:
                     async for _ in mail_group_read.read_waiting(self):
                         yield
                 if not self.paused and not self.one_request:
