@@ -502,7 +502,9 @@ function Composer({ request, boxes, open, onClose, onDrafts }: MailComposerProps
   const still = busy !== null || writing !== null || Boolean(saved && !kept) || Boolean(readOnly);
   const cannotSave = unfinished ? "Finish the Cc or Bcc address to save it." : people.problem ? "Finish the To address to save it." : "";
   const when = sendAt ? Date.parse(sendAt) : null;
-  const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || (when !== null && !(when > Date.now()));
+  // A scheduled email carries no files, and a follow-up for someone else is an email of its own: neither can wait.
+  const cannotWait = when !== null && (files.length > 0 || Boolean(card && !bound));
+  const blocked = still || Boolean(card?.blocked) || attaching || reading || !hasRecipient || cannotWait || (when !== null && !(when > Date.now()));
   const about = card?.blocked ?? [card?.note, card?.draft && !written ? draftAge(card.draft) : ""].filter(Boolean).join(" ");
   const progress = (
     <>
