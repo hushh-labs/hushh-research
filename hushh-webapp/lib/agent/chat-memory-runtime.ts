@@ -91,6 +91,8 @@ export type MemoryRemovalResult = {
 
 const asksToForget = (message: ChatMemoryMessage) =>
   message.role === "user" && forgetRequest(message.content) !== null;
+const byConversation = (messages: readonly ChatMemoryMessage[]) =>
+  [...new Set(messages.map(message => message.conversationId))].map(id => messages.filter(message => message.conversationId === id));
 const clearlyAsksToForget = (message: ChatMemoryMessage) =>
   message.role === "user" && forgetRequest(message.content) === "clear";
 
@@ -467,14 +469,16 @@ export function createChatMemoryRuntime(deps: {
     return { ok: false, reason: "conflict" };
   }
 
-  /** A clear request to forget that did not reach the saved memory. */
-  function reportFailedRemoval(messages: readonly ChatMemoryMessage[], code: string, retrying = true): void {
+  /** Requests to forget that did not reach the saved memory. True when the owner is told. */
+  function reportFailedRemoval(messages: readonly ChatMemoryMessage[], code: string, retrying = true): boolean {
     // The owner was told it would be tried again, so giving up is news.
-    const untold = messages.filter(message => clearlyAsksToForget(message) && !(retrying && settledRemovals.has(key(message))));
-    if (!untold.length || !backsOff || !current()) return;
+    const untold = messages.filter(message => asksToForget(message) && !(retrying && settledRemovals.has(key(message))));
+    if (!untold.length || !backsOff || !current()) return false;
     for (const message of untold) settledRemovals.add(key(message));
-    void deps.onV2Removal?.({ conversationId: untold.at(-1)!.conversationId, clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null,
-      failure: { code, retrying } }).catch(() => undefined);
+    for (const asks of byConversation(untold))
+      void deps.onV2Removal?.({ conversationId: asks[0]!.conversationId, clear: asks.some(clearlyAsksToForget), request: "",
+        removalPages: [], previousMarkdown: "", markdown: null, failure: { code, retrying } }).catch(() => undefined);
+    return true;
   }
 
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
@@ -615,8 +619,9 @@ export function createChatMemoryRuntime(deps: {
       if (!result.success) { reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
       rejectedRuns = 0;
       if (dropped) {
-        reportFailedRemoval(snapshot.messages, `MEMORY_REWRITE_REJECTED:${dropped.split(":")[0]}`, false);
-        deps.onV2Dropped?.(dropped);
+        // Its notice says "say remember to try again", which is the wrong advice after a request to forget.
+        if (!reportFailedRemoval(snapshot.messages, `MEMORY_REWRITE_REJECTED:${dropped.split(":")[0]}`, false))
+          deps.onV2Dropped?.(dropped);
       } else {
         for (const message of snapshot.messages.filter(asksToForget)) settledRemovals.add(key(message));
       }
@@ -627,11 +632,12 @@ export function createChatMemoryRuntime(deps: {
             .catch(() => undefined);
         }
         // Not awaited: the next message must not wait for the private agent to answer.
-        const asks = snapshot.messages.filter(asksToForget);
-        // The rewrite can also name a request, in the owner's words, that our phrases miss.
-        if (!dropped && (asks.length || removalPages.length))
-          void deps.onV2Removal?.({ conversationId: (asks.at(-1) ?? snapshot.messages.at(-1)!).conversationId, clear: asks.some(clearlyAsksToForget),
-            request: asks.map(message => message.content).join("\n"), removalPages, previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
+        const chats = byConversation(snapshot.messages.filter(asksToForget));
+        if (!dropped) for (const asks of chats)
+          void deps.onV2Removal?.({ conversationId: asks[0]!.conversationId, clear: asks.some(clearlyAsksToForget),
+            // The rewrite does not say which chat a page was about, so with two chats it vouches for neither.
+            request: asks.map(message => message.content).join("\n"), removalPages: chats.length === 1 ? removalPages : [],
+            previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
       } else if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
           await deps.onConsolidated({

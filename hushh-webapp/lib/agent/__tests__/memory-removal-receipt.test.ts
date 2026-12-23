@@ -20,10 +20,9 @@ import { emptyMemoryV2, type MemoryV2OwnerRequest } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const failed = (why: string, retry = "I'll try again soon. ") =>
-  `I couldn't remove that from your memory. ${why} ${retry}You can also remove it yourself in Memory.`;
+const failed = (why: string, next = "One will try again soon.") => `Memory not removed. ${why} ${next}`;
 const UNSAFE = "The update didn't pass the safety check that protects your other facts, so nothing was changed.";
-const REMOVED = "I removed that from your memory.";
+const REMOVED = "Memory removed.";
 const FACT = "- Favourite flower is marigold";
 let markdown: string;
 let checkpoint: unknown;
@@ -112,7 +111,7 @@ describe("what the app says after One is asked to forget something", () => {
     await vi.waitFor(() => expect(said).toHaveLength(1));
     await runtime!.trigger("remember").catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve));
-    expect(heard()).toEqual([failed("Something went wrong on my side.")]);
+    expect(heard()).toEqual([failed("Something went wrong.")]);
     expect(said[0]!.failed).toBe(true);
     expect(mocks.pod).not.toHaveBeenCalled();
     // A second request that fails is news, even while the first still waits.
@@ -126,18 +125,18 @@ describe("what the app says after One is asked to forget something", () => {
     "uses a toast when %s", async (_case, open) => {
       if (open) openConversation = open; else closeChat();
       await say("Forget my favourite flower", () => { throw new Error("offline"); });
-      await vi.waitFor(() => expect(toasts()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]));
+      await vi.waitFor(() => expect(toasts()).toEqual(["Memory not removed. You can change it yourself in Memory."]));
       expect(said).toEqual([]);
     });
 
   it("says nothing was removed when the memory still holds every fact", async () => {
     await say("Forget my shoe size", (current) => current);
     await vi.waitFor(() => expect(heard()).toHaveLength(1));
-    expect(heard()[0]).toContain("I didn't remove any saved fact.");
+    expect(heard()[0]).toBe("No saved memory was removed.");
   });
 
-  const UPDATED = "I updated your memory. You can check what is saved in Memory.";
-  const NOTHING = "I didn't remove any saved fact. You can check what is saved in Memory.";
+  const UPDATED = "Memory updated.";
+  const NOTHING = "No saved memory was removed.";
   it.each([
     ["part of a line", "Forget that I like marigold", ["Likes roses, lilies and marigold"], ["Likes roses and lilies"], REMOVED],
     ["a line cut and reworded", "Forget my street", ["Lives at 12 Main Street, Pune"], ["Lives in Pune"], REMOVED],
@@ -187,18 +186,20 @@ describe("what the app says after One is asked to forget something", () => {
   it("still reports a batch that was given up when it held a request to forget", async () => {
     await say("Forget my favourite flower. I also moved to Goa.", () => "not a memory document");
     for (let run = 0; run < 2; run += 1) await runtime!.trigger("remember").catch(() => undefined);
-    await vi.waitFor(() => expect(dropped).toHaveBeenCalledOnce());
-    expect(heard()).toEqual([failed(UNSAFE), failed(UNSAFE, "")]);
+    await vi.waitFor(() => expect(said).toHaveLength(2));
+    expect(dropped).not.toHaveBeenCalled();
+    expect(heard()).toEqual([failed(UNSAFE), failed(UNSAFE, "You can change it yourself in Memory.")]);
   });
 
   it.each([
     ["POD_DEVICE_OFFLINE", "This device couldn't reach your private agent. Check your internet connection."],
+    ["POD_ADMISSION_REFUSED:503", "Your private agent didn't answer."],
     ["Failed to fetch", "Your private agent didn't answer."],
     ["OWNER_AI_KEY_REFUSED", "Your AI provider refused your key. Check it in your AI settings."],
     ["OWNER_AI_QUOTA_EXCEEDED", "Your AI provider says your key is out of quota for now."],
     ["MEMORY_REWRITE_UNAVAILABLE", "The AI that updates your memory didn't answer."],
     ["MEMORY_REWRITE_FAILED_503", "The AI that updates your memory didn't answer."],
-    ["secret detail from a server", "Something went wrong on my side."],
+    ["secret detail from a server", "Something went wrong."],
   ])("gives the reason for %s", async (code, why) => {
     await say("Forget my favourite flower", () => { throw new Error(code); });
     await vi.waitFor(() => expect(heard()).toEqual([failed(why)]));
@@ -220,10 +221,27 @@ describe("what the app says after One is asked to forget something", () => {
     await vi.waitFor(() => expect(heard()).toEqual([failed("Your memory was being changed somewhere else at the same time.")]));
   });
 
-  it("follows up on a request our phrases miss when the rewrite names it", async () => {
-    const ask = "My favourite flower is nobody's business, lose it";
-    await say(ask, forget, [{ page: "memory", action: "remove", quote: ask }]);
-    await vi.waitFor(() => expect(heard()).toEqual([REMOVED]));
+  it("also says so when a request that may not be about memory failed", async () => {
+    await say("Delete my shoe size", () => { throw new Error("MEMORY_REWRITE_UNAVAILABLE"); });
+    await vi.waitFor(() => expect(heard()).toEqual([
+      "Memory not updated. The AI that updates your memory didn't answer. One will try again soon."]));
+  });
+
+  it("answers each chat about its own request", async () => {
+    const heardIn = (chat: string) => said.filter((note) => note.conversationId === chat).map(({ text }) => text);
+    openConversation = null;
+    closeChat();
+    closeChat = sayMemoryRemovalsInChat((note) => { said.push(note); return true; });
+    mocks.replace.mockImplementationOnce(async () => ({ success: false }));
+    await say("Forget my favourite flower", forget, [{ page: "memory", action: "remove", quote: "Forget my favourite flower" }]);
+    await vi.waitFor(() => expect(said).toHaveLength(1));
+    await runtime!.registerSnapshot({ conversationId: "second",
+      messages: [{ id: "later", conversationId: "second", role: "user", content: "Forget my shoe size" }] });
+    await runtime!.trigger("remember");
+    await vi.waitFor(() => expect(heardIn("chat")).toEqual([failed("The change couldn't be saved."), REMOVED]));
+    await vi.waitFor(() => expect(heardIn("second")).toEqual([UPDATED]));
+    expect(memoryRemovalForAgent("chat")).toContain(REMOVED);
+    expect(memoryRemovalForAgent("second")).toContain(UPDATED);
   });
 
   it.each(["Delete that", "Delete my subscription"])("does not answer %j with what memory holds", async (ask) => {

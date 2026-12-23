@@ -45,7 +45,9 @@ export async function rewriteChatMemory(
       });
   if (!response.ok) {
     const code: unknown = (await response.json().catch(() => null))?.detail?.code;
-    throw new Error(typeof code === "string" ? code : `MEMORY_REWRITE_FAILED_${response.status}`);
+    if (typeof code === "string") throw new Error(code);
+    // The private agent gives a code for its own failures. A bare 502 to 504 came from in front of it.
+    throw new Error(privateOwner && response.status >= 502 && response.status <= 504 ? "POD_NOT_REACHED" : `MEMORY_REWRITE_FAILED_${response.status}`);
   }
   if (session.isCurrent && !session.isCurrent()) throw new Error("MEMORY_OWNER_CHANGED");
   const result: unknown = await response.json();

@@ -115,7 +115,9 @@ async def rewrite_memory(
             result = await rewrite_chat_memory(body, model=model)
         except Exception as exc:
             # The type only: a provider's text can contain private input.
-            logger.warning("pod_memory.rewrite_failed error=%s", type(exc).__name__)
+            logger.warning(
+                "pod_memory.rewrite_failed error=%s", type(exc.__cause__ or exc).__name__
+            )
             refusal = owner_ai_refusal(exc, model.provider)
             raise HTTPException(
                 503, detail=refusal or {"code": "MEMORY_REWRITE_UNAVAILABLE"}
