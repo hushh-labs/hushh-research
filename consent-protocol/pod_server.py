@@ -109,6 +109,7 @@ from hushh_mcp.services.pod_hub_client import (  # noqa: E402
     PodHubUnavailable,
     hub_base_url,
 )
+from hushh_mcp.services.pod_owner_receipts import receipts_stored, waiting_receipts
 from hushh_mcp.services.pod_platform import pod_revision_name  # noqa: E402
 from hushh_mcp.services.pod_self_registration import (  # noqa: E402
     pod_key_is_durable,
@@ -811,6 +812,9 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.info("pod.consent_binding_unavailable reason=%s", type(exc).__name__)
     if _APPLIED_TOMBSTONES:
         body["appliedTombstones"] = list(_APPLIED_TOMBSTONES)
+    receipts = await waiting_receipts()
+    if receipts:
+        body["ownerReceipts"] = receipts
     try:
         # The beat carries the pod's self-report of WHICH build it runs. That is the
         # one self-report the hub accepts: unlike a health claim it is checkable
@@ -845,6 +849,7 @@ async def _heartbeat_once(client: Any) -> bool:
     # The courier leg: owner-signed revocations the hub held while this pod was
     # unreachable. Verified here against this pod's own trust record, never taken
     # on the hub's word; see pod_session_authority.apply_pending_tombstones.
+    payload: Any = None
     try:
         payload = response.json() if callable(getattr(response, "json", None)) else None
         if isinstance(payload, dict) and payload.get("pendingTombstones"):
@@ -867,6 +872,8 @@ async def _heartbeat_once(client: Any) -> bool:
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 - the beat was recorded; courier work is best effort
         logger.warning("pod.tombstone_courier_failed %s", type(exc).__name__)
+    if receipts and isinstance(payload, dict):
+        await receipts_stored(payload.get("storedReceipts"))
     return True
 
 

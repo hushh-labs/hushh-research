@@ -363,6 +363,7 @@ async def _close_fences(store: ObjectStore) -> None:
     )
     from hushh_mcp.services.pod_memory_bank import MEMORY_BANK_RECORD_KEY  # noqa: PLC0415
     from hushh_mcp.services.pod_memory_document import MEMORY_DELETIONS_KEY, MEMORY_DOCUMENT_KEY
+    from hushh_mcp.services.pod_owner_receipts import OWNER_RECEIPTS_KEY
     from hushh_mcp.services.pod_recovery_projection import KEY as OWNER_PROJECTION
     from hushh_mcp.services.pod_recovery_projection import LEGACY_KEY as LEGACY_OWNER_PROJECTION
 
@@ -387,6 +388,7 @@ async def _close_fences(store: ObjectStore) -> None:
         PROPOSALS_PROJECTION,
         MEMORY_DOCUMENT_KEY,
         MEMORY_DELETIONS_KEY,
+        OWNER_RECEIPTS_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
     for key in (COMMANDS_OBJECT, MCP_OBJECT):

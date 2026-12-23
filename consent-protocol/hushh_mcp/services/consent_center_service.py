@@ -25,6 +25,7 @@ from hushh_mcp.services.drive_sharing_center_contributor import (
 from hushh_mcp.services.drive_sharing_center_contributor import (
     DriveSharingCenterContributor,
 )
+from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS, OWNER_RECEIPT_KIND
 from hushh_mcp.services.ria_iam_service import (
     IAMSchemaNotReadyError,
     RIAIAMPolicyError,
@@ -51,7 +52,7 @@ REQUESTER_IDENTITY_METADATA_KEYS: tuple[str, ...] = (
 # Audit rows that record something happening to a grant without changing its
 # state. History keeps them as events but never lets one decide a group's
 # status, label, or position.
-NON_TRANSITION_CONSENT_ACTIONS: frozenset[str] = frozenset({"EXPORT_READ"})
+NON_TRANSITION_CONSENT_ACTIONS: frozenset[str] = frozenset({"EXPORT_READ", *OWNER_RECEIPT_ACTIONS})
 
 
 def requester_identity_metadata(metadata: Any) -> dict[str, Any]:
@@ -1202,7 +1203,10 @@ class ConsentCenterService:
                 counterpart_type=counterpart_type,
             ),
             "allowed_next_action": self._map_next_action(status, "history"),
-            "issued_at": item.get("issued_at"),
+            # A receipt can reach the ledger long after what it records.
+            "issued_at": metadata.get("occurred_at_ms")
+            if metadata.get("audit_kind") == OWNER_RECEIPT_KIND
+            else item.get("issued_at"),
             "expires_at": item.get("expires_at"),
             "request_url": metadata.get("request_url"),
             "reason": metadata.get("reason"),
@@ -1352,6 +1356,9 @@ class ConsentCenterService:
             or "unknown"
         ).strip()
         parts = [counterpart_type, counterpart_id, cls._chain_subject(entry)]
+        if cls._metadata(entry.get("metadata")).get("audit_kind") == OWNER_RECEIPT_KIND:
+            # Their own row, not mixed with the agent's blocked access.
+            parts.append(OWNER_RECEIPT_KIND)
         return "|".join(part.lower() for part in parts if part)
 
     @staticmethod

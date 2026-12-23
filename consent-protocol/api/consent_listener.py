@@ -35,6 +35,7 @@ from hushh_mcp.services.consent_request_links import (
     build_consent_request_path,
     build_consent_request_url,
 )
+from hushh_mcp.services.pod_access_audit import OWNER_RECEIPT_ACTIONS
 from hushh_mcp.services.push_tokens_service import PUSH_TOKENS_FOR_USER_SQL, remove_stale_push_token
 from hushh_mcp.services.system_push_delivery import SYSTEM_PUSH_NOTIFICATION_TYPES
 
@@ -577,8 +578,9 @@ async def _handle_notify(payload_str: str):
         _notify_received_count += 1
         _last_notify_user_id = user_id
         _last_notify_action = action
-        if str(action).strip().upper() == "EXPORT_READ":
-            # An audit record of a grant being read, not a state change. The
+        if str(action).strip().upper() in {"EXPORT_READ", *OWNER_RECEIPT_ACTIONS}:
+            # An audit record of a grant being read, or the owner's receipt for
+            # something they took back, not a state change of a request. The
             # owner's history shows it; a push or stream frame would read as a
             # resolution and the app would count a pending request down.
             logger.info("Consent NOTIFY skipped user_id=%s action=%s", user_id, action)
