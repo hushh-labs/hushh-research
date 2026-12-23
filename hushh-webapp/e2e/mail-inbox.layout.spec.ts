@@ -257,7 +257,7 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       const search = page.getByRole(phone(page) ? "button" : "combobox", { name: "Search mail" });
       const found = (await search.boundingBox())!;
       // One row, right under the banner: every control is as tall as a finger, on one line, and says what it does.
-      const row1 = [mailMenu(page), page.getByRole("button", { name: "Select", exact: true }), ...(phone(page) ? [] : [page.getByRole("button", { name: "Compose" })])];
+      const row1 = [mailMenu(page), page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true"), page.getByRole("button", { name: "Select", exact: true }), ...(phone(page) ? [] : [page.getByRole("button", { name: "Compose" })])];
       for (const control of row1) {
         const at = (await control.boundingBox())!;
         expect([at.height, at.y + at.height / 2]).toEqual([44, found.y + found.height / 2]);
@@ -270,7 +270,7 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await expect(page.getByRole("navigation", { name: "Mail" })).toHaveCount(0);
       await expect(page.getByRole("tablist", { name: "Mail" }).getByRole("tab")).toHaveText(["Overview", "Inbox", "Follow-ups"]);
       await mailMenu(page).click();
-      // The lists, then how they look. Whose mail it is has its own filter above the list.
+      // The lists, then how they look. Whose mail it is has its own button beside this one.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
       await expect(items).toHaveCount(6);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
@@ -371,7 +371,7 @@ test("a mailbox chosen on one tab is followed by every place", async ({ page }) 
   await open(page, 1280, "light", 'data-boxes="2"');
   await expect(page.getByText("1 to 50 of 174")).toBeAttached();
   const switcher = page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true");
-  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it first among the filters.
+  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it beside the menu of lists.
   await goToMail(page, "Overview");
   const at = await switcher.boundingBox();
   await goToMail(page, "Follow-ups");
@@ -387,6 +387,20 @@ test("a mailbox chosen on one tab is followed by every place", async ({ page }) 
   }
   expect(await page.evaluate(() => [...new Set((window as unknown as { __mailInbox: { boxes: string[] } }).__mailInbox.boxes)])).toEqual(["home"]);
 });
+
+for (const width of [320, 390, 768]) {
+  test(`one mailbox of several is named above its list at ${width}px`, async ({ page }) => {
+    await open(page, width, "light", 'data-boxes="2"');
+    await page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true").click();
+    await page.getByRole("menuitemradio", { name: /neha\.home@example\.com/ }).click();
+    await expect(list(page).getByRole("listitem")).toHaveCount(40);
+    const button = page.getByRole("button", { name: "Mailbox neha.home@example.com. Change" }).locator("visible=true");
+    // A phone has room for the name only in the search box, which searches that mailbox.
+    await expect(phone(page) ? page.getByText("Search neha.home@example.com") : button.getByText("neha.home@example.com")).toBeVisible();
+    expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
 
 for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]] as const) {
   test(`choosing moves no name and hides no star at ${width}px in ${theme}`, async ({ page }, testInfo) => {

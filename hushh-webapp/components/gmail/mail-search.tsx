@@ -13,6 +13,7 @@ import { isFiltered, ME, type MailFilters } from "@/lib/mail/mail-filters";
 import { mailSearchQuery, searchLabel, type MailPeople, type MailPerson, type MailSearch } from "@/lib/mail/mail-search-model";
 import { MailInboxService } from "@/lib/services/mail-inbox-service";
 import { cn } from "@/lib/utils";
+import { useSeveralMailboxes } from "./mail-header";
 import workspace from "./mail-workspace.module.css";
 import styles from "./mail-search.module.css";
 
@@ -73,6 +74,8 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLButtonElement>(null);
   const prefix = useId();
+  // On a phone the button beside the box has no room for the name of the mailbox chosen.
+  const only = useSeveralMailboxes() && boxes.length === 1 ? boxes[0]!.address : null;
 
   // What is on screen is what the box says, however the search was started or changed.
   const shown = search ? searchLabel(search) : "";
@@ -207,7 +210,7 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
         <div className={cn(styles.field, styles.resting)}>
           <Search aria-hidden="true" />
           <button ref={field} type="button" className={styles.opener} aria-label={shown ? `Search mail, ${shown}` : "Search mail"} aria-haspopup="dialog" onClick={() => onOpenChange(true)}>
-            {shown || <span>Search mail</span>}
+            {shown || <span>{only ? `Search ${only}` : "Search mail"}</span>}
           </button>
           {search ? <button type="button" aria-label="Clear search" onClick={onClear}><X aria-hidden="true" /></button> : null}
         </div>
