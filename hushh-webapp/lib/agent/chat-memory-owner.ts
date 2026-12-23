@@ -624,9 +624,7 @@ export function ownerChatMemory(input: {
         ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
         : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
     },
-    onV2Removal: async (result) => {
-      if (current()) await reportMemoryRemoval(input.userId, result);
-    },
+    onV2Removal: (result) => reportMemoryRemoval(input.userId, result, current),
     onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
       const session = getSession();
       if (!session) return;

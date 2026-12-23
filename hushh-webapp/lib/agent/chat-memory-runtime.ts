@@ -8,6 +8,7 @@ import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoin
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
 import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
+import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
 
 export type ChatMemoryMessage = {
@@ -57,28 +58,6 @@ const PURE_EPHEMERAL_ACK_RE =
 const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
   /^(?:what(?:'s|\s+is)\s+on\s+my\s+calendar|check\s+my\s+(?:calendar|mail|email|gmail|drive|schedule|inbox)|show\s+(?:me\s+)?my\s+(?:calendar|schedule|emails?|inbox)|is\s+(?:my\s+|our\s+)?(?:gmail|calendar|drive|plaid|stripe)\s+connected|can\s+i\s+add\s+(?:one\s+more|another)\s+account|(?:let'?s\s+)?connect\s+(?:to\s+)?(?:gmail|calendar|drive|plaid|stripe)|(?:let'?s\s+)?(?:open|go\s+to)\s+[a-z0-9.-]+\.[a-z]{2,})[?.!\s]*$/i;
 
-const WORD = "(?: [\\w'’-]+)";
-/** "Delete my draft" is about the draft, and a match costs a model call. */
-const NOT_A_THING =
-  `(?!${WORD}{0,3} (?:drafts?|e-?mails?|messages?|files?|documents?|photos?|pictures?|meetings?|events?|reminders?|alarms?|tasks?|calls?|chats?|invites?|links?|cards?|accounts?)\\b(?! address))`;
-const FORGET_REQUESTS = [
-  "(?<!(?:n['’]t|\\bdont|\\bcant|not|\\bnever)(?: ever| you| to)? )forget",
-  "bhool\\s+ja(?:o|na)?",
-  `(?:delete|remove|erase)${WORD}{0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))`,
-  `(?:delete|remove|erase)${NOT_A_THING} my${WORD}`,
-  `clear${WORD}{0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes))`,
-  `(?:drop|wipe)${WORD}{1,6} from (?:(?:my |your )?(?:memory|memories|wiki|notes|profile)|what you (?:know|saved|remember))`,
-  `(?:stop|quit) (?:remembering|memori[sz]ing|(?:bringing up|mentioning|saving|storing|keeping)${NOT_A_THING} my)`,
-  `(?:you (?:no longer need|(?:don['’]?t|do not) (?:need|have))|no need) to (?:remember (?:that|this|it)|(?:keep|remember|store|save)${NOT_A_THING} (?:my|(?:where|when|what|who|how) (?:i|my)))`,
-  // Not "I don't remember my password anymore", which asks for nothing.
-  `(?<!\\b(?:i|we|they|he|she) )(?:never(?: ever)? bring up my|(?:never|don['’]?t|do not)(?: ever)? (?:bring up|mention|remember)${WORD}{1,6} (?:again|anymore|any more))`,
-].join("|");
-
-export const EXPLICIT_MEMORY_DELETE_CUE_RE = new RegExp(
-  `\\b(?:${FORGET_REQUESTS}|(?:delete|remove|erase)${NOT_A_THING} (?:that|this|it)|(?:hata|mita)\\s+do)\\b`, "i");
-/** "Delete that" may not be about memory, so it does not hear that nothing was removed. */
-const CLEAR_FORGET_RE = new RegExp(`\\b(?:${FORGET_REQUESTS}|memory)\\b`, "i");
-
 export const MULTILINGUAL_MEMORY_MUTATION_CUE_RE =
   /\byaad\s+rakh(?:na|o|le|lena)?\b/i;
 
@@ -95,16 +74,21 @@ const QUESTION_LEAD_RE =
   /^(?:what|who|when|where|why|how|which|is|are|do|does|did|can|could|would|should)\b/i;
 
 export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
-  return hasExplicitMemoryAsk(text) || EXPLICIT_MEMORY_DELETE_CUE_RE.test(text);
+  return hasExplicitMemoryAsk(text) || forgetRequest(text) !== null;
 }
 
 /** What became of an owner's request to forget something. Null markdown: it was not saved. */
-export type MemoryRemovalResult = { clear: boolean; previousMarkdown: string; markdown: string | null };
+export type MemoryRemovalResult = {
+  clear: boolean;
+  /** The owner's words that asked for it, and the pages the rewrite says they were about. */
+  request: string; removalPages: readonly string[];
+  previousMarkdown: string; markdown: string | null;
+};
 
 const asksToForget = (message: ChatMemoryMessage) =>
-  message.role === "user" && EXPLICIT_MEMORY_DELETE_CUE_RE.test(message.content);
+  message.role === "user" && forgetRequest(message.content) !== null;
 const clearlyAsksToForget = (message: ChatMemoryMessage) =>
-  asksToForget(message) && CLEAR_FORGET_RE.test(message.content);
+  message.role === "user" && forgetRequest(message.content) === "clear";
 
 /**
  * Detects personal memory mutations that should trigger immediate background
@@ -200,8 +184,8 @@ export function createChatMemoryRuntime(deps: {
   let retryAt = 0;
   let rejectedRuns = 0;
   let backsOff = false;
-  // A removal that keeps failing is reported once, not at every retry.
-  const toldFailures = new Set<string>();
+  // Removals not to report as failed: saved already, or reported once and still being retried.
+  const settledRemovals = new Set<string>();
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
   const withdrawnConversations = new Set<string>();
@@ -478,10 +462,10 @@ export function createChatMemoryRuntime(deps: {
 
   /** A clear request to forget that did not reach the saved memory. */
   function reportFailedRemoval(messages: readonly ChatMemoryMessage[]): void {
-    const untold = messages.filter(message => clearlyAsksToForget(message) && !toldFailures.has(key(message)));
+    const untold = messages.filter(message => clearlyAsksToForget(message) && !settledRemovals.has(key(message)));
     if (!untold.length || !backsOff || !current()) return;
-    for (const message of untold) toldFailures.add(key(message));
-    void deps.onV2Removal?.({ clear: true, previousMarkdown: "", markdown: null }).catch(() => undefined);
+    for (const message of untold) settledRemovals.add(key(message));
+    void deps.onV2Removal?.({ clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null }).catch(() => undefined);
   }
 
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
@@ -579,6 +563,7 @@ export function createChatMemoryRuntime(deps: {
         throw new Error("Memory preparation returned no document.");
       let nextMarkdown = proposed.markdown;
       let changedPages: readonly string[] = [];
+      let removalPages: readonly string[] = [];
       let dropped: string | null = null;
       if (format === "v2") {
         const verdict = validateMemoryV2Rewrite({ previous: currentMarkdown, proposed: proposed.markdown, mode: "chat",
@@ -597,6 +582,7 @@ export function createChatMemoryRuntime(deps: {
         } else {
           nextMarkdown = verdict.markdown;
           changedPages = verdict.changedPages;
+          removalPages = verdict.removalPages;
         }
       }
       const checkpoint = structuredClone(snapshot.checkpoint);
@@ -619,8 +605,10 @@ export function createChatMemoryRuntime(deps: {
       if (!result.success) { reportFailedRemoval(pending.messages); return false; }
       rejectedRuns = 0;
       if (dropped) {
-        if (snapshot.messages.some(clearlyAsksToForget)) reportFailedRemoval(snapshot.messages);
-        else deps.onV2Dropped?.(dropped);
+        reportFailedRemoval(snapshot.messages);
+        deps.onV2Dropped?.(dropped);
+      } else {
+        for (const message of snapshot.messages.filter(asksToForget)) settledRemovals.add(key(message));
       }
       const markdownChanged = nextMarkdown.trim() !== snapshot.memory.markdown.trim();
       if (format === "v2") {
@@ -629,9 +617,10 @@ export function createChatMemoryRuntime(deps: {
             .catch(() => undefined);
         }
         // Not awaited: the next message must not wait for the private agent to answer.
-        if (!dropped && snapshot.messages.some(asksToForget))
-          void deps.onV2Removal?.({ clear: snapshot.messages.some(clearlyAsksToForget),
-            previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
+        const asks = snapshot.messages.filter(asksToForget);
+        if (!dropped && asks.length)
+          void deps.onV2Removal?.({ clear: asks.some(clearlyAsksToForget),
+            request: asks.map(message => message.content).join("\n"), removalPages, previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
       } else if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
           await deps.onConsolidated({
