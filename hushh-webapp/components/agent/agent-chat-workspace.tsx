@@ -93,8 +93,10 @@ import {
   calendarRunsWhenAsked,
   tapToConfirm,
 } from "@/lib/agent/typed-confirmation";
-import { approvalTier } from "@/lib/agent/approval-policy";
+import { ALWAYS_ALLOW_LABELS, alwaysAllowCategory, approvalTier, type AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import { createTodo } from "@/lib/services/todo-list-pkm-service";
+import { alwaysAllowToTurnOff, isAlwaysAllowed, readAlwaysAllow, setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
+import { AlwaysAllowToggle, AutoAllowedNote } from "@/components/agent/always-allow";
 import { isChatConnectionAction, runChatConnectionAction } from "@/lib/agent/chat-connection-actions";
 import { AskProposalMessageContext, AskProposalRegistryContext, openAskProposals, type AskProposalRegistry } from "@/lib/agent/ask-proposal-registry";
 import {
@@ -2952,6 +2954,8 @@ export function AgentChatWorkspace({
     stagedAtMs: number;
   } | null>(null);
   const turnCountRef = useRef(0);
+  // The connection card "Always allow" is sending, so its receipt can say so.
+  const standingConnectCardRef = useRef<string | null>(null);
   // The one record of where each person on a connection card stands. The ref answers a second
   // tap or a typed "no" before React renders; both always change together.
   const [connectStatuses, setConnectStatuses] = useState<ConnectCardStatuses>(NO_CONNECT_STATUSES);
@@ -5213,10 +5217,14 @@ export function AgentChatWorkspace({
   const [locationSendHost, setLocationSendHost] = useState<HTMLDivElement | null>(null);
   const locationReply = useRef<{ proposalId: string; handle: LocationConversationReply } | null>(null);
   // Information request cards register here, so a typed yes has one route to them.
+  const standingAsksRef = useRef(new Set<string>());
+  const standingAskNoteRef = useRef<(personName: string) => void>(() => undefined);
   const askProposalsRef = useRef<AskProposalRegistry>({
     ownerId: null,
     get conversationId() { return conversationIdRef.current; },
     open: new Map(),
+    claimStanding: (messageId) => standingAsksRef.current.delete(messageId),
+    onStandingSend: (personName) => standingAskNoteRef.current(personName),
   });
   askProposalsRef.current.ownerId = applicationOwnerId;
   const rememberLocationReply = useCallback((proposalId: string, handle: LocationConversationReply | null) => {
@@ -9120,6 +9128,7 @@ export function AgentChatWorkspace({
       renderAsPlainAssistantMessage: true,
       actionReceipt: "completed",
       actionArea: "connection",
+      ...(proposalId && standingConnectCardRef.current === proposalId ? { autoAllowed: "connect_requests" as const } : {}),
     });
   };
 
@@ -9186,6 +9195,19 @@ export function AgentChatWorkspace({
   const sendAllFromConnectCard = (pending: NonNullable<typeof pendingAppAction>, people: ConnectCardPerson[]) => {
     for (const person of people) void sendFromConnectCard(pending, person);
   };
+
+  // "Always allow connection requests": the server saw the owner ask to connect, and this
+  // device holds the same choice. Someone a meeting only needs still gets the card.
+  useEffect(() => {
+    const card = pendingAppAction && connectPersonCard(pendingAppAction.event.actionId, pendingAppAction.event.slots);
+    if (!pendingAppAction || !card || pendingAppAction.finishing || pendingAppAction.event.alwaysAllowed !== true ||
+        card.resume || card.otherQuestion || !isAlwaysAllowed(applicationOwnerId, "connect.send_request") ||
+        standingConnectCardRef.current === pendingAppAction.event.callId) return;
+    standingConnectCardRef.current = pendingAppAction.event.callId;
+    sendAllFromConnectCard(pendingAppAction, card.people.filter((person) => person.relationship === "none"));
+    // One attempt per card; the send functions read their state from refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applicationOwnerId, pendingAppAction]);
 
   /**
    * A new turn takes a connection card off screen: One shows it again if it still applies, and
@@ -9293,6 +9315,16 @@ export function AgentChatWorkspace({
     // With nothing to answer, or another question open, the words are for One.
     return { pending, id, unanswered, forOne: !asked.length || card.otherQuestion || Boolean(pending.finishing) };
   };
+
+  standingAskNoteRef.current = (personName) => appendMessage({
+    id: `msg-${Date.now()}-auto-ask-${crypto.randomUUID()}`,
+    role: "assistant",
+    text: `Sending your request to ${personName}.`,
+    ...stampNow(),
+    status: "done",
+    renderAsPlainAssistantMessage: true,
+    autoAllowed: "info_requests",
+  });
 
   /**
    * The one place a typed yes or no reaches a waiting card. The composer text is the person's
@@ -9703,6 +9735,7 @@ export function AgentChatWorkspace({
     // Owner-requested navigation and chat changes wait for the reply to settle.
     const afterReply: AgentChatToolEvent[] = [];
     /** Requests in this turn that "Always allow" covers, by call. */
+    const standingKinds = new Map<string, AlwaysAllowCategory>();
     /** A Calendar event with no guests, created once the reply settles. */
     let askedCalendarEvent: (SpecialistDirectiveEvent & { sourceAssistantMessageId: string }) | null = null;
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
@@ -11092,7 +11125,7 @@ export function AgentChatWorkspace({
         if (vaultToken) enqueueCalendarDirective(calendarEvent, vaultToken, userId, { asked: true });
         else setPendingSpecialistDirective(calendarEvent);
       }
-      const asked = queued.filter((event) => event.autoRun === true);
+      const asked = queued.filter((event) => event.autoRun === true || standingKinds.has(event.callId));
       for (const event of asked) {
         if (turnStopped || !reviewIsCurrent()) return;
         const result = await executeFrontendTool(event).catch(() => null);
@@ -11100,14 +11133,17 @@ export function AgentChatWorkspace({
         const done = result?.status === "succeeded";
         const summary = result?.resultSummary ||
           (done || result?.status === "started" ? "Done." : "I couldn’t do that. Try again in a moment.");
+        const kind = standingKinds.get(event.callId);
+        // Sent without a card, so the receipt carries the exact words.
+        const sentText = kind === "direct_messages" && done ? directMessageProposal(event.slots ?? {})?.body : null;
         appendMessage({
           id: `msg-${Date.now()}-asked-${crypto.randomUUID()}`,
           role: "assistant",
-          text: summary,
+          text: sentText ? `${summary}\n\n“${sentText}”` : summary,
           ...stampNow(),
           status: "done",
           renderAsPlainAssistantMessage: true,
-          ...(done ? { actionReceipt: "completed" as const } : {}),
+          ...(done ? { actionReceipt: "completed" as const, ...(kind ? { autoAllowed: kind } : {}) } : {}),
         });
       }
       const pending = queued.filter((event) => !asked.includes(event));
@@ -12180,6 +12216,9 @@ export function AgentChatWorkspace({
             // "Tap to confirm" is the owner's own setting, so it wins over running by itself.
             const toolEvent = arrived.autoRun && readVoicePreferences(userId).requireTapConfirmation
               ? { ...arrived, autoRun: undefined, requiresConfirmation: true } : arrived;
+            const standing = toolEvent.alwaysAllowed && toolEvent.actionId !== "connect.send_request" &&
+              isAlwaysAllowed(userId, toolEvent.actionId) && nativeActionReview(toolEvent.actionId!, toolEvent.slots ?? {})
+              ? alwaysAllowCategory(toolEvent.actionId) : null;
             if (toolEvent.raw?.toolName !== "propose_style_settings")
               appendDebugEvent(debugTurnId, "tool_waiting", toolEvent);
             const silentMemoryTool = isSilentMemoryToolEvent(toolEvent);
@@ -12229,8 +12268,9 @@ export function AgentChatWorkspace({
             );
             // The owner asked in their own message and the server cleared the
             // card: open it once the reply settles, so leaving Chat keeps it.
-            if (toolEvent.actionId && runsAfterReply(toolEvent, isParkedNavigation)) {
+            if (toolEvent.actionId && (standing || runsAfterReply(toolEvent, isParkedNavigation))) {
               if (executedToolCalls.has(toolEvent.callId)) return;
+              if (standing) standingKinds.set(toolEvent.callId, standing);
               executedToolCalls.add(toolEvent.callId);
               afterReply.push(toolEvent);
               return;
@@ -12572,6 +12612,8 @@ export function AgentChatWorkspace({
             if (streamAbortController.signal.aborted) return;
             turnHasRenderedAnswer = true;
             finalizationWatchdog.noteProgress();
+            if ("proposal" in structuredExperience && structuredExperience.proposal &&
+                "alwaysAllowed" in structuredExperience.proposal) standingAsksRef.current.add(assistantMessageId);
             const stableId =
               eventId || `${assistantMessageId}:${structuredExperience.type}`;
             updateMessage(assistantMessageId, (message) => {
@@ -15129,6 +15171,14 @@ export function AgentChatWorkspace({
       return false;
     }
     const [submittedText = "", ...attachmentTexts] = kept;
+    const allowed = readAlwaysAllow(applicationOwnerId);
+    const turnOff = !attachments.length && !mediaAttachments.length ? alwaysAllowToTurnOff(submittedText, allowed) : null;
+    if (turnOff) {
+      for (const kind of turnOff) setAlwaysAllow(applicationOwnerId, kind, false);
+      echoTypedReply(submittedText.trim(), "always-allow-off");
+      replyInChat(`One will ask you again before sending ${turnOff.map((kind) => ALWAYS_ALLOW_LABELS[kind]).join(" and ")}.`);
+      return true;
+    }
     const activeLocation = liveLocationCard();
     if (directLocationComposer && submittedText === typedText && !attachments.length && locationChatScreenActive.current &&
         !isStreaming && !isChatLoading && !pendingSpecialistDirective && !pendingMcpReviewsRef.current.length &&
@@ -19418,6 +19468,7 @@ export function AgentChatWorkspace({
                         }
                       }}
                     />
+                    {message.autoAllowed ? <AutoAllowedNote ownerId={applicationOwnerId} category={message.autoAllowed} /> : null}
                     </AskProposalMessageContext.Provider>
                     </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>
@@ -19622,6 +19673,7 @@ export function AgentChatWorkspace({
                     statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pendingAppAction), person)}
                     onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}
                     onDecline={(people) => { answerConnectCard(pendingAppAction, people, { kind: "declined" }); }}
+                    footer={<AlwaysAllowToggle ownerId={applicationOwnerId} category="connect_requests" />}
                     onOpenConnect={() => router.push(ROUTES.CONNECT)}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}
@@ -19632,6 +19684,10 @@ export function AgentChatWorkspace({
                     }
                     details={pendingAppAction.details}
                     confirmLabel={pendingAppAction.event.label || "Run"}
+                    footer={(() => {
+                      const kind = alwaysAllowCategory(pendingAppAction.event.actionId);
+                      return kind ? <AlwaysAllowToggle ownerId={applicationOwnerId} category={kind} /> : null;
+                    })()}
                     busy={appActionBusy}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}
