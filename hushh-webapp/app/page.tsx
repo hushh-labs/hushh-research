@@ -12,6 +12,7 @@ import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, ROUTES } from "@/lib/navigation/routes";
+import { buildLoginHrefWithAttribution } from "@/lib/referral/attribution-handoff";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { AuthService } from "@/lib/services/auth-service";
 import { VaultService } from "@/lib/services/vault-service";
@@ -195,7 +196,7 @@ function HomeContent() {
     }
     return (
       <div data-guest-entry-fallback="" className="contents">
-        <IntroStep onLogin={() => router.push(loginUrl)} />
+        <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
       </div>
     );
   }
@@ -260,7 +261,7 @@ function HomeContent() {
           authState="anonymous"
           dataState="loaded"
         />
-        <IntroStep onLogin={() => router.push(loginUrl)} />
+        <IntroStep onLogin={() => router.push(buildLoginHrefWithAttribution(loginUrl))} />
       </>
   );
 }
