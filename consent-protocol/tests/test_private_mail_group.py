@@ -47,6 +47,7 @@ def _clean(monkeypatch):
 @pytest.fixture
 def switch(monkeypatch):
     monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "true")
+    monkeypatch.setenv("MAIL_OVERVIEW_AI_REQUESTS", "1")
 
 
 # -- the policy ----------------------------------------------------------------------------------
@@ -404,6 +405,7 @@ async def test_several_follow_ups_cost_one_request(monkeypatch, switch):
 @joined
 @pytest.mark.asyncio
 async def test_with_the_switch_off_new_mail_is_read_at_once(monkeypatch):
+    monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "false")
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     questions(box, 1)
