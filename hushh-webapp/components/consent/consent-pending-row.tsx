@@ -30,6 +30,7 @@ import {
   consentEntryInformationLabel,
   consentInformationLabel,
 } from "@/lib/consent/consent-owner-copy";
+import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
 import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { cn } from "@/lib/utils";
@@ -145,7 +146,7 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Decline"
+        aria-label={CONSENT_DECISION_LABELS.decline}
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();
@@ -159,7 +160,7 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Allow"
+        aria-label={CONSENT_DECISION_LABELS.allow}
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();
