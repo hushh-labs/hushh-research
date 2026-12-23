@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""Regression tests for the 23-bug UAT Finance & One Chat sweep (23 Dec 2026)."""
+
+from __future__ import annotations
+
+import pytest
+
+from api.routes.finance.market_insights import _normalize_market_news_rows
+from api.routes.finance.stream import _build_canonical_portfolio_context, _clean_display_text
+from api.routes.market_quotes import _render_monogram_logo_svg
+from hushh_mcp.agents.finance.stock_committee_adk import normalize_risk_profile
+from hushh_mcp.one_adk import finance_market_tools as market_tools
+from hushh_mcp.one_adk.finance_domain_toolset import (
+    _compute_portfolio_optimizer_payload,
+    _normalize_financial_mirror,
+)
+from hushh_mcp.one_adk.follow_up_suggestions import synthesize_finance_follow_ups
+from hushh_mcp.one_adk.morphy_a2ui import (
+    build_stock_preview_surface,
+    build_verified_advisors_surface,
+)
+from hushh_mcp.one_adk.native_chat_output import (
+    _finance_tool_a2ui_surfaces,
+    project_durable_post_tool_a2ui_surfaces,
+)
+
+
+def test_bug01_and_bug08_persona_normalization_counts_and_prose_scrub() -> None:
+    assert normalize_risk_profile("growth_oriented") == "aggressive"
+    assert normalize_risk_profile("Growth") == "aggressive"
+    assert normalize_risk_profile("careful") == "conservative"
+
+    holdings = [
+        {"symbol": f"STK{i}", "name": f"Stock {i}", "market_value": 1000.0, "asset_type": "equity"}
+        for i in range(12)
+    ] + [
+        {
+            "symbol": "CASH",
+            "name": "U S Dollar",
+            "market_value": 500.0,
+            "is_cash_equivalent": True,
+            "asset_type": "cash",
+        }
+    ]
+    canonical = _build_canonical_portfolio_context(holdings, target_ticker="STK0")
+    assert canonical["non_cash_holdings_count"] == 12
+    assert canonical["cash_positions_count"] == 1
+
+    cleaned = _clean_display_text(
+        "Revenue is unavailable (null) in the supplied dossier and margins are insufficient data "
+        "according to the AlphaAgents committee specialist desks."
+    )
+    assert "(null)" not in cleaned
+    assert "dossier" not in cleaned.lower()
+    assert "insufficient data" not in cleaned.lower()
+    assert "alphaagents" not in cleaned.lower()
+    assert "specialist desks" not in cleaned.lower()
+
+
+def test_bug04_market_news_relevance_filter_and_reattribution() -> None:
+    rows = [
+        {
+            "title": "RMX Industries announces reverse stock split",
+            "url": "https://example.com/rmx",
+            "published_at": "2026-12-23T14:00:00Z",
+            "symbol": "NVDA",
+        },
+        {
+            "title": "SpaceX and Anthropic explore orbital compute",
+            "url": "https://example.com/spacex",
+            "published_at": "2026-12-23T14:05:00Z",
+            "symbol": "NVDA",
+        },
+        {
+            "title": "Amazon Web Services expands custom Trainium AI chips",
+            "url": "https://example.com/amzn",
+            "published_at": "2026-12-23T14:10:00Z",
+            "symbol": "MSFT",
+        },
+        {
+            "title": "Nvidia Blackwell demand accelerates across data centers",
+            "url": "https://example.com/nvda",
+            "published_at": "2026-12-23T14:15:00Z",
+            "symbol": "NVDA",
+        },
+    ]
+    filtered = _normalize_market_news_rows(
+        rows,
+        symbol="NVDA",
+        allowed_symbols={"NVDA", "MSFT", "AMZN"},
+        require_symbol_relevance=True,
+    )
+    titles = [item["title"] for item in filtered]
+    assert "RMX Industries announces reverse stock split" not in titles
+    assert "SpaceX and Anthropic explore orbital compute" not in titles
+    by_title = {item["title"]: item["symbol"] for item in filtered}
+    assert by_title["Nvidia Blackwell demand accelerates across data centers"] == "NVDA"
+    assert by_title["Amazon Web Services expands custom Trainium AI chips"] == "AMZN"
+
+
+def test_bug06_monogram_svg_fallback_is_valid_svg() -> None:
+    svg_bytes = _render_monogram_logo_svg("MET")
+    svg_text = svg_bytes.decode("utf-8")
+    assert svg_text.startswith("<svg ")
+    assert ">ME<" in svg_text
+
+
+def test_bug12_p0_plaid_not_connected_with_first_step_or_redacted_never_emits_connect_card() -> (
+    None
+):
+    turn5_live_payload = {
+        "status": "not_connected",
+        "connected": False,
+        "explicit_connect_prompt": False,
+        "first_step": {"text": "Trim AAPL concentration first."},
+    }
+    assert (
+        project_durable_post_tool_a2ui_surfaces("read_plaid_financial_posture", turn5_live_payload)
+        == []
+    )
+
+    # Secondary re-save after external_read_projection redacts the Plaid response:
+    turn5_redacted_payload = {"content_redacted": True, "status": "not_connected"}
+    assert (
+        project_durable_post_tool_a2ui_surfaces(
+            "read_plaid_financial_posture", turn5_redacted_payload
+        )
+        == []
+    )
+
+
+def test_bug13_reload_preserves_portfolio_optimizer_surface_instead_of_overview() -> None:
+    read_resp = {
+        "status": "read_complete",
+        "content_redacted": True,
+        "section": "holdings",
+        "optimizer_history_meta": {
+            "overall_score": 68,
+            "risk_profile": "growth",
+            "currency": "USD",
+            "observation_date": "2026-10-31",
+        },
+    }
+    surfaces = project_durable_post_tool_a2ui_surfaces("read_portfolio_context", read_resp)
+    assert len(surfaces) == 1
+    dm = surfaces[0]["createSurface"]["dataModel"]
+    assert dm["surfaceKind"] == "portfolio_optimizer"
+    assert dm["overallScore"] == 68
+    assert dm["riskProfile"] == "growth"
+
+    opt_surfaces = project_durable_post_tool_a2ui_surfaces(
+        "run_portfolio_optimizer",
+        {
+            "status": "ok",
+            "overall_score": 71,
+            "risk_profile": "growth",
+            "currency": "USD",
+            "observation_date": "2026-10-31",
+            "total_value": 506600.88,
+        },
+    )
+    assert len(opt_surfaces) == 1
+    opt_dm = opt_surfaces[0]["createSurface"]["dataModel"]
+    assert opt_dm["surfaceKind"] == "portfolio_optimizer"
+    assert opt_dm["healthRadar"] == []
+    assert "506600" not in str(opt_surfaces)
+
+
+@pytest.mark.asyncio
+async def test_bug14_invalid_ticker_returns_unavailable_no_preview_card_no_chips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _no_quote(sym: str):
+        return None
+
+    async def _unrated_screen(sym: str):
+        return {
+            "quality_verdict": "unrated_public_equity",
+            "is_investable": False,
+            "is_avoid": False,
+        }
+
+    monkeypatch.setattr(market_tools, "_fetch_quote", _no_quote)
+    monkeypatch.setattr(market_tools, "_fetch_screening_verdict", _unrated_screen)
+
+    res = await market_tools.get_cached_stock_verdict("INVALIDXYZ123")
+    assert res["status"] == "unavailable"
+    assert _finance_tool_a2ui_surfaces("get_cached_stock_verdict", res, "unavailable") == []
+
+    # Defense-in-depth if an unquoted unrated payload ever reached _finance_tool_a2ui_surfaces:
+    stale_unrated = {
+        "status": "ok",
+        "ticker": "INVALIDXYZ123",
+        "quote": None,
+        "screening": {
+            "quality_verdict": "unrated_public_equity",
+            "is_investable": False,
+            "is_avoid": False,
+        },
+    }
+    assert _finance_tool_a2ui_surfaces("get_cached_stock_verdict", stale_unrated, "ok") == []
+
+    # Follow-up chips are suppressed on invalid-ticker prose:
+    chips = synthesize_finance_follow_ups(
+        [("get_cached_stock_verdict", {"ticker": "INVALIDXYZ123"})],
+        answer_text="I cannot find data for INVALIDXYZ123 right now. Please check the ticker symbol.",
+    )
+    assert chips == []
+
+
+def test_bug15_and_bug20_stock_preview_watch_alert_position_delta_and_xom_name() -> None:
+    row = market_tools._quote_row(
+        "XOM",
+        {
+            "company_name": "ExxonMobil Holdings Corporation",
+            "price": 115.20,
+            "change_percent": 0.45,
+        },
+    )
+    assert row is not None
+    assert row["name"] == "Exxon Mobil Corp"
+
+    surface = build_stock_preview_surface(
+        ticker="NVDA",
+        company_name="NVIDIA Corp",
+        price_label="$188.63",
+        change_label="+1.40%",
+        watch_price=181.30,
+    )
+    components = surface["createSurface"]["components"]
+    action_row = next(c for c in components if c["component"] == "ActionRow")
+    intents = [a["intent"] for a in action_row["actions"]]
+    labels = [a["label"] for a in action_row["actions"]]
+    assert "finance.set_price_alert:nvda:181.30" in intents
+    assert "Alert at $181.30" in labels
+
+    metric_strip = next(c for c in components if c["component"] == "MetricStrip")
+    holding_metric = next(item for item in metric_strip["items"] if item["label"] == "Your holding")
+    assert holding_metric["delta"] == {"@path": "/stock/positionDelta"}
+
+    chips = synthesize_finance_follow_ups(
+        [("get_cached_stock_verdict", {"ticker": "NVDA", "peers": ["AMD"], "watch_price": 181.30})],
+        answer_text="My view: Buy NVDA. Consider waiting for a dip near $181.30 as a watch price.",
+    )
+    assert chips[0] == "Set a price alert for NVDA at $181.30"
+
+
+def test_bug17_advisor_table_keeps_full_focus_without_36_char_clip() -> None:
+    long_focus = "Vance Capital Advisors · Equity Concentration, Portfolio Construction"
+    surface = build_verified_advisors_surface(
+        advisors=[
+            {
+                "name": "Elena Vance, CFA",
+                "firm": "Vance Capital Advisors",
+                "specialties": ["Equity Concentration", "Portfolio Construction"],
+                "crd": "847934",
+                "fee_structure": "0.75%-1.00% AUM",
+            }
+        ]
+    )
+    table = next(c for c in surface["createSurface"]["components"] if c["component"] == "DataTable")
+    assert table["columns"] == ["Advisor", "Focus", "CRD", "Fees"]
+    assert table["rows"][0][1] == long_focus
+
+
+def test_bug19_and_bug21_thin_cash_score_plain_jargon_and_zero_loser_tax_note() -> None:
+    mirror = _normalize_financial_mirror(
+        {
+            "currency": "USD",
+            "cash_balance": 18450.25,
+            "holdings": [
+                {
+                    "symbol": "AAPL",
+                    "name": "Apple Inc",
+                    "market_value": 240000.0,
+                    "cost_basis": 150000.0,
+                    "unrealized_gain_loss": 90000.0,
+                    "unrealized_gain_loss_pct": 60.0,
+                },
+                {
+                    "symbol": "NVDA",
+                    "name": "NVIDIA Corp",
+                    "market_value": 248150.63,
+                    "cost_basis": 154418.75,
+                    "unrealized_gain_loss": 93731.88,
+                    "unrealized_gain_loss_pct": 60.7,
+                },
+            ],
+        }
+    )
+    payload = _compute_portfolio_optimizer_payload(mirror, risk_profile="growth")
+    radar_by_dim = {row["dimension"]: row for row in payload["health_radar"]}
+    assert "Cash buffer" in radar_by_dim
+    # 3.64% cash vs 5% target should score amber (<70), not 97/100 green.
+    assert radar_by_dim["Cash buffer"]["score"] < 70
+    assert "Downside protection" in radar_by_dim
+    assert "Drawdown control" not in radar_by_dim
+    assert "look-through" not in radar_by_dim["Concentration"]["detail"].lower()
+
+    tax_note = payload["analytics"]["taxable_rebalancing_note"]
+    assert "+$183,731.88" in tax_note
+    assert "selling holdings that are down can offset" not in tax_note.lower()
+
+
+@pytest.mark.asyncio
+async def test_bug22_turn_quote_snapshot_prevents_intra_turn_price_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prices = iter([188.63, 189.40])
+
+    async def _changing_fetch(symbol, audience, token, allow_slow_fallbacks=False):
+        return {
+            "symbol": symbol,
+            "company_name": "NVIDIA Corp",
+            "price": next(prices),
+            "change_percent": 1.25,
+            "quoted_at": "2026-12-23T15:00:00Z",
+            "market_state": "regular",
+        }
+
+    monkeypatch.setattr(market_tools, "fetch_market_data", _changing_fetch)
+    with market_tools.turn_quote_snapshot_scope():
+        first = await market_tools._fetch_quote("NVDA")
+        second = await market_tools.get_market_quotes(["NVDA"])
+    assert first is not None
+    assert first["price"] == 188.63
+    assert second["quotes"][0]["price"] == 188.63
+
+
+@pytest.mark.asyncio
+async def test_bug23c_profile_discovery_disabled_returns_200_instead_of_404(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.routes.one import profile_discovery
+    from hushh_mcp.services.public_profile_discovery_service import ProfileDiscoveryError
+
+    class _DisabledService:
+        async def status(self, *, user_id: str):
+            raise ProfileDiscoveryError(
+                "feature_unavailable",
+                "Public profile discovery is disabled.",
+                status_code=404,
+            )
+
+    monkeypatch.setattr(profile_discovery, "_service", lambda: _DisabledService())
+    result = await profile_discovery.get_profile_discovery(firebase_uid="uid_test")
+    assert result == {"job": None, "enabled": False}

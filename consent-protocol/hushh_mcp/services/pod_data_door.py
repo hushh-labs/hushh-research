@@ -1563,6 +1563,26 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
             ]
         else:
             safe_specialties = []
+        raw_certs = adv.get("certifications")
+        if isinstance(raw_certs, list):
+            safe_certs = [
+                str(item).strip()[:40]
+                for item in raw_certs[:12]
+                if item is not None and str(item).strip()
+            ]
+        else:
+            safe_certs = []
+        raw_rating = adv.get("rating")
+        safe_rating: float | None = None
+        if isinstance(raw_rating, (int, float)) and not isinstance(raw_rating, bool):
+            parsed_rating = float(raw_rating)
+            if 0.0 <= parsed_rating <= 5.0:
+                safe_rating = round(parsed_rating, 2)
+        raw_review_count = adv.get("reviewCount") or adv.get("review_count") or 0
+        try:
+            safe_review_count = max(0, min(100000, int(raw_review_count)))
+        except (TypeError, ValueError):
+            safe_review_count = 0
         raw_person_ref = adv.get("personRef")
         raw_ria_profile_id = adv.get("riaProfileId") or adv.get("ria_profile_id")
         raw_profile_url_in = adv.get("profileUrl")
@@ -1625,6 +1645,11 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "specialties": _bounded_str_list(
                     safe_specialties, field="advisor.specialties", max_items=20, item_limit=80
                 ),
+                "certifications": _bounded_str_list(
+                    safe_certs, field="advisor.certifications", max_items=12, item_limit=40
+                ),
+                "rating": safe_rating,
+                "reviewCount": safe_review_count,
                 "feeStructure": _bounded_str(
                     _normalize_fee_structure(
                         adv.get("feeStructure"),
@@ -2528,6 +2553,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     if isinstance(raw_services, list)
                     else []
                 )
+                raw_certs_item = item.get("certifications")
+                clean_certs = (
+                    [
+                        str(cert).strip()[:40]
+                        for cert in raw_certs_item[:12]
+                        if cert is not None and str(cert).strip()
+                    ]
+                    if isinstance(raw_certs_item, list)
+                    else []
+                )
+                raw_item_rating = item.get("rating")
+                clean_rating: float | None = None
+                if isinstance(raw_item_rating, (int, float)) and not isinstance(
+                    raw_item_rating, bool
+                ):
+                    parsed_r = float(raw_item_rating)
+                    if 0.0 <= parsed_r <= 5.0:
+                        clean_rating = round(parsed_r, 2)
+                raw_item_reviews = item.get("reviewCount") or item.get("review_count") or 0
+                try:
+                    clean_review_count = max(0, min(100000, int(raw_item_reviews)))
+                except (TypeError, ValueError):
+                    clean_review_count = 0
                 sec_val = item.get("secNumber")
                 advisors.append(
                     {
@@ -2544,6 +2592,9 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                         "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": clean_specialties,
+                        "certifications": clean_certs,
+                        "rating": clean_rating,
+                        "reviewCount": clean_review_count,
                         "feeStructure": _normalize_fee_structure(
                             item.get("feeStructure"),
                             fallback=item.get("feeSummary"),

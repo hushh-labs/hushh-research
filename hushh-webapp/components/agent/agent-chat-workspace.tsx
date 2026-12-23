@@ -1371,8 +1371,10 @@ export function syncHeaderScrollCompaction(
         }
         state.directionalDistance += Math.abs(delta);
         state.lastScrollTop = scrollTop;
+        // Derive compaction directly from absolute scroll offset so programmatic jumps
+        // or rapid wheel scrolls never leave the header stuck half-compact or open.
         state.progress = clampHeaderCompaction(
-          state.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
+          (scrollTop - HEADER_SCROLLED_TOP_PX) / HEADER_COMPACTION_TRAVEL_PX,
         );
       }
     }
@@ -3922,6 +3924,18 @@ export function AgentChatWorkspace({
   const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
   const headerToolCalls = isWritingResponse || isTurnReconnecting ? [] : activeToolCalls;
   const headerTool = headerToolCalls.at(-1);
+  const activeFinanceSpecialist = useMemo(() => {
+    if (isPuppySurface || (!isStreaming && !isChatLoading && activeToolCalls.length === 0)) {
+      return false;
+    }
+    if (activeToolCalls.some((tool) => tool.icon === "finance")) {
+      return true;
+    }
+    if (liveReply?.streamEvents?.some((ev) => ev.icon === "finance")) {
+      return true;
+    }
+    return false;
+  }, [activeToolCalls, isChatLoading, isPuppySurface, isStreaming, liveReply]);
   const statusText = useMemo(() => {
     // Every line below narrates One's turn, so in Puppy One a bare "Thinking"
     // or "Streaming" would report on an agent the reader is not looking at:
@@ -3968,8 +3982,8 @@ export function AgentChatWorkspace({
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
     if (isTurnReconnecting) return ONE_TURN_PHASE_LABELS.reconnecting;
-    if (isWritingResponse) return "Writing…";
-    if (isToolWorking) return "Working";
+    if (isWritingResponse) return activeFinanceSpecialist ? "Writing finance review…" : "Writing…";
+    if (isToolWorking) return activeFinanceSpecialist ? "Reviewing finance data…" : "Working";
     if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
     if (finishingResponse) return "Finishing…";
@@ -3978,7 +3992,9 @@ export function AgentChatWorkspace({
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
     if (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking")
       return wakeStatus;
-    if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
+    if (isChatLoading || isStreaming) {
+      return activeFinanceSpecialist ? "Checking finance context…" : ONE_TURN_PHASE_LABELS.thinking;
+    }
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
@@ -3987,6 +4003,7 @@ export function AgentChatWorkspace({
   }, [
     authLoading,
     activeActionRun,
+    activeFinanceSpecialist,
     agentVoiceEnabled,
     appOpening,
     directiveConnectWaiting,
@@ -17598,7 +17615,7 @@ export function AgentChatWorkspace({
                   activeToolCalls: headerToolCalls,
                   statusText,
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
-                  icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
+                  icon={headerTool?.icon ?? (activeFinanceSpecialist ? "finance" : isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   id={agentHeaderStatusId} />
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>

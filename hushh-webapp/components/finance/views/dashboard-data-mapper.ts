@@ -4,6 +4,7 @@ import {
   type DashboardPosition,
   buildDashboardPortfolioModel,
 } from "@/components/finance/views/dashboard-portfolio-model";
+import { classifyConcentration } from "@/lib/finance/portfolio-performance";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
 
 export interface AllocationDatum {
@@ -248,10 +249,7 @@ function derivePortfolioConcentrationLabel(
   concentration: ConcentrationDatum[],
 ): string {
   if (!concentration.length) return "Unknown";
-  const largestWeight = concentration[0]?.weightPct || 0;
-  if (largestWeight >= 40) return "High Concentration";
-  if (largestWeight >= 25) return "Medium Concentration";
-  return "Diversified";
+  return classifyConcentration(concentration[0]?.weightPct ?? null).badgeLabel;
 }
 
 function computeHistory(data: PortfolioData): HistoryDatum[] {

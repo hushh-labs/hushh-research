@@ -1161,6 +1161,24 @@ export async function dispatchA2uiSurfaceIntent(
       );
       return { handled: true, domain: "finance", action, target: ticker };
     }
+    if (action === "set_price_alert") {
+      const [rawSym, rawPrice] = target.split(":");
+      const alertTicker = (rawSym || "").trim().toUpperCase();
+      const parsedPrice = Number(rawPrice);
+      const currencyCode = stringDataField(ctx.surface, "currency").trim().toUpperCase();
+      const currencySymbol =
+        currencyCode === "INR" || alertTicker.endsWith(".NS") || alertTicker.endsWith(".BO")
+          ? "₹"
+          : "$";
+      const prompt =
+        alertTicker && Number.isFinite(parsedPrice) && parsedPrice > 0
+          ? `Set a daily price alert to notify me if ${alertTicker} drops to ${currencySymbol}${parsedPrice.toFixed(2)}.`
+          : alertTicker
+            ? `Set a daily price alert for ${alertTicker}.`
+            : "Set a daily price alert for this stock.";
+      emitFollowUp(ctx, prompt);
+      return { handled: true, domain: "finance", action, target: alertTicker || ticker };
+    }
     if (action === "start_analysis") {
       const confirmation = ticker
         ? `Start the deep stock analysis for ${ticker}.`

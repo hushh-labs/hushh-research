@@ -1,0 +1,143 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { agentActivityIconForTool } from "@/components/agent/agent-turn-stream-panel";
+import { extractStructuredChatExport } from "@/components/agent/workspace/chat-list-export-bar";
+import { getCompanyLogoUrl } from "@/components/finance/shared/symbol-avatar";
+import { formatAdvisorRatingState } from "@/lib/advisor-review/persona-ranking";
+import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
+import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
+import { localCompanyMark } from "@/lib/finance/company-mark";
+import { classifyConcentration } from "@/lib/finance/portfolio-performance";
+import { resolveEquitySector } from "@/lib/finance/sector-classification";
+
+describe("UAT 23-bug Finance & One Chat regression sweep", () => {
+  it("BUG-06: serves crisp AAPL SVG, skips OTC 5-letter foreign tickers, and routes MET logo", () => {
+    expect(localCompanyMark("AAPL")).toBe("/logos/apple.svg");
+    expect(getCompanyLogoUrl({ symbol: "APXCF" })).toBeNull();
+    expect(getCompanyLogoUrl({ symbol: "ACMIF" })).toBeNull();
+    expect(getCompanyLogoUrl({ symbol: "MET" })).toBe("/api/market/logo/MET.png");
+  });
+
+  it("BUG-09: classifies portfolio concentration consistently across all screens", () => {
+    expect(classifyConcentration(29.8).badgeLabel).toBe("Concentrated");
+    expect(classifyConcentration(25.0).badgeLabel).toBe("Concentrated");
+    expect(classifyConcentration(18.4).badgeLabel).toBe("Moderately concentrated");
+    expect(classifyConcentration(12.0).badgeLabel).toBe("Moderately concentrated");
+    expect(classifyConcentration(11.9).badgeLabel).toBe("Diversified");
+  });
+
+  it("BUG-10: removes negative 'No client reviews yet' copy on verified advisors with 0 reviews", () => {
+    expect(formatAdvisorRatingState({ rating: null, reviewCount: 0 }, false)).toBe(
+      "SEC/FINRA verified",
+    );
+    expect(formatAdvisorRatingState({ rating: null, reviewCount: 0 }, true)).toBe(
+      "IAPD record only",
+    );
+    expect(formatAdvisorRatingState({ rating: 4.8, reviewCount: 9 }, false)).toBe(
+      "★ 4.8 (9 reviews)",
+    );
+  });
+
+  it("BUG-11: excludes CASH / MMF rows from equity Financials misclassification", () => {
+    expect(resolveEquitySector("CASH", "U S Dollar", null)).toBeNull();
+    expect(resolveEquitySector("SPAXX", "Fidelity Government Money Market", null)).toBeNull();
+    expect(resolveEquitySector("QACDS", "Cash Sweep", null)).toBeNull();
+  });
+
+  it("BUG-12 & BUG-21: connector_status never strips numbered portfolio prose and humanizer scrubs jargon", () => {
+    const connectorSurface: A2uiSurface = {
+      surfaceId: "conn_plaid_1",
+      catalogId: "one.a2ui.v1",
+      rootId: "root",
+      components: new Map([
+        [
+          "root",
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Connect Bank & Investments to continue",
+            children: [],
+          },
+        ],
+      ]),
+      dataModel: { surfaceKind: "connector_status", provider: "plaid" },
+    };
+    const answer = [
+      "Here are the 3 best first steps for your portfolio:",
+      "",
+      "1. Trim AAPL slightly to keep single-stock risk balanced.",
+      "2. Build your cash reserve above 5%.",
+      "3. Review Drawdown control and look-through tech with a fiduciary advisor.",
+    ].join("\n");
+
+    const compacted = compactRedundantA2uiProse(
+      answer,
+      new Map([[connectorSurface.surfaceId, connectorSurface]]),
+    );
+    expect(compacted).toContain("1. Trim AAPL slightly");
+    expect(compacted).toContain("2. Build your cash reserve above 5%.");
+    expect(compacted).toContain("3. Review Downside protection and total tech (with ETFs)");
+    expect(humanizeA2uiCopy("Drawdown control · 66% look-through tech")).toBe(
+      "Downside protection · 66% total tech (with ETFs)",
+    );
+  });
+
+  it("BUG-15: finance.set_price_alert intent emits a clean alert follow-up prompt", async () => {
+    const onFollowUpPrompt = vi.fn();
+    const res = await dispatchA2uiSurfaceIntent({
+      intent: "finance.set_price_alert:nvda:181.30",
+      surfaceId: "stock_nvda_1",
+      onFollowUpPrompt,
+    });
+    expect(res.handled).toBe(true);
+    expect(onFollowUpPrompt).toHaveBeenCalledWith(
+      "Set a daily price alert to notify me if NVDA drops to $181.30.",
+    );
+  });
+
+  it("BUG-16: maps active Finance, Market, and Advisor tools to the finance icon", () => {
+    for (const tool of [
+      "read_portfolio_context",
+      "run_portfolio_optimizer",
+      "get_market_quotes",
+      "get_cached_stock_verdict",
+      "search_verified_advisors",
+      "prepare_advisor_review_brief",
+      "read_plaid_financial_posture",
+    ]) {
+      expect(agentActivityIconForTool(tool)).toBe("finance");
+    }
+  });
+
+  it("BUG-23a: export title ignores headings below a table and combines multi-section comparison titles", () => {
+    const tableWithTrailingHeading = [
+      "## Portfolio Holdings",
+      "",
+      "| Ticker | Value | Weight |",
+      "| --- | ---: | ---: |",
+      "| AAPL | $100,000 | 25% |",
+      "| NVDA | $120,000 | 30% |",
+      "| MSFT | $80,000 | 20% |",
+      "",
+      "### Why this fits your goals",
+      "Diversify over time.",
+    ].join("\n");
+    const tableExport = extractStructuredChatExport(tableWithTrailingHeading);
+    expect(tableExport?.title).toBe("Portfolio Holdings");
+
+    const multiSectionList = [
+      "### Apple (AAPL)",
+      "- Price: $248.10",
+      "- Cash flow: Strong",
+      "- Risk: Concentration",
+      "",
+      "### NVIDIA (NVDA)",
+      "- Price: $188.63",
+      "- Growth: AI data centers",
+      "- Risk: Valuation swings",
+    ].join("\n");
+    const listExport = extractStructuredChatExport(multiSectionList);
+    expect(listExport?.title).toBe("Apple (AAPL) & NVIDIA (NVDA)");
+  });
+});

@@ -38,6 +38,7 @@ from hushh_mcp.agents.finance.stock_committee_adk import (
     fetch_shared_news,
     fetch_shared_peer_quotes,
     fetch_shared_sec_facts,
+    normalize_risk_profile,
     normalize_specialist_stance,
     prepare_ticker_dossier,
 )
@@ -460,11 +461,31 @@ def _pre_agent_streaming_enabled() -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+_DISPLAY_TEXT_SCRUB_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bunavailable\s*\(\s*null\s*\)", re.IGNORECASE), "not available"),
+    (re.compile(r"\(\s*null\s*\)", re.IGNORECASE), ""),
+    (re.compile(r"\bare\s+insufficient\s+data\b", re.IGNORECASE), "there is not enough data"),
+    (
+        re.compile(r"\b(?:the\s+)?(?:supplied|observed|provided)\s+dossier\b", re.IGNORECASE),
+        "the available market data",
+    ),
+    (re.compile(r"\bdossier\b", re.IGNORECASE), "market data"),
+    (re.compile(r"\bAlphaAgents\s+committee\b", re.IGNORECASE), "research review"),
+    (re.compile(r"\bcommittee\s+debate\b", re.IGNORECASE), "research review"),
+    (re.compile(r"\bspecialist\s+desks\b", re.IGNORECASE), "research checks"),
+)
+
+
 def _clean_display_text(value: Any) -> str:
     text = str(value or "")
     if not text:
         return ""
-    return html.unescape(text).strip()
+    cleaned = html.unescape(text)
+    for pattern, replacement in _DISPLAY_TEXT_SCRUB_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def _clean_debate_highlights(highlights: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1243,16 +1264,22 @@ def _derive_fair_value(
             "target",
         ),
     )
+    val_rec = (
+        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
+    )
     gap_pct: float | None = None
     if current_price and current_price > 0 and target_price is not None and target_price > 0:
         gap_pct = ((target_price - current_price) / current_price) * 100.0
         score = _clamp(5.0 + (gap_pct / 4.0), 0.0, 10.0)
+    elif val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
+        return "Overvalued", 3.2, None
+    elif val_rec in {"hold", "fair", "fairly_valued", "neutral", "in_line"}:
+        return "Fairly Valued", 5.2, None
+    elif val_rec in {"undervalued", "buy", "strong_buy", "accumulate", "bullish"}:
+        return "Undervalued", 6.8, None
     else:
         return "Unavailable", None, None
 
-    val_rec = (
-        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
-    )
     if val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
         score = min(score, 3.6)
         label = "Overvalued"
@@ -1583,7 +1610,9 @@ async def _load_stream_committee_dossier(
         ):
             merged_quote = dict(raw_quote or {})
             merged_quote["ticker"] = ticker
-            merged_quote["price"] = round(float(live_price_val), 2)
+            merged_price = round(float(live_price_val), 2)
+            merged_quote["price"] = merged_price
+            merged_quote["last_price"] = merged_price
             live_chg = live_public_quote.get("change_percent")
             if live_chg is None:
                 live_chg = live_public_quote.get("change_pct")
@@ -1592,10 +1621,19 @@ async def _load_stream_committee_dossier(
                 and not isinstance(live_chg, bool)
                 and math.isfinite(live_chg)
             ):
-                merged_quote["change_percent_today"] = round(float(live_chg), 4)
-            live_as_of = live_public_quote.get("quoted_at") or live_public_quote.get("fetched_at")
-            if live_as_of:
-                merged_quote["as_of"] = str(live_as_of)[:40]
+                rounded_chg = round(float(live_chg), 4)
+                merged_quote["change_percent_today"] = rounded_chg
+                merged_quote["change_pct"] = rounded_chg
+            live_as_of = (
+                live_public_quote.get("quoted_at")
+                or live_public_quote.get("fetched_at")
+                or _now_utc_iso()
+            )
+            merged_quote["as_of"] = str(live_as_of)[:40]
+            merged_quote["observed_at"] = str(live_as_of)[:40]
+            merged_quote["source"] = str(live_public_quote.get("source") or "public_market_quotes")
+            if live_public_quote.get("currency"):
+                merged_quote["currency"] = str(live_public_quote["currency"]).strip().upper()[:8]
             if live_public_quote.get("market_state"):
                 merged_quote["market_state"] = (
                     str(live_public_quote["market_state"]).strip().lower()[:24]
@@ -1879,12 +1917,23 @@ def _insights_from_stream_committee(
     ):
         price_targets["base_case"] = float(target_price)
     market_snapshot_raw = dict(quote) if quote else None
-    if (
-        market_snapshot_raw
-        and "price" in market_snapshot_raw
-        and "last_price" not in market_snapshot_raw
-    ):
-        market_snapshot_raw["last_price"] = market_snapshot_raw["price"]
+    if market_snapshot_raw:
+        if "price" in market_snapshot_raw and "last_price" not in market_snapshot_raw:
+            market_snapshot_raw["last_price"] = market_snapshot_raw["price"]
+        if (
+            "change_percent_today" in market_snapshot_raw
+            and market_snapshot_raw.get("change_pct") is None
+        ):
+            market_snapshot_raw["change_pct"] = market_snapshot_raw["change_percent_today"]
+        if not market_snapshot_raw.get("observed_at"):
+            fallback_obs = (
+                market_snapshot_raw.get("as_of")
+                or market_snapshot_raw.get("quoted_at")
+                or _now_utc_iso()
+            )
+            market_snapshot_raw["observed_at"] = str(fallback_obs)[:40]
+        if not market_snapshot_raw.get("source"):
+            market_snapshot_raw["source"] = "public_market_quotes"
     valuation = ValuationInsight(
         summary=str(r1_val.get("summary") or val_p.get("summary") or ""),
         valuation_metrics=val_metrics,
@@ -2148,8 +2197,13 @@ async def analyze_stream_generator(
             }
             full_user_context["eligible_symbols"] = canonical_portfolio_context["eligible_symbols"]
 
+        canonical_non_cash_count = int(
+            (full_user_context.get("portfolio_snapshot") or {}).get("non_cash_holdings_count") or 0
+        )
         requested_holdings_count = _safe_int(request_context.get("holdings_count"))
-        if requested_holdings_count is not None:
+        if canonical_non_cash_count > 0:
+            full_user_context["holdings_count"] = canonical_non_cash_count
+        elif requested_holdings_count is not None:
             full_user_context["holdings_count"] = max(
                 int(full_user_context.get("holdings_count") or 0),
                 max(0, requested_holdings_count),
@@ -2160,11 +2214,17 @@ async def analyze_stream_generator(
             full_user_context["debate_context"] = request_debate_context
             snapshot = request_debate_context.get("portfolio_snapshot")
             if isinstance(snapshot, dict):
+                snapshot_non_cash = _safe_int(snapshot.get("non_cash_holdings_count"))
                 snapshot_holdings = _safe_int(snapshot.get("holdings_count"))
-                if snapshot_holdings is not None:
+                resolved_snap_count = (
+                    snapshot_non_cash
+                    if snapshot_non_cash is not None and snapshot_non_cash > 0
+                    else snapshot_holdings
+                )
+                if canonical_non_cash_count <= 0 and resolved_snap_count is not None:
                     full_user_context["holdings_count"] = max(
                         int(full_user_context.get("holdings_count") or 0),
-                        max(0, snapshot_holdings),
+                        max(0, resolved_snap_count),
                     )
 
         for rich_key in (
@@ -2236,10 +2296,11 @@ async def analyze_stream_generator(
             summary_holdings_count = _extract_summary_count(
                 fin_summary if isinstance(fin_summary, dict) else {}
             )
-            full_user_context["holdings_count"] = max(
-                int(full_user_context.get("holdings_count") or 0),
-                summary_holdings_count,
-            )
+            if canonical_non_cash_count <= 0:
+                full_user_context["holdings_count"] = max(
+                    int(full_user_context.get("holdings_count") or 0),
+                    summary_holdings_count,
+                )
 
             requested_allocation = request_context.get("asset_allocation")
             if isinstance(full_user_context.get("portfolio_allocation"), dict) and any(
@@ -2305,15 +2366,48 @@ async def analyze_stream_generator(
         full_user_context["preferences"] = {
             key: value for key, value in preference_container.items() if value not in (None, "")
         }
-        resolved_risk_tolerance = (
+        explicit_pref_risk = (
             full_user_context["preferences"].get("risk_profile")
             or full_user_context.get("financial_profile_summary", {}).get("risk_profile")
             or full_user_context.get("risk_profile")
-            or risk_profile
-            or "balanced"
         )
+        inferred_portfolio_risk: str | None = None
+        if not explicit_pref_risk:
+            alloc_for_persona = (
+                full_user_context.get("portfolio_allocation")
+                if isinstance(full_user_context.get("portfolio_allocation"), dict)
+                else {}
+            )
+            eq_pct = _safe_float(alloc_for_persona.get("equities"))
+            cash_pct_p = _safe_float(alloc_for_persona.get("cash")) or 0.0
+            fi_pct_p = _safe_float(alloc_for_persona.get("fixed_income")) or 0.0
+            if eq_pct is not None and eq_pct > 0:
+                if eq_pct >= 75.0:
+                    inferred_portfolio_risk = "aggressive"
+                elif eq_pct <= 35.0 or (cash_pct_p + fi_pct_p) >= 50.0:
+                    inferred_portfolio_risk = "conservative"
+                else:
+                    inferred_portfolio_risk = "balanced"
+        raw_req_risk = str(risk_profile or "").strip().lower()
+        resolved_risk_tolerance = normalize_risk_profile(
+            explicit_pref_risk
+            or (
+                raw_req_risk
+                if raw_req_risk and raw_req_risk != "balanced"
+                else (inferred_portfolio_risk or raw_req_risk or "balanced")
+            )
+        )
+        persona_label_map = {
+            "aggressive": "Growth-oriented",
+            "conservative": "Careful",
+            "balanced": "Balanced",
+        }
+        resolved_persona_label = persona_label_map.get(resolved_risk_tolerance, "Balanced")
         full_user_context["risk_profile"] = resolved_risk_tolerance
         full_user_context["risk_tolerance"] = resolved_risk_tolerance
+        full_user_context["investor_persona_label"] = resolved_persona_label
+        if isinstance(full_user_context.get("portfolio_facts"), dict):
+            full_user_context["portfolio_facts"]["investor_persona"] = resolved_persona_label
 
         pkm_missing = _validate_pkm_context_requirements(full_user_context)
         renaissance_missing = _validate_renaissance_context_requirements(
@@ -2365,8 +2459,8 @@ async def analyze_stream_generator(
         # 2. INITIALIZE ENGINE WITH INJECTED DATA
         # =========================================================================
 
-        # Normalize risk_profile to lowercase for DebateEngine config
-        normalized_risk_profile = risk_profile.lower() if risk_profile else "balanced"
+        # Use resolved_risk_tolerance (respecting inferred Growth-oriented persona when prefs are unset)
+        normalized_risk_profile = normalize_risk_profile(resolved_risk_tolerance)
 
         debate_engine = DebateEngine(
             risk_profile=normalized_risk_profile,
@@ -2682,8 +2776,8 @@ async def analyze_stream_generator(
                     "evidenced",
                     "specialists",
                     "under",
-                    risk_profile,
-                    "risk",
+                    resolved_persona_label.lower(),
+                    "investor",
                     "profile.",
                 ],
             },
@@ -2838,8 +2932,8 @@ async def analyze_stream_generator(
                     "evidenced",
                     "votes",
                     "by",
-                    risk_profile,
-                    "risk",
+                    resolved_persona_label.lower(),
+                    "investor",
                     "profile.",
                 ],
             },
@@ -3085,7 +3179,7 @@ async def analyze_stream_generator(
             "risk_persona_alignment": (
                 None
                 if fully_degraded
-                else f"The analysis weighs the available evidence using your {risk_profile} risk profile."
+                else f"The analysis weighs the available evidence using your {resolved_persona_label.lower()} investor profile."
             ),
             "debate_digest": _clean_display_text(debate_result.final_statement),
             "consensus_reached": debate_result.consensus_reached,

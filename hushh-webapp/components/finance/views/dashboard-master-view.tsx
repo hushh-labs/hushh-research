@@ -502,6 +502,9 @@ export function DashboardMasterView({
     portfolio: PortfolioData;
   } | null>(null);
   const [holdingsSearch, setHoldingsSearch] = useState("");
+  const [holdingsSortBy, setHoldingsSortBy] = useState<
+    "value_desc" | "gain_pct_desc" | "gain_usd_desc" | "symbol_asc"
+  >("value_desc");
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const [entriesOpenedFrom, setEntriesOpenedFrom] = useState<"list" | "details" | null>(null);
   const [isDeletingImportedData, setIsDeletingImportedData] = useState(false);
@@ -1077,15 +1080,46 @@ export function DashboardMasterView({
 
   const mobileHoldingRows = useMemo(() => {
     const query = holdingsSearch.trim().toLowerCase();
-    if (!query) return allocationFilteredHoldingRows;
-    return allocationFilteredHoldingRows.filter((holding) =>
-      [holding.symbol, holding.name].some((value) =>
-        String(value || "")
-          .toLowerCase()
-          .includes(query),
-      ),
-    );
-  }, [allocationFilteredHoldingRows, holdingsSearch]);
+    const filtered = !query
+      ? allocationFilteredHoldingRows
+      : allocationFilteredHoldingRows.filter((holding) =>
+          [holding.symbol, holding.name].some((value) =>
+            String(value || "")
+              .toLowerCase()
+              .includes(query),
+          ),
+        );
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (holdingsSortBy === "symbol_asc") {
+        return String(a.symbol || "").localeCompare(String(b.symbol || ""));
+      }
+      if (holdingsSortBy === "gain_pct_desc") {
+        const aPct =
+          typeof a.unrealized_gain_loss_pct === "number" && Number.isFinite(a.unrealized_gain_loss_pct)
+            ? a.unrealized_gain_loss_pct
+            : Number.NEGATIVE_INFINITY;
+        const bPct =
+          typeof b.unrealized_gain_loss_pct === "number" && Number.isFinite(b.unrealized_gain_loss_pct)
+            ? b.unrealized_gain_loss_pct
+            : Number.NEGATIVE_INFINITY;
+        return bPct - aPct;
+      }
+      if (holdingsSortBy === "gain_usd_desc") {
+        const aGain =
+          typeof a.unrealized_gain_loss === "number" && Number.isFinite(a.unrealized_gain_loss)
+            ? a.unrealized_gain_loss
+            : Number.NEGATIVE_INFINITY;
+        const bGain =
+          typeof b.unrealized_gain_loss === "number" && Number.isFinite(b.unrealized_gain_loss)
+            ? b.unrealized_gain_loss
+            : Number.NEGATIVE_INFINITY;
+        return bGain - aGain;
+      }
+      return compareHoldingsByMarketValueDesc(a, b);
+    });
+    return sorted;
+  }, [allocationFilteredHoldingRows, holdingsSearch, holdingsSortBy]);
 
   const equitySectorChartHoldings = useMemo(
     () =>
@@ -2578,15 +2612,36 @@ export function DashboardMasterView({
                 </div>
               ) : null}
 
-              <div className="relative md:hidden">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={holdingsSearch}
-                  onChange={(event) => setHoldingsSearch(event.target.value)}
-                  placeholder="Search holdings"
-                  aria-label="Search holdings"
-                  className="h-11 rounded-[var(--app-card-radius-compact)] bg-[color:var(--app-card-surface-default-solid)] pl-10"
-                />
+              <div className="flex items-center gap-2 md:hidden">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={holdingsSearch}
+                    onChange={(event) => setHoldingsSearch(event.target.value)}
+                    placeholder="Search holdings"
+                    aria-label="Search holdings"
+                    className="h-11 rounded-[var(--app-card-radius-compact)] bg-[color:var(--app-card-surface-default-solid)] pl-10"
+                  />
+                </div>
+                <select
+                  aria-label="Sort holdings"
+                  value={holdingsSortBy}
+                  onChange={(event) =>
+                    setHoldingsSortBy(
+                      event.target.value as
+                        | "value_desc"
+                        | "gain_pct_desc"
+                        | "gain_usd_desc"
+                        | "symbol_asc",
+                    )
+                  }
+                  className="h-11 shrink-0 rounded-[var(--app-card-radius-compact)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="value_desc">Sort: Value</option>
+                  <option value="gain_pct_desc">Sort: Gain %</option>
+                  <option value="gain_usd_desc">Sort: Gain $</option>
+                  <option value="symbol_asc">Sort: A-Z</option>
+                </select>
               </div>
 
               {mobileHoldingRows.length > 0 ? (
@@ -2628,6 +2683,11 @@ export function DashboardMasterView({
                                 {formatSavedPortfolioMoney(view.marketValue, view.currency || portfolioCurrency)}
                               </span>
                               <span className="block text-one-caption tabular-nums text-muted-foreground">
+                                {!view.isCash && view.currentPrice !== null && view.currentPrice > 0 ? (
+                                  <span>
+                                    {formatSavedPortfolioMoney(view.currentPrice, view.currency || portfolioCurrency)} ·{" "}
+                                  </span>
+                                ) : null}
                                 {formatPercent(view.portfolioWeightPct)}
                                 {!view.isCash && view.priceBasis ? (
                                   <span
@@ -2642,7 +2702,13 @@ export function DashboardMasterView({
                                   </span>
                                 ) : null}
                               </span>
-                              {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
+                              {!view.isCash && (
+                                <HoldingGainLoss
+                                  holding={view}
+                                  showPercentage
+                                  className="block text-[12px] font-medium leading-4 tabular-nums"
+                                />
+                              )}
                             </span>
                           )
                         }

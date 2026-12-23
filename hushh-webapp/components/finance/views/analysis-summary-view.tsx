@@ -86,12 +86,18 @@ function sanitizeInvestorProse(text: string): string {
     .replace(/\bCAUTION\b/g, "cautious")
     .replace(/\bhigh[- ]conviction\b/gi, "strong")
     .replace(/\bconviction\b/gi, "confidence")
+    .replace(/\bunavailable\s*\(\s*null\s*\)/gi, "not available")
+    .replace(/\(\s*null\s*\)/gi, "")
+    .replace(/\bare\s+insufficient\s+data\b/gi, "there is not enough data")
+    .replace(/\b(?:the\s+)?(?:supplied|observed|provided)\s+dossier\b/gi, "the available market data")
+    .replace(/\bdossier\b/gi, "market data")
     .replace(/\bcommittee\s+debate\b/gi, "full analysis")
     .replace(/\bthe\s+committee\b/gi, "this analysis")
     .replace(/\bspecialist\s+desks?\b/gi, "review")
     .replace(/\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b/gi, "buying gradually")
     .replace(/\btrimming\b/gi, "selling part of")
     .replace(/\bReduce\s+your\b/g, "Sell part or all of your")
+    .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -524,13 +530,27 @@ export function AnalysisSummaryView({
   const marketTrendScore = readNumber(rawCard.market_trend_score);
   const marketTrendLabel = String(rawCard.market_trend_label || "Trend unavailable");
   const savedPrice = rawCardSnapshot?.last_price ?? null;
-  const currentPrice = marketSnapshot?.last_price ?? savedPrice;
-  const sessionChangePct = marketSnapshot?.change_pct ?? null;
-  const observedQuoteTime = marketSnapshot?.observed_at && Number.isFinite(Date.parse(marketSnapshot.observed_at))
-    ? formatTimestamp(marketSnapshot.observed_at) : null;
+  const savedSnapEpoch = rawCardSnapshot?.observed_at
+    ? Date.parse(rawCardSnapshot.observed_at)
+    : entry.timestamp
+      ? Date.parse(entry.timestamp)
+      : NaN;
+  const pinSummaryQuote =
+    rawCardSnapshot !== null &&
+    savedPrice !== null &&
+    savedPrice > 0 &&
+    Number.isFinite(savedSnapEpoch) &&
+    Math.abs(Date.now() - savedSnapEpoch) <= 10 * 60 * 1000;
+  const effectiveSummarySnapshot = pinSummaryQuote ? rawCardSnapshot : marketSnapshot;
+  const currentPrice = effectiveSummarySnapshot?.last_price ?? savedPrice;
+  const sessionChangePct = effectiveSummarySnapshot?.change_pct ?? null;
+  const observedQuoteTime =
+    effectiveSummarySnapshot?.observed_at && Number.isFinite(Date.parse(effectiveSummarySnapshot.observed_at))
+      ? formatTimestamp(effectiveSummarySnapshot.observed_at)
+      : null;
   const savedQuoteCurrency = rawCardSnapshot?.currency?.trim();
   const quoteCurrency = savedQuoteCurrency || "USD";
-  const priceLabel = formatNativeCurrency(currentPrice, marketSnapshot?.currency ?? quoteCurrency);
+  const priceLabel = formatNativeCurrency(currentPrice, effectiveSummarySnapshot?.currency ?? quoteCurrency);
 
   const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
   const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};

@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
-import { ROUTES, isPublicRoute } from "./lib/navigation/routes";
+import { ROUTES, buildKaiMarketRoute, isPublicRoute } from "./lib/navigation/routes";
 import { resolveProfileRouteState } from "./lib/navigation/profile-routes";
 import { commerceReturnAttempt } from "./lib/services/scope-commerce-return";
 import {
@@ -66,6 +66,9 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
   "/one/finance/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/finance/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/history": buildKaiMarketRoute("analysis", { view: "history" }),
+  "/one/kai/history": buildKaiMarketRoute("analysis", { view: "history" }),
+  "/kai/history": buildKaiMarketRoute("analysis", { view: "history" }),
   "/one/finance/stocks": "/one/finance?tab=analysis",
   "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks

@@ -204,7 +204,9 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
     .replace(/\bMCP server\b/gi, "connection")
     .replace(/\bHTTPS MCP tools\b/gi, "connected tools")
     .replace(/\bMCP tools\b/gi, "connected tools")
-    .replace(/\bYahoo\s+Chart(?:\s*\([^)]*\))?|\byfinance\b/gi, "Market Data");
+    .replace(/\bYahoo\s+Chart(?:\s*\([^)]*\))?|\byfinance\b/gi, "Market Data")
+    .replace(/\bDrawdown control\b/g, "Downside protection")
+    .replace(/\blook-through tech\b/gi, "total tech (with ETFs)");
 
   return text;
 }
@@ -331,7 +333,6 @@ function surfaceHasStructuredRosterOrTable(surfaceId: string, surface: A2uiSurfa
     ? surface.dataModel.surfaceKind
     : "";
   if (
-    kind === "connector_status" ||
     kind === "calendar_schedule" ||
     kind === "mail_brief"
   ) {

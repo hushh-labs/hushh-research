@@ -211,7 +211,7 @@ function extractDebatePortfolioContext(
 
   return {
     holdings,
-    holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
+    holdings_count: nonCashHoldings.length,
     account_summary: Object.keys(accountSummary).length > 0 ? accountSummary : undefined,
     asset_allocation:
       cached.asset_allocation && typeof cached.asset_allocation === "object"
@@ -421,6 +421,43 @@ export async function prepareStockDebate({
   }
 
   if (portfolioContext) {
+    // When explicit user risk preference is unset (default "balanced"), align Stock Analysis
+    // persona with the Portfolio screen's inferred Growth-oriented / Balanced / Careful posture.
+    const explicitProfileRisk =
+      profile && typeof profile.preferences?.risk_profile === "string"
+        ? profile.preferences.risk_profile.trim().toLowerCase()
+        : "";
+    if (!explicitProfileRisk && (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced")) {
+      const ctxHoldings = Array.isArray(portfolioContext.holdings)
+        ? (portfolioContext.holdings as Array<Record<string, unknown>>)
+        : [];
+      const cashVal =
+        typeof portfolioContext.cash_balance === "number" && Number.isFinite(portfolioContext.cash_balance)
+          ? portfolioContext.cash_balance
+          : 0;
+      const nonCashVal = ctxHoldings.reduce((sum, row) => {
+        const mv = typeof row.market_value === "number" && Number.isFinite(row.market_value) ? row.market_value : 0;
+        const isCashRow =
+          Boolean(row.is_cash_equivalent) ||
+          String(row.asset_type || "").toLowerCase().includes("cash") ||
+          String(row.symbol || "").toUpperCase() === "CASH";
+        return isCashRow ? sum : sum + mv;
+      }, 0);
+      const totalVal =
+        typeof portfolioContext.total_value === "number" &&
+        Number.isFinite(portfolioContext.total_value) &&
+        portfolioContext.total_value > 0
+          ? portfolioContext.total_value
+          : nonCashVal + cashVal;
+      if (totalVal > 0) {
+        const equityPct = (nonCashVal / totalVal) * 100;
+        if (equityPct >= 75) {
+          effectiveRiskProfile = "aggressive";
+        } else if (equityPct <= 35) {
+          effectiveRiskProfile = "conservative";
+        }
+      }
+    }
     const sourceTag =
       portfolioSource ||
       (portfolioContext.source_metadata &&
@@ -428,10 +465,17 @@ export async function prepareStockDebate({
       typeof (portfolioContext.source_metadata as Record<string, unknown>).source_type === "string"
         ? ((portfolioContext.source_metadata as Record<string, unknown>).source_type as PortfolioSource)
         : undefined);
+    const investorPersonaLabel =
+      effectiveRiskProfile === "aggressive"
+        ? "Growth-oriented"
+        : effectiveRiskProfile === "conservative"
+          ? "Careful"
+          : "Balanced";
     context = {
       ...(context || {}),
       ...portfolioContext,
       portfolio_source: sourceTag,
+      investor_persona_label: investorPersonaLabel,
     };
   }
 

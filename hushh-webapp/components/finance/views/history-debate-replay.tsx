@@ -18,7 +18,7 @@ export function HistoryDebateReplay({ entry }: { entry: AnalysisHistoryEntry }) 
         className="mx-auto w-full rounded-2xl border border-dashed border-border/60 bg-background/80 p-4 text-sm text-muted-foreground"
         style={APP_MEASURE_STYLES.reading}
       >
-        Debate transcript unavailable for this run.
+        Research notes unavailable for this run.
       </div>
     );
   }
@@ -27,8 +27,8 @@ export function HistoryDebateReplay({ entry }: { entry: AnalysisHistoryEntry }) 
     <div className="mx-auto w-full space-y-4" style={APP_MEASURE_STYLES.reading}>
       <RoundTabsCard
         roundNumber={1}
-        title="Initial Deep Analysis"
-        description="Agents analyzed source information independently."
+        title="Initial Research"
+        description="Independent review of business, market, and price."
         isCollapsed={collapsedRounds[1] ?? true}
         onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 1: !prev[1] }))}
         agentStates={entry.debate_transcript.round1 as Record<string, AgentState>}
@@ -37,8 +37,8 @@ export function HistoryDebateReplay({ entry }: { entry: AnalysisHistoryEntry }) 
       Object.keys(entry.debate_transcript.round2).length > 0 ? (
         <RoundTabsCard
           roundNumber={2}
-          title="Strategic Debate"
-          description="Agents challenged and refined positions."
+          title="Cross-Check & Trade-Offs"
+          description="Weighing key risks and counterarguments."
           isCollapsed={collapsedRounds[2] ?? false}
           onToggleCollapse={() => setCollapsedRounds((prev) => ({ ...prev, 2: !prev[2] }))}
           agentStates={entry.debate_transcript.round2 as Record<string, AgentState>}

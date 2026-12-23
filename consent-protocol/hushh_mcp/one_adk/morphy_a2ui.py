@@ -1996,6 +1996,7 @@ def build_stock_preview_surface(
     price_points: list[dict[str, Any]] | None = None,
     surface_id: str | None = None,
     currency: str | None = None,
+    watch_price: float | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
     clean_ticker = (ticker or "").strip().upper()
@@ -2049,7 +2050,11 @@ def build_stock_preview_surface(
             "items": [
                 {"label": "Ticker", "value": clean_ticker},
                 price_metric,
-                {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
+                {
+                    "label": "Your holding",
+                    "value": {"@path": "/stock/positionSummary"},
+                    "delta": {"@path": "/stock/positionDelta"},
+                },
             ],
         },
     ]
@@ -2065,6 +2070,50 @@ def build_stock_preview_surface(
                 "points": {"@path": "/stock/points"},
             }
         )
+    clean_watch = (
+        round(float(watch_price), 2)
+        if isinstance(watch_price, (int, float))
+        and not isinstance(watch_price, bool)
+        and watch_price == watch_price
+        and 0 < float(watch_price) < 1e9
+        else None
+    )
+    footer_actions: list[dict[str, Any]] = [
+        {
+            "label": "Refresh quote",
+            "intent": f"finance.refresh_stock:{intent_ticker}",
+            "variant": "outline",
+            "density": "default",
+        },
+    ]
+    if clean_watch is not None:
+        ccy_sym = _market_quote_currency_symbol(clean_currency, clean_ticker)
+        footer_actions.append(
+            {
+                "label": f"Alert at {ccy_sym}{clean_watch:,.2f}",
+                "intent": f"finance.set_price_alert:{intent_ticker}:{clean_watch:.2f}",
+                "variant": "outline",
+                "density": "default",
+            }
+        )
+    footer_actions.append(
+        {
+            "label": f"Analyze {clean_ticker}",
+            "intent": f"finance.start_analysis:{intent_ticker}",
+            "variant": "primary",
+            "semanticRole": "action",
+            "density": "default",
+        }
+    )
+    stock_data: dict[str, Any] = {
+        "price": clean_price,
+        "change": clean_change,
+        "positionSummary": "Checking vault",
+        "positionDelta": "",
+        "points": clean_points,
+    }
+    if clean_watch is not None:
+        stock_data["watchPrice"] = clean_watch
     return _compose_card_surface(
         surface_id=sid,
         title=f"{clean_ticker} research preview",
@@ -2072,31 +2121,12 @@ def build_stock_preview_surface(
         capability_accent="finance",
         body_ids=body_ids,
         components=components,
-        footer_actions=[
-            {
-                "label": "Refresh quote",
-                "intent": f"finance.refresh_stock:{intent_ticker}",
-                "variant": "outline",
-                "density": "default",
-            },
-            {
-                "label": f"Analyze {clean_ticker}",
-                "intent": f"finance.start_analysis:{intent_ticker}",
-                "variant": "primary",
-                "semanticRole": "action",
-                "density": "default",
-            },
-        ],
+        footer_actions=footer_actions,
         data_model={
             "surfaceKind": "stock_preview",
             "ticker": clean_ticker,
             "currency": clean_currency,
-            "stock": {
-                "price": clean_price,
-                "change": clean_change,
-                "positionSummary": "Checking vault",
-                "points": clean_points,
-            },
+            "stock": stock_data,
         },
     )
 
@@ -2399,8 +2429,8 @@ def build_verified_advisors_surface(
             fee_str = "Form ADV"
         rows.append(
             [
-                _clamp_table_cell(name, max_len=28),
-                _clamp_table_cell(firm_focus, max_len=36),
+                _clamp_table_cell(name, max_len=48),
+                _clamp_table_cell(firm_focus, max_len=96),
                 _clamp_table_cell(crd_label, max_len=14),
                 # Fees are read in full ("$2,500 flat" was cut to "$2,5..." at 24).
                 _clamp_table_cell(fee_str, max_len=80),

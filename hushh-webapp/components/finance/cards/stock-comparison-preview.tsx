@@ -235,7 +235,7 @@ export function StockComparisonPreview({
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 space-y-1">
                   <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
-                    Debate source
+                    Research source
                   </p>
                   <p className="text-sm text-muted-foreground">
                     Used for this analysis and its saved result.
