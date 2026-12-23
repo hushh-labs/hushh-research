@@ -12,12 +12,16 @@ const SMALLEST = 0.45;
 function backdrops(page: Document): CSSStyleDeclaration[] {
   const seen = (node: Element) => !isTracker(node);
   const rules = (list: CSSRuleList): CSSStyleDeclaration[] => Array.from(list).flatMap((rule) => {
-    if ("selectorText" in rule) {
-      const { selectorText, style } = rule as CSSStyleRule;
-      // One that nothing uses would only tell the sender that the email was opened.
-      return style.backgroundImage && Array.from(page.querySelectorAll(selectorText)).some(seen) ? [style] : [];
+    try {
+      if ("selectorText" in rule) {
+        const { selectorText, style } = rule as CSSStyleRule;
+        // One that nothing uses would only tell the sender that the email was opened.
+        return style.backgroundImage && Array.from(page.querySelectorAll(selectorText)).some(seen) ? [style] : [];
+      }
+      return "cssRules" in rule ? rules((rule as CSSGroupingRule).cssRules) : [];
+    } catch {
+      return []; // A rule for printing, or one written to break this. The others still count.
     }
-    return "cssRules" in rule ? rules((rule as CSSGroupingRule).cssRules) : [];
   });
   return [
     ...Array.from(page.querySelectorAll<HTMLElement>("[style]")).filter(seen).map((node) => node.style).filter((style) => style.backgroundImage),
@@ -25,6 +29,13 @@ function backdrops(page: Document): CSSStyleDeclaration[] {
   ];
 }
 const ADDRESS = /url\("([^"]*)"\)/g;
+
+/**
+ * Every place that names a background holds its own copy of the picture, so an email that names one large
+ * picture hundreds of times could use up the device's memory. Counted in characters, for a whole email.
+ */
+const MOST_BACKDROPS = 32_000_000;
+const used = new WeakMap<Document, number>();
 
 /** Puts the pictures that arrived into an email that is already on screen, and says which are missing. */
 function hang(page: Document, pictures: ReadonlyMap<string, string>): string[] {
@@ -42,7 +53,10 @@ function hang(page: Document, pictures: ReadonlyMap<string, string>): string[] {
       if (!url) return whole;
       const picture = pictures.get(url);
       if (!picture) missing.add(url);
-      return picture ? `url("${picture}")` : whole;
+      const total = (used.get(page) ?? 0) + (picture?.length ?? 0);
+      if (!picture || total > MOST_BACKDROPS) return whole;
+      used.set(page, total);
+      return `url("${picture}")`;
     });
     if (next !== now) style.setProperty("background-image", next, style.getPropertyPriority("background-image"));
   }

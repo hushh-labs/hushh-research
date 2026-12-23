@@ -38,6 +38,10 @@ const pages: Record<string, MailConversationPage> = {
     body: "New words\n\nOn Thu, 6 Nov, Sam wrote:\n> Old words",
     html: `<h1>New words</h1><div style="height:300px"></div><div class="gmail_quote">On Thu, 6 Nov, Sam wrote:<blockquote style="height:200px">Old words</blockquote></div>`,
   })] },
+  "hostile": { truncated: false, earlier: [], items: [email(1, { html: `<style>@page{background-image:url(${sender}/print.png)}
+    @page :first{background-image:url(${sender}/print.png)} @namespace q "http://www.w3.org/1999/xhtml"; q|div{background-image:url(${sender}/named.png)}
+    ${"@media all{".repeat(5000)}p{color:red}${"}".repeat(5000)}</style>
+    <img src="${sender}/top.png" alt="Fern Coffee">${`<div style="background-image:url(${sender}/huge.png)">Hi</div>`.repeat(400)}` })] },
   "sized by the window": { truncated: false, earlier: [], items: [email(1, { html: '<table style="height:100vh"><tr><td>Hi</td></tr></table>' })] },
   "short": { truncated: false, earlier: [], items: [email(1), email(2, { body: "", unreadable: true }), newest(3)] },
   "long": {
@@ -67,7 +71,7 @@ MailFollowupsService.open = async (_box, source) => {
 MailFollowupsService.images = async (urls, arrived) => {
   Object.assign(window, { askedFor: urls });
   setTimeout(() => arrived(Object.fromEntries(urls.filter((url) => !url.endsWith("gone.png")).map((url) => [url,
-    url.includes("opened") || url.includes("bullet") ? "" : url.includes("top") ? painted(600, 120, "#0b5c4a") : url.includes("tall") ? painted(300, 400, "#c98a3d") : painted(8, 8, "#f4ead9")]))), 300);
+    url.includes("huge") ? `data:image/png;base64,${"A".repeat(4_000_000)}` : url.includes("opened") || url.includes("bullet") ? "" : url.includes("top") ? painted(600, 120, "#0b5c4a") : url.includes("tall") ? painted(300, 400, "#c98a3d") : painted(8, 8, "#f4ead9")]))), 300);
 };
 
 createRoot(document.getElementById("root")!).render(
