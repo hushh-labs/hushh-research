@@ -283,6 +283,32 @@ async def test_revoke_cannot_race_delivery_into_a_usable_envelope():
     ] is None
 
 
+@pytest.mark.parametrize("paid", [True, False], ids=["paid", "free"])
+async def test_revoking_a_paid_request_also_deletes_its_stored_export(monkeypatch, paid):
+    from hushh_mcp.services.scope_commerce import service as commerce
+
+    order = []
+
+    class Commerce:
+        async def revoke_purchase(self, **kwargs):
+            order.append(("revoke", kwargs["purchase_id"]))
+
+    monkeypatch.setattr(commerce, "ScopeCommerceService", Commerce)
+    service, conn = _transactional_service()
+    if paid:
+        conn.request["metadata"].update(commercial_required=True, commerce_purchase_id="purchase")
+    execute = conn.execute
+
+    async def recorded(sql, *args):
+        if "DELETE FROM consent_exports" in sql:
+            order.append(("delete", *args))
+        await execute(sql, *args)
+
+    conn.execute = recorded
+    assert (await service.revoke_request(owner_user_id="owner", request_id=_REQUEST_ID))["ok"]
+    assert order == ([("revoke", "purchase"), ("delete", _REQUEST_ID, "owner")] if paid else [])
+
+
 async def test_legacy_price_is_never_payment_proof_and_paid_cannot_use_legacy_relay():
     service, conn = _transactional_service()
     conn.request["price_cents"] = 99999
