@@ -20,6 +20,8 @@ class _MessagingStub:
             renotify=None,
             silent=None,
             vibrate=None,
+            icon=None,
+            badge=None,
         ):
             self.title = title
             self.body = body
@@ -29,6 +31,8 @@ class _MessagingStub:
             self.renotify = renotify
             self.silent = silent
             self.vibrate = vibrate
+            self.icon = icon
+            self.badge = badge
 
     class WebpushFCMOptions:
         def __init__(self, link=None):
@@ -55,6 +59,7 @@ class _MessagingStub:
             category=None,
             thread_id=None,
             mutable_content=None,
+            custom_data=None,
         ):
             self.alert = alert
             self.sound = sound
@@ -63,6 +68,7 @@ class _MessagingStub:
             self.category = category
             self.thread_id = thread_id
             self.mutable_content = mutable_content
+            self.custom_data = custom_data
 
     class APNSPayload:
         def __init__(self, aps=None, custom_data=None, **kwargs):
@@ -151,7 +157,8 @@ def test_build_push_message_for_ios_uses_explicit_apns_alert():
     assert message.apns.payload.aps.alert.title == "Consent request"
     assert message.apns.payload.aps.alert.body == "Advisor access needs review."
     assert message.apns.payload.aps.sound == "default"
-    assert message.apns.payload.aps.badge == 1
+    assert message.apns.payload.aps.badge is None
+    assert message.apns.payload.aps.custom_data == {"interruption-level": "time-sensitive"}
     assert message.apns.payload.aps.category == "CONSENT_REQUEST"
     assert message.apns.payload.aps.thread_id == "consent-request:test"
     assert (
@@ -462,8 +469,6 @@ def test_one_location_feed_only_transport_gate_overrides_alert_callers() -> None
         "location_access_request_withdrawn",
         "location_share_duration_changed",
         "location_share_expired",
-        "location_circle_code_joined",
-        "location_circle_member_invite_accepted",
     )
     delivery_target = "ios-device-id"
 
@@ -541,7 +546,8 @@ def test_one_location_direct_circle_member_added_still_allows_ios_alert() -> Non
         "body": 'Alex added you to "Family".',
     }
     assert aps["sound"] == "default"
-    assert aps["badge"] == 1
+    assert "badge" not in aps
+    assert aps["interruption-level"] == "active"
 
 
 def test_real_firebase_encoder_keeps_presentation_and_apns_data_top_level():

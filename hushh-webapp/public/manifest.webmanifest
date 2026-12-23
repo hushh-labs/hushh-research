@@ -1,11 +1,25 @@
 {
+  "id": "/one",
   "name": "hussh One | Your Private Agent",
   "short_name": "hussh One",
+  "description": "Your private personal agent for Mail, Calendar, Finance, Location, Files, Wallet, and Connect.",
+  "display": "standalone",
+  "orientation": "portrait",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "theme_color": "#0A0A0C",
+  "background_color": "#0A0A0C",
   "icons": [
     {
       "src": "/quiet-emoji-icon.svg",
       "type": "image/svg+xml",
       "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "/quiet-emoji-icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
       "purpose": "any"
     },
     {

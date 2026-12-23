@@ -275,6 +275,10 @@
       "file": "app/api/marketplace/[...path]/route.ts"
     },
     {
+      "template": "/api/notifications/clicked",
+      "file": "app/api/notifications/clicked/route.ts"
+    },
+    {
       "template": "/api/notifications/register",
       "file": "app/api/notifications/register/route.ts"
     },
@@ -12706,5 +12710,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "0fd3b5e3f5f60bca8782a5fae5d2dfa6e335f1a70676e320796330b4025e3110"
+  "content_sha256": "4f24d53ab00ee79ee0e108ca59256611e7cc7c095c41a13fa4bf4fbb8967fee5"
 }

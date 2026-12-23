@@ -108,6 +108,7 @@ def send_user_data_push(
 
         sent = 0
         seen: set[str] = set()
+        batch_entries: list[tuple[str, str, object]] = []
         for row in rows:
             token = str(row.get("token") or "").strip()
             if not token or token in seen:
@@ -135,20 +136,128 @@ def send_user_data_push(
                 notification_tag=notification_tag,
                 show_alert=show_alert,
             )
+            batch_entries.append((token, platform, message))
+
+        unregistered_types = tuple(
+            cls
+            for cls in (
+                getattr(messaging, "UnregisteredError", None),
+                getattr(messaging, "SenderIdMismatchError", None),
+            )
+            if isinstance(cls, type) and issubclass(cls, BaseException)
+        )
+
+        if len(batch_entries) > 1 and hasattr(messaging, "send_each"):
             try:
-                messaging.send(message)
-                sent += 1
-            except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
+                batch_response = messaging.send_each([entry[2] for entry in batch_entries])
+                responses = getattr(batch_response, "responses", [])
+                for (token, _platform, _msg), resp in zip(batch_entries, responses, strict=False):
+                    if getattr(resp, "success", False):
+                        sent += 1
+                    else:
+                        exc = getattr(resp, "exception", None)
+                        if unregistered_types and isinstance(exc, unregistered_types):
+                            try:
+                                remove_stale_push_token(get_db(), user_id, token)
+                            except Exception as cleanup_exc:  # noqa: BLE001
+                                logger.warning(
+                                    "push.token_cleanup_failed type=%s error=%s",
+                                    notification_type,
+                                    cleanup_exc,
+                                )
+                        elif exc is not None:
+                            logger.warning(
+                                "push.send_failed type=%s error=%s", notification_type, exc
+                            )
+            except Exception as batch_exc:  # noqa: BLE001
+                logger.warning(
+                    "push.send_each_failed type=%s error=%s", notification_type, batch_exc
+                )
+        else:
+            for token, _platform, message in batch_entries:
                 try:
-                    remove_stale_push_token(get_db(), user_id, token)
-                except Exception as cleanup_exc:  # noqa: BLE001
-                    logger.warning(
-                        "push.token_cleanup_failed type=%s error=%s",
-                        notification_type,
-                        cleanup_exc,
+                    messaging.send(message)
+                    sent += 1
+                except Exception as send_exc:  # noqa: BLE001
+                    if unregistered_types and isinstance(send_exc, unregistered_types):
+                        try:
+                            remove_stale_push_token(get_db(), user_id, token)
+                        except Exception as cleanup_exc:  # noqa: BLE001
+                            logger.warning(
+                                "push.token_cleanup_failed type=%s error=%s",
+                                notification_type,
+                                cleanup_exc,
+                            )
+                    else:
+                        logger.warning(
+                            "push.send_failed type=%s error=%s", notification_type, send_exc
+                        )
+
+        if (
+            sent > 0
+            and show_alert
+            and str((data or {}).get("proactive_brief", "")).lower() != "true"
+        ):
+            try:
+                from hushh_mcp.services.omnichannel_notification_engine import (
+                    log_push_delivery_ledger_sync,
+                )
+
+                sent_platforms = {plat for _, plat, _ in batch_entries if plat}
+                ledger_platform = (
+                    next(iter(sent_platforms)) if len(sent_platforms) == 1 else "multi"
+                )
+                subagent_hint = str((data or {}).get("subagent_key") or "").strip().lower()
+                if not subagent_hint:
+                    if notification_type.startswith("location"):
+                        subagent_hint = "location"
+                    elif notification_type.startswith(("document_", "drive_")):
+                        subagent_hint = "files"
+                    elif notification_type.startswith(("connection_", "advisor_")):
+                        subagent_hint = "connect"
+                    elif notification_type.startswith(("consent", "answer_", "information_")):
+                        subagent_hint = "consent"
+                    elif notification_type.startswith("wallet_"):
+                        subagent_hint = "wallet"
+                    elif notification_type.startswith(("kai_", "portfolio_")):
+                        subagent_hint = "finance"
+                    elif notification_type.startswith("calendar_"):
+                        subagent_hint = "calendar"
+                    elif notification_type.startswith("mail_"):
+                        subagent_hint = "mail"
+                    elif notification_type.startswith("world_model"):
+                        subagent_hint = "memory"
+                    elif notification_type.startswith("career_"):
+                        subagent_hint = "career"
+                    elif notification_type.startswith("referral_"):
+                        subagent_hint = "referrals"
+                    else:
+                        subagent_hint = "one"
+                tier = (
+                    "P0"
+                    if str((data or {}).get("share_kind", "")).lower() == "sos"
+                    else (
+                        "P1"
+                        if notification_type
+                        in {
+                            "direct_message",
+                            "location_circle_message",
+                            "consent_request",
+                            "location_access_request",
+                        }
+                        else "P2"
                     )
-            except Exception as send_exc:  # noqa: BLE001
-                logger.warning("push.send_failed type=%s error=%s", notification_type, send_exc)
+                )
+                log_push_delivery_ledger_sync(
+                    user_id=user_id,
+                    notification_type=notification_type,
+                    subagent_key=subagent_hint,
+                    tier=tier,
+                    platform=ledger_platform,
+                    dedup_key=(data or {}).get("dedup_key") or notification_tag,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return sent
     except Exception as exc:  # noqa: BLE001
         logger.warning("push.notify_skipped type=%s error=%s", notification_type, exc)
@@ -1041,4 +1150,215 @@ def send_circle_deleted_push(
         notification_tag=f"location-circle-deleted:{circle_id}",
         data=data,
         show_alert=show_alert,
+    )
+
+
+def send_wallet_activity_push(
+    user_id: str,
+    *,
+    event_type: str = "wallet_card_request",
+    resource_id: str = "",
+) -> int:
+    """Zero-PII push for Wallet card access requests, shares, and revocations."""
+    clean_type = str(event_type or "wallet_card_request").strip().lower()
+    if clean_type == "wallet_card_shared":
+        title = "Wallet card shared with you"
+        body = "Open One Wallet to view your temporary card access."
+    elif clean_type == "wallet_card_revoked":
+        title = "Wallet card access ended"
+        body = "A shared Wallet card access grant was updated."
+    else:
+        clean_type = "wallet_card_request"
+        title = "Wallet card request"
+        body = "A connection requested temporary card access in One Wallet."
+    clean_ref = str(resource_id or "").strip()
+    deep_link = f"/one/wallet?requestId={quote(clean_ref, safe='')}" if clean_ref else "/one/wallet"
+    return send_user_data_push(
+        user_id,
+        notification_type=clean_type,
+        title=title,
+        body=body,
+        deep_link=deep_link,
+        notification_tag=f"{clean_type}:{clean_ref or 'latest'}",
+        notification_category="ONE_WALLET",
+        data={"subagent_key": "wallet", **({"request_id": clean_ref} if clean_ref else {})},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_finance_activity_push(
+    user_id: str,
+    *,
+    event_type: str = "kai_analysis_completed",
+    resource_id: str = "",
+) -> int:
+    """Zero-PII push for One Finance analysis completions and statement imports."""
+    clean_type = str(event_type or "kai_analysis_completed").strip().lower()
+    if clean_type == "portfolio_import_ready":
+        title = "Portfolio import ready"
+        body = "Your statement is ready to review privately in One Finance."
+        deep_link = "/one/finance"
+    else:
+        clean_type = "kai_analysis_completed"
+        title = "One Finance analysis is ready"
+        body = "Tap to view your private portfolio decision review in One Finance."
+        deep_link = "/one/finance"
+    clean_ref = str(resource_id or "").strip()
+    return send_user_data_push(
+        user_id,
+        notification_type=clean_type,
+        title=title,
+        body=body,
+        deep_link=deep_link,
+        notification_tag=f"{clean_type}:{clean_ref or 'latest'}",
+        notification_category="ONE_FINANCE",
+        data={"subagent_key": "finance", **({"run_id": clean_ref} if clean_ref else {})},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_world_model_ready_push(
+    user_id: str,
+    *,
+    draft_id: str = "",
+    outcome: str = "ready",
+) -> int:
+    """Zero-PII push when a Personal World Model research draft is ready to review."""
+    clean_ref = str(draft_id or "").strip()
+    deep_link = (
+        f"/one/profile/world-model?draft_id={quote(clean_ref, safe='')}"
+        if clean_ref
+        else "/one/profile/world-model"
+    )
+    body = (
+        "Your Personal World Model research is ready to review in One."
+        if str(outcome or "ready").strip().lower() == "ready"
+        else "Your Personal World Model has updates ready for your review."
+    )
+    return send_user_data_push(
+        user_id,
+        notification_type="world_model_ready",
+        title="Your Personal World Model is ready",
+        body=body,
+        deep_link=deep_link,
+        notification_tag=f"world-model-ready:{clean_ref or 'latest'}",
+        notification_category="ONE_MEMORY",
+        data={"subagent_key": "memory", **({"draft_id": clean_ref} if clean_ref else {})},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_advisor_review_push(
+    user_id: str,
+    *,
+    review_id: str = "",
+    role: str = "owner",
+) -> int:
+    """Zero-PII push for Connect RIA advisor review updates."""
+    clean_ref = str(review_id or "").strip()
+    deep_link = (
+        f"/one/connect?advisorReviewId={quote(clean_ref, safe='')}" if clean_ref else "/one/connect"
+    )
+    body = (
+        "A client portfolio review needs your attention in One Connect."
+        if str(role or "").strip().lower() == "advisor"
+        else "Your advisor review has a new update in One Connect."
+    )
+    return send_user_data_push(
+        user_id,
+        notification_type="advisor_review_updated",
+        title="Advisor review updated",
+        body=body,
+        deep_link=deep_link,
+        notification_tag=f"advisor-review:{clean_ref or 'latest'}",
+        notification_category="ONE_CONNECT",
+        data={"subagent_key": "connect", **({"advisor_review_id": clean_ref} if clean_ref else {})},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_career_activity_push(
+    user_id: str,
+    *,
+    event_type: str = "career_resume_ready",
+) -> int:
+    """Zero-PII push when One Career finishes private resume extraction."""
+    return send_user_data_push(
+        user_id,
+        notification_type=str(event_type or "career_resume_ready").strip().lower(),
+        title="Your Career profile is ready",
+        body="Review your privately extracted experience in One Career.",
+        deep_link="/one/career",
+        notification_tag="career-resume-ready",
+        notification_category="ONE_CAREER",
+        data={"subagent_key": "career"},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_personal_agent_lifecycle_push(
+    user_id: str,
+    *,
+    event_type: str,
+    operation_id: str = "",
+) -> int:
+    """Zero-PII push for key Personal Agent lifecycle transitions (ready/updated/failed)."""
+    clean_type = str(event_type or "").strip().lower()
+    if clean_type == "personal_agent_ready":
+        title = "Your private One agent is ready"
+        body = "Open One to start using your private personal agent."
+    elif clean_type == "personal_agent_updated":
+        title = "Your private One agent was updated"
+        body = "Your personal agent finished installing its latest update."
+    elif clean_type == "personal_agent_failed":
+        title = "Private agent setup needs attention"
+        body = "Open One to review and retry your personal agent setup."
+    else:
+        return 0
+    clean_ref = str(operation_id or "").strip()
+    return send_user_data_push(
+        user_id,
+        notification_type=clean_type,
+        title=title,
+        body=body,
+        deep_link="/",
+        notification_tag=f"{clean_type}:{clean_ref or 'latest'}",
+        notification_category="ONE_AGENT",
+        data={"subagent_key": "one", **({"operation_id": clean_ref} if clean_ref else {})},
+        show_alert=True,
+        include_user_id=False,
+    )
+
+
+def send_referral_activity_push(
+    user_id: str,
+    *,
+    reason: str = "joined",
+) -> int:
+    """Zero-PII push when a referral joins, qualifies, or unlocks a reward milestone."""
+    clean_reason = str(reason or "joined").strip().lower()
+    if "milestone" in clean_reason or "reward" in clean_reason or "award" in clean_reason:
+        title = "Referral reward update in One"
+        body = "You unlocked new progress in your One Referrals dashboard."
+        ntype = "referral_milestone_reached"
+    else:
+        title = "Someone joined via your One invite"
+        body = "Open Referrals to see your updated points and streak."
+        ntype = "referral_joined"
+    return send_user_data_push(
+        user_id,
+        notification_type=ntype,
+        title=title,
+        body=body,
+        deep_link="/one/referrals",
+        notification_tag=f"{ntype}:{clean_reason}",
+        notification_category="ONE_REFERRALS",
+        data={"subagent_key": "referrals", "reason": clean_reason},
+        show_alert=True,
+        include_user_id=False,
     )

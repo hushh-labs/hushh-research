@@ -1165,7 +1165,6 @@ async def approve_consent(
             scope_desc = get_dynamic_scope_description(requested_scope) or requested_scope
 
             from hushh_mcp.services.feed_service import FeedService
-            from hushh_mcp.services.push_notifications import send_user_data_push
 
             FeedService().create_event(
                 user_id=requester_user_id,
@@ -1183,19 +1182,8 @@ async def approve_consent(
                 },
                 source_row_id=requestId,
             )
-
-            if subject_person_ref:
-                send_user_data_push(
-                    user_id=requester_user_id,
-                    notification_type="consent_granted",
-                    title=f"{subject_display_name} shared information with you",
-                    body=f"Granted access to {scope_desc}. Tap to view.",
-                    deep_link=f"/people/{subject_person_ref}?section=shared",
-                    notification_tag=f"consent:granted:{requestId}",
-                    notification_category="consent_granted",
-                    data={"person_ref": subject_person_ref, "request_id": requestId},
-                    show_alert=True,
-                )
+            # Zero-PII push for consent approval is delivered by consent_listener
+            # (`information_request_updated`); do not emit legacy plaintext scope_desc push.
     except Exception as exc:  # noqa: BLE001
         logger.warning("consent.approve.notification_dispatch_failed error=%s", exc)
 

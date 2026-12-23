@@ -50,8 +50,8 @@ FEED_ATTENTION_NOTIFICATION_TYPE = "one_feed_attention"
 FEED_ATTENTION_TITLE = PRODUCT_NAME
 FEED_ATTENTION_BODY = "One has something for you"
 FEED_ATTENTION_CATEGORY = "ONE_CHAT"
-# Only native devices: the tap opens the app, which then asks One after unlock.
-FEED_ATTENTION_PLATFORMS = frozenset({"ios", "android"})
+# Full omnichannel parity across iOS, Android, Desktop Web, and Mobile PWA.
+FEED_ATTENTION_PLATFORMS = frozenset({"ios", "android", "web"})
 LEDGER_KIND = "feed_attention_push"
 DAILY_CAP = 2
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -71,7 +71,14 @@ NOTABLE_EVENT_TYPES: frozenset[str] = frozenset(
         "mail_delivery_unconfirmed",
         "calendar_reconnect_required",
         "kai_analysis_completed",
+        "portfolio_import_ready",
         "kyc_status_changed",
+        "world_model_ready",
+        "advisor_review_updated",
+        "wallet_card_request",
+        "career_resume_ready",
+        "personal_agent_ready",
+        "referral_joined",
     }
 )
 
@@ -155,7 +162,7 @@ def build_background_agency_push(
     elif clean_kind == "information_request_ready":
         _bounded_count_label(count, "request", "requests")
         body = "Document request ready to allow"
-        deep_link = "/consents?tab=requests"
+        deep_link = "/one/consent?tab=requests"
     else:
         _bounded_count_label(count, "update", "updates")
         body = "One updated your workspace brief"

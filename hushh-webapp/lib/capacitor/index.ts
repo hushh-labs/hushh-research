@@ -844,7 +844,7 @@ export const HushhSync = registerPlugin<HushhSyncPlugin>("HushhSync", {
 
 export interface HushhNotificationsPlugin {
   /** OS presentation settings only; registered tokens do not prove audible alerts. */
-  getNotificationSettings(): Promise<{ alertsEnabled: boolean; soundsEnabled: boolean; emergencySoundEnabled: boolean; chatAlertsEnabled?: boolean; chatSoundsEnabled?: boolean; emergencyAlarmSupported?: boolean; emergencyAlarmAuthorized?: boolean }>;
+  getNotificationSettings(): Promise<{ alertsEnabled: boolean; soundsEnabled: boolean; emergencySoundEnabled: boolean; chatAlertsEnabled?: boolean; chatSoundsEnabled?: boolean; dailyBriefsAlertsEnabled?: boolean; dailyBriefsSoundsEnabled?: boolean; emergencyAlarmSupported?: boolean; emergencyAlarmAuthorized?: boolean }>;
   requestEmergencySmsAlarmPermission(): Promise<{ supported: boolean; authorized: boolean }>;
   getPendingEmergencySmsAlarms(options: { userId: string; grantIds?: string[] }): Promise<{ grantIds: string[]; acknowledgedGrantIds: string[] }>;
   addListener(eventName: "emergencySmsAcknowledged", listener: (event: { userId: string; grantId: string }) => void): Promise<PluginListenerHandle>;
@@ -856,6 +856,7 @@ export interface HushhNotificationsPlugin {
   prepareNotificationKey(options: { userId: string; deviceId: string }): Promise<{ deviceId: string; keyId: string; publicKey: string }>;
   clearNotificationKey(options: { userId: string; deleteAlarmReceipts?: boolean }): Promise<void>;
   clearChatNotifications(options: { threadId: string; keyId: string; sequence?: number; before?: number; messageId?: string; badgeCount?: number; badgeVersion?: number }): Promise<void>;
+  setBadgeCount?(options: { count: number }): Promise<{ ok: boolean }>;
   /**
    * Register push notification token for consent notifications.
    * Next.js source of truth: POST /api/notifications/register
@@ -870,6 +871,7 @@ export interface HushhNotificationsPlugin {
     deviceId?: string;
     previewKeyId?: string;
     previewPublicKey?: string;
+    timeZone?: string;
   }): Promise<{ success: boolean; registered?: boolean; degraded?: boolean }>;
 
   /**

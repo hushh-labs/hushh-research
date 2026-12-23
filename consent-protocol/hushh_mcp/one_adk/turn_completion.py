@@ -40,9 +40,8 @@ ONE_REPLY_NOTIFICATION_TYPE = "one_reply"
 ONE_REPLY_TITLE = PRODUCT_NAME
 ONE_REPLY_BODY = "One replied"
 ONE_REPLY_CATEGORY = "ONE_CHAT"
-# Only native devices get this push. On the web the open app shows its own
-# notice, and a browser push beside it would be a duplicate.
-ONE_REPLY_PLATFORMS = frozenset({"ios", "android"})
+# Full omnichannel parity across native iOS/Android, desktop web, and mobile PWA.
+ONE_REPLY_PLATFORMS = frozenset({"ios", "android", "web"})
 _PUSH_TIMEOUT_SECONDS = 10.0
 
 

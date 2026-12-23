@@ -69,13 +69,14 @@ def restore_legacy_push_projection(db, user_id: str) -> None:
 
 UPSERT_INSTALLATION_SQL = """
     INSERT INTO user_push_installations (user_id, token, platform, device_id,
-      preview_key_id, preview_public_key, sms_alarm_version, created_at, updated_at)
+      preview_key_id, preview_public_key, sms_alarm_version, time_zone, created_at, updated_at)
     VALUES (:user_id, :token, :platform, COALESCE(CAST(:device_id AS uuid), gen_random_uuid()),
-      CAST(:preview_key_id AS uuid), :preview_public_key, :sms_alarm_version, NOW(), NOW())
+      CAST(:preview_key_id AS uuid), :preview_public_key, :sms_alarm_version, :time_zone, NOW(), NOW())
     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id,
       platform = EXCLUDED.platform, device_id = COALESCE(CAST(:device_id AS uuid), user_push_installations.device_id),
       preview_key_id = EXCLUDED.preview_key_id, preview_public_key = EXCLUDED.preview_public_key,
       sms_alarm_version = EXCLUDED.sms_alarm_version,
+      time_zone = COALESCE(EXCLUDED.time_zone, user_push_installations.time_zone),
       updated_at = NOW()
     RETURNING id
 """
@@ -110,6 +111,7 @@ class PushTokensService:
         preview_key_id: str | None = None,
         preview_public_key: str | None = None,
         sms_alarm_version: int = 0,
+        time_zone: str | None = None,
     ) -> Optional[int]:
         db = get_db()
 
@@ -229,6 +231,7 @@ class PushTokensService:
                                     "sms_alarm_version": sms_alarm_version
                                     if platform == "android" and preview_key_id
                                     else 0,
+                                    "time_zone": time_zone,
                                 },
                             )
                             .mappings()
