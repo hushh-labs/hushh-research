@@ -4213,9 +4213,7 @@ async def get_stock_preview(
         "symbol": normalized_symbol,
         "active_pick_source": resolved_pick_source,
         "pick_sources": pick_sources,
-        "quote": stock_preview_quote(
-            quote_payload, normalized_symbol, _safe_float, _safe_int, _now_iso
-        ),
+        "quote": stock_preview_quote(quote_payload, normalized_symbol, _safe_float, _safe_int),
         "list_match": {
             "in_list": bool(matched_row),
             "source_id": resolved_pick_source,
