@@ -3510,8 +3510,11 @@ class OneLocationCircleService:
     ) -> dict[str, Any]:
         """Bounded form of eligible connections; legacy complete reads stay intact.
 
-        Search mirrors `_eligible_connection_payload` (safe name/email handle),
-        so hidden email domains cannot be probed through an empty/non-empty page.
+        Search matches only what `_eligible_connection_payload` returns to the
+        viewer for people they are already connected to: the name and the email.
+        A phone number is read only to leave out the viewer's own second account.
+        It is never searchable or returned, so it cannot be probed through an
+        empty/non-empty page.
         """
 
         cleaned_circle_id = _clean_circle_id(circle_id)
