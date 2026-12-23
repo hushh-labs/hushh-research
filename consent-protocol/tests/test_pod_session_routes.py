@@ -1040,6 +1040,37 @@ async def test_work_that_starts_just_after_the_revoke_ends_at_once(pod):
             await run_until_revoked("tdv_lost", asyncio.sleep(30))
 
 
+async def test_subject_context_resets_after_revoke_scoped_work(pod):
+    """Caller tasks must not retain another device's subject_id after scoped work ends."""
+    import asyncio
+
+    from hushh_mcp.services.pod_subject_work import (
+        CURRENT_SUBJECT,
+        SubjectRevoked,
+        ends_on_revoke,
+        run_until_revoked,
+    )
+
+    _admit(pod["client"], Subject("tdv_keep", "web"))
+    _admit(pod["client"], Subject("tdv_gone", "web"))
+    await pod["authority"].revoke_subject("tdv_gone")
+
+    assert CURRENT_SUBJECT.get() == ""
+    with ends_on_revoke("tdv_keep"):
+        assert CURRENT_SUBJECT.get() == "tdv_keep"
+    assert CURRENT_SUBJECT.get() == ""
+
+    async def read_subject() -> str:
+        return CURRENT_SUBJECT.get()
+
+    assert await run_until_revoked("tdv_keep", read_subject()) == "tdv_keep"
+    assert CURRENT_SUBJECT.get() == ""
+
+    with pytest.raises(SubjectRevoked):
+        await run_until_revoked("tdv_gone", asyncio.sleep(30))
+    assert CURRENT_SUBJECT.get() == ""
+
+
 async def test_stop_after_a_finished_step_does_not_doubt_it(pod, monkeypatch):
     import asyncio
 

@@ -12,7 +12,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -41,31 +41,39 @@ def ends_on_revoke(subject_id: str, end: Callable[[], object] | None = None) -> 
     ``end`` returns True when a step may already have finished. A cancelled task always
     says so: what it sent out of this process cannot be pulled back.
     """
+    token: Token[str] | None = None
     if end is None:
         task = asyncio.current_task()
         if task is None:
             raise RuntimeError("Work that ends on revoke requires an active task.")
         end = task.cancel
-        CURRENT_SUBJECT.set(subject_id)
-    if not subject_id:
-        yield
-        return
-    work = _WORK.setdefault(subject_id, set())
-    work.add(end)
+        token = CURRENT_SUBJECT.set(subject_id)
     try:
-        if subject_revoked(subject_id):  # Revoked after it was admitted, before this line.
-            end()
-        yield
+        if not subject_id:
+            yield
+            return
+        work = _WORK.setdefault(subject_id, set())
+        work.add(end)
+        try:
+            if subject_revoked(subject_id):  # Revoked after it was admitted, before this line.
+                end()
+            yield
+        finally:
+            work.discard(end)
+            if not work and _WORK.get(subject_id) is work:
+                del _WORK[subject_id]
     finally:
-        work.discard(end)
-        if not work and _WORK.get(subject_id) is work:
-            del _WORK[subject_id]
+        if token is not None:
+            CURRENT_SUBJECT.reset(token)
 
 
 async def run_until_revoked[Result](subject_id: str, work: Coroutine[Any, Any, Result]) -> Result:
     """Run ``work`` as its own task, so ending it leaves the request free to answer."""
-    CURRENT_SUBJECT.set(subject_id)
-    task = asyncio.create_task(work)
+    token = CURRENT_SUBJECT.set(subject_id)
+    try:
+        task = asyncio.create_task(work)
+    finally:
+        CURRENT_SUBJECT.reset(token)
     try:
         with ends_on_revoke(subject_id, task.cancel):
             return await task
