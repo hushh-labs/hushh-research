@@ -4428,6 +4428,18 @@
           "name": "request_confirmation",
           "py_func": "hushh_mcp.agents.location.tools.request_confirmation",
           "required_scope": "cap.location.live.share"
+        },
+        {
+          "description": "Search places by name or address (names and place ids only, coordinate-free).",
+          "name": "search_places",
+          "py_func": "hushh_mcp.agents.location.tools.search_places",
+          "required_scope": "cap.location.live.view"
+        },
+        {
+          "description": "Open the Location map screen for the user.",
+          "name": "open_map",
+          "py_func": "hushh_mcp.agents.location.tools.open_map",
+          "required_scope": "cap.location.live.view"
         }
       ],
       "ui_type": "chat",
