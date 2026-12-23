@@ -107,6 +107,7 @@ _STATUS = {
     "answer_unavailable": 404,
     "request_not_approvable": 409,
     "request_not_engageable": 409,
+    "request_expired": 409,
     "request_not_negotiable": 409,
     "offer_already_accepted": 409,
     "negotiation_limit_reached": 409,
@@ -156,6 +157,11 @@ def _http(error: Exception) -> HTTPException:
     )
     status = _STATUS.get(code, 503)
     detail: str | dict[str, str] = _DETAIL.get(status, "Answers are temporarily unavailable.")
+    if code == "request_expired":
+        detail = {
+            "code": "ANSWER_REQUEST_EXPIRED",
+            "message": "This request has expired. A new request is needed.",
+        }
     if code == "request_already_pending":
         detail = {
             "code": "ANSWER_REQUEST_ALREADY_PENDING",

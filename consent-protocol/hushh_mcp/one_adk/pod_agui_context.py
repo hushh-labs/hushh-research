@@ -464,7 +464,8 @@ class PodChatContext:
             runtime_vertex_project=options.vertex_project,
             runtime_vertex_location=options.vertex_location,
         )
-        from hushh_mcp.one_adk.pod_chat_memory import build_memory_hooks
+        from hushh_mcp.one_adk.pod_chat_memory import _memory_store, build_memory_hooks
+        from hushh_mcp.services.pod_memory_document import has_memory_document
 
         # ``native_app_setup`` took about 1 s on Dev (2026-12-18) with no breakdown.
         # Numbers only, correlated by the edge request number.
@@ -472,12 +473,14 @@ class PodChatContext:
         await self._core_files.list_overrides(self.owner)
         pod_phase("native_head_core_files", started)
         started = time.monotonic()
+        # An old tab does not say it uses one memory.md, so the pod checks for itself.
+        single_memory = options.single_memory or await has_memory_document(**_memory_store(self))
         memory, prepare = await build_memory_hooks(
             self,
             owner_model=owner_model,
             provider=provider,
             model=model,
-            single_memory=options.single_memory,
+            single_memory=single_memory,
         )
         pod_phase("native_head_memory_hooks", started)
 
@@ -492,7 +495,7 @@ class PodChatContext:
                 include_thought_summaries=True,
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
-                single_memory=options.single_memory,
+                single_memory=single_memory,
             )
         pod_phase("native_head_agent_build", started)
 

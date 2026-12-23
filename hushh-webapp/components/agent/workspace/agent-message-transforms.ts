@@ -10,6 +10,7 @@ import type {
 } from "@/components/agent/email-delivery-history-card";
 import {
   parseEmailDraftToolResult,
+  type ClearedEmailDraftField,
   type EmailDraftPrimaryAction,
   type GmailSendReadiness,
 } from "@/lib/agent/email-draft-tool-result";
@@ -45,6 +46,7 @@ import type { QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import type { AgentMessageReaction } from "@/lib/agent/agent-message-reaction";
 import type { McpReviewActivityOutcome } from "@/components/agent/mcp-call-review-card";
 import type { PendingConsent } from "@/lib/consent/use-consent-actions";
+import { formatConsentDeclineUndoMessage } from "@/lib/consent/consent-decision-contract";
 import { ConsentCenterService, type PendingConsentLookupItem } from "@/lib/services/consent-center-service";
 import { trackEvent } from "@/lib/observability/client";
 import { getAgentThoughtSummary } from "@/lib/agent/agent-thought-summary-store";
@@ -587,6 +589,7 @@ export function getGmailEmailDraftPayload(
   scheduledSendAt?: string | null;
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
+  cleared?: ClearedEmailDraftField[];
 } | null {
   if (
     !event ||
@@ -639,6 +642,7 @@ export function getGmailEmailDraftPayload(
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
+  const proposalId = mailProposalId(rawDraftRecord?.proposalId);
   const initialDraft = {
     to: draftField("to", 2_048),
     cc: draftField("cc", 2_048),
@@ -650,26 +654,56 @@ export function getGmailEmailDraftPayload(
     ? {
         instruction,
         driveFileId: driveFileId && driveFileId.length <= 256 ? driveFileId : null,
-        initialDraft: Object.values(initialDraft).some(Boolean) ? initialDraft : null,
+        initialDraft: Object.values(initialDraft).some(Boolean)
+          ? { ...initialDraft, ...(proposalId ? { proposalId } : {}) }
+          : null,
         gmailSend: result?.gmailSend ?? null,
         ...(result?.primaryAction ? { primaryAction: result.primaryAction } : {}),
         ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
         ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
+        ...(result?.cleared ? { cleared: result.cleared } : {}),
       }
     : null;
+}
+
+function mailProposalId(value: unknown): string | null {
+  return typeof value === "string" && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(value) ? value : null;
+}
+
+/** What typing did to the draft on the card: sent it, may have sent it, or saved it in Gmail. */
+export function getTypedEmailSendOutcome(
+  event: AgentChatToolEvent | null,
+): { proposalId: string; status: "sent" | "outcome_unknown" | "saved" } | null {
+  if (event?.raw?.toolName !== "gmail_manage_drafts") return null;
+  let result: unknown = event.raw.result;
+  if (typeof result === "string") {
+    try {
+      result = JSON.parse(result);
+    } catch {
+      return null;
+    }
+  }
+  const { status, proposal_id } = (result ?? {}) as Record<string, unknown>;
+  const proposalId = mailProposalId(proposal_id);
+  if (!proposalId) return null;
+  if (status === "sent" || status === "already_sent") return { proposalId, status: "sent" };
+  if (status === "draft_saved") return { proposalId, status: "saved" };
+  return status === "outcome_unknown" ? { proposalId, status } : null;
 }
 
 /**
  * Merge a follow-up draft directive into the currently open editable draft card.
  * Preserves live user-typed edits when a partial follow-up omits unchanged fields,
  * while avoiding stale cc/bcc/subject/driveFileId bleed when starting a brand-new
- * email to a different recipient with a fresh body.
+ * email to a different recipient with a fresh body. Only a field named in
+ * `cleared` is emptied; any other empty field was not mentioned.
  */
 export function mergeOpenEmailDraft(
   currentOpenDraft: EmailDraft | null,
   incomingDraft: EmailDraft | null,
   incomingDriveFileId: string | null,
+  cleared: readonly ClearedEmailDraftField[] = [],
 ): EmailDraft | null {
   const hasCurrent = Boolean(
     currentOpenDraft &&
@@ -691,6 +725,7 @@ export function mergeOpenEmailDraft(
       subject: incomingDraft?.subject ?? "",
       body: incomingDraft?.body ?? "",
       ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
     };
   }
   const incomingTo = incomingDraft?.to?.trim() ?? "";
@@ -710,20 +745,25 @@ export function mergeOpenEmailDraft(
       subject: incomingDraft?.subject ?? "",
       body: incomingDraft?.body ?? "",
       ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+      ...(incomingDraft?.proposalId ? { proposalId: incomingDraft.proposalId } : {}),
     };
   }
 
   const pick = (incoming: string | undefined, current: string) =>
     incoming?.trim() ? incoming : current;
   const mergedDriveFileId =
-    incomingDriveFileId?.trim() || currentOpenDraft.driveFileId?.trim() || "";
+    incomingDriveFileId?.trim() ||
+    (cleared.includes("drive_file_id") ? "" : currentOpenDraft.driveFileId?.trim()) ||
+    "";
+  const proposalId = incomingDraft?.proposalId ?? currentOpenDraft.proposalId;
   return {
     to: pick(incomingDraft?.to, currentOpenDraft.to),
-    cc: pick(incomingDraft?.cc, currentOpenDraft.cc),
-    bcc: pick(incomingDraft?.bcc, currentOpenDraft.bcc),
+    cc: pick(incomingDraft?.cc, cleared.includes("cc") ? "" : currentOpenDraft.cc),
+    bcc: pick(incomingDraft?.bcc, cleared.includes("bcc") ? "" : currentOpenDraft.bcc),
     subject: pick(incomingDraft?.subject, currentOpenDraft.subject),
     body: pick(incomingDraft?.body, currentOpenDraft.body),
     ...(mergedDriveFileId ? { driveFileId: mergedDriveFileId } : {}),
+    ...(proposalId ? { proposalId } : {}),
   };
 }
 
@@ -1392,9 +1432,11 @@ export function mergePendingConsentMessages(
 }
 
 /** The Undo toast's line for a decline from the chat card, as the Consent Center words it. */
-export function declinedChatRequestMessage(requesterLabel: string): string {
-  const first = requesterLabel.trim().split(/\s+/)[0];
-  return first ? `Declined ${first}'s request.` : "Declined the request.";
+export function declinedChatRequestMessage(
+  requesterLabel: string,
+  isPerson = true,
+): string {
+  return formatConsentDeclineUndoMessage(requesterLabel, isPerson);
 }
 
 export function markPendingConsentRequestDirectiveStatus(
