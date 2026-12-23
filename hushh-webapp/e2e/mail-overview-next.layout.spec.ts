@@ -220,6 +220,11 @@ for (const width of [375, 1280]) {
 for (const width of [360, 1024]) {
   for (const theme of ["light", "dark"] as const) {
     test(`Overview ${theme} at ${width}px: snooze, dismiss and remind keep the counts true`, async ({ page }) => {
+      // Morning on a weekday: late at night "Later today" is not offered, and on a Sunday "Next week" is not.
+      const now = new Date();
+      now.setUTCHours(4, 30, 0, 0);
+      while (now.getUTCDay() !== 3) now.setUTCDate(now.getUTCDate() + 1);
+      await page.clock.setFixedTime(now);
       const errors = await open(page, width, theme, "full");
       await expect(page.getByTestId("attention-list").getByTestId("attention-card")).toHaveCount(4);
 
@@ -263,7 +268,7 @@ for (const width of [360, 1024]) {
       // Add a reminder of one's own.
       await page.getByTestId("write-reminder").click();
       await page.getByTestId("add-reminder-title").fill("Call the bank");
-      const later = new Date(Date.now() + 5 * 86_400_000);
+      const later = new Date(now.getTime() + 5 * 86_400_000);
       const date = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
       await page.getByTestId("add-reminder-date").fill(date);
       await page.getByTestId("add-reminder-save").click();
