@@ -9,6 +9,7 @@ import lightStyles from "./AuthStepLight.module.css";
 import { AuthService, type AuthResult } from "@/lib/services/auth-service";
 import { EmailSignInSection } from "@/components/onboarding/EmailSignInSection";
 import { InitialContactsOnboardingService } from "@/lib/services/initial-contacts-onboarding-service";
+import { hasEnterpriseSsoCallbackParams } from "@/lib/auth/enterprise-sso";
 import { preloadGoogleSignupAuth } from "@/lib/auth/google-signup-token";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
@@ -137,13 +138,15 @@ function signInDestinationLabel(redirectPath: string): string | null {
 
 export function AuthStep({
   redirectPath,
+  browserHandoff,
 }: {
+  browserHandoff?: React.ReactElement | null;
   redirectPath: string;
   compact?: boolean;
 }) {
   const [hydrated, setHydrated] = useState(false);
   const [findInitialContacts, setFindInitialContacts] = useState(true);
-  const initialContactsEnabled = AuthService.canRequestInitialGoogleContacts();
+  const initialContactsEnabled = !browserHandoff && AuthService.canRequestInitialGoogleContacts();
   const nativeTestConfig = useNativeTestConfig();
   const router = useRouter();
   const {
@@ -216,10 +219,10 @@ export function AuthStep({
   }, []);
 
   useEffect(() => {
-    if (isWeb()) {
+    if (isWeb() && !browserHandoff) {
       void preloadGoogleSignupAuth().catch(() => undefined);
     }
-  }, []);
+  }, [browserHandoff]);
 
   useEffect(() => () => providerAbortRef.current?.abort(), []);
 
@@ -699,6 +702,12 @@ export function AuthStep({
         directiveId?: string | null;
       },
     ) => {
+      if (browserHandoff) {
+        return Promise.resolve({
+          status: "blocked" as const,
+          summary: "Open this page in your browser to use that sign-in option.",
+        });
+      }
       const active = providerAttemptRef.current;
       if (emailExpanded || emailBusyRef.current || (active && active.phase !== "attention_required")) {
         return Promise.resolve({
@@ -823,6 +832,7 @@ export function AuthStep({
     [
       initialContactsEnabled,
       findInitialContacts,
+      browserHandoff,
       emailExpanded,
       finishAuthentication,
       publishProviderAttempt,
@@ -870,7 +880,7 @@ export function AuthStep({
       purpose:
         "This is the sign-in screen. Help the person sign in with Apple or Google so they can open their private vault. Terms and Privacy Policy open as their own pages.",
       actions: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth.sign_in_google",
@@ -911,7 +921,7 @@ export function AuthStep({
           : []),
       ],
       controls: [
-        ...(!providerBusy && !emailExpanded
+        ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
               {
                 id: "auth_google",
@@ -981,6 +991,8 @@ export function AuthStep({
     );
   }
 
+  // An existing SSO return still owns its single-use callback and URL cleanup.
+  const showSso = !browserHandoff || hasEnterpriseSsoCallbackParams(new URLSearchParams(window.location.search));
   const authOptions = isAndroid()
     ? [
         {
@@ -1130,7 +1142,7 @@ export function AuthStep({
                     sign-in option securely.
                   </p>
                 ) : null}
-                {!emailExpanded && authOptions.map((option) => (
+                {!emailExpanded && (browserHandoff ?? authOptions.map((option) => (
                   <AuthProviderButton
                     key={option.id}
                     label={option.label}
@@ -1145,8 +1157,8 @@ export function AuthStep({
                       lightStyles.providerButton,
                     )}
                   />
-                ))}
-                {!emailExpanded ? <EnterpriseSsoSection
+                )))}
+                {!emailExpanded && showSso ? <EnterpriseSsoSection
                   redirectPath={redirectPath}
                   disabled={providerBusy}
                 /> : null}
