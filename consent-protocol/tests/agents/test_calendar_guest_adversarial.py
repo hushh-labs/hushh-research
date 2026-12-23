@@ -409,7 +409,7 @@ async def test_a_connections_only_limit_holds_on_later_turns_and_for_invented_na
 ):
     searched = []
 
-    async def directory(_user, name):
+    async def directory(_user, name, _chat=""):
         searched.append(name)
         return person_lookup._Directory("observed")
 

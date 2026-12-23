@@ -395,6 +395,90 @@ it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "ren
   15_000,
 );
 
+describe("a connection card in the middle of planning", { timeout: 15000 }, () => {
+  const ref = `cp1.${"m".repeat(80)}`;
+  const person = { name: "Menasri Vale", personRef: ref, relationship: "none", role: "Product designer" };
+
+  async function plan(slots: Record<string, unknown>, refusal?: string) {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const turns: Array<Record<string, unknown>> = [];
+    const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
+      if (path !== "agent-chat") return Response.json({});
+      turns.push(JSON.parse(String(init?.body)));
+      const body = frame("start", { sessionId: turns[0]!.threadId }) +
+        frame("message", { author: "one", content: { parts: [{ text: `Planning turn ${turns.length}` }] } }) +
+        (turns.length === 1 ? frame("client_directive", {
+          id: "people", kind: "action",
+          payload: { actionId: "connect.send_request", needsConfirmation: true, trustedActivationRequired: false,
+            slots: { person: "Menasri Vale", people: [person], resume: true, otherQuestion: false, ...slots } },
+        }) : "") + frame("done", {});
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("test-id-token");
+    const request = vi.spyOn(ApiService, "apiFetch").mockImplementation(async () => refusal
+      ? Response.json({ detail: { message: refusal } }, { status: 410 })
+      : Response.json({ request: { id: "r1" } }));
+    const sent = () => request.mock.calls.filter(([path]) => String(path).endsWith("/connections/requests"));
+    workspace();
+    const send = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    await send("Plan with Giri and Menasri at 5");
+    await screen.findByTestId("connect-person-card");
+    return { turns, sent, send };
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("sends once on the tap, says so, and picks the plan back up", async () => {
+    const { turns, sent } = await plan({});
+    const button = screen.getByTestId("connect-person-send");
+    await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await screen.findByText("Planning turn 2");
+    expect(sent()).toHaveLength(1);
+    expect(JSON.parse(String(sent()[0]![1]!.body))).toMatchObject({ person_ref: ref, conversation_id: turns[0]!.threadId });
+    expect(JSON.stringify(turns[1])).toContain('"provider":"connections"');
+    expect(JSON.stringify(turns[1])).not.toContain('"declined"');
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+
+  it("never sends on a typed yes, and takes a typed no as No thanks", async () => {
+    const { turns, sent, send } = await plan({});
+    await send("yes");
+    await screen.findByText("Tap Send request on the card to send it.");
+    expect(sent()).toHaveLength(0);
+    expect(turns).toHaveLength(1);
+    await send("no thanks");
+    await screen.findByText("Planning turn 2");
+    expect(sent()).toHaveLength(0);
+    expect(JSON.stringify(turns[1])).toContain(ref);
+    expect(screen.getByText("no thanks")).toBeInTheDocument();
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+
+  it("closes an expired card with its reason and no receipt", async () => {
+    await plan({}, "That card has expired. Ask me again.");
+    await act(async () => { fireEvent.click(screen.getByTestId("connect-person-send")); });
+    await screen.findByText("Planning turn 2");
+    expect(screen.getByText("That card has expired. Ask me again.")).toBeInTheDocument();
+    expect(screen.queryByText(/Connection request sent/)).toBeNull();
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+
+  it("gives the words to One when another question is open, and leaves no old button", async () => {
+    const { turns, sent, send } = await plan({ otherQuestion: true });
+    await send("yes");
+    await screen.findByText("Planning turn 2");
+    expect(turns).toHaveLength(2);
+    expect(sent()).toHaveLength(0);
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+});
+
 describe("full Calendar workspace with real AG-UI stream handling", { timeout: 30000 }, () => {
   it.each(["completed", "failed", "stale", "meeting"] as const)("commits an ordinary chosen name only from an eligible %s stream", async outcome => {
     fixture.captureReady = true;
@@ -1422,13 +1506,23 @@ it("meeting context continues the current conversation with source attachments a
   const contextRead = vi.spyOn(CalendarInsightsService, "read").mockResolvedValue({ title: "QA Review", sources: [{ title: "Verified notes", url: "https://docs.google.com/document/d/verified", text: "Private meeting source", truncated: false }] });
   const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () => sse("tool"));
   workspace();
+  const earlier = "Earlier conversation";
+  // A finished answer. A turn that only prepared an unconfirmed action is not remembered.
+  const run = { threadId: "same-conversation", runId: "run-earlier" };
+  stream.mockImplementationOnce(async () => new Response([
+    { type: "RUN_STARTED", ...run },
+    { type: "TEXT_MESSAGE_START", messageId: "earlier-answer", role: "assistant" },
+    { type: "TEXT_MESSAGE_CONTENT", messageId: "earlier-answer", delta: "Here is an earlier answer." },
+    { type: "TEXT_MESSAGE_END", messageId: "earlier-answer" },
+    { type: "RUN_FINISHED", ...run },
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } }));
   const composer = await screen.findByRole("textbox", { name: "Message One" });
-  fireEvent.change(composer, { target: { value: "Earlier conversation" } });
+  fireEvent.change(composer, { target: { value: earlier } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
-  await screen.findByRole("button", { name: "Add to Calendar" });
+  await screen.findByText("Here is an earlier answer.");
   await waitFor(() => expect(memory.pendingMessages()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ content: "Earlier conversation" }),
+    expect.objectContaining({ content: earlier }),
   ])));
   const earlierThread = JSON.parse(String(stream.mock.calls[0][1]?.body)).threadId;
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "verified-event", expected_account_email: "owner@example.com" } } }); });
@@ -1436,7 +1530,7 @@ it("meeting context continues the current conversation with source attachments a
   expect(contextRead).toHaveBeenCalledWith("meetings/context", { calendar_id: "primary", event_id: "verified-event", expected_account_email: "owner@example.com" }, "test-id-token", expect.any(AbortSignal), expect.any(String));
   const wire = JSON.parse(String(stream.mock.calls.at(-1)?.[1]?.body));
   expect(wire.threadId).toBe(earlierThread);
-  expect(screen.getByText("Earlier conversation")).toBeInTheDocument();
+  expect(screen.getByText(earlier)).toBeInTheDocument();
   const source = Buffer.from(wire.messages.at(-1).content.find((part: { type: string }) => part.type === "document").source.value, "base64").toString("utf8");
   expect(source).toContain("Private meeting source");
   expect(source).toContain("https://docs.google.com/document/d/verified");
@@ -1450,7 +1544,7 @@ it("meeting context continues the current conversation with source attachments a
   fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
   await waitFor(() => expect(memory.rewrite).toHaveBeenCalledOnce());
   const remembered = memory.rewrite.mock.calls[0][1].messages.map(message => message.content).join("\n");
-  expect(remembered).toContain("Earlier conversation");
+  expect(remembered).toContain(earlier);
   expect(remembered).not.toContain("Private meeting source");
   expect(remembered).not.toContain("Summarize this meeting.");
 });

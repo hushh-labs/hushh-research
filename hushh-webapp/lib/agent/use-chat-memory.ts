@@ -114,7 +114,8 @@ export function useChatMemory(input: {
     if (!userId || !vaultKey || !conversationId || !getToken()) return;
     const occurrences = new Map<string, number>();
     const messages: Array<ChatMemoryMessage & { occurrence: number; identity: string; waits: boolean }> = [];
-    const treatments = memoryTreatments(sourceMessages, statesLastingFact);
+    const treatments = memoryTreatments(sourceMessages, text =>
+      statesLastingFact(text) || hasExplicitChatMemoryCue(text));
     for (const message of sourceMessages) {
       if (message.id === "agent-greeting" || message.ephemeral || message.status === "streaming" || message.status === "error") continue;
       const content = [message.text, ...(message.attachments ?? []).map(attachment => attachment.text)].filter(Boolean).join("\n\n");

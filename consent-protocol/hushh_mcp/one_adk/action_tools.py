@@ -58,6 +58,7 @@ from hushh_mcp.one_adk.action_retrieval import (
     search_actions,
 )
 from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
+from hushh_mcp.one_adk.people_offers import offer_connection
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.shared_with_me_card import (
     SHARED_WITH_ME_CARD_KIND,
@@ -2891,12 +2892,14 @@ async def _connection_query_people(
     """The shared per-person status for each queried name, every permitted source included."""
     from hushh_mcp.one_adk.email_recipient_offer import without_addresses
     from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.people_offers import note_people
     from hushh_mcp.one_adk.person_lookup import lookup_people
 
     names = [name for name in split_spoken_names(query) if "@" not in name]
     people = await lookup_people(
         user_id, names, rows=connections, **reach(tool_context, user_id, names)
     )
+    note_people(tool_context, user_id, people)
     # A past address is shown as a hint until the owner takes it for an email or a meeting.
     return [without_addresses(p) if p.history else p.public() for p in people]
 
@@ -2951,6 +2954,9 @@ async def list_my_connections(
             result["people"] = await _connection_query_people(
                 tool_context, user_id, all_connections, clean_query
             )
+            from hushh_mcp.one_adk.people_offers import offer_cards
+
+            result = offer_cards(tool_context, user_id, result)
             trace_rows = filtered["connections"]
         else:
             # The count is the same total Connect shows; One states it, never infers it.
@@ -4977,17 +4983,28 @@ async def propose_document_request(
             _, blocked = await _information_read_user_id(tool_context)
             if blocked is not None:
                 return blocked
+            connected = await asyncio.to_thread(private_discovery.list_connections, user_id=user_id)
+            relationship = {
+                "status": "connected"
+                if any(row.get("publicPersonRef") == person_ref for row in connected)
+                else "none"
+            }
         else:
             _, relationship = await asyncio.to_thread(
                 PersonProfileService().get_relationship_target,
                 viewer_user_id=user_id,
                 public_person_ref=person_ref,
             )
-            if relationship.get("status") != "connected":
-                return {
+        if relationship.get("status") != "connected":
+            return await offer_connection(
+                tool_context,
+                user_id,
+                display_name,
+                {
                     "status": "connection_required",
                     "message": "Connect with this person before requesting documents.",
-                }
+                },
+            )
         invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
         receipt_data = tool_context.state.get(_STATE_DOCUMENT_CLOCK_RECEIPT)
         try:
@@ -5221,10 +5238,15 @@ async def propose_drive_share(
             public_person_ref=person_ref,
         )
         if relationship.get("status") != "connected":
-            return {
-                "status": "connection_required",
-                "message": "Connect with this person before sharing Drive files.",
-            }
+            return await offer_connection(
+                tool_context,
+                user_id,
+                display_name,
+                {
+                    "status": "connection_required",
+                    "message": "Connect with this person before sharing Drive files.",
+                },
+            )
         return {
             "status": "proposal_ready",
             "person": {"personRef": person_ref, "displayName": display_name},
@@ -5718,6 +5740,45 @@ def _resolved_directive_slots(
     return slots
 
 
+async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any] | None:
+    """The profile card for a typed "connect with ...", or None where the app matches the name.
+
+    Typed chat on the owner's own agent uses the same lookup and card as every other people
+    question. Voice and the app's own screens keep the authored action.
+    """
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
+    from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+    if tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return None
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None or private_information_discovery(user_id) is None:
+        return None
+    from hushh_mcp.one_adk.people_offers import offer_cards
+    from hushh_mcp.one_adk.person_lookup import active_connections
+
+    rows = await active_connections(user_id)
+    if rows is None:
+        return {
+            "status": "failed",
+            "message": "Could not check your connections right now. Try again in a moment.",
+        }
+    people = await _connection_query_people(tool_context, user_id, rows, spoken)
+    return offer_cards(
+        tool_context,
+        user_id,
+        {
+            "status": "ok",
+            "people": people,
+            "next_step": "Someone matched_unique is already connected, so say so. "
+            f"No request is sent until the owner taps Send request. {PLAIN_REPLY}",
+        },
+    )
+
+
 async def run_app_action(
     action_id: str, slots: dict[str, Any], tool_context: ToolContext
 ) -> dict[str, Any]:
@@ -5815,6 +5876,11 @@ async def run_app_action(
             ),
             "next_tool": "report_no_app_action",
         }
+
+    if clean_id == "connect.send_request" and str(clean_slots.get("person") or "").strip():
+        card = await _connect_card(tool_context, str(clean_slots["person"]))
+        if card is not None:
+            return card
 
     context = _agent_context(tool_context)
     if isinstance(context, dict) and context.get("context_pending") is True:

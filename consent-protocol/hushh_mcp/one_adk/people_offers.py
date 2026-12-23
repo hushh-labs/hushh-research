@@ -1,0 +1,271 @@
+"""The card for someone the owner found on Hussh and is not connected with yet.
+
+Every surface that looks people up ends here, so a direct question, a meeting, an email and
+an information request all show the same card in the same way:
+
+- One person: their card appears with Send request and No thanks. A request already waiting
+  is shown as waiting, with nothing to send again.
+- Several people with the name: numbered choices first. The card appears only after the
+  owner says which one.
+- Someone the owner said No thanks to is not offered again while that chat's task goes on.
+  Asking about them directly shows the card again.
+
+The card is the existing ``connect.send_request`` action. Nothing here sends anything: only
+the owner's tap does, and the hub checks everything again (``request_from_ref``). The model
+sees names and public hints. The sealed reference goes only to the card.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from typing import Any
+
+from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.person_lookup import PersonLookup
+from hushh_mcp.one_adk.private_chat_state import read_private, write_private
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
+from hushh_mcp.services.connect_person_ref import TTL_SECONDS
+from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
+
+_OFFERED = "people_offered"
+ACTION_ID = "connect.send_request"
+CONNECT_DIRECTIVE = f"{STATE_PENDING_DIRECTIVE}:{ACTION_ID}"
+_MAX_CARDS = 3
+_MAX_NAMES = 10
+_CARD_STATES = {"none", "pending_outgoing", "pending_incoming"}
+
+
+def _binding(context: Any, owner: str) -> list[str]:
+    return [owner, str(context.state.get("hussh:conversation_id") or "")]
+
+
+def _held(context: Any, owner: str) -> dict[str, Any]:
+    held = read_private(context.state.get, _OFFERED)
+    if isinstance(held, dict) and held.get("binding") == _binding(context, owner):
+        return held
+    return {"binding": _binding(context, owner), "found": {}, "declined": []}
+
+
+def note_people(context: Any, owner: str, people: list[PersonLookup]) -> None:
+    """Remember who a lookup found, so the card can be built once the answer is known.
+
+    Kept in the owner's private session state, with a digest where the account id was.
+    """
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return
+    held = _held(context, owner)
+    found = dict(held["found"])
+    for person in people:
+        key = normalize_spoken_name(person.name)
+        earlier = {row["id"]: row for row in found.pop(key, {}).get("rows", [])}
+        if person.status == "discoverable_unconnected":
+            rows = []
+            for row in person.directory:
+                same = hashlib.sha256(f"{owner}\x1f{row.get('person_ref')}".encode()).hexdigest()[
+                    :16
+                ]
+                rows.append(
+                    {
+                        **earlier.get(same, {}),
+                        "id": same,
+                        "name": row["name"],
+                        "relationship": row["relationship"],
+                        "mutuals": int(row.get("mutual_connections") or 0),
+                        "card": row.get("card") or {},
+                    }
+                )
+            found[key] = {"until": time.time() + TTL_SECONDS, "rows": rows}
+    found = dict(list(found.items())[-_MAX_NAMES:])
+    write_private(context.state, _OFFERED, {**held, "found": found})
+
+
+def _words(row: dict[str, Any]) -> set[str]:
+    return set(normalize_spoken_name(f"{row['name']} {row['card'].get('role') or ''}").split())
+
+
+def _picked(
+    rows: list[dict[str, Any]], text: str, turn: str, *, only_list: bool
+) -> dict[str, Any] | None:
+    """The one row the owner's words take from choices shown in an earlier turn."""
+    from hushh_mcp.agents.calendar import owner_answer
+
+    if len(rows) == 1:
+        return rows[0]
+    shown = [row for row in rows if row.get("number") and row.get("turn") != turn]
+    taken = [
+        row
+        for place, row in enumerate(shown, 1)
+        if owner_answer.picks(
+            text, row["number"], position=place if only_list else 0, last=place == len(shown)
+        )
+    ]
+    if not taken:
+        said = set(normalize_spoken_name(text).split())
+        taken = [
+            row
+            for row in rows
+            if said & (_words(row) - set().union(*(_words(o) for o in rows if o is not row)))
+        ]
+    if len(taken) == 1 and not owner_answer.declines(text):
+        for row in rows:
+            row["picked"] = row is taken[0]
+    return next((row for row in rows if row.get("picked")), None)
+
+
+def _shown(row: dict[str, Any]) -> dict[str, Any]:
+    card = row["card"]
+    return {
+        "name": row["name"],
+        "personRef": card["ref"],
+        "relationship": row["relationship"],
+        **({"photoUrl": card["photo_url"]} if card.get("photo_url") else {}),
+        **({"role": card["role"]} if card.get("role") else {}),
+        **({"mutualConnections": row["mutuals"]} if row["mutuals"] else {}),
+    }
+
+
+def note_declined(context: Any) -> None:
+    """Keep a No thanks the app reported with this turn. Runs before the turn starts."""
+    marker = context.state.get(STATE_CONNECTOR_CONTINUATION)
+    refused = set(marker.get("declined") or ()) if isinstance(marker, dict) else set()
+    owner = str(context.state.get(STATE_USER_ID) or "")
+    if not refused or not owner:
+        return
+    held = _held(context, owner)
+    ids = [
+        row["id"]
+        for one in held["found"].values()
+        for row in one["rows"]
+        if row.get("shown_ref") in refused
+    ]
+    declined = list(dict.fromkeys([*held["declined"], *ids]))[-20:]
+    write_private(context.state, _OFFERED, {**held, "declined": declined})
+
+
+def offer_cards(
+    context: Any,
+    owner: str,
+    result: dict[str, Any],
+    *,
+    resume: bool = False,
+) -> dict[str, Any]:
+    """``result`` with choices numbered, and the card for whoever is certain put on screen.
+
+    ``result["people"]`` are the facts One reads. ``resume`` says a task is waiting for the
+    answer. Any other surface than typed chat gets the facts unchanged.
+    """
+    from hushh_mcp.agents.calendar.request_scope import current_user_messages
+
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return result
+    held = _held(context, owner)
+    text = "\n".join(current_user_messages(context))
+    turn = str(getattr(context, "invocation_id", "") or "")
+    views = [dict(view) for view in result.get("people") or ()]
+    used = {
+        int(row.get("number") or 0)
+        for view in views
+        for key in ("choices", "suggestions", "past_addresses")
+        for row in view.get(key) or ()
+    }
+    lists = sum(
+        len(view.get(key) or ()) > 1
+        for view in views
+        for key in ("choices", "directory_matches", "past_addresses")
+    )
+    cards = []
+    for view in views:
+        matches = view.get("directory_matches") or []
+        known = held["found"].get(normalize_spoken_name(view["name"]), {})
+        rows = known.get("rows", [])
+        if view["status"] != "discoverable_unconnected" or len(rows) != len(matches):
+            continue
+        if known["until"] <= time.time():
+            continue
+        row = _picked(rows, text, turn, only_list=lists < 2)
+        if row is None:
+            for match, one in zip(matches, rows, strict=True):
+                if not one.get("number") or one["number"] in used:
+                    one["number"] = max(used, default=0) + 1
+                    one["turn"] = turn
+                used.add(one["number"])
+                match["number"] = one["number"]
+                if one["card"].get("role"):
+                    match["role"] = one["card"]["role"]
+            continue
+        if len(rows) > 1:
+            view["directory_matches"] = [matches[rows.index(row)]]
+        if resume and row["id"] in held["declined"]:
+            view["connection_request_declined"] = True
+        elif row["card"].get("ref") and row["relationship"] in _CARD_STATES:
+            row["shown_ref"] = row["card"]["ref"]
+            cards.append(_shown(row))
+    write_private(context.state, _OFFERED, held)
+    result = {**result, "people": views}
+    if not cards:
+        return result
+    cards = cards[:_MAX_CARDS]
+    context.state[CONNECT_DIRECTIVE] = {
+        "kind": "action",
+        "payload": {
+            "actionId": ACTION_ID,
+            "slots": {
+                "person": ", ".join(card["name"] for card in cards),
+                "people": cards,
+                "resume": resume,
+                # Something else is being asked too, so a typed yes may not be about the card.
+                "otherQuestion": any(
+                    view.get(key)
+                    for view in views
+                    for key in ("choices", "suggestions", "past_addresses")
+                ),
+            },
+            "needsConfirmation": True,
+            "trustedActivationRequired": False,
+        },
+    }
+    return {
+        **result,
+        "profile_card": {
+            "shown_for": [card["name"] for card in cards],
+            "note": "Their card is under your reply. If no request is waiting, it has Send "
+            "request and No thanks, and only the owner's tap sends one. Say in one line that "
+            "they are on Hussh and not connected yet. Do not claim a request was sent."
+            + (
+                " The owner can also type an email address or leave this person out, and the "
+                "rest of the plan stays as it is."
+                if resume
+                else ""
+            ),
+        },
+    }
+
+
+async def offer_connection(
+    context: Any, owner: str, name: str, result: dict[str, Any]
+) -> dict[str, Any]:
+    """``result`` for a task that needs a connection first, with that person's card."""
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY, lookup_people
+
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+        return result
+    look = reach(context, owner, [name])
+    people = await lookup_people(owner, [name], **{**look, "history": None})
+    note_people(context, owner, people)
+    shown = [person.public() for person in people]
+    return offer_cards(
+        context, owner, {**result, "people": shown, "next_step": PLAIN_REPLY}, resume=True
+    )
+
+
+__all__ = [
+    "ACTION_ID",
+    "CONNECT_DIRECTIVE",
+    "note_declined",
+    "note_people",
+    "offer_cards",
+    "offer_connection",
+]

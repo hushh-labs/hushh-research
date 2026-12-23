@@ -34,6 +34,7 @@ from hushh_mcp.one_adk.email_recipient_offer import (
 from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft_addresses
 from hushh_mcp.one_adk.pending_email_draft import STATE_PENDING_EMAIL_DRAFT
 from hushh_mcp.one_adk.people_context import reach, settled_people
+from hushh_mcp.one_adk.people_offers import note_people, offer_cards
 from hushh_mcp.one_adk.person_history import EARLIER_READ
 from hushh_mcp.one_adk.person_lookup import (
     PLAIN_REPLY,
@@ -127,6 +128,7 @@ async def with_people(
         people = await lookup_people(
             user_id, waiting, directory_names=directory_names, rows=rows, **look
         )
+        note_people(context, user_id, people)
         views, numbered = number_choices(context, user_id, rows or [], people, fields)
         views += [{"name": n, "status": "settled"} for n in names if n not in waiting]
         how = _PICK_BY_NUMBER if numbered else ""
@@ -135,7 +137,7 @@ async def with_people(
             if normalize_spoken_name(str(envelope.get("name") or "")) in numbered:
                 message = f"Several people match {envelope['name']}. Ask which one they mean."
             envelope = {k: v for k, v in envelope.items() if k != "choices"} | {"message": message}
-    return {
+    result = {
         **envelope,
         "people": views,
         "next_step": (
@@ -144,6 +146,7 @@ async def with_people(
             f"{how}{PLAIN_REPLY}"
         ),
     }
+    return result if context is None else offer_cards(context, user_id, result, resume=True)
 
 
 def _confirmed_addresses(context: Any, user_id: str, rows: list[dict[str, Any]]) -> set[str]:
