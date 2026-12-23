@@ -11,12 +11,6 @@ const factLines = (markdown: string) => {
     .map((text) => ({ slug, text: text.trim(), words: meaningfulWords(text) })));
 };
 
-/** One saved line has every word of the request. A fact in other words is not found. */
-export function isSurelyStillSaved(request: string, markdown: string): boolean {
-  const asked = meaningfulTokens(request);
-  return asked.length > 0 && factLines(markdown).some(({ words }) => asked.every((word) => words.includes(word)));
-}
-
 /** What the two documents show: nothing went, something did, or what the owner asked for did. */
 function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryRemovalResult & { markdown: string }) {
   const before = factLines(previousMarkdown);
@@ -50,6 +44,8 @@ export type MemoryRemovalNote = {
   textRightAfter: string;
   request: string;
   failed: boolean;
+  /** Shorter words for a toast, which then has a button to Memory. */
+  toastText?: string;
   isCurrent: () => boolean;
 };
 let openChat: ((note: MemoryRemovalNote) => boolean) | null = null;
@@ -99,14 +95,14 @@ export function memoryRemovalPlace(
   return messages[at]!.id;
 }
 
-/** Outside that chat, so that a failed removal is never silent. The reason would not fit a toast's two lines at 390px. */
-export async function toastMemoryRemoval({ text, failed, isCurrent }: MemoryRemovalNote): Promise<void> {
+/** Outside that chat, so that a failed removal is never silent. A long text would not fit a toast's two lines at 390px. */
+export async function toastMemoryRemoval({ text, toastText, failed, isCurrent }: MemoryRemovalNote): Promise<void> {
   const { toast } = await import("sonner");
   if (!isCurrent()) return;
-  if (failed) toast.error("One couldn't update your memory.", {
+  if (!toastText) { toast(text); return; }
+  (failed ? toast.error : toast)(toastText, {
     action: { label: "Open Memory", onClick: () => { requestInternalAppNavigation({ href: MEMORY_PAGES_HREF }); } },
   });
-  else toast(text);
 }
 
 /** The line is not part of the conversation, so One's next turn is told what the owner read. */
@@ -154,7 +150,14 @@ export async function reportMemoryRemoval(
   userId: string, result: MemoryRemovalResult, isCurrent: () => boolean,
 ): Promise<void> {
   let say: (that: string) => string;
-  if (result.markdown === null) {
+  let toastText: string | undefined;
+  const editedByOwner = result.failure?.code === "MEMORY_EDITED_BY_OWNER";
+  if (editedByOwner) {
+    // The edit may or may not have removed the fact, so this is true either way.
+    say = () => "You edited your memory, so I've stopped trying to remove what you asked me to forget. You can check in Memory.";
+    toastText = "You edited your memory, so One stopped its own change.";
+  } else if (result.markdown === null) {
+    toastText = "One couldn't update your memory.";
     const why = whyNot(result.failure?.code ?? "");
     console.warn(`[ChatMemory] removal_failed reason=${why}`);
     // "Delete my address" may not have been about memory.
@@ -186,6 +189,6 @@ export async function reportMemoryRemoval(
   const text = say("what you asked me to forget");
   latest.set(result.conversationId, text);
   const note = { conversationId: result.conversationId, text, textRightAfter: say(THAT), request: result.request,
-    failed: result.markdown === null, isCurrent };
+    failed: result.markdown === null && !editedByOwner, toastText, isCurrent };
   if (!openChat?.(note)) await toastMemoryRemoval(note);
 }

@@ -15,6 +15,7 @@ vi.mock("@/lib/services/secure-durable-resource-service", () => ({
 }));
 
 import { createChatMemoryRuntime } from "../chat-memory-runtime";
+import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
 import {
   isMemoryRemovalRunning, memoryRemovalForAgent, memoryRemovalPlace, reportMemoryRemoval, sayMemoryRemovalsInChat, startMemoryRemoval,
   subscribeMemoryRemovalRunning, type MemoryRemovalNote,
@@ -28,6 +29,7 @@ const LATER = "I'll try again soon, or you can remove it yourself in Memory.";
 const failed = (why: string, next = LATER) => `I couldn't remove what you asked me to forget. ${why} ${next}`;
 const UNSAFE = "The update didn't pass the safety check that protects your other facts, so nothing was changed.";
 const GAVE_UP = "I've stopped trying, but you can remove it yourself in Memory.";
+const EDITED = "You edited your memory, so I've stopped trying to remove what you asked me to forget. You can check in Memory.";
 const REMOVED = "Done, I've removed what you asked me to forget.";
 const UPDATED = "I updated your memory, but I can't tell if what you asked me to forget was removed. You can check in Memory.";
 const NOTHING = "I didn't remove anything. You can see what I have saved in Memory.";
@@ -45,9 +47,9 @@ const toasts = () => [mocks.toast, mocks.toast.success, mocks.toast.warning, moc
   .flatMap((toast) => toast.mock.calls.map(([text]) => text as string));
 const heard = () => [...said.map(({ text }) => text), ...toasts()];
 
-/** One owner message, through the real chat memory run, the real report and the real sandbox copy. */
-async function say(content: string, rewrite: (current: string) => string | Promise<string>,
-  ownerRequests: MemoryV2OwnerRequest[] = []) {
+type Rewrite = (current: string) => string | Promise<string>;
+/** The real chat memory run, the real report and the real sandbox copy. */
+const start = (rewrite: Rewrite, ownerRequests: MemoryV2OwnerRequest[] = []) =>
   runtime = createChatMemoryRuntime({
     getSession: () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }),
     memoryFormat: async () => "v2",
@@ -56,9 +58,13 @@ async function say(content: string, rewrite: (current: string) => string | Promi
     onV2Dropped: dropped as (reason: string) => void,
     rewrite: async ({ currentMarkdown }) => ({ markdown: await rewrite(currentMarkdown), ownerRequests }),
   });
-  await runtime.registerSnapshot({ conversationId: "chat",
+
+/** One owner message through it. */
+async function say(content: string, rewrite: Rewrite, ownerRequests: MemoryV2OwnerRequest[] = []) {
+  const run = start(rewrite, ownerRequests);
+  await run.registerSnapshot({ conversationId: "chat",
     messages: [{ id: content, conversationId: "chat", role: "user", content }] });
-  await runtime.trigger("remember").catch(() => undefined);
+  await run.trigger("remember").catch(() => undefined);
 }
 
 beforeEach(() => {
@@ -242,7 +248,6 @@ describe("what the app says after One is asked to forget something", () => {
   });
 
   describe("when the owner edits memory by hand meanwhile", () => {
-    const CHANGED = failed("Your memory was being changed somewhere else at the same time.", GAVE_UP);
     const editByHand = (next: string) => { markdown = next; checkpoint = { version: 1, editGeneration: 1, conversations: {}, requests: [] }; };
     const asExpected = async (params: { markdown: string; checkpoint: unknown; expectedMarkdown: string }) => {
       if (params.expectedMarkdown !== markdown) return { success: false, conflict: true };
@@ -253,20 +258,40 @@ describe("what the app says after One is asked to forget something", () => {
     it("says the request was given up when that happened during the rewrite", async () => {
       mocks.replace.mockImplementation(asExpected);
       await say("Forget my favourite flower", (current) => { editByHand(pages(FACT)); return forget(current); });
-      await vi.waitFor(() => expect(heard()).toEqual([CHANGED]));
+      await vi.waitFor(() => expect(heard()).toEqual([EDITED]));
+      expect(said[0]).toMatchObject({ failed: false, textRightAfter: EDITED });
       expect(markdown).toContain("marigold");
     });
 
     it.each([
-      ["says nothing more when the fact is gone", "- Lives in Pune", []],
-      ["says it gave up when the fact is still saved", FACT, [CHANGED]],
-    ])("after a promised retry, %s", async (_case, left, more) => {
-      await say("Forget my favourite flower", () => { throw new Error("offline"); });
+      ["was removed by hand", "- Office address is 1 Main Road"],
+      ["is still saved", "- Lives in Pune"],
+    ])("says once that the promised retry stopped when the fact %s", async (_case, left) => {
+      await say("Forget where I live", () => { throw new Error("offline"); });
       await vi.waitFor(() => expect(said).toHaveLength(1));
       editByHand(pages(left));
       await runtime!.trigger("remember").catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(heard()).toEqual([failed("Something went wrong."), ...more]);
+      await runtime!.trigger("remember").catch(() => undefined);
+      expect(heard()).toEqual([failed("Something went wrong."), EDITED]);
+    });
+
+    it("says so after a reload too", async () => {
+      vi.spyOn(SecureDurableResourceService, "read").mockResolvedValueOnce({ generation: 0, revision: 1, value: { version: 1,
+        editGeneration: 0, requests: [], withdrawn: [],
+        messages: [{ id: "old", conversationId: "chat", role: "user", content: "Forget where I live" }] } });
+      editByHand(pages(FACT));
+      await start(forget).hydrateAndFlush();
+      await vi.waitFor(() => expect(heard()).toEqual([EDITED]));
+    });
+
+    it("uses a short toast that is not an error when that chat is not open", async () => {
+      mocks.replace.mockImplementation(asExpected);
+      openConversation = "other";
+      await say("Forget my favourite flower", (current) => { editByHand(pages(FACT)); return forget(current); });
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+        "You edited your memory, so One stopped its own change.", { action: expect.objectContaining({ label: "Open Memory" }) }));
+      expect(heard()).toHaveLength(1);
     });
   });
 
