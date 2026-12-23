@@ -363,6 +363,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [detail, setDetail] = useState<AttentionCase | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefs, setPrefs] = useState<AttentionPreferences | null>(null);
+  const [prefsError, setPrefsError] = useState(false);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -373,7 +374,11 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
   const visibleSlotsRef = useRef(5);
+  const paginatedRef = useRef(false);
   const loadingMoreRef = useRef(false);
+  const prefsRef = useRef<AttentionPreferences | null>(null);
+  const prefsQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const prefsMutationSeq = useRef(0);
   const onDisabledRef = useRef(onDisabled);
   const onCaseCloseRef = useRef(onCaseClose);
   const caseIdRef = useRef(caseId);
@@ -384,6 +389,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   caseIdRef.current = caseId;
   getTokenRef.current = getToken;
   isCurrentRef.current = isCurrent;
+  prefsRef.current = prefs;
   const retirePage = useCallback(() => { pageGeneration.current++; }, []);
   const retireDetail = useCallback(() => { detailGeneration.current++; }, []);
   const closeDetail = useCallback(() => {
@@ -394,8 +400,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
   const selectLegacy = useCallback(() => {
     pageGeneration.current++; detailGeneration.current++;
-    loadingMoreRef.current = false;
-    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false); setSeenFailed(false); setLoadingMore(false);
+    paginatedRef.current = false; loadingMoreRef.current = false;
+    setPage(null); setDetail(null); setPrefsOpen(false); setFailed(false); setDetailFailed(false); setSeenFailed(false); setLoadingMore(false);
     onDisabledRef.current();
     if (caseIdRef.current) onCaseCloseRef.current?.();
   }, []);
@@ -415,6 +421,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
         limit,
       );
       if (!current()) return;
+      paginatedRef.current = Boolean(cursor);
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
     } catch (error) {
@@ -435,17 +442,19 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useEffect(() => {
     if (!active) return;
     let retired = false;
+    paginatedRef.current = false;
     visibleSlotsRef.current = 5;
     setExtraPendingShown(0);
     const reload = () => { if (!retired) void refresh(null, visibleSlotsRef.current > 5 ? visibleSlotsRef.current : undefined); };
-    const onFeedStateChanged = (event: Event) => {
-      if (retired) return;
-      if (feedStateChangeReason(event) === "read") return;
-      reload();
-    };
     const onPoll = () => {
       if (retired) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (paginatedRef.current) return;
+      reload();
+    };
+    const onFeedStateChanged = (event: Event) => {
+      if (retired) return;
+      if (feedStateChangeReason(event) === "read") return;
       reload();
     };
     setPage(null); setLoading(true); void refresh();
@@ -531,73 +540,104 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   );
   const openPrefs = useCallback(async () => {
     setPrefsOpen(true);
+    setPrefsError(false);
     try {
       const value = await FeedAttentionService.preferences({ idToken: await getToken(), isCurrent });
-      if (isCurrent()) setPrefs(value);
+      if (isCurrent()) {
+        prefsRef.current = value;
+        setPrefs(value);
+        setPrefsError(false);
+      }
     } catch (error) {
       if (!isCurrent()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
+      else setPrefsError(true);
     }
   }, [getToken, isCurrent, selectLegacy]);
-  const toggleFocus = useCallback(async () => {
-    if (!prefs) return;
-    const previous = prefs;
-    const nextFocus = !prefs.focus_mode;
-    setPrefs({ ...prefs, focus_mode: nextFocus });
-    try {
-      const updated = await FeedAttentionService.updatePreferences(
+  const enqueuePrefsMutation = useCallback((
+    optimistic: AttentionPreferences,
+    previous: AttentionPreferences,
+    task: () => Promise<AttentionPreferences | void>,
+  ) => {
+    const seq = ++prefsMutationSeq.current;
+    prefsRef.current = optimistic;
+    setPrefs(optimistic);
+    prefsQueueRef.current = prefsQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const updated = await task();
+          if (!isCurrent()) return;
+          if (updated && seq === prefsMutationSeq.current) {
+            prefsRef.current = updated;
+            setPrefs(updated);
+          }
+        } catch (error) {
+          if (!isCurrent()) return;
+          if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") {
+            selectLegacy();
+            return;
+          }
+          if (seq === prefsMutationSeq.current) {
+            prefsRef.current = previous;
+            setPrefs(previous);
+          }
+        }
+      });
+  }, [isCurrent, selectLegacy]);
+  const toggleFocus = useCallback(() => {
+    const currentPrefs = prefsRef.current;
+    if (!currentPrefs) return;
+    const nextFocus = !currentPrefs.focus_mode;
+    enqueuePrefsMutation(
+      { ...currentPrefs, focus_mode: nextFocus },
+      currentPrefs,
+      async () => FeedAttentionService.updatePreferences(
         { idToken: await getToken(), isCurrent },
         owner,
         { focus_mode: nextFocus },
-      );
-      if (isCurrent()) {
-        setPrefs(updated);
-        await refresh();
-      }
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner, refresh]);
-  const toggleDigestTime = useCallback(async (slot: string) => {
-    if (!prefs) return;
-    const exists = prefs.digest_times.includes(slot);
-    if (exists && prefs.digest_times.length <= 1) return;
-    if (!exists && prefs.digest_times.length >= 4) return;
+      ),
+    );
+  }, [enqueuePrefsMutation, getToken, isCurrent, owner]);
+  const toggleDigestTime = useCallback((slot: string) => {
+    const currentPrefs = prefsRef.current;
+    if (!currentPrefs) return;
+    const exists = currentPrefs.digest_times.includes(slot);
+    if (exists && currentPrefs.digest_times.length <= 1) return;
+    if (!exists && currentPrefs.digest_times.length >= 4) return;
     const nextTimes = exists
-      ? prefs.digest_times.filter(t => t !== slot)
-      : [...prefs.digest_times, slot].sort();
-    const previous = prefs;
-    setPrefs({ ...prefs, digest_times: nextTimes });
-    try {
-      const updated = await FeedAttentionService.updatePreferences(
+      ? currentPrefs.digest_times.filter(t => t !== slot)
+      : [...currentPrefs.digest_times, slot].sort();
+    enqueuePrefsMutation(
+      { ...currentPrefs, digest_times: nextTimes },
+      currentPrefs,
+      async () => FeedAttentionService.updatePreferences(
         { idToken: await getToken(), isCurrent },
         owner,
         { digest_times: nextTimes },
-      );
-      if (isCurrent()) setPrefs(updated);
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner]);
-  const unmute = useCallback(async (entry: AttentionMutedEntry) => {
-    if (!prefs) return;
-    const previous = prefs;
-    setPrefs({
-      ...prefs,
-      muted: prefs.muted.filter(m => !(m.kind === entry.kind && m.scope_key === entry.scope_key)),
-    });
-    try {
-      await FeedAttentionService.deletePreference(
-        { idToken: await getToken(), isCurrent },
-        owner,
-        entry.kind,
-        entry.scope_key,
-      );
-      if (isCurrent()) await refresh();
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner, refresh]);
+      ),
+    );
+  }, [enqueuePrefsMutation, getToken, isCurrent, owner]);
+  const unmute = useCallback((entry: AttentionMutedEntry) => {
+    const currentPrefs = prefsRef.current;
+    if (!currentPrefs) return;
+    const optimistic = {
+      ...currentPrefs,
+      muted: currentPrefs.muted.filter(m => !(m.kind === entry.kind && m.scope_key === entry.scope_key)),
+    };
+    enqueuePrefsMutation(
+      optimistic,
+      currentPrefs,
+      async () => {
+        await FeedAttentionService.deletePreference(
+          { idToken: await getToken(), isCurrent },
+          owner,
+          entry.kind,
+          entry.scope_key,
+        );
+      },
+    );
+  }, [enqueuePrefsMutation, getToken, isCurrent, owner]);
   if (!active) return null;
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
@@ -631,20 +671,23 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {totalRemaining > 0 ? <Button variant="ghost" disabled={loadingMore} aria-busy={loadingMore} data-testid="feed-attention-show-more" onClick={handleShowMore}>Show more ({totalRemaining} remaining)</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
       <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
-        {!prefs ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : <>
+        {!prefs ? (prefsError ? <div className="space-y-2">
+          <p role="status" className="text-sm text-muted-foreground">Couldn’t load preferences.</p>
+          <Button variant="ghost" size="compact" onClick={() => void openPrefs()}>Retry</Button>
+        </div> : <p role="status" className="text-sm text-muted-foreground">Loading…</p>) : <>
           <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3.5 py-3">
             <div>
               <p className="text-sm font-medium text-foreground">Focus mode</p>
               <p className="text-xs text-muted-foreground">Hold routine updates for your digest. Emergencies and deadlines still come through.</p>
             </div>
-            <Button variant={prefs.focus_mode ? "default" : "secondary"} size="compact" aria-pressed={prefs.focus_mode} onClick={() => void toggleFocus()}>{prefs.focus_mode ? "On" : "Off"}</Button>
+            <Button variant={prefs.focus_mode ? "default" : "secondary"} size="compact" aria-pressed={prefs.focus_mode} onClick={toggleFocus}>{prefs.focus_mode ? "On" : "Off"}</Button>
           </div>
           <div className="space-y-2">
             <p className="text-xs font-semibold text-muted-foreground">Digest schedule (2-3 times/day)</p>
             <div className="flex flex-wrap gap-1.5">
               {DIGEST_PRESETS.map(slot => {
                 const selected = prefs.digest_times.includes(slot);
-                return <Button key={slot} variant={selected ? "default" : "secondary"} size="compact" aria-pressed={selected} onClick={() => void toggleDigestTime(slot)}>{slot}</Button>;
+                return <Button key={slot} variant={selected ? "default" : "secondary"} size="compact" aria-pressed={selected} onClick={() => toggleDigestTime(slot)}>{slot}</Button>;
               })}
             </div>
           </div>
@@ -653,7 +696,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
             {prefs.muted.length === 0 ? <p className="text-xs text-muted-foreground">Nothing muted.</p> : <SettingsGroup separatorInset>{prefs.muted.map(entry =>
               <div key={`${entry.kind}:${entry.scope_key}`} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
                 <span className="min-w-0 truncate">{mutedKindLabel(entry)}</span>
-                <Button variant="ghost" size="compact" onClick={() => void unmute(entry)}>Unmute</Button>
+                <Button variant="ghost" size="compact" onClick={() => unmute(entry)}>Unmute</Button>
               </div>
             )}</SettingsGroup>}
           </div>
