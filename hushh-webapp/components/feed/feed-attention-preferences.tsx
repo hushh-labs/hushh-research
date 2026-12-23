@@ -32,7 +32,9 @@ export function FeedAttentionPreferences({ owner, getToken, isCurrent, onChanged
       const next = await FeedAttentionService.preferences({ idToken: await getToken(), isCurrent: current });
       if (!current()) return;
       valueRef.current = next; setValue(next); setQuietStart(next.quiet_hours_start ?? ""); setQuietEnd(next.quiet_hours_end ?? "");
-      setZone(next.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+      // Legacy quiet hours run in UTC until the owner explicitly saves a zone.
+      setZone(next.time_zone || ((next.quiet_hours_start || next.quiet_hours_end)
+        ? "UTC" : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"));
     } catch (failure) {
       if (!current()) return;
       if ((failure as { code?: string }).code === "FEED_ATTENTION_DISABLED") onDisabled();

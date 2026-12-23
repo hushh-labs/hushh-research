@@ -82,6 +82,31 @@ it("saves explicit notification preferences, paired local quiet hours and serial
   view.unmount();
 });
 
+it.each([
+  { start: "22:00", end: "07:00", expectedZone: "UTC" },
+  { start: null, end: null, expectedZone: "Asia/Kolkata" },
+])("preserves the effective zone for legacy quiet hours ($start to $end)", async ({ start, end, expectedZone }) => {
+  const originalOptions = new Intl.DateTimeFormat().resolvedOptions();
+  const deviceZone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+    .mockReturnValue({ ...originalOptions, timeZone: "Asia/Kolkata" });
+  mocks.attentionPreferences.mockResolvedValue({ digest_times: ["09:00"],
+    quiet_hours_start: start, quiet_hours_end: end, focus_mode: false, subagent_tiers: {},
+    favourite_people: [], favourite_circles: [], muted: [], time_zone: null,
+    digest_enabled: false, digest_available: true });
+  const view = render(<FeedAttentionPreferences owner="feed-user" getToken={async () => "memory-only"}
+    isCurrent={() => true} onChanged={async () => undefined} onDisabled={vi.fn()} />);
+  try {
+    await screen.findByRole("button", { name: "Focus mode" });
+    expect(screen.getByLabelText("Feed time zone")).toHaveValue(expectedZone);
+    expect(screen.getByLabelText("Quiet hours start")).toHaveValue(start ?? "");
+    expect(screen.getByLabelText("Quiet hours end")).toHaveValue(end ?? "");
+    expect(mocks.attentionUpdatePreferences).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    deviceZone.mockRestore();
+  }
+});
+
 it("does not render a retired owner's late preference response", async () => {
   let finish!: (value: AttentionPreferences) => void;
   let current = true;
