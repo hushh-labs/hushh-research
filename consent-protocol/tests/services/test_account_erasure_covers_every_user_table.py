@@ -48,6 +48,7 @@ _CASCADE_PARENT = {
     "feed_attention_favourites": "actor_profiles",
     "feed_attention_preferences": "actor_profiles",
     "feed_attention_settings": "actor_profiles",
+    "one_signup_campaign_attributions": "actor_profiles",
     "calendar_email_followup_monitors": "actor_profiles",
     "calendar_email_followup_conversations": "calendar_email_followup_monitors",
     "calendar_email_followup_requests": "calendar_email_followup_conversations",
