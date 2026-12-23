@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ load: vi.fn(), replace: vi.fn(), peek: vi.fn(), pod: vi.fn(),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), warning: vi.fn(), error: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: mocks.toast }));
+vi.mock("@/lib/pkm/markdown-memory", () => ({ loadMarkdownMemory: mocks.load,
+  replaceChatMarkdownMemory: mocks.replace, peekMarkdownMemory: mocks.peek }));
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: mocks.pod } }));
+vi.mock("@/lib/auth/firebase-session-owner", () => ({ isFirebaseSessionOwnerCurrent: () => true }));
+vi.mock("@/lib/services/secure-durable-resource-service", () => ({
+  SecureDurableResourceService: { read: async () => null, write: async () => ({ generation: 0, revision: 1 }),
+    version: async () => ({ generation: 0, revision: 0 }) },
+  subscribeDurableOwnerReset: () => () => undefined,
+}));
+
+import { createChatMemoryRuntime } from "../chat-memory-runtime";
+import { reportMemoryRemoval } from "../memory-removal-receipt";
+import { emptyMemoryV2, type MemoryV2OwnerRequest } from "@/lib/pkm/memory-v2";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
+const FACT = "- Favourite flower is marigold";
+let markdown: string;
+let checkpoint: unknown;
+let unlocked: boolean;
+let dropped: ReturnType<typeof vi.fn>;
+let runtime: ReturnType<typeof createChatMemoryRuntime> | null = null;
+const pages = (...facts: string[]) => emptyMemoryV2().replace("## Facts", `## Facts\n\n${facts.join("\n")}`);
+const heard = () => [mocks.toast, mocks.toast.success, mocks.toast.warning, mocks.toast.error]
+  .flatMap((toast) => toast.mock.calls.map(([text]) => text as string));
+
+/** One owner message, through the real chat memory run, the real report and the real sandbox copy. */
+async function say(content: string, rewrite: (current: string) => string | Promise<string>,
+  ownerRequests: MemoryV2OwnerRequest[] = []) {
+  runtime = createChatMemoryRuntime({
+    getSession: () => ({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token" }),
+    memoryFormat: async () => "v2",
+    onV2Removal: (result) => reportMemoryRemoval("owner", result, () => unlocked),
+    onV2Dropped: dropped as (reason: string) => void,
+    rewrite: async ({ currentMarkdown }) => ({ markdown: await rewrite(currentMarkdown), ownerRequests }),
+  });
+  await runtime.registerSnapshot({ conversationId: "chat",
+    messages: [{ id: content, conversationId: "chat", role: "user", content }] });
+  await runtime.trigger("remember").catch(() => undefined);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  unlocked = true;
+  dropped = vi.fn();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 1 });
+  markdown = pages(FACT, "- Lives in Pune");
+  checkpoint = { version: 1, editGeneration: 0, conversations: {}, requests: [] };
+  mocks.load.mockImplementation(async () => ({ markdown, persisted: true, chatMemoryCheckpoint: structuredClone(checkpoint) }));
+  mocks.peek.mockImplementation(() => ({ markdown, updatedAt: "2026-12-22T10:00:00.000Z" }));
+  mocks.replace.mockImplementation(async (params) => {
+    markdown = params.markdown; checkpoint = params.checkpoint;
+    return { success: true };
+  });
+  mocks.pod.mockImplementation(async () => new Response('{"stored":true}'));
+});
+afterEach(() => { runtime?.clear(); runtime = null; advanceVaultSessionEpoch(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("what the app says after One is asked to forget something", () => {
+  const forget = (current: string) => current.replace(`${FACT}\n`, "");
+
+  it("confirms only after the private agent stored the memory without the fact", async () => {
+    let answer!: (response: Response) => void;
+    mocks.pod.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(mocks.pod).toHaveBeenCalledOnce());
+    expect(JSON.parse(mocks.pod.mock.calls[0]![1].body).markdown).not.toContain("marigold");
+    expect(heard()).toEqual([]);
+    answer(new Response('{"stored":true}'));
+    await vi.waitFor(() => expect(heard()).toEqual(["Removed from your memory."]));
+  });
+
+  it.each([
+    ["refuses", async () => new Response("{}", { status: 404 })],
+    ["kept a newer copy", async () => new Response('{"stored":false}')],
+    ["gives an unreadable answer", async () => new Response("<html>")],
+  ])("does not confirm when the private agent %s", async (_case, reply) => {
+    mocks.pod.mockImplementation(reply);
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(mocks.toast.warning).toHaveBeenCalledOnce());
+    expect(mocks.pod).toHaveBeenCalled();
+    expect(heard()[0]).toContain("not confirmed yet");
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says so once when the removal could not be saved", async () => {
+    await say("Forget my favourite flower", () => { throw new Error("offline"); });
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledOnce());
+    await runtime!.trigger("remember").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(heard()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]);
+    expect(mocks.pod).not.toHaveBeenCalled();
+    // A second request that fails is news, even while the first still waits.
+    await runtime!.registerSnapshot({ conversationId: "chat",
+      messages: [{ id: "later", conversationId: "chat", role: "user", content: "Drop my address from what you know" }] });
+    await runtime!.trigger("remember").catch(() => undefined);
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledTimes(2));
+  });
+
+  it("says nothing was removed when the memory still holds every fact", async () => {
+    await say("Forget my shoe size", (current) => current);
+    await vi.waitFor(() => expect(heard()).toHaveLength(1));
+    expect(heard()[0]).toContain("No saved fact was removed.");
+  });
+
+  const UPDATED = "Your memory was updated. You can check what is saved in Memory.";
+  const NOTHING = "No saved fact was removed. You can check what is saved in Memory.";
+  const REMOVED = "Removed from your memory.";
+  it.each([
+    ["part of a line", "Forget that I like marigold", ["Likes roses, lilies and marigold"], ["Likes roses and lilies"], REMOVED],
+    ["a line cut and reworded", "Forget my street", ["Lives at 12 Main Street, Pune"], ["Lives in Pune"], REMOVED],
+    ["a fact, while another is added", "Forget my favourite flower", ["Favourite flower is marigold"], ["Favourite colour is blue"], REMOVED],
+    ["a fact whose words are used elsewhere", "Stop remembering where I live",
+      ["Lives in Pune", "Works in Pune", "Sister lives in Delhi"], ["Works in Pune", "Sister lives in Delhi"], REMOVED],
+    ["two facts merged", "Forget my shoe size", ["Lives in Pune", "Works in Pune"], ["Lives and works in Pune"], NOTHING],
+    ["a fact that another line still seems to hold", "Forget that I like tea",
+      ["Likes tea", "Mother likes tea"], ["Mother likes tea"], UPDATED],
+    ["a fact replaced by a longer one", "Forget where I live. My sister lives in Pune",
+      ["Lives in Pune"], ["Sister lives in Pune"], UPDATED],
+    ["a fact split", "Forget my shoe size", ["Likes roses and lilies"], ["Likes roses", "Likes lilies"], NOTHING],
+    ["an unrelated line trimmed", "Forget my shoe size", ["Works at Acme now"], ["Works at Acme"], UPDATED],
+    ["the asked fact kept", "Forget my job at Acme", ["Works at Acme now"], ["Works at Acme"], UPDATED, true],
+    ["a fact in other words, vouched for", "Forget my old job", ["Drives a van for Acme"], [], REMOVED, true],
+    ["a fact in other words, not vouched for", "Forget my old job", ["Drives a van for Acme"], [], UPDATED],
+  ] as const)("reports %s", async (_case, ask, before, after, expected, vouched?: boolean) => {
+    const page = (facts: readonly string[]) => pages(...facts.map((fact) => `- ${fact}`), "- Speaks Hindi");
+    markdown = page(before);
+    await say(ask, () => page(after), vouched ? [{ page: "memory", action: "remove", quote: ask }] : []);
+    await vi.waitFor(() => expect(heard()).toEqual([expected]));
+  });
+
+  it("shows nothing once the vault is locked", async () => {
+    let answer!: (response: Response) => void;
+    mocks.pod.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(mocks.pod).toHaveBeenCalledOnce());
+    unlocked = false;
+    answer(new Response('{"stored":true}'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(heard()).toEqual([]);
+  });
+
+  it("does not call a saved removal failed when a later step fails", async () => {
+    const load = mocks.load.getMockImplementation()!;
+    mocks.load.mockImplementation(async () => {
+      if (mocks.replace.mock.calls.length) throw new Error("offline");
+      return load();
+    });
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(mocks.toast.success).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(heard()).toEqual([REMOVED]);
+  });
+
+  it("still reports a batch that was given up when it held a request to forget", async () => {
+    await say("Forget my favourite flower. I also moved to Goa.", () => "not a memory document");
+    for (let run = 0; run < 2; run += 1) await runtime!.trigger("remember").catch(() => undefined);
+    await vi.waitFor(() => expect(dropped).toHaveBeenCalledOnce());
+    expect(heard()).toEqual(["One couldn't remove that yet. You can remove it yourself in Memory."]);
+  });
+
+  it.each(["Delete that", "Delete my subscription"])("does not answer %j with what memory holds", async (ask) => {
+    await say(ask, (current) => current);
+    await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(heard()).toEqual([]);
+  });
+
+  it.each(["Don't forget I live in Pune", "Delete that draft", "My favourite flower is a rose"])(
+    "stays quiet for %j", async (content) => {
+      // Even when the same run tidied a fact away: the owner did not ask for that.
+      await say(content, forget);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mocks.replace).toHaveBeenCalled();
+      expect(heard()).toEqual([]);
+    });
+});

@@ -176,7 +176,6 @@
       "components/ui/combobox.tsx": 1,
       "components/ui/dialog.tsx": 2,
       "components/ui/dropdown-menu.tsx": 4,
-      "components/ui/sheet.tsx": 1,
       "components/ui/tabs.tsx": 1,
       "lib/theme/theme-preference.ts": 1
     },
