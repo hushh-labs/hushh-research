@@ -836,6 +836,46 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
     assert b"validated_a2ui_json" in raw_connect
 
 
+@pytest.mark.parametrize("status", ["sent", "already_sent", "outcome_unknown", "failed"])
+def test_a_typed_send_tells_the_app_only_which_draft_it_used(status) -> None:
+    """The open card for that draft must stop offering Send, so the app has to hear about it."""
+    import json
+
+    from google.adk.events import Event
+
+    draft_id = "gmod_" + "d" * 32
+
+    def encode(name: str, response: dict) -> bytes:
+        part = types.Part(
+            function_response=types.FunctionResponse(id="call-1", name=name, response=response)
+        )
+        content = types.Content(role="user", parts=[part])
+        return encode_native_chat_output(
+            Event(id="evt", invocation_id="inv", author="one", content=content)
+        )
+
+    opened = encode(
+        "open_gmail_email_draft",
+        {
+            "status": "draft_opened",
+            "envelope": {"to": "pat@example.com"},
+            "draft": {"body": "Hi", "proposalId": draft_id},
+        },
+    )
+    draft = json.loads(opened.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert draft["response"]["draft"]["proposalId"] == draft_id
+
+    raw = encode(
+        "gmail_manage_drafts",
+        {"status": status, "proposal_id": draft_id, "to": "pat@example.com", "subject": "Private"},
+    )
+    if status == "failed":
+        assert raw == b""
+        return
+    sent = json.loads(raw.removeprefix(b"data: "))["content"]["parts"][0]["functionResponse"]
+    assert sent["response"] == {"status": status, "proposal_id": draft_id}
+
+
 def test_matched_mail_card_gated_off_for_receipts_single_reads_and_question_searches() -> None:
     """Cause 4: spend/receipt scans, thread/message reads, and question lookups emit zero Matched mail cards."""
     from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces

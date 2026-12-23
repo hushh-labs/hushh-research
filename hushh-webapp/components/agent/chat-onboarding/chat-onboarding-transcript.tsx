@@ -783,7 +783,7 @@ export function ChatOnboardingNotificationCard({
             Stay in the loop when you step away
           </p>
           <p className="mt-0.5 text-[12.5px] leading-[18px] text-muted-foreground">
-            Get a quiet heads-up when background work finishes or someone knocks via PCHP.
+            Get a quiet heads-up when background work finishes or someone asks for your information.
           </p>
         </div>
       </div>

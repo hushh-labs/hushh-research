@@ -42,6 +42,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { ConnectorVectorGlyph } from "./connector-brand-mark";
+import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { googleCalendarPermissions, type CalendarPermission } from "@/lib/calendar/calendar-permissions";
 import { CalendarPermissionList } from "@/components/calendar/calendar-permission-list";
@@ -2227,14 +2228,23 @@ function OwnerConnectorsPanel({
       .length;
   const mailConnected = connectedMailAccountsCount > 0;
   const driveConnected = ["connected", "verifying"].includes(drive?.status ?? "");
-  const calendarNeedsReconnect = calendar.status?.status === "needs_reauth";
+  // `calendar.connected` is the main account, which the row's own actions change.
+  const calendarState = calendarConnection(calendar.status);
+  const calendarConnected = calendar.connected || calendarState.connected;
+  const calendarNeedsReconnect = !calendarConnected && calendarState.needsReconnect;
   const mailAccountDetail = !gmail.loadingStatus && !gmail.statusError &&
     (gmail.status?.connected || gmail.status?.needs_reauth)
       ? connectorAccountDetail(gmail.status.google_email, gmail.status.needs_reauth ? "needs_reauth" : "connected")
       : undefined;
   const calendarAccountDetail = calendar.loaded && !calendar.error &&
-    (calendar.connected || calendarNeedsReconnect)
-      ? connectorAccountDetail(calendar.status?.google_email, calendarNeedsReconnect ? "needs_reauth" : "connected")
+    (calendarConnected || calendarNeedsReconnect)
+      ? calendarNeedsReconnect
+        ? connectorAccountDetail(calendarState.lapsed.length > 1 ? `${calendarState.lapsed.length} accounts` : calendarState.lapsed[0], "needs_reauth")
+        : calendarState.lapsedNote
+          ? `Connected · ${calendarState.lapsedNote}`
+          : calendarState.workingCount > 1
+            ? `${calendarState.workingCount} connected accounts`
+            : connectorAccountDetail(calendarState.email ?? calendar.status?.google_email)
       : undefined;
   const driveAccountDetail = statusChecked && !loading &&
     (driveConnected || drive?.status === "needs_reauth")
@@ -2260,8 +2270,8 @@ function OwnerConnectorsPanel({
     ? "Status unavailable"
     : !calendar.loaded || calendar.loading
       ? "Checking Google Calendar connection…"
-      : calendar.connected
-        ? "Connected"
+      : calendarConnected
+        ? calendarState.lapsedNote ? `Connected · ${calendarState.lapsedNote}` : "Connected"
         : calendarNeedsReconnect
           ? "Reconnect needed"
           : "Not connected";
@@ -2269,14 +2279,14 @@ function OwnerConnectorsPanel({
     ? "We couldn’t check your calendar connection."
     : !calendar.loaded || calendar.loading
       ? "Checking your calendar connection."
-      : calendar.connected
+      : calendarConnected
         ? calendarPermissions.manage
           ? "Schedule & availability · changes require approval"
           : "Availability & schedule"
         : calendarNeedsReconnect
           ? "Reconnect to check your schedule."
           : "Schedule & availability";
-  const calendarConnectLabel = calendarNeedsReconnect
+  const calendarConnectLabel = calendar.status?.status === "needs_reauth"
     ? "Reconnect Google Calendar"
     : "Connect Google Calendar";
   const connectedCalendarAccounts = useMemo(() => {
@@ -2370,11 +2380,8 @@ function OwnerConnectorsPanel({
     {
       id: "calendar",
       name: "Google Calendar",
-      accountDetail:
-        connectedCalendarAccounts.length > 1
-          ? `${connectedCalendarAccounts.length} connected accounts`
-          : calendarAccountDetail,
-      connected: calendar.connected,
+      accountDetail: calendarAccountDetail,
+      connected: calendarConnected,
       onOpen: () => showConnector("calendar"),
       pending: disconnecting.calendar ? "disconnect" : calendarPopupPending ? "connect" : undefined,
       failure: disconnectFailures.calendar,
@@ -2382,12 +2389,13 @@ function OwnerConnectorsPanel({
         ? "Status unavailable"
         : !calendar.loaded || calendar.loading
           ? "Checking connection…"
-          : calendar.connected
+          : calendarConnected
             ? "Connected"
             : calendarNeedsReconnect
               ? "Reconnect needed"
               : "Schedule & availability",
-      action: !calendar.loaded || calendar.error ? undefined : {
+      // With only another account working, each account's own action is inside.
+      action: !calendar.loaded || calendar.error || (calendarConnected && !calendar.connected) ? undefined : {
         label: calendar.connected ? "Disconnect Google Calendar" : calendarConnectLabel,
         onClick: () => {
           if (calendar.connected) {
@@ -3617,7 +3625,7 @@ function OwnerConnectorsPanel({
                   ) : null}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {!calendar.connected ? (
+                    {!calendarConnected ? (
                       <>
                         <Button
                           className={`${touch} rounded-full px-5 font-semibold`}

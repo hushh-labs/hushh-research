@@ -22,6 +22,7 @@ export function createAgentStreamLiveness(
   onSilent: () => void,
   onBytes: () => void = () => undefined,
   onCleanEof: () => void = onSilent,
+  idleMs: () => number = () => AGENT_CHAT_STREAM_IDLE_MS,
 ) {
   let lastBytesAtMs = Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -77,7 +78,7 @@ export function createAgentStreamLiveness(
       refuseStaleResponse();
       if (!response.ok || !response.body) return boundAgentResponse(response);
       timer = setInterval(() => {
-        if (!current() || Date.now() - lastBytesAtMs < AGENT_CHAT_STREAM_IDLE_MS) return;
+        if (!current() || Date.now() - lastBytesAtMs < idleMs()) return;
         stop();
         onSilent();
       }, AGENT_CHAT_STREAM_WATCHDOG_TICK_MS);
