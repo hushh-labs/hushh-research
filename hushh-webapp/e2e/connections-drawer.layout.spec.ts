@@ -1075,7 +1075,7 @@ for (const width of [320, 390, 768, 1440])
       await expect(detail.getByText("Connection", { exact: true })).toBeVisible();
       if (connector === "drive") {
         await expect(detail.getByText("Not connected", { exact: true })).toBeVisible();
-        await expect(drawer.getByRole("button", { name: "Retry Drive" })).toHaveCount(0);
+        await expect(drawer.getByRole("button", { name: "Retry Google Drive" })).toHaveCount(0);
         await expect(drawer.getByRole("button", { name: "Choose files" })).toHaveCount(0);
       }
       if (connector === "drive" && width === 1440) {
@@ -1266,7 +1266,7 @@ test("failed Drive revocation preserves the independent Mail connection", async 
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await expect(page.getByText(/Existing Google sharing stays active until you revoke it/)).toBeVisible();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   await expect(
@@ -1275,7 +1275,7 @@ test("failed Drive revocation preserves the independent Mail connection", async 
   await page.getByRole("button", { name: "Back to connectors" }).click();
   await page.getByTestId("profile-connector-row-gmail").getByRole("button").first().click();
   await expect(
-    page.getByRole("button", { name: "Disconnect Mail" }),
+    page.getByRole("button", { name: "Disconnect Gmail" }),
   ).toBeEnabled();
 });
 
@@ -1354,7 +1354,7 @@ test(`blocked Drive popup fails closed when chat recovery is ${readiness}`, asyn
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   await page.evaluate(() => {
     window.open = () => null;
@@ -1363,7 +1363,7 @@ test(`blocked Drive popup fails closed when chat recovery is ${readiness}`, asyn
     (window as Window & { __driveRecoveryReadiness?: string }).__driveRecoveryReadiness = value;
   }, readiness);
   await page
-    .getByRole("button", { name: "Connect Drive", exact: true })
+    .getByRole("button", { name: "Connect Google Drive", exact: true })
     .click();
   await expect(page.getByText(readiness === "busy"
     ? "Finish the current chat action or allow popups before connecting Drive."
@@ -1414,11 +1414,11 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   const popupEvent = page.waitForEvent("popup");
   await page
-    .getByRole("button", { name: "Connect Drive", exact: true })
+    .getByRole("button", { name: "Connect Google Drive", exact: true })
     .click();
   const popup = await popupEvent;
   await popup.waitForURL(
@@ -1456,15 +1456,15 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
   // person cancels it explicitly.
   await popup.close();
   await page.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
-  await expect(page.getByText("Drive connection cancelled.")).toBeVisible();
+  await expect(page.getByText("Google Drive connection cancelled.")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Connect Drive", exact: true }),
+    page.getByRole("button", { name: "Connect Google Drive", exact: true }),
   ).toBeEnabled();
   expect(statusReads).toBe(before);
   // Neither the forged message nor the cancelled window implied authorization;
   // the server still says revoked.
   await expect(
-    page.getByRole("button", { name: "Disconnect Drive", exact: true }),
+    page.getByRole("button", { name: "Disconnect Google Drive", exact: true }),
   ).toHaveCount(0);
 });
 
@@ -1568,7 +1568,7 @@ async function expectChatStateIntact(
 test("Calendar connects in a popup and the drawer updates in place", async ({ page }) => {
   const { calendar, navigations } = await armCalendarConnect(page);
   const popupEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const consent = await popupEvent;
   await expect(page.getByText("Finish signing in with Google in the window that opened.")).toBeVisible();
   // A forged same-window message never settles the attempt.
@@ -1584,11 +1584,11 @@ test("Calendar connects in a popup and the drawer updates in place", async ({ pa
   const closed = consent.waitForEvent("close");
   expect(await finishCallback(consent)).toBe(true);
   await closed;
-  await expect(page.getByText("Calendar connected.")).toBeVisible();
+  await expect(page.getByText("Google Calendar connected.")).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Calendar details" }).getByText("Connected", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Disconnect Calendar" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disconnect Google Calendar" }).first()).toBeVisible();
   await expect(page.getByRole("region", { name: "Calendar details" }).getByText("Connected as calendar-owner@synthetic.invalid", { exact: true })).toBeVisible();
   expect(calendar.starts).toBe(1);
   await expectChatStateIntact(page, navigations);
@@ -1605,11 +1605,11 @@ test("Calendar falls back to a new tab and settles through storage when the open
     window.open = (url, target, features) => (features ? null : original(url, target));
   });
   const tabEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const tab = await tabEvent;
   calendar.connected = true;
   expect(await finishCallback(tab, { severOpener: true })).toBe(true);
-  await expect(page.getByText("Calendar connected.")).toBeVisible();
+  await expect(page.getByText("Google Calendar connected.")).toBeVisible();
   await expectChatStateIntact(page, navigations);
 });
 
@@ -1618,7 +1618,7 @@ test("Calendar stays in place when both popup and tab are refused", async ({ pag
   await page.evaluate(() => {
     window.open = () => null;
   });
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   await expect(page.getByText("Allow pop-ups for One, then try again. Your chat and draft stay here.")).toBeVisible();
   expect(calendar.starts).toBe(0);
   await expectChatStateIntact(page, navigations);
@@ -1627,7 +1627,7 @@ test("Calendar stays in place when both popup and tab are refused", async ({ pag
 test("closing Calendar consent without finishing ends quietly as not connected", async ({ page }) => {
   const { calendar, navigations } = await armCalendarConnect(page);
   const popupEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const consent = await popupEvent;
   await consent.waitForURL("https://accounts.google.com/o/oauth2/v2/auth?synthetic=calendar&redirect_uri=http%3A%2F%2Flocalhost%2Fone%2Fprofile%2Fgoogle%2Foauth%2Freturn");
   await consent.close();
@@ -1635,7 +1635,7 @@ test("closing Calendar consent without finishing ends quietly as not connected",
   await expect(page.getByText("Not connected", { exact: true })).toHaveCount(1);
   await expect(page.getByText("Calendar not connected.")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Connect Calendar", exact: true }).last()).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Connect Google Calendar", exact: true }).last()).toBeEnabled();
   expect(calendar.statusReads).toBe(0);
   await expectChatStateIntact(page, navigations);
 });
@@ -1733,7 +1733,7 @@ test("legacy Gmail reconnect stays in place and reopens the reviewed draft", asy
   const history = page.getByTestId("one-email-history-failed");
   await history.getByText("Mail activity").click();
   const popupEvent = page.waitForEvent("popup");
-  await history.getByRole("button", { name: "Reconnect Mail" }).click();
+  await history.getByRole("button", { name: "Reconnect Gmail" }).click();
   const consent = await popupEvent;
   await expect(history.getByRole("button", { name: "Waiting for Google…" })).toBeDisabled();
   await expect(page.getByText("Draft reopened for review")).toHaveCount(0);
@@ -1812,7 +1812,7 @@ test("in-chat connects stay in place when pop-ups and tabs are refused", async (
   );
   const history = page.getByTestId("one-email-history-failed");
   await history.getByText("Mail activity").click();
-  await history.getByRole("button", { name: "Reconnect Mail" }).click();
+  await history.getByRole("button", { name: "Reconnect Gmail" }).click();
   await expect(page.getByTestId("chat-connect-notice")).toHaveText(
     "Allow pop-ups for One, then try again. Your chat and draft stay here.",
   );
