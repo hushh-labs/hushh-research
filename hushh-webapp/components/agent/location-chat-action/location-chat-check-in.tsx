@@ -120,24 +120,89 @@ function matchesExplicitVenueReply(reply: string, place: OneLocationNearbyPlaceS
   );
 }
 
-function resolveNearbyDurationMinutes(durationHours?: number | null): 30 | 60 | 120 {
+type NearbyDurationMinutes = (typeof NEARBY_DURATION_OPTIONS)[number];
+
+type NearbyDurationRequest =
+  | { status: "default"; minutes: 60 }
+  | { status: "supported"; minutes: NearbyDurationMinutes }
+  | { status: "unsupported"; requestedMinutes: number; requestedLabel: string };
+
+function isSupportedNearbyDuration(minutes?: number | null): minutes is NearbyDurationMinutes {
+  return minutes === 30 || minutes === 60 || minutes === 120;
+}
+
+function formatRequestedDurationLabel(totalMinutes: number): string {
+  const mins = Math.max(1, Math.round(totalMinutes));
+  if (mins < 60) return `${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  const hrText = `${hrs} ${hrs === 1 ? "hour" : "hours"}`;
+  return rem ? `${hrText} ${rem} ${rem === 1 ? "minute" : "minutes"}` : hrText;
+}
+
+/**
+ * Preserves exact supported durations (30m, 1h, 2h) without silently rewriting
+ * unsupported requests like 15 minutes or 90 minutes into a different duration.
+ */
+function classifyNearbyDurationRequest(durationHours?: number | null): NearbyDurationRequest {
   if (typeof durationHours !== "number" || !Number.isFinite(durationHours) || durationHours <= 0) {
+    return { status: "default", minutes: 60 };
+  }
+  const exactMinutes = durationHours * 60;
+  const roundedMinutes = Math.round(exactMinutes);
+  if (Math.abs(exactMinutes - roundedMinutes) < 0.01 && isSupportedNearbyDuration(roundedMinutes)) {
+    return { status: "supported", minutes: roundedMinutes };
+  }
+  return {
+    status: "unsupported",
+    requestedMinutes: Math.max(1, roundedMinutes),
+    requestedLabel: formatRequestedDurationLabel(exactMinutes),
+  };
+}
+
+function parseExplicitNearbyDurationReply(raw: string): NearbyDurationMinutes | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/\s+/g, " ");
+  if (/^(?:for\s+)?(?:30\s*(?:m|min|mins|minute|minutes)|half(?:\s+an)?\s+hour|0\.5\s*(?:h|hr|hrs|hour|hours))$/.test(cleaned)) {
+    return 30;
+  }
+  if (/^(?:for\s+)?(?:60\s*(?:m|min|mins|minute|minutes)|1\s*(?:h|hr|hrs|hour|hours)|an?\s+hour|one\s+hour)$/.test(cleaned)) {
     return 60;
   }
-  if (durationHours <= 0.5) return 30;
-  if (durationHours > 1.5) return 120;
-  return 60;
+  if (/^(?:for\s+)?(?:120\s*(?:m|min|mins|minute|minutes)|2\s*(?:h|hr|hrs|hour|hours)|two\s+hours)$/.test(cleaned)) {
+    return 120;
+  }
+  return null;
 }
 
-function normalizeNearbyDurationMinutes(minutes?: number | null, fallback: 30 | 60 | 120 = 60): 30 | 60 | 120 {
-  if (minutes === 30 || minutes === 60 || minutes === 120) return minutes;
-  return fallback;
-}
-
-function formatNearbyDurationLabel(minutes: 30 | 60 | 120): string {
+function formatNearbyDurationLabel(minutes: NearbyDurationMinutes): string {
   if (minutes === 30) return "30 minutes";
   if (minutes === 120) return "2 hours";
   return "1 hour";
+}
+
+function formatAudienceList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "selected people";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+function collectTargetedCheckInAudience(proposal: MainLocationProposal): string[] {
+  const raw = [
+    ...(proposal.people ?? []),
+    ...(proposal.circles ?? []),
+    ...(proposal.intendedAudience ? [proposal.intendedAudience] : []),
+  ];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const item of raw) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(trimmed);
+  }
+  return unique;
 }
 
 function formatRemainingTime(expiresAt?: string | null): string | null {
@@ -192,6 +257,18 @@ export function LocationChatCheckIn({
       />
     );
   }
+  const targetedAudience = collectTargetedCheckInAudience(proposal);
+  if (targetedAudience.length > 0) {
+    return (
+      <TargetedCheckInRefusal
+        audience={targetedAudience}
+        onBack={onBack}
+        onFinished={onFinished}
+        onConversationText={onConversationText}
+        onConversationReply={onConversationReply}
+      />
+    );
+  }
   return (
     <NearbyReview
       ownerId={ownerId}
@@ -204,6 +281,55 @@ export function LocationChatCheckIn({
       onFinished={onFinished}
       onConversationText={onConversationText}
       onConversationReply={onConversationReply}
+    />
+  );
+}
+
+function TargetedCheckInRefusal({
+  audience,
+  onBack,
+  onFinished,
+  onConversationText,
+  onConversationReply,
+}: {
+  audience: readonly string[];
+  onBack: () => void;
+  onFinished?: (finished: boolean) => void;
+  onConversationText?: (text: string) => void;
+  onConversationReply?: (handler: LocationConversationReply | null) => void;
+}) {
+  const audienceSummary = formatAudienceList(audience);
+  const status = `Check-ins are only visible to opted-in people nearby at your current place, not private to ${audienceSummary}. To share your location privately with ${audienceSummary}, ask me to share your location with them instead.`;
+  const onConversationTextRef = useRef(onConversationText);
+
+  useLayoutEffect(() => {
+    onConversationTextRef.current = onConversationText;
+  }, [onConversationText]);
+
+  useEffect(() => {
+    onFinished?.(true);
+  }, [onFinished]);
+
+  useEffect(() => {
+    onConversationTextRef.current?.(status);
+  }, [status]);
+
+  useLayoutEffect(() => {
+    onConversationReply?.(null);
+    return () => onConversationReply?.(null);
+  }, [onConversationReply]);
+
+  return (
+    <LocationChatActionCard
+      model={{
+        phase: "result",
+        title: "Private check-in isn’t available",
+        status,
+        actions: [{ id: "close", label: "Close" }],
+      }}
+      onRecover={(action) => {
+        if (action === "close") onBack();
+      }}
     />
   );
 }
@@ -616,14 +742,23 @@ function NearbyReview({
   onConversationText?: (text: string) => void;
   onConversationReply?: (handler: LocationConversationReply | null) => void;
 }) {
-  const defaultDurationMinutes = resolveNearbyDurationMinutes(requestedDurationHours);
-  const defaultDurationLabel = formatNearbyDurationLabel(defaultDurationMinutes);
+  const durationRequest = classifyNearbyDurationRequest(requestedDurationHours);
+  const initialDurationMinutes: NearbyDurationMinutes | undefined =
+    durationRequest.status === "unsupported" ? undefined : durationRequest.minutes;
+  const unsupportedDurationNotice =
+    durationRequest.status === "unsupported"
+      ? `Nearby check-ins support 30 minutes, 1 hour, or 2 hours (${durationRequest.requestedLabel} isn’t available). Choose a duration below.`
+      : null;
   const normalizedRequestedPlace = requestedPlace?.trim() || null;
   const [restoredSettlement] = useState(() =>
     proposalId ? readLocationProposalSettlement(ownerId, proposalId) : null,
   );
 
   const [places, setPlaces] = useState<OneLocationNearbyPlaceSuggestion[]>([]);
+  const [selectedChoiceId, setSelectedChoiceId] = useState<string>("");
+  const [selectedDurationMinutes, setSelectedDurationMinutes] = useState<NearbyDurationMinutes | undefined>(
+    initialDurationMinutes,
+  );
   const [point, setPoint] = useState<PlainLocationPoint | null>(null);
   const [placeContextNotice, setPlaceContextNotice] = useState<string | null>(null);
   const [discovering, setDiscovering] = useState(!restoredSettlement);
@@ -638,10 +773,22 @@ function NearbyReview({
   const [reloadSeq, setReloadSeq] = useState(0);
   const cardHostRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
+  const selectedChoiceIdRef = useRef<string>(selectedChoiceId);
+  const selectedDurationMinutesRef = useRef<NearbyDurationMinutes | undefined>(selectedDurationMinutes);
   const onConversationTextRef = useRef(onConversationText);
-  onConversationTextRef.current = onConversationText;
   const onChangedRef = useRef(onChanged);
-  onChangedRef.current = onChanged;
+
+  useLayoutEffect(() => {
+    selectedChoiceIdRef.current = selectedChoiceId;
+    selectedDurationMinutesRef.current = selectedDurationMinutes;
+    onConversationTextRef.current = onConversationText;
+    onChangedRef.current = onChanged;
+  }, [onChanged, onConversationText, selectedChoiceId, selectedDurationMinutes]);
+
+  useEffect(() => {
+    selectedDurationMinutesRef.current = initialDurationMinutes;
+    setSelectedDurationMinutes(initialDurationMinutes);
+  }, [initialDurationMinutes]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -733,9 +880,15 @@ function NearbyReview({
         }
 
         const topPlaces = orderedPlaces.slice(0, 6);
+        const hasPlaceMismatch = Boolean(normalizedRequestedPlace && !matchedRequested);
+        // On a venue mismatch, never silently pre-select an unrequested alternative:
+        // require the user to explicitly pick a nearby place before checking in.
+        const initialChoice = topPlaces.length > 0 && !hasPlaceMismatch ? "0" : "";
+        selectedChoiceIdRef.current = initialChoice;
+        setSelectedChoiceId(initialChoice);
         setPlaces(topPlaces);
 
-        if (normalizedRequestedPlace && !matchedRequested) {
+        if (hasPlaceMismatch && normalizedRequestedPlace) {
           const geocoded =
             typeof OneLocationService.reverseGeocode === "function"
               ? await Promise.resolve(
@@ -758,9 +911,9 @@ function NearbyReview({
             (!areaLabel || !checkInPlaceMatchesAddress(normalizedRequestedPlace, areaLabel));
           const notice = isRemoteSpecificPlace
             ? areaLabel
-              ? `Your current location is near ${areaLabel}. “${normalizedRequestedPlace}” isn’t within 500 m of you. Choose a real nearby place below to check in here for ${defaultDurationLabel}.`
-              : `“${normalizedRequestedPlace}” isn’t within 500 m of your current location. Choose a real nearby place below to check in here for ${defaultDurationLabel}.`
-            : `Check-ins use real places within 500 m of your current location${areaLabel ? ` (${areaLabel})` : ""}. Choose a nearby place below to check in for ${defaultDurationLabel}.`;
+              ? `Your current location is near ${areaLabel}. “${normalizedRequestedPlace}” isn’t within 500 m of you. Choose a real nearby place below to check in here.`
+              : `“${normalizedRequestedPlace}” isn’t within 500 m of your current location. Choose a real nearby place below to check in here.`
+            : `Check-ins use real places within 500 m of your current location${areaLabel ? ` (${areaLabel})` : ""}. Choose a nearby place below to check in.`;
           setPlaceContextNotice(notice);
           onConversationTextRef.current?.(notice);
         }
@@ -782,7 +935,7 @@ function NearbyReview({
     return () => {
       active = false;
     };
-  }, [defaultDurationLabel, normalizedRequestedPlace, ownerId, reloadSeq, restoredSettlement, switchingVenue, token]);
+  }, [normalizedRequestedPlace, ownerId, reloadSeq, restoredSettlement, switchingVenue, token]);
 
   useEffect(() => {
     if (!places.length) return;
@@ -900,29 +1053,66 @@ function NearbyReview({
         return true;
       }
 
+      const explicitDuration = parseExplicitNearbyDurationReply(text);
+      if (explicitDuration) {
+        selectedDurationMinutesRef.current = explicitDuration;
+        setSelectedDurationMinutes(explicitDuration);
+        setError(undefined);
+        return true;
+      }
+
       const ordinalMatch = cleaned.match(/^(?:#?\s*)?([1-6])(?:\s*(?:st|nd|rd|th))?$/);
       if (ordinalMatch) {
-        const picked = places[Number(ordinalMatch[1]) - 1];
+        const pickedIndex = Number(ordinalMatch[1]) - 1;
+        const picked = places[pickedIndex];
         if (picked) {
-          void submitVenueCheckIn(picked, defaultDurationMinutes);
+          const pickedId = String(pickedIndex);
+          selectedChoiceIdRef.current = pickedId;
+          setSelectedChoiceId(pickedId);
+          const activeDuration = selectedDurationMinutesRef.current;
+          if (!isSupportedNearbyDuration(activeDuration)) {
+            setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
+            return true;
+          }
+          void submitVenueCheckIn(picked, activeDuration);
           return true;
         }
       }
 
       if (
         decision === "confirm" ||
-        /^(?:check ?in(?: here)?|first(?: one)?|top(?: one)?|this one)$/.test(cleaned)
+        /^(?:check ?in(?: here)?|this one)$/.test(cleaned)
       ) {
-        const top = places[0];
-        if (top) {
-          void submitVenueCheckIn(top, defaultDurationMinutes);
+        const activeChoiceId = selectedChoiceIdRef.current;
+        const chosenIndex = activeChoiceId !== "" ? Number(activeChoiceId) : Number.NaN;
+        const chosen = Number.isInteger(chosenIndex) ? places[chosenIndex] : undefined;
+        const activeDuration = selectedDurationMinutesRef.current;
+        if (!chosen) {
+          setError("Choose a nearby place above before checking in.");
           return true;
         }
+        if (!isSupportedNearbyDuration(activeDuration)) {
+          setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
+          return true;
+        }
+        void submitVenueCheckIn(chosen, activeDuration);
+        return true;
       }
 
-      const matchingVenues = places.filter((place) => matchesExplicitVenueReply(text, place));
+      const matchingVenues = places
+        .map((place, index) => ({ place, index }))
+        .filter(({ place }) => matchesExplicitVenueReply(text, place));
       if (matchingVenues.length === 1) {
-        void submitVenueCheckIn(matchingVenues[0]!, defaultDurationMinutes);
+        const matched = matchingVenues[0]!;
+        const matchedId = String(matched.index);
+        selectedChoiceIdRef.current = matchedId;
+        setSelectedChoiceId(matchedId);
+        const activeDuration = selectedDurationMinutesRef.current;
+        if (!isSupportedNearbyDuration(activeDuration)) {
+          setError("Choose 30 minutes, 1 hour, or 2 hours before checking in.");
+          return true;
+        }
+        void submitVenueCheckIn(matched.place, activeDuration);
         return true;
       }
 
@@ -933,7 +1123,6 @@ function NearbyReview({
   }, [
     checkedInName,
     checkedOut,
-    defaultDurationMinutes,
     endActiveCheckIn,
     ending,
     nearbyAvailable,
@@ -1013,7 +1202,21 @@ function NearbyReview({
     );
   }
 
-  const defaultReviewDescription = `Choose a nearby place within 500 m. People checked in nearby will see your name and photo for ${defaultDurationLabel}.`;
+  const activeDurationLabel = isSupportedNearbyDuration(selectedDurationMinutes)
+    ? formatNearbyDurationLabel(selectedDurationMinutes)
+    : null;
+  const audienceDisclosure = activeDurationLabel
+    ? `People checked in nearby will see your name and photo for ${activeDurationLabel}.`
+    : "People checked in nearby will see your name and photo while your check-in is active.";
+  const reviewDescription = [
+    placeContextNotice,
+    unsupportedDurationNotice,
+    !placeContextNotice && !unsupportedDurationNotice ? "Choose a nearby place within 500 m." : null,
+    audienceDisclosure,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div ref={cardHostRef} className="scroll-mb-56 pb-2">
       <LocationChatActionCard
@@ -1022,13 +1225,13 @@ function NearbyReview({
             ? {
                 phase: "review",
                 title: "Check in nearby",
-                description: placeContextNotice ?? defaultReviewDescription,
+                description: reviewDescription,
                 choiceLabel: "Nearby venue",
-                choiceId: "0",
+                choiceId: selectedChoiceId || undefined,
                 duration: {
                   kind: "duration",
                   label: "Visible for",
-                  minutes: defaultDurationMinutes,
+                  minutes: selectedDurationMinutes,
                   options: NEARBY_DURATION_OPTIONS,
                 },
                 confirmLabel: "Check in here",
@@ -1063,6 +1266,17 @@ function NearbyReview({
               }
         }
         busy={submitting}
+        onSelectionChange={({ choiceId, durationMinutes: nextDuration }) => {
+          if (choiceId !== undefined) {
+            selectedChoiceIdRef.current = choiceId;
+            setSelectedChoiceId(choiceId);
+          }
+          if (isSupportedNearbyDuration(nextDuration)) {
+            selectedDurationMinutesRef.current = nextDuration;
+            setSelectedDurationMinutes(nextDuration);
+          }
+          setError(undefined);
+        }}
         onDismiss={places.length ? onBack : undefined}
         onRecover={(action) => {
           if (action === "retry") setReloadSeq((seq) => seq + 1);
@@ -1070,9 +1284,14 @@ function NearbyReview({
         }}
         onConfirm={async ({ choiceId, durationMinutes: selectedDuration }, event) => {
           if (!event.nativeEvent.isTrusted || !point || submitting) return;
-          const venue = places[Number(choiceId ?? "0")];
+          const resolvedChoiceId = choiceId ?? selectedChoiceIdRef.current;
+          const chosenIndex = resolvedChoiceId !== "" ? Number(resolvedChoiceId) : Number.NaN;
+          const venue = Number.isInteger(chosenIndex) ? places[chosenIndex] : undefined;
           if (!venue?.placeId) return;
-          const chosenDuration = normalizeNearbyDurationMinutes(selectedDuration, defaultDurationMinutes);
+          const chosenDuration = isSupportedNearbyDuration(selectedDuration)
+            ? selectedDuration
+            : selectedDurationMinutesRef.current;
+          if (!isSupportedNearbyDuration(chosenDuration)) return;
           await submitVenueCheckIn(venue, chosenDuration);
         }}
         map={
