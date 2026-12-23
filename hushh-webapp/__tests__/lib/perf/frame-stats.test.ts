@@ -44,9 +44,16 @@ describe("frame-stats", () => {
     expect(bootRateHz(Array.from({ length: 20 }, () => Number.NaN))).toBeNull();
   });
 
-  it("derives the per-frame budget from the nominal rate", () => {
+  it("derives the per-frame budget from the nominal rate across 60/120/144/165/240 Hz", () => {
     expect(frameBudgetMs(60)).toBe(16.7);
     expect(frameBudgetMs(120)).toBe(8.3);
+    expect(nominalHz(143.8)).toBe(144);
+    expect(frameBudgetMs(144)).toBe(6.9);
+    expect(nominalHz(164.5)).toBe(165);
+    expect(frameBudgetMs(165)).toBe(6.1);
+    expect(nominalHz(239.2)).toBe(240);
+    expect(frameBudgetMs(240)).toBe(4.2);
+    expect(frameBudgetMs(59.94)).toBe(16.7);
   });
 
   it("reads percentiles from the histogram without the raw samples", () => {

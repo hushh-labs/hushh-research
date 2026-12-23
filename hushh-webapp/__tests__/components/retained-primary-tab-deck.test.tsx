@@ -41,7 +41,15 @@ vi.mock("@/components/connections/hussh-pods-cloud-card", () => ({
   SandboxCutoverStatusPill: () => null,
 }));
 vi.mock("@/components/feed/feed-push-prompt", () => ({
-  OneAppNotificationBanner: () => null,
+  OneAppNotificationBanner: ({
+    enabled,
+    dialogEnabled,
+  }: {
+    enabled: boolean;
+    dialogEnabled: boolean;
+  }) => enabled || dialogEnabled ? (
+    <span data-testid="notification" data-banner={String(enabled)} />
+  ) : null,
 }));
 vi.mock("@/components/observability/location-funnel-observer", () => ({
   LocationFunnelObserver: () => null,
@@ -99,6 +107,77 @@ vi.mock("@/components/feed/feed-funding-detail", () => ({
 }));
 
 describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
+  it("stacks inert peers without collapsing them and yields the viewport to other routes", () => {
+    const deck = (activeSlot: "chat" | "feed" | null) => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />
+    );
+    const view = render(deck("chat"));
+    const chat = screen.getByTestId("retained-chat-surface").closest("[data-retained-tab-pane]");
+    view.rerender(deck("feed"));
+    const feed = screen.getByTestId("retained-feed-surface").closest("[data-retained-tab-pane]");
+    expect(chat).toHaveStyle({
+      position: "absolute",
+      display: "flex",
+      visibility: "hidden",
+      contentVisibility: "hidden",
+      pointerEvents: "none",
+      contain: "strict",
+    });
+    for (const attr of ["hidden", "inert", "aria-hidden"]) {
+      expect(chat).toHaveAttribute(attr);
+      expect(feed).not.toHaveAttribute(attr);
+    }
+    expect(chat).toHaveAttribute("aria-hidden", "true");
+    expect(feed).toHaveStyle({
+      display: "flex",
+      visibility: "visible",
+      contentVisibility: "visible",
+      pointerEvents: "auto",
+      contain: "layout style",
+    });
+    expect(screen.queryByRole("button", { name: "Mutate draft" })).toBeNull();
+    view.rerender(deck(null));
+    expect(view.container.querySelector("[data-app-scroll-root]")).toBeNull();
+    expect(feed?.parentElement).toHaveStyle({ flexGrow: "0" });
+    view.rerender(deck("chat"));
+    expect(chat?.parentElement).toHaveStyle({ flexGrow: "1" });
+    expect(screen.getByRole("button", { name: "Mutate draft" })).toBeVisible();
+  });
+
+  it("updates only the active prompt without re-rendering warmed workspaces on Android", () => {
+    const deck = (activeSlot: "dashboard" | "feed", prompts = true) => (
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot={activeSlot}
+        showFeedNotificationBanner={prompts}
+        showNotificationPermissionDialog={prompts}
+      />
+    );
+    document.documentElement.classList.add("native-android");
+    try {
+      const view = render(deck("dashboard"));
+      const dashboardRenders = mountCounts.oneMounts;
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      view.rerender(deck("feed"));
+      expect(view.container.querySelector("[data-retained-tab-glide]")).toBeNull();
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "true");
+      const feedRenders = mountCounts.feedMounts;
+      view.rerender(deck("dashboard"));
+      expect(screen.getByTestId("notification")).toHaveAttribute("data-banner", "false");
+      view.rerender(deck("feed", false));
+      expect(screen.queryByTestId("notification")).toBeNull();
+      expect(mountCounts.oneMounts).toBe(dashboardRenders);
+      expect(mountCounts.feedMounts).toBe(feedRenders);
+    } finally {
+      document.documentElement.classList.remove("native-android");
+    }
+  });
+
   it("preserves workspace state across primary tab switches and tears down immediately on vault lock (negative security control)", async () => {
     mountCounts.chatMounts = 0;
     mountCounts.chatUnmounts = 0;
@@ -439,6 +518,64 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it("resets warmed peer slots after vault lock so re-unlock mounts only the active tab first", async () => {
+    mountCounts.chatMounts = 0;
+    mountCounts.oneMounts = 0;
+    mountCounts.connectMounts = 0;
+    mountCounts.feedMounts = 0;
+
+    const view = render(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    await screen.findByTestId("retained-chat-surface");
+
+    // Visit Dashboard, Connect, and Feed so all four slots are warmed.
+    for (const slot of ["dashboard", "connect", "feed", "chat"] as const) {
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot={slot}
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+    }
+    expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-connect-surface")).toBeInTheDocument();
+    expect(screen.getByTestId("retained-feed-surface")).toBeInTheDocument();
+
+    // Actual vault lock tears down the admitted inner deck.
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled={false}
+        activeSlot={null}
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+
+    // Re-unlock on Chat: ONLY Chat may mount on the first unlocked render
+    // (zero four-tab simultaneous recreation storm).
+    view.rerender(
+      <RetainedPrimaryTabDeck
+        enabled
+        activeSlot="chat"
+        showFeedNotificationBanner={false}
+        showNotificationPermissionDialog={false}
+      />,
+    );
+    expect(screen.getByTestId("retained-chat-surface")).toBeInTheDocument();
+    expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-connect-surface")).toBeNull();
+    expect(screen.queryByTestId("retained-feed-surface")).toBeNull();
+    view.unmount();
   });
 });
 

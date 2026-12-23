@@ -84,7 +84,6 @@
       "components/finance/performance/performance-cards.tsx": 1,
       "components/finance/shared/finance-workspace.module.css": 3,
       "components/finance/shared/market-surface-theme.ts": 3,
-      "components/finance/shared/symbol-avatar.tsx": 1,
       "components/finance/views/analysis-summary-view.tsx": 1,
       "components/finance/views/finance-market-preview-view.tsx": 1,
       "components/finance/views/import-progress-view.tsx": 1,

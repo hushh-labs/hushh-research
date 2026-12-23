@@ -37,7 +37,24 @@ const label = take("--label")[0] ?? "";
 const configuration = take("--configuration")[0] ?? "Debug";
 const testMode = (take("--test-mode")[0] ?? "1") !== "0";
 
-if (!runInputs.length) {
+if (args.includes("--hardware")) {
+  const { report } = await import("./hardware-card.mjs");
+  const files = take("--hardware");
+  if (runInputs.length || !files.length) throw new Error("Use --hardware <card.json>... separately from --runs");
+  const cards = files.flatMap(file => {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    return data.cards ?? [data];
+  });
+  if (!cards.length || cards.some(c => c.schema !== "hardware-card/v1" || !Array.isArray(c.issues)
+    || !["android", "ios"].includes(c.platform) || typeof c.pass !== "boolean")) {
+    throw new Error("Invalid hardware card");
+  }
+  cards.sort((a, b) => a.name.localeCompare(b.name) || a.platform.localeCompare(b.platform));
+  report({ cards }, jsonOut, mdOut);
+  // Flush both CLI streams before skipping the independent legacy probe pipeline.
+  await Promise.all([process.stdout, process.stderr].map(stream => new Promise(resolve => stream.write("", resolve))));
+  process.exit(0);
+} else if (!runInputs.length) {
   console.error("usage: summarize-probe-runs.mjs --runs <file|dir>... [--gestures <log>] [--tier t] [--sha s] [--json out] [--md out]");
   process.exit(2);
 }
