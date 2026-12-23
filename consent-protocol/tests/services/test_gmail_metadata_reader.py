@@ -1015,6 +1015,52 @@ async def test_thread_read_returns_each_message_body_in_thread_order():
     ]
 
 
+def _long_thread(count, broken=()):
+    def respond(request):
+        if request.url.path.endswith("/messages/m-1"):
+            return _response({"id": "m-1", "threadId": "thread-1"})
+        assert request.url.path.endswith("/threads/thread-1")
+        messages = [
+            {**_full_message(f"m-{n}", [_part("text/plain", f"Body {n}")]), "snippet": f"Line {n}"}
+            for n in range(1, count + 1)
+        ]
+        for n in broken:
+            messages[n - 1]["payload"]["parts"] = "not a list"
+        return _response({"id": "thread-1", "messages": messages})
+
+    return respond
+
+
+async def test_reading_a_long_conversation_names_the_older_messages_that_did_not_fit():
+    reader = _reader(_Gmail(), _long_thread(14))
+    page = await reader.read_threads(message_ids=["m-1"], every_message=True)
+    assert [i["body"] for i in page["untrusted_external_content"]] == [
+        f"Body {n}" for n in range(5, 15)
+    ]
+    left_out = reader.left_out_messages()
+    assert [identity for identity, _ in left_out] == ["m-1", "m-2", "m-3", "m-4"]
+    head = left_out[0][1]
+    assert set(head) == {"subject", "sender", "received_at", "preview"}
+    assert (head["sender"], head["preview"]) == ("Alice", "Line 1")
+    # Neither a provider id nor the older mail reaches the result a model could be shown.
+    assert "m-1" not in json.dumps(page) and "Line 1" not in json.dumps(page)
+
+
+async def test_one_unreadable_message_keeps_its_place_only_when_the_owner_reads_the_conversation():
+    page = await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(
+        message_ids=["m-1"], every_message=True
+    )
+    items = page["untrusted_external_content"]
+    assert [(i["body"], i.get("unreadable")) for i in items] == [
+        ("Body 1", None),
+        ("", True),
+        ("Body 3", None),
+    ]
+    # Checks, drafts and chat still refuse a conversation they could not read in full.
+    with pytest.raises(GmailMetadataError, match="invalid_response"):
+        await _reader(_Gmail(), _long_thread(3, broken=[2])).read_threads(message_ids=["m-1"])
+
+
 async def test_parallel_metadata_reads_are_bounded_and_keep_listing_order():
     import asyncio
 

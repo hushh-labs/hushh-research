@@ -148,6 +148,8 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         # not admit that principal to any other machine or owner route.
         "/api/one/pod/gmail/push",
         "/api/one/pod/actions/gmail/proposals",
+        "/api/one/pod/actions/gmail/mailbox",
+        "/api/one/pod/actions/gmail/draft",
         "/api/one/pod/actions/gmail/attachments",
         "/api/one/pod/actions/gmail/attachments/discard",
         "/api/one/pod/actions/calendar/proposals",
@@ -177,6 +179,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/account",
         "/api/one/pod/gmail/followups/recent",
+        "/api/one/pod/gmail/followups/inbox",
         "/api/one/pod/gmail/followups/overview-search",
         "/api/one/pod/gmail/followups/thread",
         "/api/one/pod/gmail/followups/brief",
