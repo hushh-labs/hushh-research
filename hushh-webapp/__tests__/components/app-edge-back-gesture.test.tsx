@@ -173,6 +173,39 @@ describe("AppEdgeBackGesture", () => {
     view.unmount();
   });
 
+  it.each([
+    ["goes back once", 110, 1],
+    ["settles a short pull", 40, 0],
+  ])("%s with Reduce Motion on", (_name, releaseX, navigations) => {
+    const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: query.includes("reduce"), media: query, onchange: null, addEventListener: vi.fn(),
+      removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList);
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent) => { errors.push(event.message); event.preventDefault(); };
+    window.addEventListener("error", onError);
+    const view = render(
+      <>
+        <AppEdgeBackGesture />
+        <main data-testid="shell-surface" data-app-shell-content="true" />
+      </>,
+    );
+    try {
+      fireEvent.touchStart(document, { touches: [touch(7, 12, 300)], timeStamp: 0 });
+      fireEvent.touchMove(document, { touches: [touch(7, releaseX, 302)], timeStamp: 400 });
+      fireEvent.touchEnd(document, { changedTouches: [touch(7, releaseX, 302)], timeStamp: 900 });
+      expect(errors).toEqual([]);
+      expect(backAction.navigate).toHaveBeenCalledTimes(navigations);
+      const surface = view.getByTestId("shell-surface");
+      expect(surface.style.transform).toBe("");
+      expect(surface.dataset.edgeBackTracking).toBeUndefined();
+    } finally {
+      view.unmount();
+      window.removeEventListener("error", onError);
+      matchMedia.mockRestore();
+    }
+  });
+
   it("ignores a touch that starts outside the 28px edge lane", () => {
     const view = render(
       <>
