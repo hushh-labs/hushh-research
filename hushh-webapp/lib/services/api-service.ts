@@ -37,6 +37,7 @@ import {
 import { AuthService } from "@/lib/services/auth-service";
 import { decodeFirebaseTokenSubject } from "@/lib/auth/firebase-token-subject";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
 import { isPrivateHostingMode, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import * as AzureByoc from "@/lib/services/azure-byoc-contract";
@@ -4506,17 +4507,57 @@ export class ApiService {
     return response.json();
   }
 
-  static async wakePod(options?: { isEffectCurrent?: () => boolean }): Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }> {
-    const token = await ApiService.getFirebaseToken();
-    if (options?.isEffectCurrent && !options.isEffectCurrent())
-      throw new DOMException("The connection session changed.", "AbortError");
-    const response = await ApiService.apiFetch("/api/one/pod/wake", {
-      method: "POST",
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      isEffectCurrent: options?.isEffectCurrent,
+  private static wakePodInFlight: Map<number, Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }>> = new Map();
+  private static wakePodLastResult: Map<number, { value: { state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }; expiresAt: number }> = new Map();
+  private static readonly WAKE_POD_COOLDOWN_MS = 10_000;
+
+  static resetWakePodCacheForTest(): void {
+    ApiService.wakePodInFlight.clear();
+    ApiService.wakePodLastResult.clear();
+  }
+
+  static async wakePod(options?: { isEffectCurrent?: () => boolean; force?: boolean }): Promise<{ state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean }> {
+    const generation = getAuthSessionGeneration() ?? 0;
+    if (!options?.force) {
+      const cached = ApiService.wakePodLastResult.get(generation);
+      if (cached && cached.expiresAt > Date.now()) {
+        if (options?.isEffectCurrent && !options.isEffectCurrent())
+          throw new DOMException("The connection session changed.", "AbortError");
+        return cached.value;
+      }
+      const inflight = ApiService.wakePodInFlight.get(generation);
+      if (inflight) {
+        const result = await inflight;
+        if (options?.isEffectCurrent && !options.isEffectCurrent())
+          throw new DOMException("The connection session changed.", "AbortError");
+        return result;
+      }
+    }
+    const run = (async () => {
+      const token = await ApiService.getFirebaseToken();
+      if (options?.isEffectCurrent && !options.isEffectCurrent())
+        throw new DOMException("The connection session changed.", "AbortError");
+      const response = await ApiService.apiFetch("/api/one/pod/wake", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        isEffectCurrent: options?.isEffectCurrent,
+      });
+      if (!response.ok) throw new Error(`pod wake failed: HTTP ${response.status}`);
+      const value = await response.json() as { state: "awake" | "waking" | "gone"; etaMs: number; needsFreshSetup?: boolean };
+      if ((getAuthSessionGeneration() ?? 0) === generation && value.state !== "gone") {
+        ApiService.wakePodLastResult.set(generation, {
+          value,
+          expiresAt: Date.now() + ApiService.WAKE_POD_COOLDOWN_MS,
+        });
+      }
+      return value;
+    })().finally(() => {
+      if (ApiService.wakePodInFlight.get(generation) === run) {
+        ApiService.wakePodInFlight.delete(generation);
+      }
     });
-    if (!response.ok) throw new Error(`pod wake failed: HTTP ${response.status}`);
-    return response.json();
+    ApiService.wakePodInFlight.set(generation, run);
+    return run;
   }
 
   static async adoptOrphanPod(options?: { isEffectCurrent?: () => boolean }): Promise<{ adopted: boolean; status?: string; hushhId?: string }> {

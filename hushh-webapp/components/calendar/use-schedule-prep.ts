@@ -6,10 +6,14 @@ import type { PrepSource } from "@/lib/calendar/calendar-schedule-brief";
 import { readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { eventInterval, isBusyMeeting, meetingPhase, occurrenceKey, seriesKey, shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import type { CalendarEventSummary } from "@/lib/services/google-calendar-service";
+import { CacheService } from "@/lib/services/cache-service";
+import type { CalendarBoardRange, CalendarEventSummary } from "@/lib/services/google-calendar-service";
 
 const HISTORY_DAYS = 14;
 const MAX_PREP = 2;
+const PREP_RANGE_CACHE_PREFIX = "calendar_prep_range_";
+const PREP_RANGE_TTL_MS = 60_000;
+const prepRangeFlights = new Map<string, Promise<CalendarBoardRange>>();
 
 /** The next upcoming meetings of recurring series: the only kind that has an earlier occurrence to prepare from. */
 export function prepCandidates(events: CalendarEventSummary[], now: number): CalendarEventSummary[] {
@@ -45,7 +49,30 @@ export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToke
         const firebaseIdToken = await token.current();
         if (!isCurrent()) return;
         const first = held.current[0]!;
-        const range = await readScheduleRange({ firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone, accounts: [{ account_id: first.account_id || "default", google_email: first.account_email ?? null, connected: true }], signal: controller.signal, isEffectCurrent: isCurrent });
+        const accountId = first.account_id || "default";
+        const ownerScope = owner ? `${owner.userId}:${owner.generation}` : "anon";
+        const cacheKey = `${PREP_RANGE_CACHE_PREFIX}${ownerScope}:${accountId}:${date}:${zone}`;
+        const cached = CacheService.getInstance().peek<CalendarBoardRange>(cacheKey);
+        let range: CalendarBoardRange;
+        if (cached?.isFresh) {
+          range = cached.data;
+        } else {
+          let inflight = prepRangeFlights.get(cacheKey);
+          if (!inflight) {
+            inflight = readScheduleRange({
+              firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone,
+              accounts: [{ account_id: accountId, google_email: first.account_email ?? null, connected: true }],
+              signal: controller.signal, isEffectCurrent: isCurrent,
+            }).then(result => {
+              if (result.complete) CacheService.getInstance().set(cacheKey, result, PREP_RANGE_TTL_MS);
+              return result;
+            }).finally(() => {
+              if (prepRangeFlights.get(cacheKey) === inflight) prepRangeFlights.delete(cacheKey);
+            });
+            prepRangeFlights.set(cacheKey, inflight);
+          }
+          range = await inflight;
+        }
         const past = range.accounts.flatMap(account => account.events);
         const sources = held.current.flatMap(meeting => {
           const start = eventInterval(meeting)!.start, series = seriesKey(meeting);

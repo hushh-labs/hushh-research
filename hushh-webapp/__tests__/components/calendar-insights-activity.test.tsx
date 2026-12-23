@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarInsightsActivity } from "@/components/calendar/calendar-insights-activity";
 import { HUSHH_MARK_PATH } from "@/lib/brand/hushh-mark";
+import { CacheService } from "@/lib/services/cache-service";
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
@@ -65,6 +66,7 @@ function workspace(props: Partial<React.ComponentProps<typeof CalendarInsightsAc
 describe("Calendar Insights page", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    CacheService.getInstance().clear();
     mocks.wide = false;
     vi.stubGlobal("open", mocks.open);
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
