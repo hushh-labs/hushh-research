@@ -79,10 +79,14 @@ export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
 
 /** What became of an owner's request to forget something. Null markdown: it was not saved. */
 export type MemoryRemovalResult = {
+  /** The chat that asked. */
+  conversationId: string;
   clear: boolean;
   /** The owner's words that asked for it, and the pages the rewrite says they were about. */
   request: string; removalPages: readonly string[];
   previousMarkdown: string; markdown: string | null;
+  /** Why it was not saved: a code, never shown as it is. */
+  failure?: { code: string; retrying: boolean };
 };
 
 const asksToForget = (message: ChatMemoryMessage) =>
@@ -464,11 +468,13 @@ export function createChatMemoryRuntime(deps: {
   }
 
   /** A clear request to forget that did not reach the saved memory. */
-  function reportFailedRemoval(messages: readonly ChatMemoryMessage[]): void {
-    const untold = messages.filter(message => clearlyAsksToForget(message) && !settledRemovals.has(key(message)));
+  function reportFailedRemoval(messages: readonly ChatMemoryMessage[], code: string, retrying = true): void {
+    // The owner was told it would be tried again, so giving up is news.
+    const untold = messages.filter(message => clearlyAsksToForget(message) && !(retrying && settledRemovals.has(key(message))));
     if (!untold.length || !backsOff || !current()) return;
     for (const message of untold) settledRemovals.add(key(message));
-    void deps.onV2Removal?.({ clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null }).catch(() => undefined);
+    void deps.onV2Removal?.({ conversationId: untold.at(-1)!.conversationId, clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null,
+      failure: { code, retrying } }).catch(() => undefined);
   }
 
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
@@ -580,7 +586,7 @@ export function createChatMemoryRuntime(deps: {
           // then is the batch given up, so it cannot hold back newer messages.
           if (v2Rejections < 2) continue;
           rejectedRuns += 1;
-          if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error("Memory rewrite was not usable.");
+          if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error(`MEMORY_REWRITE_REJECTED:${verdict.reason.split(":")[0]}`);
           nextMarkdown = currentMarkdown;
           dropped = verdict.reason;
         } else {
@@ -606,10 +612,10 @@ export function createChatMemoryRuntime(deps: {
         beforeEffect: assertCurrent });
       await assertCurrent();
       if (result.conflict) continue;
-      if (!result.success) { reportFailedRemoval(pending.messages); return false; }
+      if (!result.success) { reportFailedRemoval(pending.messages, "MEMORY_NOT_SAVED"); return false; }
       rejectedRuns = 0;
       if (dropped) {
-        reportFailedRemoval(snapshot.messages);
+        reportFailedRemoval(snapshot.messages, `MEMORY_REWRITE_REJECTED:${dropped.split(":")[0]}`, false);
         deps.onV2Dropped?.(dropped);
       } else {
         for (const message of snapshot.messages.filter(asksToForget)) settledRemovals.add(key(message));
@@ -622,8 +628,9 @@ export function createChatMemoryRuntime(deps: {
         }
         // Not awaited: the next message must not wait for the private agent to answer.
         const asks = snapshot.messages.filter(asksToForget);
-        if (!dropped && asks.length)
-          void deps.onV2Removal?.({ clear: asks.some(clearlyAsksToForget),
+        // The rewrite can also name a request, in the owner's words, that our phrases miss.
+        if (!dropped && (asks.length || removalPages.length))
+          void deps.onV2Removal?.({ conversationId: (asks.at(-1) ?? snapshot.messages.at(-1)!).conversationId, clear: asks.some(clearlyAsksToForget),
             request: asks.map(message => message.content).join("\n"), removalPages, previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
       } else if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
@@ -646,7 +653,7 @@ export function createChatMemoryRuntime(deps: {
       rerun ||= !snapshot.coversWindow;
       return true;
     }
-    reportFailedRemoval(pending.messages);
+    reportFailedRemoval(pending.messages, "MEMORY_CHANGED_ELSEWHERE");
     return false;
   }
 
@@ -692,7 +699,7 @@ export function createChatMemoryRuntime(deps: {
         retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
-      reportFailedRemoval(pending.messages);
+      reportFailedRemoval(pending.messages, error instanceof Error ? error.message : "");
       throw error;
     }).finally(() => {
       running = null;

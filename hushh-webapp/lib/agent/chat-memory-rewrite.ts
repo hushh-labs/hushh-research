@@ -43,7 +43,10 @@ export async function rewriteChatMemory(
         headers: { ...init.headers, Authorization: `Bearer ${session.vaultOwnerToken}` },
         isEffectCurrent: session.isCurrent,
       });
-  if (!response.ok) throw new Error(`MEMORY_REWRITE_FAILED_${response.status}`);
+  if (!response.ok) {
+    const code: unknown = (await response.json().catch(() => null))?.detail?.code;
+    throw new Error(typeof code === "string" ? code : `MEMORY_REWRITE_FAILED_${response.status}`);
+  }
   if (session.isCurrent && !session.isCurrent()) throw new Error("MEMORY_OWNER_CHANGED");
   const result: unknown = await response.json();
   if (!result || typeof result !== "object" || !("markdown" in result) || typeof result.markdown !== "string") {
