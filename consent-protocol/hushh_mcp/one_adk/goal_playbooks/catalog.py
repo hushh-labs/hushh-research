@@ -69,7 +69,6 @@ class GoalPlaybook:
     label: str
     short_description: str
     default_mode: GoalMode
-    keywords: tuple[str, ...]
     questions: tuple[PlaybookQuestion, ...]
     stages: tuple[PlaybookStageTemplate, ...]
     default_checkin_cadence: str = "weekly_sunday_9am"
@@ -83,22 +82,6 @@ BUYING_TEMPLATE = GoalPlaybook(
     label="Buying",
     short_description="Research, compare prices, watch deals, and save receipts or warranty.",
     default_mode="project",
-    keywords=(
-        "buy",
-        "purchase",
-        "iphone",
-        "laptop",
-        "macbook",
-        "phone",
-        "car",
-        "bike",
-        "camera",
-        "tv",
-        "watch",
-        "headphones",
-        "appliance",
-        "upgrade",
-    ),
     questions=(
         PlaybookQuestion(
             slot="budget",
@@ -218,7 +201,6 @@ PLACE_TEMPLATE = GoalPlaybook(
     label="Place or City Goal",
     short_description="Clarify whether you are visiting, researching, or relocating.",
     default_mode="project",
-    keywords=("fremont", "visit", "move to", "relocate", "city", "trip to", "explore"),
     questions=(
         PlaybookQuestion(
             slot="place_intent",
@@ -303,24 +285,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Health & Fitness",
         short_description="Weight, strength, stamina, sleep, and sustainable daily routines.",
         default_mode="track",
-        keywords=(
-            "weight",
-            "lose",
-            "gain",
-            "fitness",
-            "workout",
-            "gym",
-            "run",
-            "marathon",
-            "sleep",
-            "steps",
-            "health",
-            "diet",
-            "protein",
-            "kg",
-            "lb",
-            "lbs",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="target",
@@ -432,21 +396,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Career",
         short_description="Role transitions, promotions, interviews, portfolio, and leadership.",
         default_mode="achieve",
-        keywords=(
-            "job",
-            "career",
-            "promotion",
-            "interview",
-            "resume",
-            "linkedin",
-            "salary",
-            "role",
-            "manager",
-            "engineer",
-            "founder",
-            "startup",
-            "switch",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="target",
@@ -542,21 +491,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Money & Finance",
         short_description="Savings targets, debt payoff, major purchases, and monthly budgets.",
         default_mode="track",
-        keywords=(
-            "save",
-            "savings",
-            "budget",
-            "debt",
-            "emergency fund",
-            "invest",
-            "money",
-            "finance",
-            "house",
-            "down payment",
-            "rent",
-            "expense",
-            "retirement",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="target",
@@ -655,21 +589,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Learning & Skills",
         short_description="Courses, languages, certifications, coding, and deliberate practice.",
         default_mode="achieve",
-        keywords=(
-            "learn",
-            "study",
-            "course",
-            "exam",
-            "certification",
-            "language",
-            "spanish",
-            "coding",
-            "python",
-            "guitar",
-            "read",
-            "book",
-            "skill",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="target",
@@ -753,17 +672,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Relationships",
         short_description="Staying close with friends, partner, mentors, and community.",
         default_mode="habit",
-        keywords=(
-            "friend",
-            "friends",
-            "partner",
-            "date",
-            "mentor",
-            "relationship",
-            "social",
-            "network",
-            "reconnect",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="focus",
@@ -835,18 +743,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Family",
         short_description="Parents, kids, milestones, trips, caregiving, and family rhythms.",
         default_mode="project",
-        keywords=(
-            "family",
-            "parents",
-            "mom",
-            "dad",
-            "kids",
-            "child",
-            "wedding",
-            "anniversary",
-            "reunion",
-            "birthday",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="focus",
@@ -917,17 +813,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Travel",
         short_description="Trips, flights, stays, itineraries, and city exploration.",
         default_mode="project",
-        keywords=(
-            "travel",
-            "trip",
-            "vacation",
-            "flight",
-            "hotel",
-            "passport",
-            "visa",
-            "itinerary",
-            "weekend getaway",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="timeline",
@@ -998,19 +883,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Home & Living",
         short_description="Moving, decluttering, renovations, setup, and home maintenance.",
         default_mode="project",
-        keywords=(
-            "home",
-            "apartment",
-            "house",
-            "move",
-            "moving",
-            "declutter",
-            "renovate",
-            "room",
-            "furniture",
-            "kitchen",
-            "garden",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="scope",
@@ -1081,21 +953,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Creativity",
         short_description="Writing, design, music, video, art, and personal side projects.",
         default_mode="project",
-        keywords=(
-            "write",
-            "book",
-            "blog",
-            "music",
-            "song",
-            "design",
-            "draw",
-            "paint",
-            "video",
-            "youtube",
-            "podcast",
-            "creative",
-            "side project",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="output",
@@ -1167,19 +1024,6 @@ GOAL_PLAYBOOKS: dict[GoalZoneId, GoalPlaybook] = {
         label="Mind & Wellbeing",
         short_description="Focus, stress relief, journaling, meditation, and digital balance.",
         default_mode="habit",
-        keywords=(
-            "meditate",
-            "meditation",
-            "mindfulness",
-            "stress",
-            "anxiety",
-            "journal",
-            "focus",
-            "screen time",
-            "calm",
-            "wellbeing",
-            "balance",
-        ),
         questions=(
             PlaybookQuestion(
                 slot="focus",

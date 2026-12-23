@@ -429,7 +429,7 @@ export function getGoalZone(zoneId: GoalZoneId | null | undefined): ClientGoalZo
   return ZONE_MAP.get(zoneId) ?? null;
 }
 
-const BUYING_RE = /\b(buy|purchase|iphone|laptop|macbook|phone|car|bike|camera|tv|watch|headphones|upgrade)\b/i;
+const BUYING_RE = /\b(buy|buying|purchase|purchasing|shop for|upgrade to|replace my)\b/i;
 
 export function classifyGoalText(text: string): { zoneId: GoalZoneId; goalKind: GoalKind } {
   const clean = text.trim().toLowerCase();

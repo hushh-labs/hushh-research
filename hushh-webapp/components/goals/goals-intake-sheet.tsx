@@ -48,7 +48,7 @@ export function GoalsIntakeSheet({
   const classification = useMemo(() => classifyGoalText(goalTitle), [goalTitle]);
   const activeZoneId: GoalZoneId = zoneId ?? classification.zoneId;
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
-  const isBuying = classification.goalKind === "buying";
+  const isBuying = (zoneId === null || zoneId === "money") && classification.goalKind === "buying";
   const duplicateGoal = useMemo(
     () => detectDuplicateActiveGoal(goalTitle, existingGoals),
     [goalTitle, existingGoals],

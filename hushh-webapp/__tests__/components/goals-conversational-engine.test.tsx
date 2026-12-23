@@ -213,4 +213,40 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
       checkin: expect.objectContaining({ enabled: true, channel: "feed", cadence: "weekly" }),
     });
   });
+
+  it("preserves explicit Mind & Wellbeing zone for 'watch less TV' instead of buying heuristics", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "watch less TV" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Mind & Wellbeing/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+    expect(screen.getByText("Review your goal")).toBeInTheDocument();
+    expect(screen.getByText(/Pick a tiny anchor/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Pick the right model/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({
+      title: "watch less TV",
+      zoneId: "mind",
+      category: "Mind & Wellbeing",
+      goalKind: "general",
+    });
+    expect(saved.stages?.map((s: { name: string }) => s.name)).toEqual([
+      "Pick a tiny anchor",
+      "Keep the streak gentle",
+    ]);
+  });
 });
