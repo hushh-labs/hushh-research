@@ -3279,7 +3279,7 @@ describe("Connect — inviting someone who is not on One yet", () => {
     // Presentation only: no token, no code, no pending connection. Nobody is added to
     // anything by receiving this, and consent is still asked for later through
     // the normal request flow.
-    expect(sent.url).toBe("https://one.hushh.ai/?invite=one");
+    expect(sent.url).toBe("https://one.hussh.si/?invite=one");
     expect([...new URL(sent.url).searchParams.entries()]).toEqual([["invite", "one"]]);
     // The link lives in `url` only -- WhatsApp and Messages append it to
     // `text`, and a link in both is delivered twice.

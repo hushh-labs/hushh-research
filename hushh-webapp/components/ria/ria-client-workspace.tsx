@@ -345,7 +345,7 @@ export function RiaClientWorkspace({
         selected_account_ids: activeTemplate.requires_account_selection ? selectedAccountIds : [],
         reason: requestReason.trim() || undefined,
       });
-      toast.success("Access request sent. The client can review it in Access Manager.");
+      toast.success("Request sent. The client can review it in Access.");
       setRequestReason("");
       await refreshWorkspace();
     } catch (error) {
