@@ -5517,6 +5517,50 @@ class TestSettledActionJourneys:
         }
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("offered", "status", "choices"),
+        [
+            (["google", "apple", "microsoft"], "confirm_pending", None),
+            (["google", "apple"], "choice_needed", ["auth.sign_in_apple", "auth.sign_in_google"]),
+            ([], "journey_interrupted", None),
+        ],
+    )
+    async def test_carried_microsoft_choice_runs_only_where_the_screen_offers_it(
+        self, offered, status, choices
+    ):
+        state = {
+            _STATE_SCREEN: "one_intro",
+            "hussh:voice_context": {
+                "route_pattern": "/",
+                "screen": "one_intro",
+                "context_revision": "root-1",
+                "available_action_ids": ["onboarding.claim_one"],
+            },
+        }
+        started = await start_app_goal(
+            "onboarding.claim_one",
+            {"deferred_action_id": "auth.sign_in_microsoft"},
+            _tool_context(state),
+        )
+        assert started["status"] == "journey_started"
+        state[_STATE_SCREEN] = "login"
+        state["hussh:voice_context"] = {
+            "route_pattern": "/login",
+            "screen": "login",
+            "context_revision": "login-2",
+            "available_action_ids": [f"auth.sign_in_{name}" for name in offered],
+        }
+
+        result = await continue_app_goal(_tool_context(state))
+
+        assert result["status"] == status
+        assert result.get("action_ids") == choices
+        assert state[_STATE_GOAL_RUN] is None
+        assert (f"{_STATE_PENDING_DIRECTIVE}:auth.sign_in_microsoft" in state) is (
+            status == "confirm_pending"
+        )
+
+    @pytest.mark.asyncio
     async def test_destination_mismatch_clears_a_carried_choice(self):
         state = {
             _STATE_SCREEN: "one_intro",
