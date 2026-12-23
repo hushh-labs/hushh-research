@@ -219,9 +219,15 @@ def test_search_ignores_internal_event_type_words_and_midword_substrings_while_m
             VALUES
               (:owner,'location','location_share_created','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T10:00:00Z'),
               (:owner,'location','location_share_expired','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T12:00:00Z'),
-              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,'{"share_kind":"sos"}'::jsonb,'2026-11-20T10:00:00Z'),
-              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,'{"share_kind":"sos"}'::jsonb,'2026-11-20T12:00:00Z')"""),
-            {"owner": OWNER, "share": share_grant, "sos": sos_grant},
+              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,'{"share_kind":"sos","feed_audience":"recipient","feed_sms_confirmed":true}'::jsonb,'2026-11-20T10:00:00Z'),
+              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,'{"share_kind":"sos","feed_audience":"recipient"}'::jsonb,'2026-11-20T12:00:00Z'),
+              (:owner,'consent','consent_granted','Consent Partner',:consent,'{}'::jsonb,'2026-12-23T12:00:00Z')"""),
+            {
+                "owner": OWNER,
+                "share": share_grant,
+                "sos": sos_grant,
+                "consent": str(uuid.uuid4()),
+            },
         )
     reader = session(feed_db)
     # Typing "crea" must not match hidden internal "location_share_created" milestones.
@@ -229,9 +235,14 @@ def test_search_ignores_internal_event_type_words_and_midword_substrings_while_m
     # Mid-word substrings ("at" inside "location", "ea" inside "created") must not match.
     assert reader.search_activity(OWNER, query="at")["items"] == []
     assert reader.search_activity(OWNER, query="ea")["items"] == []
-    # Visible SOS and location labels remain searchable by word prefix.
+    # Punctuation-only person filter must not return all activity.
+    assert reader.search_activity(OWNER, person="---")["items"] == []
+    # Visible SOS, consent ("Sharing started"), and location labels remain searchable by word prefix.
     sos_hits = reader.search_activity(OWNER, query="emergency")["items"]
     assert len(sos_hits) == 1
     assert sos_hits[0]["actor_label"] == "Ankit Kumar Singh"
+    sharing_hits = reader.search_activity(OWNER, query="Sharing")["items"]
+    assert len(sharing_hits) == 1
+    assert sharing_hits[0]["event_type"] == "consent_granted"
     expired_hits = reader.search_activity(OWNER, query="expired")["items"]
     assert len(expired_hits) == 2

@@ -2,7 +2,7 @@
 
 from hushh_mcp.services.feed_activity_policy import POLICY_REVISION, browse_admission_sql
 from hushh_mcp.services.feed_location_search import search_label_sql
-from hushh_mcp.services.feed_search_contract import scope_sql, terms_sql
+from hushh_mcp.services.feed_search_contract import scope_label_sql, scope_sql, terms_sql
 
 
 def _person_clause(filtered: bool) -> str:
@@ -44,6 +44,7 @@ def search_sql(
                 "user_facing_status",
             )
         ],
+        scope_label_sql("m"),
         "CASE WHEN m.source_domain='location' AND m.metadata->>'share_kind'='check_in' THEN 'check in checkin' END",
         "CASE WHEN m.source_domain='location' AND m.metadata->>'share_kind'='sos' THEN CASE WHEN m.event_type IN ('location_share_expired','location_share_revoked') THEN 'emergency alert sos ended' ELSE 'emergency alert sos' END END",
         "to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD FMMonth DD YYYY')",
