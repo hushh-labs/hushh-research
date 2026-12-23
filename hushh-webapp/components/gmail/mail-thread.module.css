@@ -54,7 +54,7 @@ button.row { cursor: pointer; }
   width: 100%;
   height: 160px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 12px;
+  border-radius: var(--mail-radius-inner);
   background: #fff; /* ui-ok: the sender's paper */
   color-scheme: light;
 }
