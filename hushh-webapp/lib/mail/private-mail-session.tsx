@@ -95,14 +95,17 @@ type Session = {
   allMailTasks?: Promise<TodoListState>;
   /** The owner's decisions about the Overview, for every mailbox: reminders set or written, snoozes, dismissals. */
   mailItems: TodoItem[];
-  /** All Mail: every readable mailbox, each read on its own. Empty when one mailbox is shown. */
+  /** Several mailboxes shown together, each read on its own. `lanes` is empty when one mailbox is shown. */
   viewAll: boolean; lanes: MailLane[];
+  /** The mailboxes switched on, by account. Every readable one until the owner says otherwise. */
+  shown: readonly string[];
   /** Already verified, readable grants independent of the Mail screen's filter. */
   readableLanes: MailLane[]; owner: string | null; decisionsReady: boolean; decisionsFailed: boolean;
   brief?: MailBrief; briefUpdating: boolean; briefError: LaneError; retryBrief: () => void; readNow: () => void;
   /** What needs the owner in each mailbox One has read this session, by mailbox. A mailbox not yet read has no entry. */
   attentionCounts: Readonly<Record<string, number>>;
-  choose: (slot: string) => void; refresh: () => void;
+  /** One mailbox, several, or "all". */
+  choose: (slots: string | readonly string[]) => void; refresh: () => void;
   /** Mail came on screen. Returns what to call when it leaves. Use `useMailOnScreen`. */
   enterMail: () => () => void;
 };
@@ -120,6 +123,15 @@ export function useMailOnScreen(onScreen: boolean): void {
   useEffect(() => (onScreen ? enterMail?.() : undefined), [onScreen, enterMail]);
 }
 
+/** The mailboxes a saved choice names: one by its id, several as a list. None means all of them. */
+function slotsOf(stored: string | null): string[] {
+  if (!stored || stored === "all") return [];
+  if (!stored.startsWith("[")) return [stored];
+  try {
+    const ids: unknown = JSON.parse(stored);
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+}
 function preference(owner: string) { return "one.mail.slot.v1:" + encodeURIComponent(owner); }
 function lastSlot(owner: string): string | null {
   try { return localStorage.getItem(preference(owner)); } catch { return null; }
@@ -286,16 +298,23 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const stored = choice?.scope === scope ? choice.slot : owner ? lastSlot(owner) : null;
   const available = useMemo(() => accounts.filter(row => row.status === "connected" && row.capabilities.read), [accounts]);
   const expired = useMemo(() => accounts.filter(row => !row.capabilities.read), [accounts]);
-  // Several mailboxes open together as All Mail unless the owner chose one; a single mailbox is just itself.
-  const viewAll = available.length > 1 && (stored === "all" || stored === null);
-  // The mailbox that Follow-ups and Receipts work in. In All Mail it is the default one.
-  const slot = stored && stored !== "all" ? stored : null;
+  const slots = useMemo(() => slotsOf(stored), [stored]);
+  // One mailbox chosen on its own can be one that has to sign in again.
+  const slot = slots.length === 1 ? slots[0]! : null;
+  // Every readable mailbox is on unless the owner chose some, or none of those can be read any more.
+  const on = useMemo(() => {
+    const chosen = available.filter(row => slots.includes(row.accountId));
+    return chosen.length || slot ? chosen : available;
+  }, [available, slots, slot]);
+  const viewAll = on.length > 1;
   const reconnectMailbox = expired.find(row => row.accountId === slot) ?? (!available.length ? expired[0] ?? null : null);
-  const selected = (slot ? available.find(row => row.accountId === slot) : available.find(row => row.isDefault) ?? available[0]) ?? null;
-  const choose = (id: string) => {
+  const selected = on.find(row => row.isDefault) ?? on[0] ?? null;
+  const choose = (ids: string | readonly string[]) => {
+    const id = typeof ids === "string" ? ids : available.every(row => ids.includes(row.accountId)) ? "all" : ids.length > 1 ? JSON.stringify(ids) : ids[0] ?? "";
     // A newly authorized slot can arrive before the refreshed inventory. Only
     // the verified, readable inventory above can resolve a choice into a selected account.
-    if (!owner || (id !== "all" && !accounts.some(row => row.accountId === id) && !/^[a-f0-9]{32}$/.test(id))) return;
+    const named = slotsOf(id);
+    if (!owner || (id !== "all" && (!named.length || !named.every(one => accounts.some(row => row.accountId === one) || /^[a-f0-9]{32}$/.test(one))))) return;
     setChoice({ scope, slot: id });
     try { localStorage.setItem(preference(owner), id); } catch { /* In-memory choice still works. */ }
   };
@@ -337,7 +356,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   // Reuse the same owner read and re-project whenever a mailbox is revoked or reconnected.
   const allMailTasks = useMemo(() => {
     if (!viewAll || tasks?.scope !== briefScope) return;
-    const readable = new Set(available.map(row => JSON.stringify([row.accountId, row.credentialId])));
+    const readable = new Set(on.map(row => JSON.stringify([row.accountId, row.credentialId])));
     const projection = tasks.loaded.then(result => ({
       ...result,
       tasks: result.tasks.filter(task => {
@@ -347,7 +366,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     }));
     void projection.catch(() => {});
     return projection;
-  }, [viewAll, tasks, briefScope, available]);
+  }, [viewAll, tasks, briefScope, on]);
   const [briefRevision, setBriefRevision] = useState(0);
   // Visible results belong to one authenticated session, mailbox and grant generation.
   const [saved, setSaved] = useState<Record<string, SavedMailbox>>({});
@@ -391,9 +410,9 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const extendHistory = useCallback((choice: HistoryRequest) => {
     // Capture exactly the readable grants the owner was viewing at the time of the choice.
     if (!owner || snapshotVaultSessionEpoch() !== epoch) return;
-    const targets = viewAll ? available.map(row => JSON.stringify([scope, row.accountId, row.credentialId])) : [briefScope];
+    const targets = viewAll ? on.map(row => JSON.stringify([scope, row.accountId, row.credentialId])) : [briefScope];
     for (const key of targets) extensions.current.get(key)?.(choice);
-  }, [owner, epoch, viewAll, available, scope, briefScope]);
+  }, [owner, epoch, viewAll, on, scope, briefScope]);
   const shared = { checkedAt, pausedAt, manual, screens, wakeLanes, extensions };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
@@ -417,7 +436,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     const state = summaries[key];
     return { mailbox: row, brief: saved[key]?.brief, updating: state?.updating ?? true, error: state?.error ?? false };
   }), [available, scope, saved, summaries]);
-  const lanes = useMemo(() => viewAll ? readableLanes : [], [viewAll, readableLanes]);
+  const lanes = useMemo(() => viewAll ? readableLanes.filter(lane => on.includes(lane.mailbox)) : [], [viewAll, readableLanes, on]);
+  const shown = useMemo(() => on.map(row => row.accountId), [on]);
   const snapshot = !viewAll && selected ? saved[briefScope] : undefined;
   const latest = snapshot?.brief;
   const overviewBanner = latest?.coverage?.initialBootstrapCompleted !== undefined && account
@@ -429,7 +449,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
     : snapshot?.overviewBanner;
   return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, viewAll, lanes, refresh: retryNow,
-    owner, readableLanes, decisionsReady: items?.scope === scope && !items.failed, decisionsFailed: items?.scope === scope && Boolean(items.failed),
+    owner, shown, readableLanes, decisionsReady: items?.scope === scope && !items.failed, decisionsFailed: items?.scope === scope && Boolean(items.failed),
     attentionCounts, allMailTasks, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief, readNow }}>
     {owner && vaultKey ? available.map(row => (

@@ -78,62 +78,62 @@ describe("Compose from the Inbox", () => {
   });
 });
 
-describe("the mailbox filter", () => {
-  function Filtered() {
-    const [chosen, setChosen] = useState("all");
+describe("the mailboxes in the menu of lists", () => {
+  function Mixed() {
+    const [shown, setShown] = useState<readonly string[]>([work.account, home.account]);
     const [section, setSection] = useState<MailPlace>("inbox");
-    const boxes = [work, home].filter((box) => chosen === "all" || box.account === chosen);
     return (
-      <MailboxProvider value={{ email: boxes.length > 1 ? "All mailboxes" : boxes[0]!.address, accounts: [work, home].map((box) => ({ id: box.account, email: box.address })), selectedId: chosen, allMail: { count: 9 }, counts: { [work.account]: 5, [home.account]: 4 }, onChoose: setChosen }}>
-        <MailInbox boxes={boxes} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />
+      <MailboxProvider value={{ accounts: [work, home].map((box) => ({ id: box.account, email: box.address })), shown, counts: { [work.account]: 5, [home.account]: 4 }, onShow: setShown }}>
+        <MailInbox boxes={[work, home].filter((box) => shown.includes(box.account))} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />
       </MailboxProvider>
     );
   }
-  const chip = () => screen.getByRole("button", { name: /^Mailbox .*\. Change$/ });
-  const openChip = () => { fireEvent.keyDown(chip(), { key: "Enter" }); return screen.getAllByRole("menuitemradio"); };
+  const boxesIn = () => { openMailMenu(); return within(screen.getByRole("group", { name: "Mailboxes" })).getAllByRole("menuitemcheckbox"); };
+  const flip = (name: RegExp) => fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+  const close = () => fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   beforeEach(() => mail.page.mockImplementation(async (box: typeof work, { folder }: { folder: string }) => {
     const name = box === work ? "work" : "home";
     return { items: rowsOf(name, 3, box === work ? 0 : 30), next_cursor: null, total: 3, unread: folder === "inbox" ? (box === work ? 7 : 2) : null };
   }));
 
-  it("stands above every list, narrows it to one mailbox, and keeps the unread counts it already read", async () => {
-    render(<Filtered />);
+  it("shows one mailbox once the menu closes, says so on the button, and keeps the unread counts it already read", async () => {
+    render(<Mixed />);
     expect(await screen.findByText("home subject 1")).toBeVisible();
+    expect(mailMenu()).toHaveAccessibleName("Main. Choose a list");
     // Beside the unread mail of a list, the numbers are unread mail too.
-    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes, 9 unread9", "work@example.test, 7 unread7", "home@example.test, 2 unread2"]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^home/ }));
+    expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test7 unread", "home@example.test2 unread"]);
+    flip(/^work/);
+    expect(subjects()).toContain("work subject 1");
+    close();
     await waitFor(() => expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]));
-    expect(chip()).toHaveAttribute("data-on");
-    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes, 9 unread9", "work@example.test, 7 unread7", "home@example.test, 2 unread2"]);
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    for (const name of ["Important", "Promotions", "Receipts", "Sent", "Drafts"]) {
-      goToMail(name);
-      expect(chip()).toHaveAccessibleName("Mailbox home@example.test. Change");
-    }
+    expect(mailMenu()).toHaveAccessibleName("Main, home@example.test. Choose a list");
+    expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test7 unread", "home@example.test2 unread"]);
     // Another list has no count of its own, so it shows none rather than the Inbox's.
-    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes", "work@example.test", "home@example.test"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Sent" }));
+    expect(mailMenu()).toHaveAccessibleName("Sent, home@example.test. Choose a list");
+    expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test", "home@example.test"]);
   });
 
-  it("is not repeated in the menu of lists", async () => {
-    render(<Filtered />);
-    await screen.findByText("home subject 1");
-    expect(openMailMenu()).toHaveLength(6);
-  });
-
-  it("keeps a search while the mailbox changes", async () => {
-    render(<Filtered />);
+  it("takes a mailbox and a list in one go, and leaves a search behind", async () => {
+    render(<Mixed />);
     await screen.findByText("home subject 1");
     const input = screen.getByRole("combobox", { name: "Search mail" });
-    fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: "plan" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await screen.findByRole("region", { name: "Results" });
-    openChip();
+    const find = async () => { fireEvent.focus(input); fireEvent.change(screen.getByRole("combobox", { name: "Search mail" }), { target: { value: "plan" } }); fireEvent.keyDown(screen.getByRole("combobox", { name: "Search mail" }), { key: "Enter" }); await screen.findByRole("region", { name: "Results" }); };
+    await find();
+    boxesIn();
+    flip(/^work/);
     mail.page.mockClear();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^home/ }));
+    // Closed on its own, the search stays and now reads one mailbox.
+    close();
     await waitFor(() => expect(mail.page).toHaveBeenCalledWith(home, expect.objectContaining({ folder: "all", query: "plan" }), expect.anything()));
     expect(screen.getByRole("region", { name: "Results" })).toBeVisible();
     expect(mail.page.mock.calls.some(([box]) => box === work)).toBe(false);
+    boxesIn();
+    flip(/^work/);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Main/ }));
+    expect(await screen.findByRole("region", { name: "Inbox" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Results" })).toBeNull();
+    await waitFor(() => expect(subjects()).toContain("work subject 1"));
   });
 });
 
@@ -142,7 +142,7 @@ describe("Places in Mail", () => {
     const [section, setSection] = useState<MailPlace>(props.start ?? "inbox");
     return <MailInbox boxes={[work]} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} {...props} />;
   }
-  const names: Record<string, string> = { inbox: "work", important: "vital", promotions: "offer", receipts: "bought", sent: "sent", all: "draft" };
+  const names: Record<string, string> = { inbox: "work", receipts: "bought", sent: "sent", all: "draft" };
   /** Each folder holds its own made-up mail, and says which one was asked for. */
   const folders = (counts: Record<string, number> = {}) => mail.page.mockImplementation(async (_box, { folder, cursor }) => {
     const rows = rowsOf(names[folder]!, counts[folder] ?? 60);
@@ -161,20 +161,20 @@ describe("Places in Mail", () => {
     const oneRowOfTabs = () => expect(screen.getAllByRole("tablist").map((list) => list.getAttribute("aria-label"))).toEqual(["Mail"]);
     oneRowOfTabs();
     expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
-    for (const [name, first] of [["Important", "vital"], ["Promotions", "offer"], ["Receipts", "bought"], ["Sent", "sent"], ["Drafts", "draft"]] as const) {
+    for (const [name, first] of [["Receipts", "bought"], ["Sent", "sent"], ["Drafts", "draft"]] as const) {
       goToMail(name);
       expectMailPlace(name);
       oneRowOfTabs();
       expect(await screen.findByText(`${first} subject 1`)).toBeVisible();
       expect(screen.queryByText("work subject 1")).toBeNull();
     }
-    expect(asked()).toEqual(["inbox", "important", "promotions", "receipts", "sent", "all in:drafts"]);
+    expect(asked()).toEqual(["inbox", "receipts", "sent", "all in:drafts"]);
   });
 
   it("changes nothing in Gmail when places and filters are opened", async () => {
     render(<Sections />);
     await screen.findByText("work subject 1");
-    for (const name of ["Important", "Promotions", "Sent", "Drafts", "Overview", "Follow-ups", "Inbox"]) { goToMail(name); await act(async () => undefined); }
+    for (const name of ["Sent", "Drafts", "Overview", "Follow-ups", "Inbox"]) { goToMail(name); await act(async () => undefined); }
     goToMail("Sent");
     fireEvent.click(filter("Has attachment"));
     await act(async () => undefined);
@@ -402,27 +402,27 @@ describe("Places in Mail", () => {
     await screen.findByText("1 to 50 of 60");
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     await screen.findByText("51 to 60 of 60");
-    goToMail("Important");
-    await screen.findByText("vital subject 1");
+    goToMail("Sent");
+    await screen.findByText("sent subject 1");
     const reads = asked().length;
     goToMail("Inbox");
     expect(screen.getByText("51 to 60 of 60")).toBeVisible();
-    goToMail("Important");
-    expect(screen.getByText("vital subject 1")).toBeVisible();
+    goToMail("Sent");
+    expect(screen.getByText("sent subject 1")).toBeVisible();
     expect(asked()).toHaveLength(reads);
   });
 
   it("says a section needs an update without breaking the Inbox", async () => {
     const answer = mail.page.getMockImplementation()!;
-    mail.page.mockImplementation(async (box, input, signal) => { if (input.folder === "promotions") throw new MailInboxNotAvailableError(); return answer(box, input, signal); });
-    render(<Sections start="promotions" />);
-    expect(await screen.findByText("Your agent needs an update to show Promotions.")).toBeVisible();
+    mail.page.mockImplementation(async (box, input, signal) => { if (input.folder === "receipts") throw new MailInboxNotAvailableError(); return answer(box, input, signal); });
+    render(<Sections start="receipts" />);
+    expect(await screen.findByText("Your agent needs an update to show Receipts.")).toBeVisible();
     goToMail("Inbox");
     expect(await screen.findByText("work subject 1")).toBeVisible();
   });
 
-  it.each([["important", "Nothing important in your inbox."], ["promotions", "No promotions in your inbox."], ["receipts", "No receipts in your mail."], ["sent", "No sent emails."], ["drafts", "No drafts."]] as const)("says so when %s is empty", async (start, copy) => {
-    folders({ important: 0, promotions: 0, receipts: 0, sent: 0, all: 0 });
+  it.each([["receipts", "No receipts in your mail."], ["sent", "No sent emails."], ["drafts", "No drafts."]] as const)("says so when %s is empty", async (start, copy) => {
+    folders({ receipts: 0, sent: 0, all: 0 });
     render(<Sections start={start} />);
     expect(await screen.findByText(copy)).toBeVisible();
   });
@@ -459,13 +459,11 @@ describe("Places in Mail", () => {
     expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
   });
 
-  it("keeps an archived conversation in Sent, and drops it from the parts of the Inbox", async () => {
+  it("keeps an archived conversation in Sent", async () => {
     mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3, unread: 1 }));
     render(<Sections />);
     await screen.findByText("work subject 2");
     fireEvent.click(tool("work subject 2", "Archive"));
-    goToMail("Important");
-    await screen.findByText("work subject 1");
     expect(screen.queryByText("work subject 2")).toBeNull();
     goToMail("Sent");
     expect(await screen.findByText("work subject 2")).toBeVisible();

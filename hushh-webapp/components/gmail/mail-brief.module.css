@@ -59,6 +59,7 @@
   }
 }
 .accountMenu [role="menuitem"],
+.accountMenu [role="menuitemcheckbox"],
 .accountMenu [role="menuitemradio"] {
   color: var(--foreground);
   transition: background-color 120ms ease, box-shadow 120ms ease;
@@ -69,8 +70,10 @@
  * address unreadable: the colour is set here, on the same states, so it can never go pale.
  */
 .accountMenu [role="menuitem"][data-highlighted],
+.accountMenu [role="menuitemcheckbox"][data-highlighted],
 .accountMenu [role="menuitemradio"][data-highlighted],
 .accountMenu [role="menuitem"]:focus,
+.accountMenu [role="menuitemcheckbox"]:focus,
 .accountMenu [role="menuitemradio"]:focus {
   background: rgb(255 255 255 / 0.5);
   color: var(--foreground);
@@ -82,8 +85,10 @@
 }
 .accountMenu [role="menuitemradio"][data-state="checked"][data-highlighted] { background: rgb(0 122 255 / 0.2); }
 :global(.dark) .accountMenu [role="menuitem"][data-highlighted],
+:global(.dark) .accountMenu [role="menuitemcheckbox"][data-highlighted],
 :global(.dark) .accountMenu [role="menuitemradio"][data-highlighted],
 :global(.dark) .accountMenu [role="menuitem"]:focus,
+:global(.dark) .accountMenu [role="menuitemcheckbox"]:focus,
 :global(.dark) .accountMenu [role="menuitemradio"]:focus {
   background: rgb(255 255 255 / 0.12);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.18);
@@ -100,6 +105,11 @@
 :global(.dark) .menuRule { background: rgb(255 255 255 / 0.14); }
 .accountRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .accountEmail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.mailboxRow { min-height: 52px; }
+.mailboxName { display: grid; flex: 1; min-width: 0; }
+.mailboxName > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mailboxName > span { font-weight: 500; line-height: 20px; }
+.mailboxName small { color: var(--app-secondary-label); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .accountMeta { display: inline-flex; flex: none; align-items: center; gap: 10px; }
 /* A mailbox that needs Google sign-in again: a quiet amber dot, never a word. */
 .lapsedDot { width: 9px; height: 9px; border-radius: 50%; background: #ff9f0a; box-shadow: 0 0 0 3px rgb(255 159 10 / 0.18); }

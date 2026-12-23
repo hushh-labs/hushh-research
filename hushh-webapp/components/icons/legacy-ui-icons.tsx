@@ -165,7 +165,6 @@ export const Keyboard = createCanonicalIcon(Phosphor.Keyboard);
 export const KeyRound = AccentedKeyIcon;
 export const Landmark = createCanonicalIcon(Phosphor.Bank);
 export const Laptop = createCanonicalIcon(Phosphor.Laptop);
-export const AtSign = createCanonicalIcon(Phosphor.At);
 export const Layers = createCanonicalIcon(Phosphor.Stack);
 export const Layers3 = createCanonicalIcon(Phosphor.Stack);
 export const LayoutDashboard = createCanonicalIcon(Phosphor.SquaresFour);

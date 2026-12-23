@@ -1310,15 +1310,11 @@ function MailPageContent({
 
   // What a tab shows when no private mailbox can be read: each cause has its own words and next step.
   const mailboxChoice: MailHeaderProps | null = privateMail && mailSession ? {
-    email: mailSession.viewAll ? "All mailboxes" : privateMailbox?.email ?? null,
     busy: gmailActionBusy !== null,
     // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
     accounts: mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read })),
-    selectedId: mailSession.viewAll ? "all" : privateMailbox?.accountId ?? null,
-    allMail: mailSession.accounts.filter(row => row.status === "connected" && row.capabilities.read).length > 1
-      ? { count: Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0) }
-      : undefined,
-    onChoose: mailSession.choose,
+    shown: mailSession.shown,
+    onShow: mailSession.choose,
     onAddAccount: addPrivateMailbox,
     onReconnectAccount: (id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id)),
     maxAccounts: MAX_MAIL_ACCOUNTS,
@@ -1559,7 +1555,7 @@ function MailPageContent({
                 : privateMail && privateMailbox ? (
                   <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
                     onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })
-                      .then(() => { if (mailSession?.viewAll) mailSession.choose("all"); })} />
+                      .then(() => { if (mailSession?.viewAll) mailSession.choose(mailSession.shown); })} />
                 ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
                 : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
             >

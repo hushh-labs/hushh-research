@@ -68,8 +68,7 @@ for (const theme of ["light", "dark"] as const) {
 
       // Hover: the row lights up as a lighter pill and its words keep their colour. They never go white
       // on the light veil (the base menu item turns its words to the accent foreground on focus).
-      const rows = menu.getByRole("menuitemradio");
-      // A row that is not the chosen one: the chosen row has its own blue state.
+      const rows = menu.getByRole("menuitemcheckbox");
       const target = rows.nth(1);
       const idle = await target.evaluate((element) => getComputedStyle(element).color);
       await target.hover();
@@ -81,7 +80,7 @@ for (const theme of ["light", "dark"] as const) {
       }).toBeGreaterThan(theme === "light" ? 0.25 : 0.08);
       const lit = await target.evaluate((element) => {
         const style = getComputedStyle(element);
-        const word = element.querySelector<HTMLElement>("[class*=accountEmail]");
+        const word = element.querySelector<HTMLElement>("[class*=mailboxName] > span");
         return { color: style.color, word: word ? getComputedStyle(word).color : style.color, background: style.backgroundColor };
       });
       expect(lit.color).toBe(idle);

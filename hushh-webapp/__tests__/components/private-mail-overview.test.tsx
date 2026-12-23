@@ -505,7 +505,7 @@ describe("All Mail", () => {
     id, kind: "reply", title: `Card ${id}`, reason: "r", context: null, person, due: null, term: null, priority: { level, why: "w" },
     action: { kind: "draft_reply", sourceId: source(id), draft: null }, evidence: [quote(id)], obligations: [],
   });
-  const lane = (who: PrivateMailAccount, brief: unknown, extra: Record<string, unknown> = {}) => ({ mailbox: who, brief, updating: false, error: false, ...extra });
+  const lane = (who: PrivateMailAccount, brief: unknown, extra: Record<string, unknown> = {}) => ({ mailbox: { status: "connected", capabilities: { read: true }, ...who }, brief, updating: false, error: false, ...extra });
   const brief = (attention: unknown[], extra: Record<string, unknown> = {}) => ({
     account: "x", generatedAt: "2026-12-06T08:00:00.000Z", coverage: { messages: 3, windowDays: 7, mayBePartial: false },
     attention, updates: [], reminders: [], ...extra,

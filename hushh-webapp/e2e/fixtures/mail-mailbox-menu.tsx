@@ -11,16 +11,14 @@ const ACCOUNTS = [
 
 /** The real mailbox header and menu, over coloured content so the glass has something to blur. */
 function Fixture() {
-  const [selectedId, setSelectedId] = useState("c");
+  const [shown, setShown] = useState<readonly string[]>(["c"]);
   return (
     <div className="min-h-screen bg-background p-4 text-foreground">
       <MailboxProvider value={{
-        email: selectedId === "all" ? "All mailboxes" : ACCOUNTS.find((a) => a.id === selectedId)?.email ?? null,
         accounts: ACCOUNTS,
-        selectedId: selectedId,
-        allMail: { count: 33 },
+        shown,
         counts: { a: 0, b: 0, c: 33 },
-        onChoose: setSelectedId,
+        onShow: setShown,
         onAddAccount: () => {},
       }}><MailboxSwitch /></MailboxProvider>
       <div style={{ marginTop: 24, display: "grid", gap: 12 }}>

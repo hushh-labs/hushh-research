@@ -47,7 +47,7 @@ const phone = (page: Page) => page.viewportSize()!.width < 768;
 const whole = async (page: Page) => {
   for (const tab of await page.getByRole("tab").all()) expect(await tab.evaluate((button) => [button, ...button.querySelectorAll("*")].every((part) => part.scrollWidth <= part.clientWidth || getComputedStyle(part).display === "inline")), await tab.innerText()).toBe(true);
 };
-const PLACES = ["Inbox", "Important", "Promotions", "Receipts", "Overview", "Sent", "Drafts", "Follow-ups"];
+const PLACES = ["Inbox", "Receipts", "Overview", "Sent", "Drafts", "Follow-ups"];
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const list = (page: Page) => page.getByRole("list", { name: "Conversations" });
 const scrollTop = (page: Page) => page.evaluate(() => document.querySelector("[data-app-scroll-root]")!.scrollTop);
@@ -257,7 +257,7 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       const search = page.getByRole(phone(page) ? "button" : "combobox", { name: "Search mail" });
       const found = (await search.boundingBox())!;
       // One row, right under the banner: every control is as tall as a finger, on one line, and says what it does.
-      const row1 = [mailMenu(page), page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true"), page.getByRole("button", { name: "Select", exact: true }), ...(phone(page) ? [] : [page.getByRole("button", { name: "Compose" })])];
+      const row1 = [mailMenu(page),  page.getByRole("button", { name: "Select", exact: true }), ...(phone(page) ? [] : [page.getByRole("button", { name: "Compose" })])];
       for (const control of row1) {
         const at = (await control.boundingBox())!;
         expect([at.height, at.y + at.height / 2]).toEqual([44, found.y + found.height / 2]);
@@ -270,14 +270,15 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await expect(page.getByRole("navigation", { name: "Mail" })).toHaveCount(0);
       await expect(page.getByRole("tablist", { name: "Mail" }).getByRole("tab")).toHaveText(["Overview", "Inbox", "Follow-ups"]);
       await mailMenu(page).click();
-      // The lists, then how they look. Whose mail it is has its own button beside this one.
+      // The lists, then a switch for each mailbox, then how the lists look.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
-      await expect(items).toHaveCount(6);
+      await expect(items).toHaveCount(4);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
-      await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" })).toHaveCount(0);
-      for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" }).getByRole("menuitemcheckbox")).toHaveCount(2);
+      expect(await page.getByRole("menu").evaluate((menu) => menu.scrollWidth <= menu.clientWidth), "nothing slides sideways").toBe(true);
+      for (const item of [...await items.all(), ...await page.getByRole("menuitemcheckbox").all()]) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       // Every name starts at the same place, beside its icon.
-      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Important|Promotions|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
+      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
       await shot("menu");
       await page.keyboard.press("Escape");
       await expect(mailMenu(page)).toBeFocused();
@@ -371,34 +372,47 @@ test("a mailbox chosen on one tab is followed by every place", async ({ page }) 
   await open(page, 1280, "light", 'data-boxes="2"');
   await expect(page.getByText("1 to 50 of 174")).toBeAttached();
   const switcher = page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true");
-  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it beside the menu of lists.
+  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it in its menu of lists.
   await goToMail(page, "Overview");
   const at = await switcher.boundingBox();
   await goToMail(page, "Follow-ups");
   expect(await switcher.boundingBox()).toEqual(at);
   await goToMail(page, "Inbox");
-  await switcher.click();
-  await page.getByRole("menuitemradio", { name: /neha\.home@example\.com/ }).click();
+  await expect(switcher).toHaveCount(0);
+  await mailMenu(page).click();
+  await page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ }).click();
+  await page.keyboard.press("Escape");
   await expect(list(page).getByRole("listitem")).toHaveCount(40);
   await page.evaluate(() => { (window as unknown as { __mailInbox: { boxes: string[] } }).__mailInbox.boxes.length = 0; });
-  for (const name of ["Sent", "Drafts", "Important", "Promotions"]) {
+  for (const name of ["Sent", "Drafts", "Receipts"]) {
     await goToMail(page, name);
     await expect(list(page).getByRole("listitem").first()).toBeVisible();
   }
   expect(await page.evaluate(() => [...new Set((window as unknown as { __mailInbox: { boxes: string[] } }).__mailInbox.boxes)])).toEqual(["home"]);
 });
 
-for (const width of [320, 390, 768]) {
-  test(`one mailbox of several is named above its list at ${width}px`, async ({ page }) => {
-    await open(page, width, "light", 'data-boxes="2"');
-    await page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true").click();
-    await page.getByRole("menuitemradio", { name: /neha\.home@example\.com/ }).click();
+for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [1280, "dark"]] as const) {
+  test(`mailboxes are switched in the menu of lists at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    await open(page, width, theme, 'data-boxes="2"');
+    const place = await mailMenu(page).boundingBox();
+    await mailMenu(page).click();
+    const work = page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ });
+    await work.click();
+    // It stays open and at once shows what is on. The last one on cannot be switched off.
+    await expect(work).toHaveAttribute("aria-checked", "false");
+    const home = page.getByRole("menuitemcheckbox", { name: /neha\.home@example\.com/ });
+    await home.click({ force: true });
+    await expect(home).toHaveAttribute("aria-checked", "true");
+    await page.screenshot({ path: testInfo.outputPath(`mailboxes-${width}-${theme}.png`) });
+    await page.keyboard.press("Escape");
     await expect(list(page).getByRole("listitem")).toHaveCount(40);
-    const button = page.getByRole("button", { name: "Mailbox neha.home@example.com. Change" }).locator("visible=true");
-    // A phone has room for the name only in the search box, which searches that mailbox.
-    await expect(phone(page) ? page.getByText("Search neha.home@example.com") : button.getByText("neha.home@example.com")).toBeVisible();
-    expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const button = page.getByRole("button", { name: "Main, neha.home@example.com. Choose a list" });
+    const at = (await button.boundingBox())!;
+    expect([at.x, at.y, at.height]).toEqual([place!.x, place!.y, 44]);
+    // A phone has no room for the name, so the button only turns blue and moves nothing.
+    if (phone(page)) expect(at.width).toBe(place!.width);
+    else await expect(button.getByText("neha.home@example.com")).toBeVisible();
+    expect(await fits(page)).toBe(true);
   });
 }
 
@@ -438,7 +452,7 @@ for (const width of [390, 1280]) {
     await expect(range).toBeAttached();
     await scroller.evaluate((element) => { element.scrollTop = 300; });
     await expect.poll(top).toBe(300);
-    for (const name of ["Sent", "Drafts", "Important"]) {
+    for (const name of ["Sent", "Drafts", "Receipts"]) {
       await goToMail(page, name);
       await atMail(page, name);
       await expect.poll(top).toBe(0);
@@ -460,7 +474,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const [link, name] of [["overview", "Overview"], ["followups", "Follow-ups"], ["important", "Important"], ["promotions", "Promotions"], ["sent", "Sent"], ["drafts", "Drafts"], ["receipts", "Receipts"]] as const) {
+for (const [link, name] of [["overview", "Overview"], ["followups", "Follow-ups"], ["sent", "Sent"], ["drafts", "Drafts"], ["receipts", "Receipts"]] as const) {
   test(`a link to ${link} opens ${name}`, async ({ page }) => {
     await open(page, 1280, "light", "", link);
     await atMail(page, name);
@@ -649,7 +663,7 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
     await page.getByRole("button", { name: /^Bring back/ }).click();
     await expect(row(page, /Sam Iyer/)).toBeVisible();
     await mailMenu(page).click();
-    await expect(page.getByRole("menuitemradio")).toHaveCount(6);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(4);
     await expect(page.getByRole("menuitem", { name: /^Snoozed/ })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
