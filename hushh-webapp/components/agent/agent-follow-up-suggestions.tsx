@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Check, ChevronRight } from "@/components/icons";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
@@ -39,11 +40,15 @@ export function AgentFollowUpSuggestions({
   suggestions,
   selectedSuggestion = null,
   disabled = false,
+  busy = false,
+  disabledReason,
   onSelect,
 }: {
   suggestions: readonly string[];
   selectedSuggestion?: string | null;
   disabled?: boolean;
+  busy?: boolean;
+  disabledReason?: string;
   onSelect: (suggestion: string) => void;
 }) {
   return (
@@ -51,6 +56,8 @@ export function AgentFollowUpSuggestions({
       suggestions={suggestions}
       selectedSuggestion={selectedSuggestion}
       disabled={disabled}
+      busy={busy}
+      disabledReason={disabledReason}
       label="Suggested follow-ups"
       testId="agent-follow-up-suggestions"
       latestControls
@@ -67,6 +74,8 @@ export function AgentSuggestionList({
   testId,
   selectedSuggestion = null,
   disabled = false,
+  busy = false,
+  disabledReason,
   layout = "list",
   latestControls = false,
   onSelect,
@@ -79,21 +88,32 @@ export function AgentSuggestionList({
   latestControls?: boolean;
   selectedSuggestion?: string | null;
   disabled?: boolean;
+  busy?: boolean;
+  disabledReason?: string;
   layout?: "list" | "starter-grid";
   onSelect: (suggestion: string) => void;
 }) {
+  const disabledDescriptionId = useId();
   if (suggestions.length === 0) return null;
   const hasSelection = layout === "list" && Boolean(selectedSuggestion);
+  const showDisabledReason = Boolean(disabled && disabledReason);
   return (
     <div
       data-testid={testId}
       data-chat-latest-controls={latestControls ? "true" : undefined}
       role="group"
       aria-label={label}
+      aria-busy={busy || undefined}
+      aria-describedby={showDisabledReason ? disabledDescriptionId : undefined}
       className={layout === "starter-grid"
         ? "mt-3 mb-1 grid w-full max-w-2xl grid-cols-1 auto-rows-auto gap-0 text-left sm:auto-rows-fr sm:grid-cols-3 sm:gap-3"
         : "mt-2 mb-2 flex w-full max-w-xl flex-col items-stretch gap-0 text-left"}
     >
+      {showDisabledReason ? (
+        <span id={disabledDescriptionId} className="sr-only">
+          {disabledReason}
+        </span>
+      ) : null}
       {suggestions.map((suggestion, index) => {
         const isSelected = hasSelection && selectedSuggestion === suggestion;
         const isDimmed = hasSelection && !isSelected;
@@ -102,6 +122,7 @@ export function AgentSuggestionList({
             key={suggestion}
             type="button"
             disabled={disabled}
+            title={disabled && disabledReason ? disabledReason : undefined}
             data-selected={isSelected ? "true" : undefined}
             onClick={() => onSelect(suggestion)}
             className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,opacity,transform] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${layout === "starter-grid"

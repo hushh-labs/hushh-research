@@ -13,6 +13,7 @@ from google.adk.tools import FunctionTool
 from google.genai import types
 
 from hushh_mcp.one_adk import agent_tree, queued_input
+from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT
 from hushh_mcp.one_adk.drive_result_privacy import redact_drive_wire_event
 from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
@@ -25,6 +26,15 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from tests.helpers.chat_keys import bound_request_chat_key
 
 APP = agent_tree.ONE_APP_NAME
+
+
+@pytest.fixture(autouse=True)
+def fence_cache():
+    from hushh_mcp.services.pod_memory_document import clear_deletion_fence_cache
+
+    clear_deletion_fence_cache()
+    yield
+    clear_deletion_fence_cache()
 
 
 @pytest.fixture
@@ -532,3 +542,121 @@ async def test_discovery_fails_closed_when_the_deletion_fence_is_unreadable(
     assert result["status"] == "unavailable"
     assert result["code"] == "MEMORY_DELETION_FENCE_UNAVAILABLE"
     assert "zephyrine" not in json.dumps(result).casefold()
+
+
+async def test_reading_or_opening_another_chat_never_shows_a_deleted_fact(inspection, tmp_path):
+    from hushh_mcp.one_adk import pod_chat_tools as tools
+
+    fact = "Secret project Zephyrine launches Tuesday"
+    _fence_for("owner", fact)
+    sessions, check, history = await _fenced_history(tmp_path)
+    history.state |= {"hussh:thread_title": fact, MAIN_CHAT: False}
+    with bound_request_chat_key("owner"):
+        assert await sessions.commit_complete_snapshot(history, create=True)
+        async with _turn(sessions, check):
+            shown = [
+                await _inspect(inspection, _context()),
+                await tools.switch_chat(history.id, _context()),
+                await tools.propose_clear_or_delete_chat(history.id, _context()),
+                await tools.rename_chat(history.id, "Launch", _context()),
+            ]
+    assert [r["status"] for r in shown] == ["ok", "ok", "confirmation_required", "ok"]
+    assert shown[3]["title"] == "Launch" and shown[3]["previous_title"] == "Conversation"
+    assert "Visit the lighthouse" in json.dumps(shown[0])
+    assert "zephyrine" not in json.dumps(shown).casefold()
+
+
+async def test_reading_another_chat_fails_closed_when_the_deletions_are_unreadable(
+    inspection, tmp_path
+):
+    from hushh_mcp.services import pod_memory_document as memory
+
+    memory._cache_deletion_fence(
+        memory.MemoryDeletionFence(hushh_id="pod", owner_user_id="owner", unreadable=True)
+    )
+    sessions, check, history = await _fenced_history(tmp_path)
+    with bound_request_chat_key("owner"):
+        assert await sessions.commit_complete_snapshot(history, create=True)
+        async with _turn(sessions, check):
+            result = await _inspect(inspection, _context())
+    assert result == {"status": "unavailable", "code": "CHAT_UNAVAILABLE"}
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(
+    "allergy, age",
+    [
+        ("{} is allergic to {}", "{} is {}"),
+        ("{} को {} से एलर्जी है", "{} की उम्र {} है"),
+    ],
+)
+async def test_no_reader_brings_back_a_removed_or_corrected_fact_after_a_restart(
+    inspection, tmp_path, monkeypatch, allergy, age, seed
+):
+    """Random made-up facts through every reader: what went is gone, what stayed is there."""
+    import random
+
+    from hushh_mcp.one_adk import pod_chat_tools as tools
+    from hushh_mcp.services import pod_memory_document as memory
+    from hushh_mcp.services import pod_memory_service
+    from hushh_mcp.services.pod_pkm_resolver import local_grounding, reset_for_tests
+    from tests.test_pod_pkm_resolver import _commit
+
+    rng = random.Random(seed)  # noqa: S311 - made-up test facts
+    parts = "zor vel mik tan pru dax lom kir fen gos".split()
+    names = rng.sample([a + b for a in parts for b in parts if a != b], 5)
+    years = rng.randint(4, 60)
+    facts = {
+        "removed": allergy.format(names[0], names[1]),
+        "kept": allergy.format(names[2], names[3]),
+        "old": age.format(names[4], years),
+        "new": age.format(names[4], years + 1),
+    }
+
+    reset_for_tests()
+    monkeypatch.setenv("HUSSH_ID", "pod")
+    monkeypatch.setenv("POD_LOCAL_PKM_ENABLED", "1")
+    monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
+    sessions, check, _ = await _fenced_history(tmp_path)
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), b"k" * 32, owner_id="pod")
+    page = "<!-- PAGE: memory -->\n{}\n<!-- PAGE: identity -->\n<!-- PAGE: soul -->\n"
+    with bound_request_chat_key("owner"):
+        for name, fact in facts.items():
+            chat = _target(events=[_message("t", "user", f"{fact}, ok")])
+            chat.id = name
+            chat.state |= {"hussh:thread_title": fact, MAIN_CHAT: False}
+            assert await sessions.commit_complete_snapshot(chat, create=True)
+            kind, payload = _commit("owner", name)
+            payload["p_patch"]["readable_summary"] = fact
+            await log.append(kind, payload)
+        for hour, lines in ((10, ("removed", "kept", "old")), (11, ("kept", "new"))):
+            assert await memory.write_memory_document(
+                log,
+                hushh_id="pod",
+                owner_user_id="owner",
+                markdown=page.format("\n".join(f"- {facts[name]}" for name in lines)),
+                updated_at=f"2026-01-19T{hour}:00:00Z",
+            )
+
+        # The private agent restarts: only what was sealed is left.
+        memory.clear_deletion_fence_cache()
+        sessions, check, _ = await _fenced_history(tmp_path)
+        log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), b"k" * 32, owner_id="pod")
+        monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda **_: log)
+        async with _turn(sessions, check):
+            shown = {"list": await tools.list_chats(_context())}
+            for name, fact in facts.items():
+                found = await tools.search_chats(fact, _context())
+                found.pop("query", None)  # Only repeats what was just typed.
+                shown[f"search {name}"] = found
+                shown[f"read {name}"] = await _inspect(inspection, _context(), target=name)
+                shown[f"open {name}"] = await tools.switch_chat(name, _context())
+        shown["background"] = await local_grounding("owner", log=log)
+        reset_for_tests()
+
+    texts = {reader: json.dumps(result, ensure_ascii=False) for reader, result in shown.items()}
+    for reader, text in texts.items():
+        assert facts["removed"] not in text and facts["old"] not in text, reader
+    for name in ("kept", "new"):
+        for reader in ("list", f"read {name}", f"search {name}", f"open {name}", "background"):
+            assert facts[name] in texts[reader], reader

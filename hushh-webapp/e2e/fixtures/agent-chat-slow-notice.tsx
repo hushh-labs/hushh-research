@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { nativeFeedbackToast as toast } from "../../lib/capacitor/native-feedback";
 import { Toaster } from "../../components/ui/sonner";
 import { createSlowNoticeToastPort } from "../../components/agent/agent-chat-slow-notice";
 import {
@@ -19,6 +20,8 @@ import {
 declare global {
   interface Window {
     slowNotice: {
+      showToast: (variant: "default" | "success" | "error" | "action") => void;
+      undoCount: number;
       show: (state: SlowNoticeState) => void;
       clear: () => void;
       /** Drive the real controller: begin a turn, raise, and report dismissals. */
@@ -35,6 +38,21 @@ const port = createSlowNoticeToastPort(() => {
 const controller = new SlowTurnNotice(port);
 
 window.slowNotice = {
+  undoCount: 0,
+  showToast(variant) {
+    const options = { duration: Infinity };
+    switch (variant) {
+      case "default": toast("Changes saved", options); break;
+      case "success": toast.success("Changes saved", options); break;
+      case "error": toast.error("Could not save changes", options); break;
+      case "action":
+        toast("Chat archived", {
+          ...options,
+          action: { label: "Undo", onClick: () => { window.slowNotice.undoCount += 1; } },
+        });
+        break;
+    }
+  },
   show: (state) => port.show(slowNoticeView(state)),
   clear: () => port.clear(),
   controller,
