@@ -511,7 +511,11 @@ class PodSingleMemoryChat(PodChatMemory):
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
         from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
         from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING, STATE_SINGLE_MEMORY
-        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+        from hushh_mcp.one_adk.wiki_recall_tools import (
+            STATE_WIKI_CLIENT_READY,
+            STATE_WIKI_HOT_DIGEST,
+            STATE_WIKI_RESULT,
+        )
 
         await self.context.require_access()
         fence, goals_grounding = await asyncio.gather(
@@ -525,6 +529,8 @@ class PodSingleMemoryChat(PodChatMemory):
             STATE_MEMORY_AVAILABLE: False,
             STATE_MEMORY_DIGEST: "",
             STATE_WIKI_HOT_DIGEST: "",
+            STATE_WIKI_CLIENT_READY: False,
+            STATE_WIKI_RESULT: "",
             STATE_GOALS_GROUNDING: goals_grounding,
         }
         if fence is not None and fence.epoch > 0:

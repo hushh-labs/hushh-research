@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -873,3 +874,53 @@ def test_the_digest_of_older_turns_finds_deletions_when_the_chat_is_keyed_by_the
     assert ("Normal turn 1\n" in rendered) is known
     _, fence = chat_memory._active_deletion_fence(session, state)
     assert fence.matches_text("Owner is allergic to peanuts")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_memory", [True, False])
+async def test_an_old_tab_gets_no_wiki_when_the_pod_holds_one_memory(log, monkeypatch, one_memory):
+    """The app says which memory it uses, but an old tab does not. The pod checks for itself."""
+    from api.routes.one import pod_turn
+    from hushh_mcp.one_adk import agent_tree, text_runtime
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_CLIENT_READY, STATE_WIKI_RESULT
+    from hushh_mcp.services import pod_specialist_runtime
+
+    if one_memory:
+        await _save(log, _page("Sings"), EARLY)
+        store.clear_deletion_fence_cache()
+    seen = {}
+    hooks = pod_chat_memory.build_memory_hooks
+
+    async def build_hooks(context, **options):
+        seen["hooks"] = options["single_memory"]
+        return await hooks(context, **{**options, "single_memory": True})
+
+    def build_agent(**options):
+        seen["agent"] = options["single_memory"]
+
+    options = pod_turn.PodTurnRequest(message="hi", conversationId="c1")
+    monkeypatch.setattr(pod_turn, "_resolve_model", lambda _: ("gemini", "m"))
+    monkeypatch.setattr(pod_turn, "_resolve_owner_target", lambda o, p, m: (o, (p, m, "byok")))
+    monkeypatch.setattr(text_runtime, "_runtime_model", lambda **_: None)
+    monkeypatch.setattr(pod_specialist_runtime, "build_pod_specialist_runtime", lambda **_: None)
+    monkeypatch.setattr(pod_chat_memory, "build_memory_hooks", build_hooks)
+    monkeypatch.setattr(agent_tree, "build_one_text_agent", build_agent)
+    context = PodChatContext.__new__(PodChatContext)
+    context.owner, context.hushh_id, context.claims = "owner-1", "hid-1", {}
+    context.authority = SimpleNamespace(
+        local_token=lambda _: "t", local_verifier=lambda _: None, _store=SimpleNamespace(log=log)
+    )
+    context.require_access = AsyncMock()
+    context._core_files = SimpleNamespace(list_overrides=AsyncMock())
+    monkeypatch.setattr(PodChatContext, "_browser_scope", lambda _: nullcontext())
+    monkeypatch.setattr(PodChatContext, "_terminal_scope", lambda _: nullcontext())
+    _, _, prepare = await context._prepare_text_head(options)
+    assert seen == {"hooks": one_memory, "agent": one_memory}
+    if one_memory:
+        # What the old tab sent from its own Wiki is dropped as well.
+        turn = SimpleNamespace(
+            thread_id="c1", state={STATE_WIKI_CLIENT_READY: True, STATE_WIKI_RESULT: "old page"}
+        )
+        await prepare(turn)
+        assert not turn.state[STATE_WIKI_CLIENT_READY] and not turn.state[STATE_WIKI_RESULT]
