@@ -60,8 +60,9 @@ const RETAINED_SLOT_INDEX: Readonly<Record<PrimaryRetainedTabSlot, number>> = {
 
 const PEER_TAB_GLIDE_SETTLE_MS = 160;
 
-const INITIAL_PREWARM_QUIET_MS = 450;
-const INTER_SLOT_PREWARM_MS = 220;
+const INITIAL_PREWARM_QUIET_MS = 1200;
+const INTER_SLOT_PREWARM_MS = 450;
+const MIN_IDLE_SLACK_MS = 6;
 
 export interface RetainedDeckAdmissionInput {
   featureEnabled: boolean;
@@ -260,14 +261,18 @@ function RetainedTabSlotPane({
     content.dataset.retainedTabGlide = glideDirection;
     const clearGlide = () => {
       window.clearTimeout(timer);
-      content.removeEventListener("animationend", clearGlide);
+      content.removeEventListener("animationend", onAnimationEnd);
       delete content.dataset.retainedTabGlide;
       if (glideCleanupRef.current === clearGlide) {
         glideCleanupRef.current = null;
       }
     };
+    const onAnimationEnd = (event: AnimationEvent) => {
+      if (event.target !== content) return;
+      clearGlide();
+    };
     const timer = window.setTimeout(clearGlide, PEER_TAB_GLIDE_SETTLE_MS);
-    content.addEventListener("animationend", clearGlide, { once: true });
+    content.addEventListener("animationend", onAnimationEnd);
     glideCleanupRef.current = clearGlide;
   }, [active, paneId, resolveGlideDirection, scrollMode]);
 
@@ -445,7 +450,17 @@ type RetainedPrimaryTabDeckProps = {
   showNotificationPermissionDialog: boolean;
 };
 
-export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
+export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck(
+  props: RetainedPrimaryTabDeckProps,
+) {
+  // Unmount the inner admitted deck when vault admission closes so a real
+  // vault lock resets warmed peer flags instead of recreating all four
+  // workspaces simultaneously on the very first unlocked render.
+  if (!props.enabled) return null;
+  return <RetainedPrimaryTabDeckInner {...props} />;
+});
+
+const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
   enabled,
   activeSlot,
   showFeedNotificationBanner,
@@ -453,6 +468,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
   const previousActiveSlotRef = useRef<PrimaryRetainedTabSlot | null>(activeSlot);
+  const pointerActiveRef = useRef(false);
   const resolveGlideDirection = useCallback(
     (paneId: PrimaryRetainedTabSlot): "forward" | "back" | null => {
       const previous = previousActiveSlotRef.current;
@@ -467,6 +483,24 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
   useLayoutEffect(() => {
     previousActiveSlotRef.current = activeSlot;
   }, [activeSlot]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPointerDown = () => {
+      pointerActiveRef.current = true;
+    };
+    const onPointerRelease = () => {
+      pointerActiveRef.current = false;
+    };
+    window.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
+    window.addEventListener("pointerup", onPointerRelease, { passive: true, capture: true });
+    window.addEventListener("pointercancel", onPointerRelease, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerRelease, true);
+      window.removeEventListener("pointercancel", onPointerRelease, true);
+    };
+  }, []);
 
   const [prewarmEpoch, setPrewarmEpoch] = useState(0);
   const [warmed, setWarmed] = useState<Record<PrimaryRetainedTabSlot, boolean>>(
@@ -558,10 +592,23 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         scheduleVisibilityRetry();
         return;
       }
-      const admit = () => {
+      const admit = (deadline?: IdleDeadline) => {
         if (cancelled) return;
         if (document.visibilityState === "hidden") {
           scheduleVisibilityRetry();
+          return;
+        }
+        if (pointerActiveRef.current) {
+          retryLater();
+          return;
+        }
+        if (
+          deadline &&
+          !deadline.didTimeout &&
+          typeof deadline.timeRemaining === "function" &&
+          deadline.timeRemaining() < MIN_IDLE_SLACK_MS
+        ) {
+          retryLater();
           return;
         }
         const hasInFlightNav = appInteractionCoordinator
@@ -582,7 +629,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         });
       };
       if (typeof win.requestIdleCallback === "function") {
-        idleHandle = win.requestIdleCallback(admit, { timeout: 1200 });
+        idleHandle = win.requestIdleCallback((deadline) => admit(deadline), { timeout: 2000 });
       } else {
         admit();
       }
