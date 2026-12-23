@@ -13,6 +13,11 @@ Until then neither One nor the saved chat holds it. One reads a hint of the mail
 opaque ``address_ref`` (``shown_rows``), the same as for a Google contact, and the chat keeps
 only a reference (``sealed_rows``). The address stays in this process for minutes. When it is
 gone, the person is simply looked up and asked about again.
+
+Whoever wrote an old invitation or email chose the name on it. Only something shaped like a
+name is shown, and once a tool result holds any, the turn is treated as having read outside
+text (``after_external_read_tool``). Looking an address up inside a tool changes nothing, so the
+owner's own "use that one" still books.
 """
 
 from __future__ import annotations
@@ -27,9 +32,10 @@ import secrets
 from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unicodedata import category
 
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
-from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
+from hushh_mcp.one_adk.request_secrets import held_request_secret, store_request_secret
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
@@ -58,6 +64,12 @@ _SEALED = "sealed_address"
 # them matches nothing and never says which address it stood for.
 _REF_KEY = secrets.token_bytes(32)
 ADDRESS_REF_PREFIX = "pa_"
+# An owner calls a suggestion from their mail "the email one" or "the old email". "The email" by
+# itself is the draft, and picks nothing.
+_THE_MAIL_ONE = re.compile(
+    r"\b(?:gmail|threads?)\b|\be?mails? (?:one|wala|wali)\b|\b(?:past|old|previous|earlier) e?mails?\b"
+    r"|\bfrom (?:(?:the|my|an?|our) )?(?:(?:past|old|previous|earlier) )?e?mails?\b"
+)
 _ADDRESS = re.compile(r"[^\s@<>,;:\"'()\[\]{}]+@[^\s@<>,;:\"'()\[\]{}]+")
 
 
@@ -75,7 +87,12 @@ def _fits(name: str, shown: str, address: str) -> bool:
 
 def from_named_source(rows: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     """The suggestions from the one source these words name. "Past meeting email" is a meeting."""
-    said = set(normalize_spoken_name(text).split())
+    plain = normalize_spoken_name(text)
+    said = set(plain.split())
+    if said & _SPOKEN_SOURCES[PAST_EMAIL] and not _THE_MAIL_ONE.search(plain):
+        said -= _SPOKEN_SOURCES[PAST_EMAIL]
+    if "send" in said:
+        said.discard("invite")
     source = next((kind for kind, spoken in _SPOKEN_SOURCES.items() if spoken & said), None)
     return [row for row in rows if row.get("source") == source] if source else []
 
@@ -91,12 +108,19 @@ def offered_words(name: str, rows: Iterable[dict[str, Any]]) -> list[str]:
     return [word for word in words if word]
 
 
+def _shown_name(name: str, written: str) -> str:
+    """The name someone else wrote, when it is only a name, or else the owner's word for them."""
+    label = " ".join(written.split())
+    words = label.split(" ")
+    plain = all(char.isalpha() or char in " .'’-" or category(char)[0] == "M" for char in label)
+    return label if label and plain and len(words) <= 4 and len(label) <= 60 else name
+
+
 def _row(name: str, shown: str, address: Any, source: str) -> dict[str, str] | None:
     usable = _usable_address(address)
     if usable is None or not _fits(name, shown.strip(), usable):
         return None
-    label = shown.strip() if shown.strip() and not _holds_address(shown) else name
-    return {"name": label, "email": usable, "source": source}
+    return {"name": _shown_name(name, shown), "email": usable, "source": source}
 
 
 async def _meetings(context: Any, owner: str, names: list[str]) -> dict[str, list[dict[str, str]]]:
@@ -242,29 +266,42 @@ def without_raw_addresses(
     return value
 
 
-def sealed_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows as they may be saved with the chat: a reference in place of each address."""
+def sealed_rows(rows: Iterable[dict[str, Any]], owner: str, chat: str) -> list[dict[str, Any]]:
+    """The rows as they may be saved with the chat: a reference in place of each address.
+
+    A reference opens only for the same owner in the same chat.
+    """
     sealed = []
     for row in rows:
         grant = contacts_grant() if row.get("source") == CONTACTS else ()
         kept = {key: value for key, value in row.items() if key != "email"}
-        kept[_SEALED] = store_request_secret(json.dumps([row["email"], grant]))
+        kept[_SEALED] = store_request_secret(json.dumps([owner, chat, row["email"], grant]))
         sealed.append(kept)
     return sealed
 
 
-def opened_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+def _opened(reference: Any, owner: str, chat: str) -> tuple[str, tuple[Any, ...]]:
+    """The address and its Contacts grant, or an empty address for anything not sealed here."""
+    try:
+        held_owner, held_chat, address, grant = json.loads(held_request_secret(reference))
+    except (TypeError, ValueError):
+        return "", ()
+    if not owner or (held_owner, held_chat) != (owner, chat) or not _usable_address(address):
+        return "", ()
+    return address, tuple(grant) if isinstance(grant, list) else ()
+
+
+def opened_rows(rows: Iterable[dict[str, Any]], owner: str, chat: str) -> list[dict[str, Any]]:
     """The rows with their addresses, without any this process no longer holds.
 
     A Google Contacts address opens only while the grant it was read under is in force.
     """
     opened = []
     for row in rows:
-        held = resolve_request_secret(row[_SEALED]) if row.get(_SEALED) else ""
-        if not held:
+        address, grant = _opened(row.get(_SEALED), owner, chat)
+        if not address:
             continue
-        address, grant = json.loads(held)
-        if row.get("source") == CONTACTS and (not grant or tuple(grant) != contacts_grant()):
+        if row.get("source") == CONTACTS and (not grant or grant != contacts_grant()):
             continue
         opened.append({**{k: v for k, v in row.items() if k != _SEALED}, "email": address})
     return opened

@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from hushh_mcp.agents.calendar.guest_review import stored_rosters, with_past_addresses
+from hushh_mcp.agents.calendar.guest_review import saved_rosters, with_past_addresses
 from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_TOOL,
     STATE_ACCOUNT_CONTEXT_ENABLED,
@@ -26,7 +26,6 @@ from hushh_mcp.one_adk.account_context_contract import (
 from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
 from hushh_mcp.one_adk.person_history import (
     mailbox_hints,
-    opened_rows,
     shown_rows,
     without_raw_addresses,
 )
@@ -222,34 +221,25 @@ def _guest_view(guest: dict[str, Any]) -> dict[str, Any]:
             return {**view, "status": "settled"}
         # The choice lives in this process for minutes, so a restart or a pause loses it.
         return {**view, "status": "choose_this_contact_again", "still_open": True}
-    guest = with_past_addresses(guest, lambda rows: shown_rows(opened_rows(rows)))
+    guest = with_past_addresses(guest, shown_rows)
     return {**(guest.get("lookup") or {}), "name": guest["name"], "still_open": True}
 
 
 def _calendar(state_getter: Callable[[str], Any]) -> list[dict[str, Any]]:
     views = []
-    for roster in stored_rosters(state_getter).values():
-        if (
-            not isinstance(roster, dict)
-            or [roster.get("owner_id"), roster.get("conversation_id")] != _binding(state_getter)
-            or float(roster.get("expires_at") or 0) <= time.time()
-        ):
-            continue
-        guests = [_guest_view(guest) for guest in roster.get("guests") or ()]
-        unplaced = list(roster.get("unplaced") or ())
+    for saved in saved_rosters(state_getter):
+        roster = saved.model_dump(mode="json")
+        guests = [_guest_view(guest) for guest in roster["guests"]]
+        unplaced = roster["unplaced"]
         views.append(
             {
                 "change": roster.get("action"),
                 "guests": guests,
                 **({"named_not_placed": unplaced} if unplaced else {}),
-                "left_out_by_owner": [
-                    guest.get("name")
-                    for guest in roster.get("removed_history") or ()
-                    if isinstance(guest, dict)
-                ],
-                **({"draft_not_booked": draft} if (draft := roster.get("draft")) else {}),
-                "revision": roster.get("revision") or 0,
-                "review_covers_everyone": bool(roster.get("proposal_id"))
+                "left_out_by_owner": saved.left_out,
+                **({"draft_not_booked": draft} if (draft := roster["draft"]) else {}),
+                "revision": roster["revision"],
+                "review_covers_everyone": bool(roster["proposal_id"])
                 and not unplaced
                 and not any("still_open" in guest for guest in guests),
             }

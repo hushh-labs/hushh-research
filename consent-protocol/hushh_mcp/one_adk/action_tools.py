@@ -5748,6 +5748,12 @@ def _resolved_directive_slots(
     Cancellation returns no slots for an unresolved target so no directive
     is parked. Other unresolved handles are refused by their browser handlers.
     """
+    if action_id == "connect.send_request":
+        # Only offer_cards puts people on a card, from its own lookup. A name is all the
+        # model may pass.
+        person = slots.get("person")
+        return {"person": person} if isinstance(person, str) else {}
+
     if action_id == "consent.request":
         proposal_id = str(slots.get("proposal_id") or slots.get("proposalId") or "").strip()
         if not proposal_id:
@@ -5822,7 +5828,7 @@ def _resolved_directive_slots(
 
 
 async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any] | None:
-    """The profile card for a typed "connect with ...", or None where the app matches the name.
+    """The answer to a typed "connect with ...", or None where the app matches the name.
 
     Typed chat on the owner's own agent uses the same lookup and card as every other people
     question. Voice and the app's own screens keep the authored action.
@@ -5837,7 +5843,12 @@ async def _connect_card(tool_context: ToolContext, spoken: str) -> dict[str, Any
     if blocked is not None:
         return blocked
     if user_id is None or private_information_discovery(user_id) is None:
-        return None
+        # Without the owner's own lookup there is nobody the server can vouch for on a card.
+        return {
+            "status": "unavailable",
+            "message": "A connection request can't be sent from this chat. No request was sent. "
+            "The owner can find the person in Connect and send it there.",
+        }
     from hushh_mcp.one_adk.people_offers import offer_cards
     from hushh_mcp.one_adk.person_lookup import active_connections
 
@@ -5877,7 +5888,13 @@ async def run_app_action(
     clean_id = str(action_id or "").strip()
     if redirected := legacy_location_chat_action(tool_context.state, clean_id):
         return redirected
-    clean_slots = {k: v for k, v in (slots or {}).items() if v not in (None, "")}
+    clean_slots = {
+        k: v
+        for k, raw in (slots or {}).items()
+        if (v := raw.strip() if isinstance(raw, str) else raw) not in (None, "")
+    }
+    if clean_id == "connect.send_request":
+        clean_slots = _resolved_directive_slots(clean_id, clean_slots, tool_context)
     entry = get_action_gateway_action(clean_id)
     if entry is not None and (
         clean_id in _GOVERNED_LEDGER_CONFIRMATION_ACTION_IDS
@@ -5958,8 +5975,8 @@ async def run_app_action(
             "next_tool": "report_no_app_action",
         }
 
-    if clean_id == "connect.send_request" and str(clean_slots.get("person") or "").strip():
-        card = await _connect_card(tool_context, str(clean_slots["person"]))
+    if clean_id == "connect.send_request" and clean_slots:
+        card = await _connect_card(tool_context, clean_slots["person"])
         if card is not None:
             return card
 

@@ -8,6 +8,10 @@ guest stays and One asks once more.
 A yes in front of an edit answers the edit. "ok make it 6" changes the time and says nothing
 about whose address to use, so ``recipient_answer`` returns only the part of a message that
 is about the recipient, and everything that settles a recipient reads that part.
+
+An address nobody has confirmed needs an explicit yes to it. A question, a no or a hesitation
+anywhere in the message is not one, and neither is "send the email": that asks for the task,
+not for this address.
 """
 
 from __future__ import annotations
@@ -73,6 +77,14 @@ _ABOUT_TIME = _WHEN | frozenset(
 # and where it came from, which the caller adds. Closed on purpose, like the words above: one
 # word outside it means that part of the message is about something else.
 _USE = frozenset("use take pick choose select invite karo rakho".split())
+_CHOOSE = _USE - {"invite", "karo", "rakho"}
+# "Send the email" or "invite her" asks for the task. It says nothing about whose address.
+_TASK = frozenset("send add book go invite karo".split())
+_TASK_THING = frozenset("email emails mail address mailbox id contact".split())
+_HESITATES = _phrase(
+    "hm+|maybe|perhaps|possibly|unsure|hold on|hang on|let me (?:check|think|see)|idk|shayad|ruko"
+)
+_ASKS_FIRST = frozenset("is are was were whose which what who does did kya kaun".split())
 _POINTS = frozenset(
     "one email emails mail address mailbox id contact number option choice last person both all "
     "everyone everybody dono donon sab sabhi sabko wala wali first 1st second 2nd third 3rd fourth "
@@ -107,6 +119,18 @@ def _plain(text: str) -> str:
     return " ".join("".join(kept).split())
 
 
+def asks(text: str) -> bool:
+    """Whether the owner is asking something, with or without a question mark."""
+    if "?" in unicodedata.normalize("NFKC", text) or "؟" in text:
+        return True
+    parts = [_NO.sub(" ", _plain(one)).split() for one in _PARTS.split(text)]
+    return any(part and part[0] in _ASKS_FIRST for part in parts)
+
+
+def _named(about: Collection[str]) -> set[str]:
+    return {word for one in about for word in _plain(re.sub(r"[@._+-]", " ", one)).split()}
+
+
 def accepts(text: str) -> bool:
     """An explicit yes with nothing taking it back. "ok make it 6" is a yes to the new time."""
     plain = _plain(text)
@@ -120,10 +144,15 @@ def recipient_answer(text: str, about: Collection[str] = ()) -> str:
     answer words counts whole, so "ok" on its own is an answer. Beside anything else, a part
     counts only when it points at a recipient: "yes use that email and make it 6" does, while
     the "ok" of "ok, make it 6" or "ok make it shorter" does not.
+
+    A question answers nothing. Nor does a message with a no in it, unless all of it is about
+    the recipient ("no, not that one") or the no is to one of the choices ("not 2, use 1").
     """
     if "@" in text:
         return text  # The owner wrote the address out, which every caller checks for itself.
-    named = {word for one in about for word in _plain(re.sub(r"[@._+-]", " ", one)).split()}
+    if asks(text):
+        return ""
+    named = _named(about)
     spoken = re.sub(r"['’]s(?!\w)", "", text)  # "Bo's work one" is about Bo.
     parts = [part for one in _PARTS.split(spoken) if (part := _plain(one))]
 
@@ -132,38 +161,62 @@ def recipient_answer(text: str, about: Collection[str] = ()) -> str:
 
     def points(part: str) -> bool:
         words = set(part.split())
+        if words & _TASK:  # "send it to the work one" picks, "send the email" does not.
+            words -= _TASK | _TASK_THING | named
         return bool(words & (_USE | _POINTS | named)) or any(w.isdecimal() for w in words)
 
+    def only_the_task(part: str) -> bool:
+        return bool(set(part.split()) & _TASK) and not points(part) and not _YES.search(part)
+
     if parts and all(answers(part) for part in parts):
-        return text
+        return "" if all(only_the_task(part) for part in parts) else text
     # "not 2, use 1" names a choice to refuse it. Dropping that half would change the answer.
     if any(_NO.search(p) and points(kept := _NO.sub(" ", p)) and answers(kept) for p in parts):
         return text
+    if _NO.search(_plain(text)):
+        return ""
     return " and ".join(part for part in parts if answers(part) and points(part))
 
 
-def approves(text: str, about: Collection[str] = ()) -> bool:
-    """Whether the owner takes the one recipient just suggested to them."""
+def approves(text: str, about: Collection[str] = (), *, to_invite: bool = False) -> bool:
+    """Whether the owner explicitly takes the one recipient just suggested to them.
+
+    A yes, "use that", "1", or its own words with "one" ("the hushh one") do. ``to_invite``
+    says One asked whether to invite someone, so "invite her" answers that too.
+    """
+    said = _plain(text)
+    if asks(text) or _NO.search(said) or _HESITATES.search(said):
+        return False
+    if to_invite and re.match(r"(?:invite|add) (?:her|him|them)(?!\S)", said):
+        return True
     plain = _plain(recipient_answer(text, about))
     words = set(plain.split())
     # An address written out is the owner's own, never a yes to the one suggested.
-    if (
-        not words
-        or "@" in plain
-        or _NO.search(plain)
-        or any(w.isdecimal() and int(w) != 1 for w in words)
-    ):
+    if not words or "@" in plain or any(w.isdecimal() and int(w) != 1 for w in words):
         return False
     if any(set(names) & words for names in _ORDINALS[1:]):
         return False  # "The second one" is not the only one there is.
-    return bool(_YES.search(plain) or words & (_USE | _POINTS | {"1"}))
+    return bool(_YES.search(plain) or "1" in words) or _singles_out(words, about)
 
 
-def points_at(quote: str, about: Collection[str] = ()) -> bool:
-    """Whether a pick quoted from the owner names a recipient and changes nothing else."""
+def _singles_out(words: set[str], about: Collection[str]) -> bool:
+    """Whether these words take the suggestion itself: "use that", "the hushh one"."""
+    own_words = _named(about) - _POINTS - _TASK
+    picks_one = words & own_words and words & {"one", "wala", "wali", "past", "old"}
+    return bool(words & _CHOOSE or picks_one)
+
+
+def quotes_pick(quote: str, about: Collection[str] = ()) -> bool:
+    """Whether a pick quoted from a longer message takes this recipient and changes nothing.
+
+    The "ok" or the "1" of an edit can be quoted too, so neither is enough here.
+    """
     plain = _plain(quote)
-    named = {word for one in about for word in _plain(re.sub(r"[@._+-]", " ", one)).split()}
-    return bool(set(plain.split()) & (_POINTS | named)) and not _EDITS.search(plain)
+    return (
+        approves(quote, about)
+        and _singles_out(set(plain.split()), about)
+        and not _EDITS.search(plain)
+    )
 
 
 def declines(text: str) -> bool:
@@ -242,11 +295,12 @@ __all__ = [
     "accepts",
     "agrees_to_remove",
     "approves",
+    "asks",
     "declines",
     "holds",
     "only_sets_time",
     "picks",
-    "points_at",
+    "quotes_pick",
     "recipient_answer",
     "sets_aside",
     "starts_another",

@@ -240,6 +240,8 @@ def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):
     roster = {
         "owner_id": "owner",
         "conversation_id": "conversation-1",
+        "session_id": "session",
+        "action": "create",
         "expires_at": time.time() + 60,
         "guests": [
             {"name": "Ari", "email": "ari@example.com"},

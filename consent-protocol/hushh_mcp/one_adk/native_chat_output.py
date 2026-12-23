@@ -270,6 +270,12 @@ def _validate_client_directive(
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":
                 return None
+        if action_key == "connect.send_request":
+            from hushh_mcp.one_adk.people_offers import is_card  # noqa: PLC0415
+
+            # No card the server resolved, no card on screen.
+            if not is_card(payload.get("slots")):
+                return None
     try:
         sanitized = _sanitize_directive_value(payload)
     except ValueError:

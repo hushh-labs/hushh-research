@@ -703,8 +703,90 @@ async def test_an_edit_that_starts_with_ok_takes_no_recipient(real_mail, edit, f
     assert (await real_mail.say("1", fields))["envelope"]["to"].strip(">").endswith(OLD)
 
 
+@pytest.mark.parametrize("source", ["past_meeting", "past_email", "google_contacts"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Is that her email?",
+        "is that her email",
+        "No, skip Jhumma, send the email",
+        "No, skip Jhumma, send the invite",
+        "Wait, is that her email?",
+        "Make it 6, send the email",
+        "send the email",
+        "send it to Jhumma",
+        "maybe use that",
+        "use that?",
+    ],
+)
+async def test_only_an_explicit_yes_takes_a_suggested_recipient(real_mail, past, source, answer):
+    past.side_effect = lambda *_a: {"Jhumma": [{**PAST["Jhumma"][0], "source": source}]}
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    for fields in (*FROM_EACH_MODEL, {**JHUMMA, "recipient_choices": "1"}):
+        assert (await real_mail.say(answer, fields))["status"] != "draft_opened"
+    from hushh_mcp.one_adk.people_context import settled_people
+
+    assert not settled_people(SimpleNamespace(state=real_mail.state), OWNER)
+    assert OLD not in json.dumps(real_mail.state)
+
+
 def _offer(mail):
     return email_recipient_offer._entries(SimpleNamespace(state=mail.state), OWNER)
+
+
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+async def test_a_note_to_self_confirms_nobody_else(monkeypatch, real_mail, field):
+    monkeypatch.setattr(
+        "hushh_mcp.agents.email.chat_tools.resolve_owner_gmail_address",
+        lambda _owner: "me@own.example",
+    )
+    alone = await real_mail.say("email myself the notes", {"to_self": True, "to": ""})
+    assert (alone["status"], alone["envelope"]["to"]) == ("draft_opened", "me@own.example")
+    copied = {"to_self": True, "to": "", field: "unconfirmed@example.com"}
+    asked = await real_mail.say("email myself the notes", copied)
+    assert asked["status"] == "recipient_choice_needed" and "envelope" not in asked
+    [person] = asked["people"]
+    assert person["past_addresses"][0]["mailbox_hint"] == "u… (example.com)"
+    done = await real_mail.say("yes", copied)
+    assert (done["envelope"]["to"], done["envelope"][field]) == (
+        "me@own.example",
+        "unconfirmed@example.com",
+    )
+
+
+@pytest.mark.parametrize("first", [JHUMMA, {**JHUMMA, "to": "bob@new.example"}])
+async def test_a_contact_and_a_typed_address_open_one_draft(monkeypatch, real_mail, past, first):
+    """The contact's address is good for this draft and is never kept as a settled person."""
+    from hushh_mcp.one_adk.people_context import settled_people
+
+    grant = ("credential", "subject", "1", "contacts.readonly")
+    monkeypatch.setattr("hushh_mcp.one_adk.person_history.contacts_grant", lambda: grant)
+    past.side_effect = lambda *_a: {"Jhumma": [{**PAST["Jhumma"][0], "source": "google_contacts"}]}
+    asked = await real_mail.say("email Jhumma and bob@new.example the notes", first)
+    assert asked["status"] != "draft_opened"
+    done = await real_mail.say(
+        "1", {"to": "bob@new.example", "recipient_names": "Jhumma", "recipient_choices": "1"}
+    )
+    assert done["status"] == "draft_opened"
+    assert set(done["envelope"]["to"].split(", ")) == {"bob@new.example", OLD}
+    context = SimpleNamespace(state=real_mail.state)
+    assert not settled_people(context, OWNER) and OLD not in json.dumps(real_mail.state)
+
+
+async def test_a_contact_one_passes_back_is_still_a_contact(monkeypatch, real_mail, past):
+    """Offered again under another name, it must not turn into an address the chat may keep."""
+    from hushh_mcp.one_adk.people_context import settled_people
+
+    grant = ("credential", "subject", "1", "contacts.readonly")
+    monkeypatch.setattr("hushh_mcp.one_adk.person_history.contacts_grant", lambda: grant)
+    renamed = {**PAST["Jhumma"][0], "email": "jr@past.example", "source": "google_contacts"}
+    past.side_effect = lambda *_a: {"Jhumma": [renamed]}
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    await real_mail.say("2", {"to": "jr@past.example"})
+    assert {entry["source"] for entry in _offer(real_mail)} == {"google_contacts"}
+    done = await real_mail.say("yes", {"to": "jr@past.example"})
+    assert done["status"] == "draft_opened"
+    assert not settled_people(SimpleNamespace(state=real_mail.state), OWNER)
 
 
 @pytest.mark.parametrize("edit", OK_EDITS)

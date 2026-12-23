@@ -1462,7 +1462,7 @@ async def test_every_step_and_stage_of_a_turn_is_timed_without_any_words(caplog)
         timing.finish_model_call(SimpleNamespace(partial=False))
     line = next(r.getMessage() for r in caplog.records if LINE_PREFIX in r.getMessage())
     assert re.search(r"model_steps_ms=\d+,\d+ tool_steps_ms=propose_calendar_event:\d+", line)
-    assert re.search(r"stages_ms=people_reading:\d+/2$", line)
+    assert re.search(r"stages_ms=people_reading:\d+/2 semantic_overrides=none$", line)
     assert "Menasri" not in line and "example.com" not in line
 
 

@@ -40,16 +40,23 @@ class ConnectRefError(ValueError):
 class ConnectPerson:
     target: str
     relationship: str
-    issued_at: int
+    issued_at_ms: int
 
 
 def chat_digest(conversation_id: str) -> str:
     """How a chat is named to the hub, which never needs the chat id itself for a search."""
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        raise ConnectRefError("missing chat")
     return hashlib.sha256(f"one-chat\x1f{conversation_id}".encode()).hexdigest()
 
 
 def is_chat_digest(value: str) -> bool:
     return bool(_CHAT.fullmatch(value))
+
+
+def is_connect_ref(value: object) -> bool:
+    """Whether this is shaped like a reference the hub made. Only the hub can open one."""
+    return isinstance(value, str) and bool(_SHAPE.fullmatch(value))
 
 
 def _key() -> bytes:
@@ -67,13 +74,15 @@ def _aad(owner: str, chat: str) -> bytes:
 def seal_connect_person(
     *, owner: str, chat: str, target: str, query: str, relationship: str, now: float | None = None
 ) -> str:
-    issued = int(time.time() if now is None else now)
+    if not all(value.strip() for value in (owner, chat, target)):
+        raise ConnectRefError("missing owner, chat or person")
+    issued = time.time() if now is None else now
     facts = {
         "target": target,
         "query": hashlib.sha256(query.casefold().encode()).hexdigest()[:16],
         "relationship": relationship,
         "source": SOURCE,
-        "issued_at": issued,
+        "issued_at_ms": int(issued * 1000),
         "expires_at": issued + TTL_SECONDS,
     }
     nonce = os.urandom(12)
@@ -86,7 +95,7 @@ def seal_connect_person(
 def open_connect_person(
     reference: str, *, owner: str, chat: str, now: float | None = None
 ) -> ConnectPerson:
-    if not isinstance(reference, str) or not _SHAPE.fullmatch(reference):
+    if not is_connect_ref(reference) or not owner.strip() or not chat.strip():
         raise ConnectRefError("invalid")
     body = reference[len(_PREFIX) :]
     try:
@@ -96,7 +105,7 @@ def open_connect_person(
         raise ConnectRefError("invalid") from None
     if facts["source"] != SOURCE or facts["expires_at"] <= (time.time() if now is None else now):
         raise ConnectRefError("expired")
-    return ConnectPerson(facts["target"], facts["relationship"], facts["issued_at"])
+    return ConnectPerson(facts["target"], facts["relationship"], facts["issued_at_ms"])
 
 
 __all__ = [
@@ -106,6 +115,7 @@ __all__ = [
     "TTL_SECONDS",
     "chat_digest",
     "is_chat_digest",
+    "is_connect_ref",
     "open_connect_person",
     "seal_connect_person",
 ]

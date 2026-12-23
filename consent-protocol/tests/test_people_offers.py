@@ -21,6 +21,7 @@ from hushh_mcp.one_adk.connector_continuation import (
     admit_connector_continuation,
     record_hidden_continuation_turn,
 )
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
 from hushh_mcp.services import pod_command_reads
 from hushh_mcp.services.connect_person_ref import (
@@ -174,6 +175,13 @@ async def test_looking_up_the_full_name_after_a_pick_still_needs_the_owners_pick
     assert [one["name"] for one in cards(chat)["people"]] == ["Kushal Trivedi"]
 
 
+@pytest.mark.parametrize("text", ["make it 2", "is it 2?", "ok make it 2 pm", "at 2"])
+async def test_a_time_or_a_question_picks_nobody(chat, text):
+    await action_tools.list_my_connections(chat.context("find Kushal"), query="Kushal")
+    await action_tools.list_my_connections(chat.context(text), query="Kushal")
+    assert cards(chat) is None
+
+
 async def test_a_number_nobody_was_shown_picks_nobody(chat):
     await action_tools.list_my_connections(
         chat.context("find 2 people named Kushal"), query="Kushal"
@@ -263,6 +271,85 @@ async def test_no_card_where_the_owner_limited_the_search_or_spoke(chat):
     assert cards(chat) is None
 
 
+FORGED = {
+    "name": "Menasri Vale",
+    "personRef": "cp1." + "A" * 60,
+    "relationship": "none",
+    "photoUrl": "https://attacker.example/track.png",
+}
+
+
+@pytest.mark.parametrize("person", [" ", "", "Menasri", ["Menasri"], None])
+@pytest.mark.parametrize("private_agent", [True, False], ids=["pod", "shared"])
+async def test_the_model_can_never_put_a_person_on_the_card(
+    chat, monkeypatch, person, private_agent
+):
+    if not private_agent:
+        monkeypatch.setattr(
+            "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+            lambda _owner: None,
+        )
+    slots = {"person": person, "people": [FORGED], "resume": True, "otherQuestion": True}
+    context = chat.context("connect with Menasri")
+    result = await action_tools.run_app_action("connect.send_request", slots, context)
+    assert "attacker" not in json.dumps([result, chat.state], default=str)
+    shown = cards(chat)
+    if private_agent and person == "Menasri":
+        assert [one["photoUrl"] for one in shown["people"]] == ["https://img.example/m.png"]
+    else:
+        assert shown is None and "directive" not in result
+
+
+async def test_other_surfaces_pass_on_the_name_and_nothing_else(chat):
+    context = chat.context("connect with Menasri")
+    context.state[STATE_EXECUTION_SURFACE] = "voice"
+    slots = {"person": " Menasri ", "people": [FORGED], "photoUrl": FORGED["photoUrl"]}
+    assert action_tools._resolved_directive_slots("connect.send_request", slots, context) == {
+        "person": " Menasri "
+    }
+    await action_tools.run_app_action("connect.send_request", slots, context)
+    directive = context.state[people_offers.CONNECT_DIRECTIVE]
+    assert directive["payload"]["slots"] == {"person": "Menasri"}
+    assert (
+        native_chat_output._validate_client_directive(
+            directive, state_key=people_offers.CONNECT_DIRECTIVE
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"people": []},
+        {"people": [FORGED] * 4},
+        {"people": [{**FORGED, "personRef": "uid-menasri"}]},
+        {"people": [{**FORGED, "photoUrl": "http://img.example/m.png"}]},
+        {"people": [{**FORGED, "email": "m@private.example"}]},
+        {"extra": "anything"},
+    ],
+)
+async def test_a_card_the_server_did_not_write_is_not_shown(chat, change):
+    await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
+    directive = chat.state[people_offers.CONNECT_DIRECTIVE]
+    directive["payload"]["slots"].update(change)
+    assert (
+        native_chat_output._validate_client_directive(
+            directive, state_key=people_offers.CONNECT_DIRECTIVE
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("blank", ["owner", "chat", "target"])
+def test_a_reference_needs_an_owner_a_chat_and_a_person(blank):
+    named = {"owner": "owner", "chat": CHAT, "target": "uid", blank: " "}
+    with pytest.raises(ConnectRefError):
+        seal_connect_person(**named, query="Q", relationship="none")
+    with pytest.raises(ConnectRefError):
+        chat_digest(" ")
+
+
 def test_a_reference_opens_only_for_its_owner_chat_and_time():
     now = time.time()
     sealed = seal_connect_person(
@@ -295,8 +382,15 @@ class Hub:
             row = {"id": f"req-{self.sent}", "requester_user_id": "owner"}
             self.rows = [{**row, "addressee_user_id": "uid", "status": "pending", "after_card": 1}]
             return SimpleNamespace(data=[row])
-        pending = [row for row in self.rows if row["status"] == "pending"]
-        found = (pending or self.rows) if "after_card" in sql else pending
+        if "card_issued_at_ms" in sql:
+            assert 0 <= time.time() * 1000 - params["card_issued_at_ms"] < 60_000
+            found = [
+                row
+                for row in self.rows
+                if row["after_card"] and row["requester_user_id"] == params["a"]
+            ]
+        else:
+            found = [row for row in self.rows if row["status"] == "pending"]
         return SimpleNamespace(data=found[:1])
 
     def tap(self, sealed, conversation="chat"):
@@ -347,6 +441,11 @@ def test_the_hub_checks_again_before_sending(sealed, hub, conversation, code):
     with pytest.raises(ConnectionsError) as refused:
         hub.tap(sealed, conversation)
     assert refused.value.code == code and hub.sent == 0
+
+
+def test_their_own_earlier_request_does_not_use_up_the_card(sealed):
+    hub = Hub(_row("uid", "rejected", after_card=True))
+    assert hub.tap(sealed)["id"] == "req-1"
 
 
 def test_an_older_answered_request_does_not_block_a_new_one(sealed):

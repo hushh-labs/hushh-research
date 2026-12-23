@@ -24,10 +24,12 @@ from hushh_mcp.one_adk.email_recipient_offer import (
     close_offer,
     draft_names,
     number_choices,
+    offered_source,
     offers_choices,
     open_offer,
     settled_names,
     take_choices,
+    taken_addresses,
     use_settled,
     without_addresses,
 )
@@ -35,7 +37,6 @@ from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft
 from hushh_mcp.one_adk.pending_email_draft import STATE_PENDING_EMAIL_DRAFT
 from hushh_mcp.one_adk.people_context import reach, settled_people
 from hushh_mcp.one_adk.people_offers import note_people, offer_cards
-from hushh_mcp.one_adk.person_history import EARLIER_READ
 from hushh_mcp.one_adk.person_lookup import (
     PLAIN_REPLY,
     PersonLookup,
@@ -200,7 +201,13 @@ def _ask_first(
         PersonLookup(
             name,
             "address_from_history",
-            history=({"name": name, "email": address, "source": EARLIER_READ},),
+            history=(
+                {
+                    "name": name,
+                    "email": address,
+                    "source": offered_source(context, user_id, address),
+                },
+            ),
         )
         for address, (name, _role) in found.items()
     ]
@@ -216,18 +223,19 @@ def _ask_first(
 
 
 async def resolve_draft(
-    user_id: str, fields: dict[str, str], context: Any, *, to_self: bool = False
+    user_id: str, fields: dict[str, str], context: Any, *, own_address: str = ""
 ) -> dict[str, Any]:
     """The resolved envelope for this chat, or everything One still has to ask about.
 
-    ``to_self`` means the server filled in the owner's own address.
+    ``own_address`` is the owner's own mailbox, when the server filled it in. It confirms
+    that one address and nobody else's.
     """
     picks: list[RecipientPick] = []
     numbered = offers_choices(context) and not needs_draft_addresses(context.state.get)
     if numbered:
         rows: list[dict[str, Any]] = []
         settled = settled_people(context, user_id)
-        addressed = any("@" in fields[role] for role in ("to", "cc", "bcc")) and not to_self
+        addressed = any("@" in fields[role] for role in ("to", "cc", "bcc"))
         if open_offer(context, user_id) or settled or addressed:
             read = await active_connections(user_id)
             if read is None and open_offer(context, user_id):
@@ -237,9 +245,10 @@ async def resolve_draft(
             fields, picks = take_choices(context, user_id, rows, fields)
         connected = {str(row.get("email") or "").casefold() for row in rows}
         fields = use_settled(fields, settled, connected)
-        if addressed and (
-            found := _unconfirmed(fields, _confirmed_addresses(context, user_id, rows))
-        ):
+        confirmed = _confirmed_addresses(context, user_id, rows) | {own_address.casefold()}
+        # What the owner took just now counts for this draft, and a contact's address only here.
+        confirmed |= taken_addresses(context, user_id)
+        if addressed and (found := _unconfirmed(fields, confirmed)):
             return _ask_first(context, user_id, rows, fields, found)
     envelope = await draft_envelope(user_id, fields, context.state, picks)
     if envelope.get("status") == "ok":

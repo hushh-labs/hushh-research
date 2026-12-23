@@ -27,7 +27,7 @@ from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_lookup import PersonLookup
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
-from hushh_mcp.services.connect_person_ref import TTL_SECONDS
+from hushh_mcp.services.connect_person_ref import TTL_SECONDS, is_connect_ref
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 _OFFERED = "people_offered"
@@ -36,6 +36,7 @@ CONNECT_DIRECTIVE = f"{STATE_PENDING_DIRECTIVE}:{ACTION_ID}"
 _MAX_CARDS = 3
 _MAX_NAMES = 10
 _CARD_STATES = {"none", "pending_outgoing", "pending_incoming"}
+_CARD_FACTS = {"name", "personRef", "relationship", "photoUrl", "role", "mutualConnections"}
 
 
 def _binding(context: Any, owner: str) -> list[str]:
@@ -116,11 +117,15 @@ def _picked(
     if len(rows) == 1:
         return rows[0]
     shown = [row for row in rows if row.get("number") and row.get("turn") != turn]
+    # "Make it 2" is a time, and "is it 2?" is a question. Neither picks the second person.
+    answer = owner_answer.recipient_answer(text, [word for row in rows for word in _words(row)])
+    a_time = owner_answer.only_sets_time(text) and not text.strip(" #.").isdecimal()
     taken = [
         row
         for place, row in enumerate(shown, 1)
-        if owner_answer.picks(
-            text, row["number"], position=place if only_list else 0, last=place == len(shown)
+        if not a_time
+        and owner_answer.picks(
+            answer, row["number"], position=place if only_list else 0, last=place == len(shown)
         )
     ]
     if not taken:
@@ -146,6 +151,29 @@ def _shown(row: dict[str, Any]) -> dict[str, Any]:
         **({"role": card["role"]} if card.get("role") else {}),
         **({"mutualConnections": row["mutuals"]} if row["mutuals"] else {}),
     }
+
+
+def is_card(slots: Any) -> bool:
+    """Whether these are the slots ``offer_cards`` writes. Anything else shows no card."""
+
+    def shown(row: Any) -> bool:
+        return (
+            isinstance(row, dict)
+            and set(row) <= _CARD_FACTS
+            and isinstance(row.get("name"), str)
+            and 0 < len(row["name"].strip()) <= 256
+            and is_connect_ref(row.get("personRef"))
+            and row.get("relationship") in _CARD_STATES
+            and str(row.get("photoUrl", "https://")).startswith("https://")
+        )
+
+    return (
+        isinstance(slots, dict)
+        and set(slots) == {"person", "people", "resume", "otherQuestion"}
+        and isinstance(slots["people"], list)
+        and 0 < len(slots["people"]) <= _MAX_CARDS
+        and all(shown(row) for row in slots["people"])
+    )
 
 
 def note_declined(context: Any) -> None:
@@ -301,6 +329,7 @@ __all__ = [
     "ACTION_ID",
     "CONNECT_DIRECTIVE",
     "asked_as",
+    "is_card",
     "note_declined",
     "note_people",
     "offer_cards",

@@ -20,6 +20,7 @@ from hushh_mcp.one_adk.people_context import remember_person
 from hushh_mcp.one_adk.person_history import (
     ADDRESS_REF_PREFIX,
     CONTACTS,
+    EARLIER_READ,
     address_ref,
     from_named_source,
     mailbox_hints,
@@ -63,7 +64,8 @@ def _entries(context: Any, owner: str) -> list[dict[str, Any]]:
         return []
     entries: list[dict[str, Any]] = []
     for entry in held["entries"]:
-        entries += opened_rows([entry]) if entry.get("source") else [dict(entry)]
+        source = entry.get("source")
+        entries += opened_rows([entry], *_binding(context, owner)) if source else [dict(entry)]
     return entries
 
 
@@ -74,7 +76,9 @@ def _save(context: Any, owner: str, entries: list[dict[str, Any]]) -> None:
         "entries": [
             saved
             for entry in entries
-            for saved in (sealed_rows([entry]) if entry.get("source") else [entry])
+            for saved in (
+                sealed_rows([entry], *_binding(context, owner)) if entry.get("source") else [entry]
+            )
         ],
     }
     write_private(context.state, _OFFER, held if entries else None)
@@ -145,6 +149,22 @@ def _as_offered(peers: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _named(entry: dict[str, Any], text: str) -> bool:
     return f" {_group(entry)[1]} " in f" {normalize_spoken_name(text)} "
+
+
+def taken_addresses(context: Any, owner: str) -> set[str]:
+    """The suggested addresses the owner has taken for this draft, whichever source they are."""
+    return {
+        entry["email"].casefold()
+        for entry in _entries(context, owner)
+        if entry.get("chosen") and entry.get("email")
+    }
+
+
+def offered_source(context: Any, owner: str, address: str) -> str:
+    """Where this address was first offered from, so asking again never changes its source."""
+    ref = address_ref(address)
+    offered = (e["source"] for e in _entries(context, owner) if e["ref"] == ref and e.get("source"))
+    return str(next(offered, EARLIER_READ))
 
 
 def take_choices(
@@ -437,10 +457,12 @@ __all__ = [
     "close_offer",
     "draft_names",
     "number_choices",
+    "offered_source",
     "offers_choices",
     "open_offer",
     "settled_names",
     "take_choices",
+    "taken_addresses",
     "use_settled",
     "without_addresses",
 ]
