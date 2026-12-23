@@ -7600,11 +7600,7 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   --ambient-chrome-bottom-tail-wash: 0%;
 }
 
-/* Edge-to-edge bottom dim (Option A - Exponential Canvas Dissolve): exact
- * mirror of .ambient-chrome-mask--top::after for the persistent bottom bar,
- * Agent Bar, and embedded Agent Chat composer dock. Zero flat plateau, zero
- * Mach-band shelf, zero blur overhead, full Light/Dark parity, and automatic
- * fade-out to zero clutter once scrolled to the bottom. */
+/* The persistent dock and embedded Chat composer share veil geometry. */
 .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   content: "";
@@ -7613,7 +7609,6 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   z-index: 0;
   height: calc(var(--bottom-veil-chrome-height) + var(--bottom-veil-feather));
   pointer-events: none;
-  opacity: var(--infinity-shell-bottom-edge, 1);
   transform: translate3d(
     0,
     calc(var(--bottom-chrome-progress, 0) * var(--bottom-nav-travel, 0px)),
@@ -7626,9 +7621,28 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     calc(var(--bottom-veil-chrome-height) * 0.55),
     var(--bottom-veil-feather-max, 72px)
   );
+}
+
+/* Keep the dock and the gap between pills opaque even at scroll end.
+   Only the top 8px of the chrome and the skirt above it feather out. */
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+  --bottom-veil-solid: max(0px, calc(var(--bottom-veil-chrome-height) - 8px));
+  --bottom-veil-span: calc(100% - var(--bottom-veil-solid));
+  opacity: 1;
+  background: linear-gradient(
+    to top,
+    var(--bottom-veil-surface) 0px var(--bottom-veil-solid),
+    color-mix(in srgb, var(--bottom-veil-surface) 84%, transparent) calc(100% - var(--bottom-veil-span) * 0.75),
+    color-mix(in srgb, var(--bottom-veil-surface) 50%, transparent) calc(100% - var(--bottom-veil-span) * 0.5),
+    color-mix(in srgb, var(--bottom-veil-surface) 16%, transparent) calc(100% - var(--bottom-veil-span) * 0.25),
+    transparent 100%
+  );
+}
+
+[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   --bottom-chrome-dim: var(--bottom-veil-dim, 0.11);
   --bottom-chrome-matte: var(--bottom-veil-matte, 92%);
-  --bottom-veil-surface: var(--app-layout-surface, var(--background));
   --bottom-veil-matte-color: color-mix(
     in srgb,
     var(--bottom-veil-surface) var(--bottom-chrome-matte),
@@ -7659,7 +7673,6 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     );
 }
 
-.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 .dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
   --bottom-chrome-dim: var(--bottom-veil-dim-dark, 0.42);
   --bottom-chrome-matte: var(--bottom-veil-matte-dark, 94%);
@@ -10592,6 +10605,13 @@ html.native-android.dark .kai-bottom-nav-pill {
   background: #18181c !important;
 }
 
+html.native-android .bottom-chrome-surface,
+html.native-android .kai-bottom-nav-pill,
+html.native-android .kai-bottom-nav-pill [data-segment-indicator] {
+  border-width: 1px;
+  box-shadow: var(--shadow-xs) !important;
+}
+
 html.native-android .chrome-glass-surface {
   background-color: var(--background);
 }
@@ -10647,6 +10667,14 @@ html.native-android [data-app-pane-material="profile"] {
  * Zero opacity:0 pending blanking, zero OLD->OLD sync View Transitions, and
  * zero double .motion-step-enter diagonal wobble.
  * ========================================================================== */
+@layer base {
+  /* Preserve the hidden marker for scroll and route owners, overriding
+     Preflight only for panes whose visibility is managed by the deck. */
+  [data-retained-tab-pane][hidden] {
+    display: flex !important;
+  }
+}
+
 :root[data-route-transition="pending"] [data-app-shell-content="true"] {
   opacity: 1;
 }
@@ -10676,6 +10704,12 @@ html.native-android [data-app-pane-material="profile"] {
   animation: app-route-tab-back-in var(--motion-route-tab-duration)
     var(--motion-route-pop-ease) both;
   will-change: opacity, transform;
+}
+
+/* Android swaps retained panes in place without promoting a viewport layer. */
+html.native-android [data-retained-tab-pane] [data-app-shell-content="true"][data-retained-tab-glide] {
+  animation: none;
+  will-change: auto;
 }
 
 :root[data-route-transition="entering"][data-route-direction="push"]
@@ -13032,11 +13066,13 @@ html.native-android [data-agent-settled-row="true"] {
    Agent Chat and Route Stages (Feed, Vault, Portfolio, Calendar, Mail, etc.).
    Erasing the top to alpha=0 turned dark-mode routes into a black curtain;
    instead, content glides edge-to-edge to y=0 under the shared 12%/28% veil,
-   while the lower mask feathers smoothly through the bottom chrome and system bar. */
+   while the bottom veil covers the dock. Neither edge needs a mask layer. */
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
   --infinity-mask-bottom-edge: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 [data-one-chat-split-section="true"] {
