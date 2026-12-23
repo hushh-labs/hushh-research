@@ -101,8 +101,10 @@ export function resolveRelevantNewsSymbol(row: KaiHomeNewsItem, preferredSymbol?
 }
 
 export function shouldShowNewsCompanyLogo(row: KaiHomeNewsItem): boolean {
-  const symbol = resolveRelevantNewsSymbol(row);
-  if (!symbol) return false;
+  const symbol = normalizeMarketSymbol(row.symbol);
+  if (!symbol || symbol === "MARKET" || symbol === "GENERAL" || symbol === "NEWS" || symbol === "MACRO") {
+    return false;
+  }
   return textMentionsNewsSymbol(String(row.title || ""), symbol);
 }
 

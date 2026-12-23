@@ -349,7 +349,7 @@ export function StockComparisonPreview({
               </span>
               <div className="min-w-0 space-y-2">
                 <p className={cn("text-sm font-medium text-foreground", embeddedInDetailSurface && "text-sm leading-[21px]")}>
-                  {preview.list_match.investment_thesis || "One can launch the full debate to generate the deeper thesis and recommendation context."}
+                  {preview.list_match.investment_thesis || "One can launch a full analysis to generate the deeper thesis and recommendation context."}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   Source: {selectedSource?.label || preview.list_match.label || preview.list_match.source_id}
@@ -366,7 +366,7 @@ export function StockComparisonPreview({
                 onClick={onStartDebate}
                 disabled={loading || starting}
               >
-                {starting ? "Preparing debate..." : "Start analysis debate"}
+                {starting ? "Preparing analysis..." : "Start full analysis"}
               </Button>
             </div>
           ) : null}

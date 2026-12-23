@@ -76,7 +76,7 @@
       "action_id": "analysis.confirm_preview",
       "label": "Start Debate from Preview",
       "meaning": "Starts the debate after the user confirms the visible stock preview.",
-      "aliases": ["start debate", "confirm analysis preview", "start analysis debate"],
+      "aliases": ["start debate", "confirm analysis preview", "start analysis debate", "start full analysis"],
       "search_keywords": ["analysis", "preview", "start debate", "confirm"],
       "reachability": {
         "active_personas": ["investor"],

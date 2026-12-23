@@ -1371,10 +1371,8 @@ export function syncHeaderScrollCompaction(
         }
         state.directionalDistance += Math.abs(delta);
         state.lastScrollTop = scrollTop;
-        // Derive compaction directly from absolute scroll offset so programmatic jumps
-        // or rapid wheel scrolls never leave the header stuck half-compact or open.
         state.progress = clampHeaderCompaction(
-          (scrollTop - HEADER_SCROLLED_TOP_PX) / HEADER_COMPACTION_TRAVEL_PX,
+          state.progress + delta / HEADER_COMPACTION_TRAVEL_PX,
         );
       }
     }

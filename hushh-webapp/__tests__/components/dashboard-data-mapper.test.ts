@@ -108,7 +108,7 @@ describe("Portfolio display evidence", () => {
     };
     const model = mapPortfolioToDashboardViewModel(portfolio);
     expect(model.concentration.map((row) => row.symbol)).toEqual(["SBSI", "AAPL"]);
-    expect(model.hero.portfolioConcentrationLabel).toBe("Medium Concentration");
+    expect(model.hero.portfolioConcentrationLabel).toBe("Concentrated");
   });
 });
 

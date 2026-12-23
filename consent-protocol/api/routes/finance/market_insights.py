@@ -989,6 +989,7 @@ def _normalize_market_news_rows(
     require_symbol_relevance: bool = False,
 ) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
+    generic_fallback: list[dict[str, Any]] = []
     for article in rows:
         if not isinstance(article, dict):
             continue
@@ -1003,31 +1004,40 @@ def _normalize_market_news_rows(
             summary=summary,
             allowed_symbols=allowed_symbols,
         )
-        if not resolved_symbol:
-            if require_symbol_relevance:
-                continue
-            resolved_symbol = str(symbol or "").strip().upper() or "MARKET"
         source = article.get("source")
         source_name = str(source.get("name") or "").strip() if isinstance(source, dict) else ""
-        normalized.append(
-            {
-                "symbol": resolved_symbol,
-                "title": title,
-                "summary": summary or None,
-                "url": url,
-                "published_at": _news_published_at(article.get("publishedAt")),
-                "source_name": source_name or "Market news",
-                "source_logo_url": _market_news_publisher_logo(article),
-                "provider": str(article.get("provider") or "unknown"),
-                "image_url": _market_news_image_url(article),
-                "image_thumbnail_url": _market_news_image_url(
-                    {"image_url": article.get("image_thumbnail_url")}
-                ),
-                "sentiment_hint": None,
-                "degraded": False,
-            }
-        )
-    return normalized
+        row_payload = {
+            "symbol": resolved_symbol or (str(symbol or "").strip().upper() or "MARKET"),
+            "title": title,
+            "summary": summary or None,
+            "url": url,
+            "published_at": _news_published_at(article.get("publishedAt")),
+            "source_name": source_name or "Market news",
+            "source_logo_url": _market_news_publisher_logo(article),
+            "provider": str(article.get("provider") or "unknown"),
+            "image_url": _market_news_image_url(article),
+            "image_thumbnail_url": _market_news_image_url(
+                {"image_url": article.get("image_thumbnail_url")}
+            ),
+            "sentiment_hint": None,
+            "degraded": False,
+        }
+        if not resolved_symbol:
+            if require_symbol_relevance:
+                # Keep generic entity-free updates only as a last-resort fallback when
+                # an entire feed has zero ticker-matched rows (e.g. closed-market stubs),
+                # while always rejecting unrelated named tickers/companies (e.g. RMX, SpaceX).
+                has_unrelated_ticker = bool(re.search(r"\b[A-Z]{2,5}\b", title))
+                has_other_company = any(
+                    _text_mentions_symbol(title, cand) for cand in _NEWS_TICKER_ALIASES
+                )
+                if not has_unrelated_ticker and not has_other_company:
+                    generic_fallback.append(row_payload)
+                continue
+        normalized.append(row_payload)
+    if normalized:
+        return normalized
+    return generic_fallback
 
 
 def _canonical_market_news_url(raw_url: str) -> str:

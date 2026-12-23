@@ -7445,23 +7445,30 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
     var(--top-veil-surface) var(--top-chrome-matte),
     transparent
   );
-  /* Solid opaque canvas plateau through chrome-bottom so scrolled message text
-   * never bleeds behind the top header pill, followed by a smooth feather dissolve. */
+  /* Exponential canvas dissolve (Layer 1) + top-weighted neutral dim (Layer 2):
+   * no flat plateau down to chrome-bottom, so the bottom edge melts seamlessly
+   * into the canvas background while the top edge keeps crisp pill contrast. */
   background:
     linear-gradient(
       to bottom,
-      var(--top-veil-surface) 0px,
-      var(--top-veil-surface) calc(var(--top-veil-chrome-bottom) - 4px),
-      var(--top-veil-matte-color) var(--top-veil-chrome-bottom),
-      color-mix(in srgb, var(--top-veil-matte-color) 64%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.35),
-      color-mix(in srgb, var(--top-veil-matte-color) 28%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.68),
+      var(--top-veil-matte-color) 0%,
+      color-mix(in srgb, var(--top-veil-matte-color) 92%, transparent) 14%,
+      color-mix(in srgb, var(--top-veil-matte-color) 78%, transparent) 28%,
+      color-mix(in srgb, var(--top-veil-matte-color) 59%, transparent) 42%,
+      color-mix(in srgb, var(--top-veil-matte-color) 39%, transparent) 56%,
+      color-mix(in srgb, var(--top-veil-matte-color) 22%, transparent) 68%,
+      color-mix(in srgb, var(--top-veil-matte-color) 10%, transparent) 80%,
+      color-mix(in srgb, var(--top-veil-matte-color) 3%, transparent) 90%,
       transparent 100%
     ),
     linear-gradient(
       to bottom,
-      rgb(0 0 0 / var(--top-chrome-dim)) 0px,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.72)) var(--top-veil-chrome-bottom),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.28)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.45),
+      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.03)) 76%,
       rgb(0 0 0 / 0) 100%
     );
 }
@@ -13155,7 +13162,7 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: auto;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 96%,
     transparent
   );
   border-color: rgba(15, 23, 42, 0.09);

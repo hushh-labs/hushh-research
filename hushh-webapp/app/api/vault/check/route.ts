@@ -18,6 +18,7 @@ import {
   resolveRequestId,
   withRequestIdJson,
 } from "@/app/api/_utils/request-id";
+import { validateFirebaseToken } from "@/lib/auth/validate";
 import { devAuthBypassAllowed, logSecurityEvent } from "@/lib/config";
 import {
   isRequestTimeoutError,
@@ -89,9 +90,47 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Match /api/vault/get: preserve the bearer unchanged so the Python /db/vault/check
-    // route performs the single canonical Firebase token + owner-ID verification (avoiding
-    // false 403s when canonical hushh_id and raw Firebase UID differ on the Next.js proxy).
+    if (authHeader) {
+      const validation = await validateFirebaseToken(authHeader);
+
+      if (!validation.valid) {
+        logSecurityEvent("VAULT_CHECK_REJECTED", {
+          reason: validation.error,
+          userId,
+        });
+        if (validation.unavailable) {
+          return withRequestIdJson(
+            requestId,
+            {
+              error: "Authentication service temporarily unavailable",
+              code: "AUTH_SERVICE_UNAVAILABLE",
+            },
+            { status: 503 }
+          );
+        }
+        return withRequestIdJson(
+          requestId,
+          {
+            error: `Authentication failed: ${validation.error}`,
+            code: "AUTH_INVALID",
+          },
+          { status: 401 }
+        );
+      }
+
+      if (validation.userId && validation.userId !== userId) {
+        logSecurityEvent("VAULT_CHECK_REJECTED", {
+          reason: "user_id_mismatch",
+          userId,
+        });
+        return withRequestIdJson(
+          requestId,
+          { error: "Access denied for requested user", code: "AUTH_FORBIDDEN" },
+          { status: 403 }
+        );
+      }
+    }
+
     const backendUrl = getPythonApiUrl(request);
     const cacheKey = `${backendUrl}:${userId}:${authHeader ? authHeader.slice(-12) : "no-auth"}`;
     const forceFresh = searchParams.get("fresh") === "1";
