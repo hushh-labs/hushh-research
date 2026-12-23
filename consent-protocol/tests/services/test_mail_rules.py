@@ -209,6 +209,27 @@ def test_mail_sorted_away_that_may_need_the_owner_reaches_the_ai(label, subject,
     assert settled(_payload(text, subject=subject, labels=[f"CATEGORY_{label}"])) is None
 
 
+@pytest.mark.parametrize("label", ["SOCIAL", "FORUMS"])
+def test_words_a_person_may_have_written_on_a_social_site_reach_the_ai(label):
+    text = "Sam: we are at the hospital with Mum, come now"
+    mail = _payload(text, subject="Ana sent a message", labels=[f"CATEGORY_{label}"])
+    assert settled(mail) is None
+
+
+def test_an_office_sorted_away_as_an_advertisement_reaches_the_ai():
+    text = "Hello Sam,\n\nThe doctor has written to you about your visit."
+    mail = _payload(text, subject="A note from the clinic", labels=["CATEGORY_PROMOTIONS"])
+    assert settled(mail) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Payment bounced.", "Payment frozen", "Package held at post office.", "Parcel in canal."],
+)
+def test_a_short_sentence_the_rules_do_not_know_reaches_the_ai(text):
+    assert settled(_payload(text, subject="Your order 1234")) is None
+
+
 def test_mail_sorted_away_that_asks_for_nothing_shows_nothing():
     text = "Hello Sam,\n\nOur readers picked the best books of the year for you.\n\nUnsubscribe"
     mail = _payload(text, subject="The best books of the year", labels=["CATEGORY_PROMOTIONS"])

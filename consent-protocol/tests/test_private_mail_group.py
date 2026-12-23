@@ -316,6 +316,60 @@ async def test_a_reply_the_owner_wrote_clears_the_card_with_no_model(monkeypatch
 
 @joined
 @pytest.mark.asyncio
+@pytest.mark.parametrize("seen", [True, False], ids=["it was waiting", "both came at once"])
+async def test_a_request_the_owner_answered_before_it_was_read_is_still_read(
+    monkeypatch, switch, seen
+):
+    group, box, _log, store = await _ready(monkeypatch)
+    at = (_NOW - NOON) / 86400
+    box.add("more", "t00000", days=at - 60 / 86400, text="Synthetic question")
+    if seen:
+        frames = await look(box, store, NOON + 90)
+        assert frames[-1]["pending"]["count"] == 1
+    box.add("mine", "t00000", days=at - 120 / 86400, text="Yes, on Friday", sent=True)
+    frames = await look(box, store, NOON + 180)
+    assert frames[-1]["attention"] == [] and frames[-1]["pending"]["count"] >= 1
+    await look(box, store, NOON + GAP + 1)
+    assert len(group.requests) == 1
+    texts = " ".join(message["text"] for message in group.requests[0]["messages"])
+    assert "Yes, on Friday" in texts
+
+
+@joined
+@pytest.mark.asyncio
+async def test_mail_that_waited_is_read_after_the_switch_is_turned_off(monkeypatch, switch):
+    group, box, _log, store = await _ready(monkeypatch)
+    arrive(box, "a")
+    await look(box, store, NOON + 60)
+    assert not group.model.prompts
+    monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "false")
+    frames = await look(box, store, NOON + 120)
+    assert group.model.prompts and not group.requests
+    assert len(frames[-1]["attention"]) == 2
+    asked = len(group.model.prompts)
+    await look(box, store, NOON + 180)
+    assert len(group.model.prompts) == asked
+
+
+@joined
+@pytest.mark.asyncio
+async def test_a_first_read_that_keeps_failing_stops_at_the_daily_limit(monkeypatch, switch):
+    group = Group(monkeypatch)
+    group.failing = True
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 1)
+    start = NOON - 11 * 3600
+    for hour in range(20):
+        await look(box, store, start + hour * 3700)
+    # The first try, then the five automatic ones a day.
+    assert len(group.requests) == 1 + policy.AUTOMATIC_READS_PER_DAY
+    group.failing = False
+    frames = await look(box, store, start + 20 * 3700, read_now=True)
+    assert len(group.requests) == 7 and frames[-1]["pending"]["count"] == 0
+
+
+@joined
+@pytest.mark.asyncio
 async def test_several_follow_ups_cost_one_request(monkeypatch, switch):
     group, box, _log, store = await _ready(monkeypatch, count=3)
     threads = ["t00000", "t00001", "t00002"]

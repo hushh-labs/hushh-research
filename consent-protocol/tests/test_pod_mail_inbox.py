@@ -598,6 +598,16 @@ def test_every_change_reaches_the_whole_conversation_and_can_be_undone(
     assert gmail.labels("t") == before
 
 
+@pytest.mark.parametrize("action", ["archive", "trash"])
+def test_doing_it_twice_can_still_be_undone(gmail, client, action):
+    gmail.add("t", {"labelIds": ["INBOX"]})
+    source = _source("tm1")
+    _change(client, action, source)
+    _change(client, action, source)
+    _change(client, f"un{action}", source)
+    assert "INBOX" in gmail.labels("t")[0]
+
+
 def test_unstar_clears_a_star_on_an_older_message(gmail, client):
     gmail.add("t", {"labelIds": ["STARRED"]}, {})
     _change(client, "unstar", _source("tm2"))
