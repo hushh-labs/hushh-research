@@ -316,7 +316,10 @@
 @media (max-width: 620px) {
   .workspace {
     --page-inline-gutter-standard: 16px;
-    --type-input-value-size: 16px;
+  }
+  .workspace,
+  .circleCreateDetails {
+    --type-input-value-size: var(--one-type-input-mobile-floor);
   }
   .workspace :global([data-row-layout="person-compact"]) {
     min-height: 70px;
