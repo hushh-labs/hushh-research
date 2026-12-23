@@ -150,6 +150,7 @@ import {
 } from "@/lib/services/connections-service";
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";
 import { useAgentUpdateFeedCard } from "@/lib/feed/agent-update-feed-card";
+import { useFeedScheduledFailures } from "@/lib/feed/use-feed-scheduled-failures";
 import type { AgentUpdateStatus } from "@/lib/feed/agent-update-status";
 import type { AgentTodo } from "@/lib/services/todo-list-pkm-service";
 
@@ -252,6 +253,8 @@ export interface FeedActionable {
    * Soul alert) render with prominent red styling and sort above everything else.
    */
   emphasis?: "emergency";
+  /** A confirmed blocker must stay visible even when the ordinary preview is capped. */
+  protected?: boolean;
 }
 
 export interface UseFeedActionablesResult {
@@ -500,6 +503,8 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   const { vaultOwnerToken: ownerToken, getVaultOwnerToken } = useVault();
   const vaultOwnerToken = enabled ? ownerToken : null;
   const userId = enabled ? ownerId : null;
+  const scheduledFailures = useFeedScheduledFailures({ owner: userId, vaultOwnerToken,
+    getVaultOwnerToken, enabled: Boolean(userId && vaultOwnerToken) && (!taskSources || taskSources.includes("agent")) });
   const consentEnabled = Boolean(userId) && (!taskSources || taskSources.includes("consent"));
   const locationEnabled = Boolean(userId) && (!taskSources || taskSources.includes("location"));
   const agentFollow = useAgentDeploymentFollow({ enabled: Boolean(userId) && !taskSources, userId: taskSources ? null : userId });
@@ -2399,6 +2404,13 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
       });
     }
 
+    for (const failure of scheduledFailures) items.push({
+      id: failure.id, operationKey: failure.id, scopeId: "goals", sourceLabel: "Scheduled tasks",
+      feedVisibility: "decision", protected: true, icon: MessageSquareIcon, iconTone: "capability",
+      title: failure.title, description: failure.description, href: failure.href,
+      sortAt: failure.at, displayTimestamp: failure.at,
+      actions: [{ key: "review", label: "Review", tone: "primary", run: () => navigate(failure.href) }],
+    });
     return items.map(item => ({ ...item, scopeId: item.todo?.source === "drive" ? "drive" : item.scopeId || "one" })).sort((a, b) => {
       // Emergency SMS alerts pin to the very top, then the rest stays in
       // descending recency order.
@@ -2412,6 +2424,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
     // only recomputes when the underlying data actually changes — otherwise a
     // streaming debate's frequent ticks would rebuild every row each render.
   }, [
+    scheduledFailures,
     appTaskState.tasks,
     agentUpdateCard,
     currentCheckout,

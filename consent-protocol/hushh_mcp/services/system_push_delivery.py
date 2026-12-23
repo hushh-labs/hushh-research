@@ -40,7 +40,7 @@ _SOURCE_TYPES = {
     "location_sms_contact_added": ("circle_member", "circle_id"),
     "connection_request": ("connection_request", "request_id"),
 }
-SYSTEM_PUSH_NOTIFICATION_TYPES = frozenset(_SOURCE_TYPES) | {NOTICE_TYPE}
+SYSTEM_PUSH_NOTIFICATION_TYPES = frozenset(_SOURCE_TYPES) | {NOTICE_TYPE, "feed_digest"}
 
 
 def durable_push_event_id(user_id: str, notification_type: str, data: dict) -> str | None:
@@ -108,6 +108,10 @@ def durable_push_receipt(user_id: str, notification_type: str, data: dict) -> in
 def _source(conn, event: dict) -> dict | None:
     """Recheck live authority, including the exact request/membership epoch."""
     kind = event["source_kind"]
+    if kind == "feed_digest":
+        from hushh_mcp.services.feed_attention_digest import digest_source
+
+        return digest_source(conn, event)
     if kind == NOTICE_KIND:
         # The notice reader is outside mypy's import set.
         return cast("dict[str, str] | None", scheduled_run_notice_source(conn, event))
@@ -187,6 +191,17 @@ def _source(conn, event: dict) -> dict | None:
 
 
 def _notification(conn, event: dict, source: dict) -> dict:
+    if event["source_kind"] == "feed_digest":
+        return {
+            "user_id": event["recipient_user_id"],
+            "notification_type": "feed_digest",
+            "title": "Your Feed summary is ready",
+            "body": "Open Feed to review your updates.",
+            "request_url": "/one/feed",
+            "notification_tag": "feed-digest:" + source["digest_id"],
+            "data": {"digest_id": source["digest_id"]},
+            "show_alert": True,
+        }
     if event["source_kind"] == NOTICE_KIND:
         schedule_id, occurrence_id = source["schedule_id"], source["occurrence_id"]
         query = urlencode({"scheduled": schedule_id, "occurrence": occurrence_id})
@@ -390,13 +405,13 @@ def _deliver(db, event: dict) -> str:
             "notification_tag": payload["notification_tag"],
             "notification_presentation": "alert",
         }
-        if event["source_kind"] in {"calendar_email_followup", NOTICE_KIND}:
+        if event["source_kind"] in {"calendar_email_followup", NOTICE_KIND, "feed_digest"}:
             # Queue NOTIFY in the same transaction as the source/grant locks.
             # PostgreSQL emits it at commit, before a waiting revoke can commit.
             publish_user_state_event_in_transaction(
                 conn, user, {**data, "title": payload["title"], "body": payload["body"]}
             )
-    if event["source_kind"] not in {"calendar_email_followup", NOTICE_KIND}:
+    if event["source_kind"] not in {"calendar_email_followup", NOTICE_KIND, "feed_digest"}:
         # Preserve the established delivery behavior for existing alert types.
         publish_user_state_event_threadsafe(
             user, {**data, "title": payload["title"], "body": payload["body"]}
@@ -510,6 +525,13 @@ def _deliver(db, event: dict) -> str:
                     ),
                     {"event": event["id"], "device": device_id},
                 )
+                if event["source_kind"] == "feed_digest":
+                    conn.execute(
+                        text("""UPDATE feed_attention_digest_deliveries
+                      SET accepted_at=COALESCE(accepted_at,now())
+                      WHERE id=:id AND user_id=:owner"""),
+                        {"id": event["source_id"], "owner": user},
+                    )
         if stale:
             remove_stale_push_token(db, user, stale)
     with db.engine.begin() as conn:

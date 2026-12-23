@@ -124,6 +124,34 @@
         "feed.attention.snooze"
       ],
       "state_exposure": []
+    },
+    {
+      "action_id": "feed.attention.preferences",
+      "label": "Feed preferences",
+      "meaning": "The owner explicitly chooses Feed quiet hours, assistant visibility and scheduled summary opt-in. Requires the enabled UAT attention surface. Does not approve information access, send mail or authorize payment.",
+      "aliases": [],
+      "search_keywords": [
+        "feed preferences",
+        "quiet hours",
+        "feed summaries"
+      ],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The person reviews and changes these settings manually. Summary delivery requires explicit opt-in and the scheduled-delivery schema.",
+        "intended_handler": "FeedAttentionPreferences.save"
+      },
+      "control_ids": [
+        "feed.attention.preferences.open",
+        "feed.attention.preferences.agent",
+        "feed.attention.preferences.tier"
+      ],
+      "state_exposure": []
     }
   ]
 }

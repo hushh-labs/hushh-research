@@ -13,7 +13,9 @@ export type AttentionFeedback =
   | "not_interested"
   | "snooze"
   | "favourite_person"
-  | "unfavourite_person";
+  | "unfavourite_person"
+  | "favourite_circle"
+  | "unfavourite_circle";
 export type AttentionSubagentTier = "default" | "digest" | "workspace";
 export type AttentionMutedEntry = {
   kind: "mute_person" | "mute_category" | "not_interested";
@@ -29,6 +31,10 @@ export type AttentionPreferences = {
   favourite_people: string[];
   favourite_circles: string[];
   muted: AttentionMutedEntry[];
+  time_zone?: string | null;
+  digest_enabled?: boolean;
+  schedule_revision?: number;
+  digest_available?: boolean;
 };
 export type AttentionPreferencesPatch = {
   digest_times?: string[];
@@ -37,20 +43,29 @@ export type AttentionPreferencesPatch = {
   clear_quiet_hours?: boolean;
   focus_mode?: boolean;
   subagent_tiers?: Record<string, AttentionSubagentTier>;
+  time_zone?: string;
+  digest_enabled?: boolean;
 };
-export type AttentionCapabilities = { enabled: boolean; admitted?: boolean; revision: string; policy_revision: string };
-export type AttentionChild = { source_id: string; receipt_id: string; operation_key: string; state: string; destination: string; item: FeedItem | null };
+export type AttentionCapabilities = { enabled: boolean; admitted?: boolean; revision: string; policy_revision: string; digest_mode?: "overflow_only" | "scheduled" };
+export type AttentionChild = { source_id: string; receipt_id: string; operation_key: string; state: string; destination: string | null; item: FeedItem | null;
+  location_grant?: { id: string; owned: boolean; active: boolean; expires_at: string | null; kind: string } | null };
 export type AttentionMoney = { price_cents: number; hussh_fee_cents: number; hussh_fee_bps: number;
   processing_fee_cents: number | null; net_cents: number | null; currency: "usd" };
 export type AttentionProof = { people_count: number; scope: string; money: AttentionMoney | null;
+  actor_labels?: string[]; requested_access_days?: number | null; approved_access_days?: number | null;
+  commerce_money?: { price_cents: number | null; processing_fee_micro_usd: number | null; net_earnings_micro_usd: number | null } | null;
+  request_expires_at?: string | null;
   term_expires_at: string | null; payout_state: string | null; negotiation: string | null;
   history: { state: string; at: string }[] };
 export type AttentionCase = {
   id: string; material_version: string; intent: string; object_id: string; session_id: string;
-  agent: string; category: string; person_key: string | null; is_favourite?: boolean; tier: number; why: string;
+  agent: string; category: string; person_key: string | null; circle_key?: string | null; is_favourite?: boolean;
+  is_favourite_person?: boolean; is_favourite_circle?: boolean; tier: number; why: string;
   state: string; needs_you: boolean; protected: boolean; at: string; expires_at: string | null;
   destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
   proof?: AttentionProof;
+  recorded_history?: FeedItem[];
+  more_history?: boolean;
 };
 export type AttentionSellerDigest = {
   subscriber_count: number;
@@ -62,7 +77,7 @@ export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; nex
   revision: string; view: AttentionView; overflow_count: number; following_count?: number; needs_you_count: number; unread_count: number;
   needs_you_preview?: AttentionCase[];
   seller_digest?: AttentionSellerDigest | null;
-  covered_operation_keys: string[]; config: { snooze_days: number } };
+  covered_operation_keys: string[]; config: { snooze_days: number; act_today_cap?: number } };
 type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
 
 async function request<T>(

@@ -71,7 +71,8 @@ def test_price_breakdown_matches_ledger_rounding_and_never_estimates_net():
 def test_acceptance_3_paid_request_is_one_case_from_price_to_payout():
     priced = source_event(drive_row("pending"), "owner", CONFIG, NOW)
     assert priced.materiality == "decision" and priced.next_action == "Review price"
-    assert priced.proof["price_cents"] == 1000 and priced.proof["term_expires_at"]
+    assert priced.proof["price_cents"] == 1000 and priced.proof["request_expires_at"]
+    assert "term_expires_at" not in priced.proof
     unpriced = source_event(drive_row("pending", price=""), "owner", CONFIG, NOW)
     assert unpriced.next_action == "Set price"
     first = select_attention([priced], [], NOW, CONFIG)
@@ -114,6 +115,44 @@ def test_acceptance_3_paid_request_is_one_case_from_price_to_payout():
         NOW,
     )
     assert pending is None or pending.state != "paid"
+
+
+def test_request_validity_is_not_access_term_and_material_term_changes_retire_old_feedback():
+    from hushh_mcp.services.feed_attention_policy import AttentionFeedback
+
+    row = drive_row("pending")
+    row["attention_source"].update(
+        requested_access_days=7,
+        approved_access_days=7,
+        access_expires_at=(NOW + timedelta(days=7)).isoformat(),
+    )
+    first = source_event(row, "owner", CONFIG, NOW)
+    assert first.proof["term_expires_at"] != first.proof["request_expires_at"]
+    case = select_attention([first], [], NOW, CONFIG).visible[0]
+    row["attention_source"]["access_expires_at"] = (NOW + timedelta(days=2)).isoformat()
+    changed = source_event(row, "owner", CONFIG, NOW)
+    current = select_attention(
+        [changed], [AttentionFeedback("dismiss", case.id, case.material_version)], NOW, CONFIG
+    ).visible
+    assert current[0].id == case.id and current[0].material_version != case.material_version
+
+
+def test_source_destinations_bind_verified_request_identity_and_do_not_reopen_the_case():
+    from hushh_mcp.services.feed_attention_sources import _source_destination
+
+    identity = "c011a898-34c0-4042-aec8-a2896fa179d1"
+    facts = dict(authority="connection_requests", id=identity, viewer_is_owner=False)
+    assert "/one/consent?" in _source_destination(facts)
+    assert identity in _source_destination(facts)
+    assert (
+        _source_destination({**facts, "viewer_is_owner": True})
+        == "/one/connect?tab=all&view=connections"
+    )
+    assert _source_destination({**facts, "authority": "advisor_review_requests"}).startswith(
+        "/ria/clients?"
+    )
+    assert _source_destination({**facts, "id": "//foreign.invalid"}) is None
+    assert _source_destination({**facts, "authority": "unknown"}) is None
 
 
 def test_every_authored_producer_is_a_known_non_routine_event():
@@ -171,3 +210,53 @@ def test_why_shown_names_an_imminent_expiry():
     soon = source_event(drive_row("pending"), "owner", CONFIG, NOW)
     soon = replace(soon, urgency_deadline=NOW + timedelta(hours=6), next_action="Review")
     assert select_attention([soon], [], NOW, CONFIG).visible[0].why == "This expires within a day"
+
+
+def test_canonical_consent_transition_retires_stale_request_and_keeps_recorded_paid_term_separate_from_access():
+    row = producer_row("consent_requested", thread="consent:request-a")
+    row["source_domain"] = "consent"
+    row["attention_source"] = {
+        "authority": "consent_audit",
+        "id": "request-a",
+        "state": "REQUESTED",
+        "scope": "memory:test",
+    }
+    pending = source_event(row, "owner", CONFIG, NOW)
+    assert pending.actionability == "approve"
+    row["attention_source"]["state"] = "CONSENT_DENIED"
+    denied = source_event(row, "owner", CONFIG, NOW)
+    assert denied.case_id == pending.case_id and denied.state == "denied"
+    assert not select_attention([denied], [], NOW, CONFIG).needs_you
+    row["attention_source"]["state"] = "CONSENT_GRANTED"
+    purchase = {
+        "purchase_id": "purchase-a",
+        "status": "staged",
+        "price_cents": 1000,
+        "fee_micro_usd": 90000,
+        "refunded_cents": 0,
+        "activation_at": (NOW - timedelta(days=1)).isoformat(),
+        "expires_at": (NOW + timedelta(hours=23)).isoformat(),
+    }
+    row["attention_source"]["purchase"] = purchase
+    ending = source_event(row, "owner", CONFIG, NOW)
+    assert ending.case_id == pending.case_id and ending.state == "term ending"
+    assert ending.next_action == "Review sharing"
+    assert ending.proof["source_destination"] == "/one/consent?commerceRequestId=request-a"
+    assert ending.proof["commerce_money"] == {
+        "price_cents": 1000,
+        "processing_fee_micro_usd": 90000,
+        "net_earnings_micro_usd": 9910000,
+    }
+    purchase["expires_at"] = (NOW + timedelta(days=2)).isoformat()
+    ordinary = source_event(row, "owner", CONFIG, NOW)
+    assert (
+        ordinary.state == "recorded term"
+        and not select_attention([ordinary], [], NOW, CONFIG).visible
+    )
+    purchase["expires_at"] = (NOW - timedelta(seconds=1)).isoformat()
+    expired = source_event(row, "owner", CONFIG, NOW)
+    assert (
+        expired.state == "expired"
+        and expired.materiality == "change"
+        and expired.actionability == "inform"
+    )

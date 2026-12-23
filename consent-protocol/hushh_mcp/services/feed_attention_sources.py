@@ -8,6 +8,8 @@ No information from these internal proof joins is copied to Feed storage.
 from __future__ import annotations
 
 import hashlib
+import json
+import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from urllib.parse import urlencode
@@ -94,6 +96,9 @@ def _location(evidence: _Evidence, row, metadata) -> None:
         else "location_share"
     )
     location = row.get("attention_location") or {}
+    circle = location.get("circle_id")
+    if circle:
+        evidence.proof["circle_id"] = str(circle)
     evidence.expires = _time(location.get("expires_at"))
     if (
         owner_view
@@ -237,7 +242,16 @@ def _information(evidence: _Evidence, facts, metadata, kind, owner_view, now) ->
                 "Review remaining",
             )
     evidence.source_version = ":".join(
-        str(facts.get(key) or "") for key in ("state", "price", "negotiation", "expires_at")
+        str(facts.get(key) or "")
+        for key in (
+            "state",
+            "price",
+            "negotiation",
+            "expires_at",
+            "requested_access_days",
+            "approved_access_days",
+            "access_expires_at",
+        )
     )
     if (
         evidence.verified
@@ -267,8 +281,15 @@ def _commerce(evidence: _Evidence, facts, metadata, owner_view, owner_pending) -
         evidence.proof["price_cents"] = price
     if facts.get("negotiation"):
         evidence.proof["negotiation"] = str(facts["negotiation"])
+    # Request validity is not the lifetime of granted access.
     if evidence.expires:
-        evidence.proof["term_expires_at"] = evidence.expires.isoformat()
+        evidence.proof["request_expires_at"] = evidence.expires.isoformat()
+    access_expires = _time(facts.get("access_expires_at"))
+    if access_expires:
+        evidence.proof["term_expires_at"] = access_expires.isoformat()
+    for key in ("requested_access_days", "approved_access_days"):
+        if type(facts.get(key)) is int and 1 <= facts[key] <= 3650:
+            evidence.proof[key] = facts[key]
     if owner_view and owner_pending and evidence.next_action == "Review":
         evidence.next_action = "Review price" if price else "Set price"
     if not owner_view:
@@ -352,6 +373,111 @@ def _reply(evidence: _Evidence, metadata) -> None:
     evidence.source_version = evidence.state
 
 
+def _consent(evidence: _Evidence, facts, now) -> None:
+    actions = {
+        "REQUESTED": "pending",
+        "CONSENT_PAID_APPROVED": "awaiting_payment",
+        "CONSENT_PAID_FUNDED": "preparing",
+        "CONSENT_GRANTED": "approved",
+        "CONSENT_DENIED": "denied",
+        "REVOKED": "revoked",
+        "CANCELLED": "cancelled",
+        "TIMEOUT": "expired",
+    }
+    if facts.get("state") not in actions:
+        return
+    evidence.intent, evidence.scope, evidence.verified = "consent", "consent", True
+    evidence.state = actions[facts["state"]]
+    evidence.materiality = "decision" if evidence.state == "pending" else "change"
+    evidence.action = "approve" if evidence.state == "pending" else "inform"
+    evidence.next_action = "Review" if evidence.state == "pending" else None
+    evidence.proof["source_destination"] = "/one/consent?" + urlencode({"requestId": facts["id"]})
+    purchase = facts.get("purchase") or {}
+    if purchase:
+        evidence.proof["source_destination"] = "/one/consent?" + urlencode(
+            {"commerceRequestId": facts["id"]}
+        )
+        state = purchase.get("status")
+        expiry = _time(purchase.get("expires_at"))
+        evidence.proof["term_expires_at"] = expiry.isoformat() if expiry else None
+        from hushh_mcp.services.scope_commerce.domain import public as commerce_public
+
+        recorded = commerce_public(
+            {
+                **purchase,
+                "activation_at": _time(purchase.get("activation_at")),
+                "expires_at": expiry,
+                "admission_now": now,
+            }
+        )
+        evidence.proof["commerce_money"] = {
+            "price_cents": recorded.get("priceCents"),
+            "processing_fee_micro_usd": recorded.get("processingFeeMicroUsd"),
+            "net_earnings_micro_usd": recorded.get("netEarningsMicroUsd"),
+        }
+        if state in {"awaiting_owner", "reserved", "preparing"}:
+            evidence.state, evidence.materiality, evidence.action = str(state), "decision", "act"
+            evidence.next_action = (
+                "Review" if state == "awaiting_owner" else "Share approved information"
+            )
+        elif state == "awaiting_payment":
+            evidence.state, evidence.materiality, evidence.action, evidence.next_action = (
+                "awaiting_payment",
+                "routine",
+                "inform",
+                None,
+            )
+        elif state == "staged":
+            # This is a recorded term warning, never a duplicate of access admission.
+            evidence.state, evidence.materiality, evidence.action, evidence.next_action = (
+                "recorded term",
+                "routine",
+                "inform",
+                None,
+            )
+            if expiry and expiry <= now:
+                evidence.state, evidence.materiality = "expired", "change"
+            elif expiry and (expiry - now).total_seconds() <= 86400:
+                evidence.state, evidence.materiality, evidence.action, evidence.next_action = (
+                    "term ending",
+                    "decision",
+                    "act",
+                    "Review sharing",
+                )
+                evidence.expires = expiry
+        elif state in {"expired", "revoked", "cancelled"}:
+            evidence.state, evidence.materiality, evidence.action, evidence.next_action = (
+                str(state),
+                "change",
+                "inform",
+                None,
+            )
+        else:
+            evidence.verified = False
+    evidence.source_version = (
+        str(facts["state"]) + ":" + evidence.state + ":" + json.dumps(purchase, sort_keys=True)
+    )
+
+
+def _source_destination(facts: dict) -> str | None:
+    """A source-owned navigation target, separate from the Feed case URL."""
+    try:
+        identity = str(uuid.UUID(str(facts.get("id"))))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if facts.get("authority") == "connection_requests":
+        if facts.get("viewer_is_owner") is True:
+            return "/one/connect?tab=all&view=connections"
+        query = {"tab": "pending", "requestId": identity, "from": "/one/feed"}
+        return "/one/consent?" + urlencode(query)
+    if facts.get("authority") == "advisor_review_requests":
+        route = (
+            "/one/finance/portfolio/analysis" if facts.get("viewer_is_owner") else "/ria/clients"
+        )
+        return route + "?" + urlencode({"advisorReview": identity})
+    return None
+
+
 def source_event(
     row: dict, owner: str, config: AttentionConfig, now: datetime
 ) -> AttentionEvent | None:
@@ -378,6 +504,8 @@ def source_event(
         _connection(evidence, facts, owner_view, at, config)
     elif facts.get("authority") in {"drive_share_requests", "pkm_answer_requests"}:
         _information(evidence, facts, metadata, kind, owner_view, now)
+    elif facts.get("authority") == "consent_audit":
+        _consent(evidence, facts, now)
     elif facts.get("authority") == "advisor_review_requests":
         _advisor(evidence, facts, owner_view, now)
     elif metadata.get("workflow_id") and metadata.get("send_state"):
@@ -395,6 +523,15 @@ def source_event(
     ):
         return None
     peer_key = person_key(owner, peer) if peer else None
+    destination = _source_destination(facts)
+    if destination:
+        evidence.proof["source_destination"] = destination
+    circle = evidence.proof.pop("circle_id", None)
+    if circle:
+        try:
+            evidence.proof["circle_key"] = person_key(owner, "circle:" + str(uuid.UUID(circle)))
+        except (ValueError, TypeError, AttributeError):
+            pass
     child = str(
         facts.get("id") or metadata.get("grant_id") or metadata.get("request_id") or operation
     )

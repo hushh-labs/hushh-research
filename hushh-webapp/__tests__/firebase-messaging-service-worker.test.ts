@@ -748,6 +748,7 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
   );
 
   it.each([
+    "feed_digest",
     "location_access_request",
     "location_share_shortened",
     "location_share_duration_changed",

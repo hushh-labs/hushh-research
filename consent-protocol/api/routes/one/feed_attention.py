@@ -58,7 +58,11 @@ class PreferencesPatch(BaseModel):
     quiet_hours_end: str | None = Field(default=None, pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
     clear_quiet_hours: bool = False
     focus_mode: bool | None = None
-    subagent_tiers: dict[str, Literal["default", "digest", "workspace"]] | None = None
+    subagent_tiers: dict[str, Literal["default", "digest", "workspace"]] | None = Field(
+        default=None, max_length=100
+    )
+    time_zone: str | None = Field(default=None, min_length=1, max_length=64)
+    digest_enabled: bool | None = None
 
 
 @router.get("/preferences")
@@ -86,6 +90,8 @@ def patch_preferences(
             clear_quiet_hours=body.clear_quiet_hours,
             focus_mode=body.focus_mode,
             subagent_tiers=body.subagent_tiers,
+            time_zone=body.time_zone,
+            digest_enabled=body.digest_enabled,
         )
     except (AttentionUnavailable, AttentionChanged) as exc:
         raise unavailable(exc) from None
@@ -139,6 +145,8 @@ class Feedback(BaseModel):
         "snooze",
         "favourite_person",
         "unfavourite_person",
+        "favourite_circle",
+        "unfavourite_circle",
     ]
 
 

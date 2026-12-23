@@ -2669,6 +2669,22 @@
       "expected_row_growth": "bounded_by_owner_cases_and_explicit_preferences"
     },
     {
+      "id": "feed_attention_delivery_observation",
+      "owner": "backend-runtime-governance",
+      "data_class": "workflow_state",
+      "lifecycle_status": "uat_synthetic",
+      "exact_tables": [
+        "feed_attention_decision_metrics",
+        "feed_attention_digest_deliveries"
+      ],
+      "primary_access_path": "Explicit owner Feed review arms a structural source-key observation; current authorized source transitions settle it. The existing Feed worker claims owner-local scheduled slots and the existing system push outbox rechecks activation, preference revision and current case versions before generic notification delivery.",
+      "retention_policy": "Retain structural slot/provider-acceptance and reviewed-source observation receipts while the account exists. At most four digest slots per owner/local day and one measurement row per explicitly reviewed source. No private source contents are duplicated. These records are not durable personal memory.",
+      "deletion_behavior": "Cascade on actor deletion and retain canonical tombstone write guards. Rollback locks these tables and refuses to drop retained receipts or configured opt-ins; global attention disable is the non-destructive rollback.",
+      "trust_boundary": "Internal owner foreign keys, opaque source/case/version hashes, selected IANA zone and slot, closed outcome enums and timestamps only. No actor names, coordinates, purpose, files, message contents, amounts, keys, raw source IDs or credentials. Review-to-observed-resolution time includes observation lag and does not claim exact domain-decision time or button attribution. Redis may replace non-authoritative wakeups later; Postgres slot uniqueness, source admission and acceptance receipts retain authority.",
+      "plaintext_posture": "bounded_owner_workflow_and_observation_metadata_only",
+      "expected_row_growth": "four_slots_per_owner_day_plus_one_row_per_reviewed_source"
+    },
+    {
       "id": "feed_attention_runtime_switch",
       "owner": "repo-operations",
       "data_class": "reference",

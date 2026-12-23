@@ -1,11 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
+import { feedResultHref } from "@/lib/feed/result-navigation";
+import { armFeedSearchReturn } from "@/lib/feed/feed-search-memory";
+import { attentionPreview } from "@/lib/feed/attention-preview";
+import { FeedAttentionPreferences } from "./feed-attention-preferences";
+import { FeedAttentionLocationActions } from "./feed-attention-location-actions";
 import { SettingsDetailPanel, SettingsGroup } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { OneRosterAgentIcon } from "@/components/icons/agents/one-roster-agent-icon";
-import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionMutedEntry, type AttentionPage, type AttentionPreferences, type AttentionView } from "@/lib/services/feed-attention-service";
+import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionPage, type AttentionView } from "@/lib/services/feed-attention-service";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { FeedItem } from "@/lib/services/feed-service";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
@@ -103,7 +110,8 @@ function AttentionMoneySummary({ money, payoutState }: { money: AttentionMoney; 
 function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   const proof = detail.proof;
   const area = feedScopeLabel(proof?.scope || detail.agent);
-  const expiresAt = proof?.term_expires_at || detail.expires_at;
+  const expiresAt = proof?.term_expires_at || (detail.intent !== "information_request" ? detail.expires_at : null);
+  const requestExpires = proof?.request_expires_at;
   const peopleCount = proof?.people_count ?? 0;
   return <div className="space-y-3" data-testid="feed-attention-proof">
     <p className="text-sm text-muted-foreground">{detail.why}</p>
@@ -116,6 +124,10 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
         <dt className="text-muted-foreground">Status</dt>
         <dd className="font-medium text-foreground">{stateLabel(detail)}</dd>
       </div>
+      {proof?.actor_labels?.length ? <div className="col-span-2"><dt className="text-muted-foreground">Who</dt><dd className="break-words font-medium text-foreground">{proof.actor_labels.join(", ")}</dd></div> : null}
+      {proof?.requested_access_days ? <div><dt className="text-muted-foreground">Requested access</dt><dd>{proof.requested_access_days} days</dd></div> : null}
+      {proof?.approved_access_days ? <div><dt className="text-muted-foreground">Approved access</dt><dd>{proof.approved_access_days} days</dd></div> : null}
+      {requestExpires ? <div className="col-span-2"><dt className="text-muted-foreground">Request valid until</dt><dd><time dateTime={requestExpires}>{new Date(requestExpires).toLocaleString()}</time></dd></div> : null}
       {peopleCount > 0 ? <div>
         <dt className="text-muted-foreground">People</dt>
         <dd className="font-medium text-foreground">{peopleCount === 1 ? "1 person" : `${peopleCount} people`}</dd>
@@ -129,6 +141,14 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
         <dd className="font-medium text-foreground"><time dateTime={expiresAt}>{new Date(expiresAt).toLocaleString()}</time></dd>
       </div> : null}
     </dl>
+    {detail.intent === "information_request" ? <p className="text-xs text-muted-foreground">Open request details to review the exact purpose and information. Access and payment still require your approval.</p> : null}
+    {proof?.commerce_money ? <div className="space-y-1 text-sm">
+      <p className="text-xs font-medium text-muted-foreground">Recorded sharing payment</p>
+      {proof.commerce_money.price_cents != null ? <p>Price: {formatUsd(proof.commerce_money.price_cents)}</p> : null}
+      {proof.commerce_money.processing_fee_micro_usd != null ? <p>Processing fee: ${(proof.commerce_money.processing_fee_micro_usd / 1000000).toFixed(6)}</p> : null}
+      {proof.commerce_money.net_earnings_micro_usd != null ? <p>Recorded earnings: ${(proof.commerce_money.net_earnings_micro_usd / 1000000).toFixed(6)}</p> : null}
+      <p className="text-xs text-muted-foreground">Review sharing for current access and settlement. Extending access requires a new request and approval.</p>
+    </div> : null}
     {proof?.money ? <AttentionMoneySummary money={proof.money} payoutState={proof.payout_state} /> : null}
     {proof?.history && proof.history.length > 1 ? <div className="space-y-1">
       <p className="text-xs font-medium text-muted-foreground">History</p>
@@ -178,7 +198,8 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
       <DropdownMenuContent align="end" className="rounded-[14px] p-1.5">
         <DropdownMenuItem className="rounded-[8px]" onSelect={open}>Why this</DropdownMenuItem>
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.dismiss" onSelect={() => feedback(item, "dismiss")}>Dismiss</DropdownMenuItem>
-        {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite ? "unfavourite_person" : "favourite_person")}>{item.is_favourite ? "Remove favourite" : "Favourite person"}</DropdownMenuItem> : null}
+        {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite_person ? "unfavourite_person" : "favourite_person")}>{item.is_favourite_person ? "Remove favourite" : "Favourite person"}</DropdownMenuItem> : null}
+        {item.circle_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite_circle ? "unfavourite_circle" : "favourite_circle")}>{item.is_favourite_circle ? "Remove favourite circle" : "Favourite circle"}</DropdownMenuItem> : null}
         {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_person" onSelect={() => feedback(item, "mute_person")}>Mute person</DropdownMenuItem> : null}
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_category" onSelect={() => feedback(item, "mute_category")}>Mute {label}</DropdownMenuItem>
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.not_interested" onSelect={() => feedback(item, "not_interested")}>Not interested in this type</DropdownMenuItem>
@@ -187,14 +208,6 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
       </DropdownMenuContent>
     </DropdownMenu> : null}
   </div>;
-}
-
-const DIGEST_PRESETS = ["08:00", "09:00", "13:00", "14:00", "18:00", "19:00", "21:00"] as const;
-
-function mutedKindLabel(entry: AttentionMutedEntry): string {
-  if (entry.kind === "mute_person") return "Muted person";
-  if (entry.kind === "mute_category") return `Muted ${feedScopeLabel(entry.scope_key)}`;
-  return `Hidden type · ${entry.scope_key.replaceAll("_", " ")}`;
 }
 
 export function FeedAttentionView({ owner, active, getToken, isCurrent, actions, onOpen, onDisabled, caseId, onCaseClose }: {
@@ -206,7 +219,6 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [page, setPage] = useState<AttentionPage | null>(null);
   const [detail, setDetail] = useState<AttentionCase | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
-  const [prefs, setPrefs] = useState<AttentionPreferences | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seenFailed, setSeenFailed] = useState(false);
@@ -222,6 +234,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     return true;
   }, [caseId, onCaseClose]);
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
+  const closePreferences = useCallback(() => { setPrefsOpen(false); return true; }, []);
+  useBackLayer("/one/feed", active && prefsOpen ? 2 : 0, closePreferences);
   const selectLegacy = useCallback(() => {
     pageGeneration.current++; detailGeneration.current++;
     setPage(null); setDetail(null); setFailed(false); setDetailFailed(false); setSeenFailed(false);
@@ -303,88 +317,15 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     if (view !== "for_you") return [];
     return page?.needs_you_preview ?? [];
   }, [view, page?.needs_you_preview]);
-  const visibleItems = useMemo(() => {
-    if (!page?.items.length) return [];
-    if (view !== "for_you" || persistentNeedsYou.length === 0) return page.items;
-    const pinnedIds = new Set(persistentNeedsYou.map(item => item.id));
-    return page.items.filter(item => !pinnedIds.has(item.id));
-  }, [page?.items, view, persistentNeedsYou]);
-  const totalNeedsYou = (page?.needs_you_count ?? 0) + pending.length;
-  const hasAnyVisible = Boolean(
-    page?.live?.length ||
-    visibleItems.length ||
-    persistentNeedsYou.length ||
-    pending.length
-  );
-  const openPrefs = useCallback(async () => {
-    setPrefsOpen(true);
-    try {
-      const value = await FeedAttentionService.preferences({ idToken: await getToken(), isCurrent });
-      if (isCurrent()) setPrefs(value);
-    } catch (error) {
-      if (!isCurrent()) return;
-      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
-    }
-  }, [getToken, isCurrent, selectLegacy]);
-  const toggleFocus = useCallback(async () => {
-    if (!prefs) return;
-    const previous = prefs;
-    const nextFocus = !prefs.focus_mode;
-    setPrefs({ ...prefs, focus_mode: nextFocus });
-    try {
-      const updated = await FeedAttentionService.updatePreferences(
-        { idToken: await getToken(), isCurrent },
-        owner,
-        { focus_mode: nextFocus },
-      );
-      if (isCurrent()) {
-        setPrefs(updated);
-        await refresh();
-      }
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner, refresh]);
-  const toggleDigestTime = useCallback(async (slot: string) => {
-    if (!prefs) return;
-    const exists = prefs.digest_times.includes(slot);
-    if (exists && prefs.digest_times.length <= 1) return;
-    if (!exists && prefs.digest_times.length >= 4) return;
-    const nextTimes = exists
-      ? prefs.digest_times.filter(t => t !== slot)
-      : [...prefs.digest_times, slot].sort();
-    const previous = prefs;
-    setPrefs({ ...prefs, digest_times: nextTimes });
-    try {
-      const updated = await FeedAttentionService.updatePreferences(
-        { idToken: await getToken(), isCurrent },
-        owner,
-        { digest_times: nextTimes },
-      );
-      if (isCurrent()) setPrefs(updated);
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner]);
-  const unmute = useCallback(async (entry: AttentionMutedEntry) => {
-    if (!prefs) return;
-    const previous = prefs;
-    setPrefs({
-      ...prefs,
-      muted: prefs.muted.filter(m => !(m.kind === entry.kind && m.scope_key === entry.scope_key)),
-    });
-    try {
-      await FeedAttentionService.deletePreference(
-        { idToken: await getToken(), isCurrent },
-        owner,
-        entry.kind,
-        entry.scope_key,
-      );
-      if (isCurrent()) await refresh();
-    } catch {
-      if (isCurrent()) setPrefs(previous);
-    }
-  }, [prefs, getToken, isCurrent, owner, refresh]);
+  const preview = useMemo(() => attentionPreview(page?.items ?? [], persistentNeedsYou, pending,
+    page?.config.act_today_cap), [page, persistentNeedsYou, pending]);
+  const visibleItems = view === "for_you" ? preview.items : page?.items ?? [];
+  const previewNeeds = view === "for_you" ? preview.needs : [];
+  const previewPending = view === "for_you" ? preview.actions : preview.inventory;
+  const totalNeedsYou = (page?.needs_you_count ?? 0) + preview.inventory.length;
+  const hasAnyVisible = Boolean(page?.live?.length || visibleItems.length || previewNeeds.length ||
+    ((view === "for_you" || view === "needs_you") && previewPending.length));
+  const openPrefs = useCallback(() => { setPrefsOpen(true); }, []);
   if (!active) return null;
   return <section className="space-y-3" aria-label="Feed attention">
     <div className="flex flex-wrap items-center gap-2">
@@ -393,7 +334,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
         <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">Following</Button>
         <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground">All activity</Button>
       </div>
-      <Button variant="ghost" size="compact" onClick={() => void openPrefs()} aria-label="Feed preferences">Preferences</Button>
+      <Button variant="ghost" size="compact" onClick={() => void openPrefs()} aria-label="Feed preferences" data-voice-control-id="feed.attention.preferences.open">Preferences</Button>
     </div>
     <div className="flex items-center justify-between px-1">
       <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
@@ -406,14 +347,14 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       <SettingsGroup separatorInset>{page.live.map(item =>
         <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
-    {view === "for_you" && (persistentNeedsYou.length > 0 || pending.length > 0) ? <div className="space-y-1.5" data-testid="feed-attention-needs-you">
-      {totalNeedsYou > persistentNeedsYou.length + pending.length ? <div className="flex justify-end px-1">
+    {view === "for_you" && (previewNeeds.length > 0 || previewPending.length > 0) ? <div className="space-y-1.5" data-testid="feed-attention-needs-you">
+      {totalNeedsYou > previewNeeds.length + previewPending.length ? <div className="flex justify-end px-1">
         <button type="button" onClick={() => setView("needs_you")} className="text-xs font-medium text-[color:var(--app-accent)]">View all</button>
       </div> : null}
       <SettingsGroup separatorInset>
-        {persistentNeedsYou.map(item =>
+        {previewNeeds.map(item =>
           <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}
-        {pending.map(action => <FeedActionableRow key={action.id} item={action} />)}
+        {previewPending.map(action => <FeedActionableRow key={action.id} item={action} />)}
       </SettingsGroup>
     </div> : null}
     {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
@@ -421,50 +362,30 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {(view === "for_you" || view === "digest") && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
       {page.seller_digest.subscriber_count === 1 ? "1 person" : `${page.seller_digest.subscriber_count} people`} accessed {page.seller_digest.scopes.map(feedScopeLabel).join(", ") || "your shared info"} this week · <span className="font-medium text-foreground">{formatUsd(page.seller_digest.earned_cents)} earned</span>
     </div> : null}
-    {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
+    {view === "needs_you" && preview.inventory.length ? <SettingsGroup separatorInset>{preview.inventory.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
     {view === "for_you" && Boolean(page?.overflow_count) ? <Button variant="ghost" data-voice-control-id="feed.attention.digest" onClick={() => setView("digest")}>+{page!.overflow_count} in digest</Button> : null}
     {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
     {page?.next_cursor ? <Button variant="ghost" onClick={() => void refresh(page.next_cursor)}>More</Button> : null}
+    {view === "for_you" && preview.hiddenCases > 0 ? <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))}>See {preview.hiddenCases} more updates in All activity</Button> : null}
     {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
-      <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
-        {!prefs ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : <>
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3.5 py-3">
-            <div>
-              <p className="text-sm font-medium text-foreground">Focus mode</p>
-              <p className="text-xs text-muted-foreground">Hold routine updates for your digest. Emergencies and deadlines still come through.</p>
-            </div>
-            <Button variant={prefs.focus_mode ? "default" : "secondary"} size="compact" aria-pressed={prefs.focus_mode} onClick={() => void toggleFocus()}>{prefs.focus_mode ? "On" : "Off"}</Button>
-          </div>
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-muted-foreground">Digest schedule (2-3 times/day)</p>
-            <div className="flex flex-wrap gap-1.5">
-              {DIGEST_PRESETS.map(slot => {
-                const selected = prefs.digest_times.includes(slot);
-                return <Button key={slot} variant={selected ? "default" : "secondary"} size="compact" aria-pressed={selected} onClick={() => void toggleDigestTime(slot)}>{slot}</Button>;
-              })}
-            </div>
-          </div>
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-muted-foreground">Muted</p>
-            {prefs.muted.length === 0 ? <p className="text-xs text-muted-foreground">Nothing muted.</p> : <SettingsGroup separatorInset>{prefs.muted.map(entry =>
-              <div key={`${entry.kind}:${entry.scope_key}`} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
-                <span className="min-w-0 truncate">{mutedKindLabel(entry)}</span>
-                <Button variant="ghost" size="compact" onClick={() => void unmute(entry)}>Unmute</Button>
-              </div>
-            )}</SettingsGroup>}
-          </div>
-        </>}
-      </div>
+      <FeedAttentionPreferences owner={owner} getToken={getToken} isCurrent={isCurrent} onChanged={refresh} onDisabled={selectLegacy} />
     </SettingsDetailPanel> : null}
     {detail || caseId ? <SettingsDetailPanel open onOpenChange={open => { if (!open) closeDetail(); }} mobilePresentation="sheet" title={detail ? attentionTitle(detail, actions) : "Feed case"} headerTextOverflow="wrap">
       <div className="space-y-4 px-4 pb-5">
         {detail ? <AttentionProofSummary detail={detail} /> : null}
+        {detail && ["location_share", "location_check_in"].includes(detail.intent) && detail.children.some(child => child.location_grant?.owned) ? <FeedAttentionLocationActions key={`${detail.id}:${detail.material_version}`} detail={detail} owner={owner} isCurrent={isCurrent} onChanged={refresh} /> : null}
         {detail && seenFailed ? <p role="status" className="text-sm">Couldn’t mark this as read.</p> : null}
         {detailFailed ? <p role="status" className="text-sm">This case is unavailable. Return to Feed.</p> : !detail ? <p role="status">Loading…</p> : <SettingsGroup separatorInset>{detail.children.map(child => {
           const action = detail.needs_you ? actions.find(action => [action.operationKey, ...(action.operationKeys ?? [])].includes(child.operation_key)) : null;
-          return action ? <FeedActionableRow key={child.source_id} item={action} /> : child.item ? <FeedRow key={child.source_id} item={child.item} openable onOpen={onOpen} /> : <p key={child.source_id} className="px-3 py-3 text-sm">{child.state}</p>;
+          const destination = normalizeInternalRouteHref(child.destination);
+          const sourceHref = destination && !destination.startsWith("/one/feed?attention_case=") ? feedResultHref(destination) : null;
+          return action ? <FeedActionableRow key={child.source_id} item={action} /> : child.item ? <FeedRow key={child.source_id} item={child.item} openable onOpen={onOpen} /> : <div key={child.source_id} className="flex items-center justify-between gap-3 px-3 py-3 text-sm">
+            <span>{child.state.replaceAll("_", " ")}</span>
+            {sourceHref ? <Button variant="secondary" size="compact" asChild><Link href={sourceHref} prefetch={false} onClick={() => armFeedSearchReturn(sourceHref)}>Open request details</Link></Button> : <span className="text-xs text-muted-foreground">Source details unavailable</span>}
+          </div>;
         })}</SettingsGroup>}
+        {detail?.recorded_history?.length ? <div className="space-y-2"><p className="text-xs font-medium text-muted-foreground">Recorded history</p><SettingsGroup separatorInset>{detail.recorded_history.map(item => <FeedRow key={item.id} item={item} openable onOpen={onOpen} />)}</SettingsGroup>{detail.more_history ? <p className="text-xs text-muted-foreground">Open All activity for earlier records.</p> : null}</div> : null}
       </div>
     </SettingsDetailPanel> : null}
   </section>;

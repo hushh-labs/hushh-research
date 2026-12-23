@@ -197,6 +197,7 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
         connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
     with pytest.raises(AttentionUnavailable):
         attention.page(OWNER)
+
     assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
     assert legacy.search_activity(OWNER, scope="location")["items"] == proof
     with attention_db.begin() as connection:
@@ -441,3 +442,75 @@ def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
     (updated,) = service.page(OWNER)["items"]
     assert updated["id"] == case["id"]
     assert updated["material_version"] != case["material_version"]
+
+
+def test_attention_detail_keeps_all_intent_milestones_and_excludes_another_owner(attention_db):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    _seed_grouped_cases(attention_db)
+    reader = session(attention_db)
+    attention = FeedAttentionService(reader)
+    case = next(item for item in attention.page(OWNER)["items"] if item["child_count"] == 10)
+    detail = attention.detail(OWNER, case["id"])
+    expected = {child["item"]["id"] for child in detail["children"]}
+    assert expected <= {item["id"] for item in detail["recorded_history"]}
+    other = seed(attention_db, OTHER, [("foreign", "kai", "kai_analysis_completed", {})])["foreign"]
+    history = reader._activity_reader(historical=True, include_dismissed=True).operation_histories(
+        OWNER, item_ids=[int(next(iter(expected))), other]
+    )
+    assert str(other) not in {str(item["id"]) for item in history["milestones"]}
+
+
+def test_consent_current_transition_ignores_reads_and_owner_bound_paid_term_updates_same_case(
+    attention_db,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    now = datetime.now(timezone.utc)
+    with attention_db.begin() as conn:
+        conn.execute(
+            text("""CREATE TABLE consent_audit(id BIGINT PRIMARY KEY,user_id TEXT,request_id TEXT,
+          action TEXT,scope TEXT,issued_at TIMESTAMPTZ,metadata JSONB DEFAULT '{}');
+          CREATE TABLE scope_commerce_purchases(purchase_id UUID PRIMARY KEY,request_id TEXT,
+          owner_user_id TEXT,payer_user_id TEXT,machine_scope TEXT,status TEXT,erased_at TIMESTAMPTZ,
+          price_cents INTEGER,fee_micro_usd BIGINT,refunded_cents INTEGER,earnings_settled_at TIMESTAMPTZ,
+          activation_at TIMESTAMPTZ,expires_at TIMESTAMPTZ);
+          INSERT INTO consent_audit VALUES(1,:owner,'scope-request','REQUESTED','memory:test',:now,'{}');"""),
+            {"owner": OWNER, "now": now},
+        )
+    account_fixture.policy_event(
+        attention_db, OWNER, "consent_requested", {}, source="1", domain="consent"
+    )
+    attention = FeedAttentionService(session(attention_db), clock=lambda: now)
+    (case,) = attention.page(OWNER)["items"]
+    assert case["needs_you"] and case["state"] == "pending"
+    with attention_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO consent_audit VALUES(2,:owner,'scope-request','CONSENT_DENIED','memory:test',:at,'{}'),
+          (3,:other,'scope-request','REQUESTED','memory:test',:at,'{}')"""),
+            {"owner": OWNER, "other": OTHER, "at": now + timedelta(seconds=1)},
+        )
+    ended = attention.detail(OWNER, case["id"])
+    assert ended["state"] == "denied" and not ended["needs_you"]
+    with attention_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO consent_audit VALUES(4,:owner,'scope-request','CONSENT_GRANTED','memory:test',:at,'{}'),
+          (5,:owner,'scope-request','EXPORT_READ','memory:test',:later,'{}');
+          INSERT INTO scope_commerce_purchases VALUES(gen_random_uuid(),'scope-request',:owner,:other,'memory:test',
+          'staged',NULL,1000,90000,0,NULL,:start,:end)"""),
+            {
+                "owner": OWNER,
+                "other": OTHER,
+                "at": now + timedelta(seconds=2),
+                "later": now + timedelta(seconds=3),
+                "start": now - timedelta(days=1),
+                "end": now + timedelta(hours=23),
+            },
+        )
+    warning = attention.detail(OWNER, case["id"])
+    assert warning["state"] == "term ending" and warning["next_action"] == "Review sharing"
+    assert warning["proof"]["money"] is None
+    assert warning["proof"]["commerce_money"]["processing_fee_micro_usd"] == 90000
+    assert warning["children"][0]["destination"] == "/one/consent?commerceRequestId=scope-request"

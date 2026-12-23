@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import time
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
@@ -31,6 +32,7 @@ from hushh_mcp.services.feed_search_contract import cursor_mac
 
 P = ParamSpec("P")
 R = TypeVar("R")
+logger = logging.getLogger(__name__)
 
 
 def legacy_on_missing_schema(method: Callable[P, R]) -> Callable[P, R]:
@@ -63,20 +65,27 @@ class FeedAttentionService:
 
     def capabilities(self, owner: str) -> dict:
         from hushh_mcp.one_feature_settings import one_feed_attention_uat_admitted
+        from hushh_mcp.services.feed_attention_digest import schema_ready
+
+        runtime = self.store.runtime(owner)
+        digest_available = False
+        if runtime["enabled"] and one_feed_attention_uat_admitted():
+            with self.reader._get_db().engine.begin() as conn:
+                digest_available = schema_ready(conn)
 
         return {
-            **self.store.runtime(owner),
+            **runtime,
             "admitted": one_feed_attention_uat_admitted(),
             "policy_revision": POLICY_REVISION,
             "config": asdict(self.config),
-            "digest_mode": "overflow_only",
+            "digest_mode": "scheduled" if digest_available else "overflow_only",
         }
 
     def _require_enabled(self, owner: str) -> None:
         if self.store.runtime(owner)["enabled"] is not True:
             raise AttentionUnavailable("Attention is disabled")
 
-    def _snapshot(self, owner: str):
+    def _snapshot(self, owner: str, *, measure: bool = True):
         self._require_enabled(owner)
         now = self.clock()
         rows = read_source_rows(self.reader, owner)
@@ -91,6 +100,10 @@ class FeedAttentionService:
         preferences = self.store.load_preferences(
             owner, default_digest_times=self.config.digest_times
         )
+        if preferences.time_zone:
+            from hushh_mcp.services.feed_attention_digest import validated_zone
+
+            now = now.astimezone(validated_zone(preferences.time_zone))
         # Opening a confirmed informational result collapses that material
         # revision. Unresolved decisions remain available in Needs you.
         for case in group_cases(events, now, self.config):
@@ -103,6 +116,10 @@ class FeedAttentionService:
             ):
                 feedback.append(AttentionFeedback("dismiss", case.id, case.material_version))
         selection = select_attention(events, feedback, now, self.config, preferences=preferences)
+        from hushh_mcp.services.feed_attention_metrics import observe_resolutions
+
+        if measure:
+            observe_resolutions(self.reader._get_db(), owner, events, now)
         return now, events, by_source, states, preferences, selection
 
     def _sign_cursor(self, owner: str, view: str, offset: int, revision: str) -> str:
@@ -152,11 +169,15 @@ class FeedAttentionService:
         latest = case.latest
         people = {event.person_key for event in case.events if event.person_key}
         single_person = next(iter(people)) if len(people) == 1 else None
+        circles = {
+            event.proof["circle_key"] for event in case.events if event.proof.get("circle_key")
+        }
+        single_circle = next(iter(circles)) if len(circles) == 1 else None
         is_favourite = bool(
             preferences
             and (
                 (single_person and single_person in preferences.favourite_people)
-                or any(event.object_id in preferences.favourite_circles for event in case.events)
+                or (single_circle and single_circle in preferences.favourite_circles)
             )
         )
         children = []
@@ -173,8 +194,17 @@ class FeedAttentionService:
                     "receipt_id": event.receipt_id,
                     "operation_key": row["thread_key"],
                     "state": event.state,
-                    "destination": event.destination,
+                    "destination": event.proof.get("source_destination"),
                     "item": item,
+                    "location_grant": {
+                        "id": row["attention_location"]["id"],
+                        "owned": row["attention_location"].get("owner") is True,
+                        "active": row["attention_location"].get("active") is True,
+                        "kind": row["attention_location"].get("kind", "share"),
+                        "expires_at": row["attention_location"].get("expires_at"),
+                    }
+                    if (row.get("attention_location") or {}).get("id")
+                    else None,
                 }
             )
         state, expires = latest.state, latest.expires_at
@@ -193,7 +223,14 @@ class FeedAttentionService:
             "agent": latest.subagent,
             "category": latest.category,
             "person_key": single_person,
+            "circle_key": single_circle,
             "is_favourite": is_favourite,
+            "is_favourite_person": bool(
+                preferences and single_person in preferences.favourite_people
+            ),
+            "is_favourite_circle": bool(
+                preferences and single_circle in preferences.favourite_circles
+            ),
             "tier": case.tier,
             "why": case.why,
             "state": state,
@@ -206,10 +243,10 @@ class FeedAttentionService:
             "child_count": len(children),
             "children": children,
             "unread": self._unread(case, rows, states),
-            "proof": self._proof(case, people),
+            "proof": self._proof(case, people, rows),
         }
 
-    def _proof(self, case, people: set[str]) -> dict:
+    def _proof(self, case, people: set[str], rows: dict) -> dict:
         """Who, what, money, term and history, answerable from detail alone."""
         facts: dict = {}
         for event in sorted(case.events, key=lambda value: (value.occurred_at, value.source_id)):
@@ -221,9 +258,28 @@ class FeedAttentionService:
         )
         return {
             "people_count": len(people),
+            "actor_labels": sorted(
+                {
+                    " ".join(
+                        str(
+                            (rows[event.receipt_id].get("metadata") or {}).get(
+                                "search_current_name"
+                            )
+                            or rows[event.receipt_id].get("actor_label")
+                            or ""
+                        ).split()
+                    )[:160]
+                    for event in case.events
+                }
+                - {""}
+            )[:20],
             "scope": case.latest.category,
             "money": money,
+            "commerce_money": facts.get("commerce_money"),
             "term_expires_at": facts.get("term_expires_at"),
+            "request_expires_at": facts.get("request_expires_at"),
+            "requested_access_days": facts.get("requested_access_days"),
+            "approved_access_days": facts.get("approved_access_days"),
             "payout_state": facts.get("payout_state"),
             "negotiation": facts.get("negotiation"),
             "history": [
@@ -282,7 +338,10 @@ class FeedAttentionService:
             # Persistent across every view: a pending decision never hides
             # behind a tab, a load state or search.
             "needs_you_preview": [
-                self._case(case, rows, states, preferences) for case in selection.needs_you[:3]
+                self._case(case, rows, states, preferences)
+                for case in [
+                    case for case in selection.needs_you if case.id not in selection.suppressed
+                ][:3]
             ],
             "unread_count": sum(self._unread(case, rows, states) for case in all_cases),
             "covered_operation_keys": sorted(
@@ -293,11 +352,24 @@ class FeedAttentionService:
         }
 
         self._require_enabled(owner)
+        ids = [case.id for case in all_cases]
+        logger.info(
+            "feed.attention_page view=%s cards=%s needs_you=%s digest=%s duplicate_cases=%s",
+            view,
+            len(page),
+            len(selection.needs_you),
+            len(selection.digest),
+            len(ids) - len(set(ids)),
+        )
         return result
 
     @legacy_on_missing_schema
     def preferences(self, owner: str) -> dict:
         self._require_enabled(owner)
+        from hushh_mcp.services.feed_attention_digest import schema_ready
+
+        with self.reader._get_db().engine.begin() as conn:
+            digest_available = schema_ready(conn)
         prefs = self.store.load_preferences(owner, default_digest_times=self.config.digest_times)
         muted = self.store.list_muted(owner)
         self._require_enabled(owner)
@@ -309,6 +381,10 @@ class FeedAttentionService:
             "subagent_tiers": dict(prefs.subagent_tiers),
             "favourite_people": sorted(prefs.favourite_people),
             "favourite_circles": sorted(prefs.favourite_circles),
+            "time_zone": prefs.time_zone,
+            "digest_enabled": prefs.digest_enabled,
+            "schedule_revision": prefs.schedule_revision,
+            "digest_available": digest_available,
             "muted": muted,
         }
 
@@ -323,6 +399,8 @@ class FeedAttentionService:
         clear_quiet_hours: bool = False,
         focus_mode: bool | None = None,
         subagent_tiers: dict[str, str] | None = None,
+        time_zone: str | None = None,
+        digest_enabled: bool | None = None,
     ) -> dict:
         self._require_enabled(owner)
         self.store.update_settings(
@@ -333,6 +411,8 @@ class FeedAttentionService:
             clear_quiet_hours=clear_quiet_hours,
             focus_mode=focus_mode,
             subagent_tiers=subagent_tiers,
+            time_zone=time_zone,
+            digest_enabled=digest_enabled,
             default_digest_times=self.config.digest_times,
         )
         return self.preferences(owner)
@@ -353,6 +433,7 @@ class FeedAttentionService:
         ).search_activity(owner, **criteria)
         if not isinstance(result, dict):
             raise AttentionUnavailable("Proof search is unavailable")
+        logger.info("feed.proof_records_returned count=%s", len(result.get("items", [])))
         self._require_enabled(owner)
         return result
 
@@ -368,6 +449,19 @@ class FeedAttentionService:
             None,
         )
         result = self._case(case, rows, states, preferences) if case else None
+        if result:
+            receipts = [
+                int(event.receipt_id)
+                for event in sorted(case.events, key=lambda value: value.occurred_at, reverse=True)
+                if event.receipt_id.isdigit()
+            ]
+            if receipts:
+                history = self.reader._activity_reader(
+                    historical=True, include_dismissed=True
+                ).operation_histories(owner, item_ids=receipts[:1000])
+                if history:
+                    result["recorded_history"] = history["milestones"]
+                    result["more_history"] = history["more_milestones"] or len(receipts) > 1000
         self._require_enabled(owner)
         return result
 
@@ -379,13 +473,23 @@ class FeedAttentionService:
         )
         if case is None or case.material_version != version:
             raise AttentionChanged("This case changed. Review its current state.")
-        if case.protected and operation not in {"seen", "favourite_person", "unfavourite_person"}:
+        if case.protected and operation not in {
+            "seen",
+            "favourite_person",
+            "unfavourite_person",
+            "favourite_circle",
+            "unfavourite_circle",
+        }:
             raise AttentionChanged("This live alert or blocking failure must stay visible.")
         if operation in {"seen", "dismiss", "snooze"}:
             until = now + timedelta(days=self.config.snooze_days) if operation == "snooze" else None
             self.store.set_case(
                 owner, case.id, case.material_version, operation=operation, until=until
             )
+            if operation == "seen":
+                from hushh_mcp.services.feed_attention_metrics import record_review
+
+                record_review(self.reader._get_db(), owner, case, now)
         elif operation in {"mute_person", "mute_category", "not_interested"}:
             people = {event.person_key for event in case.events if event.person_key}
             key = {
@@ -404,6 +508,16 @@ class FeedAttentionService:
             self.store.set_favourite(
                 owner, "person", key, enabled=(operation == "favourite_person")
             )
+        elif operation in {"favourite_circle", "unfavourite_circle"}:
+            circles = {
+                event.proof["circle_key"] for event in case.events if event.proof.get("circle_key")
+            }
+            if len(circles) != 1:
+                raise AttentionChanged("Choose a circle from the case detail.")
+            self.store.set_favourite(
+                owner, "circle", next(iter(circles)), enabled=operation == "favourite_circle"
+            )
         else:
             raise ValueError("Unknown attention feedback")
+        logger.info("feed.presentation_feedback operation=%s", operation)
         return {"status": "updated", "case_id": case.id}

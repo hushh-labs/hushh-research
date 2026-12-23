@@ -870,7 +870,7 @@ Unknown, foreign and non-send proposals are unavailable.
 
 `GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
 with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
-runtime identity, all required columns of the four migration 489 tables, the
+runtime identity, all required columns of the four migration 491 tables, the
 operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
 in `feed_attention_activations`. The global switch defaults false and the
 activation list defaults empty. There is no public activation endpoint.
@@ -886,6 +886,60 @@ Remove an activation to return that account to legacy on its next request. Set
 `feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
 retain activation, case, preference, source and proof records. No preview tap or
 presentation feedback grants access, sends a message, or initiates payment.
+
+### Feed preferences, source proof and scheduled summaries
+
+Migration 499 retains owner Feed preferences; migration 500 adds explicit
+`digest_enabled=false`, a confirmed IANA `time_zone`, and a monotonic schedule
+revision. `PATCH /api/one/feed/attention/preferences` accepts these fields plus
+paired distinct quiet-hour times and one to four unique local `digest_times`.
+An unchanged retry does not advance the revision; concurrent partial patches
+serialize without discarding each other's values. Editing times never opts in.
+Unknown assistant tiers and invalid zones fail validation. Capabilities report
+`digest_mode=scheduled` only when the additional schema is available.
+
+The existing worker considers due owner slots with a 15-minute catch-up window.
+It coalesces missed slots rather than sending a burst. Spring DST gaps move to
+the first valid minute (within three hours); repeated fall times share one
+owner/local-date/slot identity. Empty summaries, Focus mode, quiet hours,
+unadmitted environments, disabled runtime, removed activations and deleted
+owners do not deliver. One transaction records the slot and durable push intent;
+retries recheck current owner, revision and case versions. The summary contains
+at most 20 opaque case/version pairs and fixed notification text. Acceptance
+receipts prevent unchanged cases from being queued again after outbox cleanup.
+Provider acceptance is not proof of device receipt, alert visibility or a read.
+Notification taps open Feed and never start a generated chat turn.
+
+The ordinary rendered preview shares the existing seven-card policy budget
+across backend cases and uncovered client sources. Protected blockers/emergencies
+remain accessible outside that budget, and the full Needs-you inventory remains
+available. Hidden historical cases link to All activity; a client cap is not
+misrepresented as server-scheduled delivery. Workspace-only preferences suppress
+routine cards before digest selection. People and Circle favourites are separate.
+
+Grouped Location controls use only verified owned, non-SOS grants from that
+intent. Partial confirmations retry only unconfirmed targets; extensions retain
+the exact operation id and payload. They never call account-wide revoke. Actual
+run failures are read from the owner's private scheduled-task receipts and remain
+on the owner device; opaque Hub notices do not prove failure or success.
+
+Consent preview reads the latest owner/request/scope-bound canonical transition,
+excluding routine EXPORT_READ receipts, so denial/cancellation retires stale
+request decisions. Recorded paid terms reuse the canonical commerce review
+route and existing money projection. They do not assert current access admission
+or silently renew a purchase. Request deadlines and granted access expiry are
+separate fields. Exact sealed purpose and requested private fields remain in the
+existing authorized consent detail flow; Feed does not export their plaintext.
+Grouped detail reads all authorized operation milestones in one bounded query.
+
+Structural metrics record an explicit Feed review followed by an observed,
+verified source resolution. They retain opaque owner-scoped source hashes,
+case/version hashes, timestamps and closed outcome enums. Aggregate logs report
+returned cards, duplicate cases, proof records, feedback and observed resolution
+counts/elapsed time without card text or actor labels. Review-to-observation time
+is not exact decision time or causal button attribution. The migration rollback
+refuses to remove retained settings, delivery receipts or measurements; disabling
+the runtime or owner activation preserves them.
 
 ### Calendar account coverage and Schedule review
 

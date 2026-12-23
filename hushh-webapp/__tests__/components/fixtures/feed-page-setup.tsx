@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => {
     attentionPage: vi.fn(),
     attentionDetail: vi.fn(),
     attentionFeedback: vi.fn(),
+    attentionPreferences: vi.fn(),
+    attentionUpdatePreferences: vi.fn(),
+    attentionDeletePreference: vi.fn(),
     feedChanged: vi.fn(),
     data: {
       items: [
@@ -114,6 +117,8 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
 vi.mock("@/lib/services/feed-attention-service", () => ({ FeedAttentionService: {
   capabilities: mocks.attentionCapabilities, page: mocks.attentionPage,
   detail: mocks.attentionDetail, feedback: mocks.attentionFeedback,
+  preferences: mocks.attentionPreferences, updatePreferences: mocks.attentionUpdatePreferences,
+  deletePreference: mocks.attentionDeletePreference,
 } }));
 
 vi.mock("@/lib/services/cache-service", async (original) => {

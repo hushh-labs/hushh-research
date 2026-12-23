@@ -436,7 +436,8 @@
       "459_feed_request_realtime.sql",
       "483_one_matrix_referral_period_reader.sql",
       "491_feed_attention.sql",
-      "499_feed_attention_settings.sql"
+      "499_feed_attention_settings.sql",
+      "500_feed_attention_digest.sql"
     ]
   },
   "groups": {
@@ -917,6 +918,7 @@
     "496_calendar_booking_short_links.sql": "rollback/496_calendar_booking_short_links.rollback.sql",
     "497_gmail_request_monitor_grant.sql": "rollback/497_gmail_request_monitor_grant.rollback.sql",
     "498_calendar_followup_same_subject_mail.sql": "rollback/498_calendar_followup_same_subject_mail.rollback.sql",
-    "499_feed_attention_settings.sql": "rollback/499_feed_attention_settings.rollback.sql"
+    "499_feed_attention_settings.sql": "rollback/499_feed_attention_settings.rollback.sql",
+    "500_feed_attention_digest.sql": "rollback/500_feed_attention_digest.rollback.sql"
   }
 }

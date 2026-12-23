@@ -124,6 +124,233 @@ def sql(db, statement, params=None):
         return [dict(row) for row in result.mappings()] if result.returns_rows else []
 
 
+@pytest.fixture
+def feed_digest_db(push_db, monkeypatch):
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services import feed_service
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from hushh_mcp.services.feed_attention_store import FeedAttentionStore
+
+    for key in ("DEPLOY_ENV", "_DEPLOY_ENV", "APP_ENV"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    for file in (
+        "491_feed_attention.sql",
+        "499_feed_attention_settings.sql",
+        "500_feed_attention_digest.sql",
+        "500_feed_attention_digest.sql",
+    ):
+        raw = push_db.engine.raw_connection()
+        try:
+            with raw.cursor() as cursor:
+                cursor.execute((ROOT / "db/migrations" / file).read_text())
+            raw.commit()
+        finally:
+            raw.close()
+    sql(push_db, "UPDATE feed_attention_runtime SET enabled=TRUE")
+    sql(push_db, "INSERT INTO feed_attention_activations(user_id) VALUES('recipient')")
+    now = datetime.now(timezone.utc)
+    store = FeedAttentionStore(push_db)
+    store.update_settings(
+        "recipient",
+        time_zone="UTC",
+        digest_enabled=True,
+        digest_times=[now.strftime("%H:%M")],
+        default_digest_times=("09:00",),
+    )
+    monkeypatch.setattr(feed_service, "get_db", lambda: push_db)
+    case = SimpleNamespace(id="a" * 64, material_version="b" * 64, protected=False)
+    push_db.current_digest = [case]
+
+    def snapshot(self, owner, **options):
+        self._require_enabled(owner)
+        prefs = self.store.load_preferences(owner, default_digest_times=("09:00",))
+        return now, [], {}, {}, prefs, SimpleNamespace(digest=push_db.current_digest)
+
+    monkeypatch.setattr(FeedAttentionService, "_snapshot", snapshot)
+    push_db.digest_now, push_db.digest_store = now, store
+    return push_db
+
+
+def test_feed_digest_atomic_claims_are_unique_and_receipts_contain_only_structural_versions(
+    feed_digest_db,
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+
+    db = feed_digest_db
+    reader = SimpleNamespace(_get_db=lambda: db)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(
+            workers.map(lambda _: queue_owner_digest(reader, "recipient", db.digest_now), range(2))
+        )
+    assert sorted(results) == [False, True]
+    assert (
+        sql(db, "SELECT count(*) AS count FROM system_push_outbox WHERE source_kind='feed_digest'")[
+            0
+        ]["count"]
+        == 1
+    )
+    receipt = sql(db, "SELECT case_versions FROM feed_attention_digest_deliveries")[0][
+        "case_versions"
+    ]
+    assert receipt == [{"case_id": "a" * 64, "version": "b" * 64}]
+    with pytest.raises(IntegrityError):
+        sql(
+            db,
+            """UPDATE feed_attention_digest_deliveries
+          SET case_versions='[{"case_id":"not-a-hash","version":"bad","title":"private"}]'::jsonb""",
+        )
+    assert sql(
+        db, "SELECT relrowsecurity FROM pg_class WHERE relname='feed_attention_digest_deliveries'"
+    )[0]["relrowsecurity"]
+
+
+def test_feed_digest_dispatch_rechecks_owner_source_revision_optout_and_has_generic_copy(
+    feed_digest_db, monkeypatch
+):
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+
+    db = feed_digest_db
+    assert queue_owner_digest(SimpleNamespace(_get_db=lambda: db), "recipient", db.digest_now)
+    event = sql(db, "SELECT * FROM system_push_outbox WHERE source_kind='feed_digest'")[0]
+    with db.engine.begin() as conn:
+        source = pushes._source(conn, event)
+        assert source
+        notification = pushes._notification(conn, event, source)
+        assert notification["request_url"] == "/one/feed"
+        assert notification["body"] == "Open Feed to review your updates."
+        assert set(notification["data"]) == {"digest_id"}
+        assert pushes._source(conn, {**event, "recipient_user_id": "sender"}) is None
+    db.current_digest = []
+    with db.engine.begin() as conn:
+        assert pushes._source(conn, event) is None
+    db.current_digest = [SimpleNamespace(id="a" * 64, material_version="b" * 64, protected=False)]
+    db.digest_store.update_settings(
+        "recipient", digest_enabled=False, default_digest_times=("09:00",)
+    )
+    with db.engine.begin() as conn:
+        assert pushes._source(conn, event) is None
+    # Stored receipt and source proof survive opt-out.
+    assert (
+        sql(db, "SELECT count(*) AS count FROM feed_attention_digest_deliveries")[0]["count"] == 1
+    )
+
+
+def test_feed_digest_preference_retries_are_idempotent_and_concurrent_patches_do_not_lose_updates(
+    feed_digest_db,
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = feed_digest_db.digest_store
+    before = store.load_preferences("recipient", default_digest_times=("09:00",))
+    same = store.update_settings(
+        "recipient",
+        time_zone="UTC",
+        digest_enabled=True,
+        digest_times=list(before.digest_times),
+        default_digest_times=("09:00",),
+    )
+    assert same.schedule_revision == before.schedule_revision
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = [
+            workers.submit(
+                store.update_settings, "recipient", default_digest_times=("09:00",), **patch
+            )
+            for patch in ({"focus_mode": True}, {"digest_times": ["04:12"]})
+        ]
+        for result in results:
+            result.result()
+    after = store.load_preferences("recipient", default_digest_times=("09:00",))
+    assert after.focus_mode and after.digest_times == ("04:12",) and after.digest_enabled
+    assert after.schedule_revision == before.schedule_revision + 2
+    assert not store.load_preferences("sender", default_digest_times=("09:00",)).digest_enabled
+
+
+def test_feed_digest_migration_retains_delivery_state_and_deletion_fence(feed_digest_db):
+    from sqlalchemy.exc import DBAPIError
+
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+
+    db = feed_digest_db
+    assert queue_owner_digest(SimpleNamespace(_get_db=lambda: db), "recipient", db.digest_now)
+    with pytest.raises(DBAPIError, match="feed_digest_has_state"):
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql(
+                (ROOT / "db/migrations/rollback/500_feed_attention_digest.rollback.sql").read_text()
+            )
+    assert (
+        sql(db, "SELECT count(*) AS count FROM feed_attention_digest_deliveries")[0]["count"] == 1
+    )
+    sql(
+        db,
+        "INSERT INTO account_deletion_tombstones(user_id_hash) VALUES('sha256:' || encode(digest('sender','sha256'),'hex'))",
+    )
+    with pytest.raises(IntegrityError) as refused:
+        sql(
+            db,
+            """INSERT INTO feed_attention_digest_deliveries
+          (id,user_id,local_date,slot_time,time_zone,scheduled_for,schedule_revision,case_versions)
+          SELECT gen_random_uuid(),'sender',local_date,slot_time,time_zone,scheduled_for,schedule_revision,case_versions
+          FROM feed_attention_digest_deliveries LIMIT 1""",
+        )
+    assert refused.value.orig.diag.constraint_name == "account_deletion_tombstone_guard"
+
+
+def test_feed_review_metrics_settle_only_verified_sources_once_after_explicit_review(
+    feed_digest_db,
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from hushh_mcp.services.feed_attention_metrics import observe_resolutions, record_review
+    from tests.test_feed_attention_preferences import _event
+
+    db = feed_digest_db
+    pending = _event(
+        "review-source", actionability="approve", state="pending", materiality="decision"
+    )
+    case = SimpleNamespace(needs_you=True, events=[pending], id="a" * 64, material_version="c" * 64)
+    record_review(db, "recipient", case, db.digest_now)
+    record_review(db, "recipient", case, db.digest_now + timedelta(seconds=1))
+    record_review(db, "sender", case, db.digest_now)
+    assert sql(db, "SELECT count(*) AS count FROM feed_attention_decision_metrics")[0]["count"] == 1
+
+    # A still-blocked/uncertain run is not a resolved problem.
+    observe_resolutions(
+        db,
+        "recipient",
+        [replace(pending, state="completed", actionability="act", materiality="blocker")],
+        db.digest_now,
+    )
+    assert (
+        sql(db, "SELECT observed_resolved_at FROM feed_attention_decision_metrics")[0][
+            "observed_resolved_at"
+        ]
+        is None
+    )
+    confirmed = replace(pending, state="approved", actionability="inform", materiality="routine")
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        list(
+            workers.map(
+                lambda _: observe_resolutions(
+                    db, "recipient", [confirmed], db.digest_now + timedelta(seconds=30)
+                ),
+                range(2),
+            )
+        )
+    row = sql(
+        db,
+        "SELECT outcome,EXTRACT(EPOCH FROM observed_resolved_at-reviewed_at) AS seconds FROM feed_attention_decision_metrics",
+    )[0]
+    assert row["outcome"] == "approved" and row["seconds"] == 30
+    assert sql(db, "SELECT count(*) AS count FROM feed_attention_decision_metrics")[0]["count"] == 1
+
+
 def add_devices(db):
     sql(
         db,
@@ -652,3 +879,131 @@ def test_migration_rollback_removes_only_delivery_infrastructure(push_db):
     raw.close()
     assert sql(db, "SELECT count(*) AS n FROM connection_requests")[0]["n"] == 1
     sql(db, "INSERT INTO connection_requests DEFAULT VALUES")
+
+
+def test_feed_digest_zero_state_stays_quiet_and_provider_acceptance_does_not_repeat_unchanged_cases(
+    feed_digest_db,
+):
+    from datetime import timedelta
+
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+
+    db = feed_digest_db
+    reader = SimpleNamespace(_get_db=lambda: db)
+    saved = db.current_digest
+    db.current_digest = []
+    assert queue_owner_digest(reader, "recipient", db.digest_now) is False
+    assert not sql(db, "SELECT id FROM feed_attention_digest_deliveries")
+    db.current_digest = saved
+    add_devices(db)
+    assert queue_owner_digest(reader, "recipient", db.digest_now)
+    assert pushes.dispatch_system_pushes(db) == 1
+    assert db.sent
+    assert (
+        sql(db, "SELECT accepted_at FROM feed_attention_digest_deliveries")[0]["accepted_at"]
+        is not None
+    )
+    sent = len(db.sent)
+    assert pushes.dispatch_system_pushes(db) == 0 and len(db.sent) == sent
+    later = db.digest_now + timedelta(hours=1)
+    db.digest_store.update_settings(
+        "recipient", digest_times=[later.strftime("%H:%M")], default_digest_times=("09:00",)
+    )
+    assert queue_owner_digest(reader, "recipient", later) is False
+    assert len(sql(db, "SELECT id FROM feed_attention_digest_deliveries")) == 1
+
+
+def test_feed_digest_empty_schema_down_path_preserves_base_attention_and_can_replay(feed_digest_db):
+    from hushh_mcp.services.feed_attention_digest import schema_ready
+
+    db = feed_digest_db
+    sql(db, "DELETE FROM feed_attention_settings WHERE user_id='recipient'")
+    raw = db.engine.raw_connection()
+    try:
+        raw.autocommit = True
+        with raw.cursor() as cursor:
+            cursor.execute(
+                (ROOT / "db/migrations/rollback/500_feed_attention_digest.rollback.sql").read_text()
+            )
+    finally:
+        raw.close()
+    with db.engine.begin() as conn:
+        assert not schema_ready(conn)
+    assert sql(db, "SELECT enabled FROM feed_attention_runtime")[0]["enabled"] is True
+    prefs = db.digest_store.update_settings(
+        "recipient", focus_mode=True, default_digest_times=("09:00",)
+    )
+    assert prefs.focus_mode and not prefs.digest_enabled
+    raw = db.engine.raw_connection()
+    try:
+        with raw.cursor() as cursor:
+            cursor.execute((ROOT / "db/migrations/500_feed_attention_digest.sql").read_text())
+        raw.commit()
+    finally:
+        raw.close()
+    with db.engine.begin() as conn:
+        assert schema_ready(conn)
+    assert db.digest_store.load_preferences("recipient", default_digest_times=("09:00",)).focus_mode
+
+
+def test_feed_digest_retained_deleted_owner_is_refused_before_source_read_and_provider(
+    feed_digest_db, monkeypatch
+):
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    db = feed_digest_db
+    assert queue_owner_digest(SimpleNamespace(_get_db=lambda: db), "recipient", db.digest_now)
+    event = sql(db, "SELECT * FROM system_push_outbox WHERE source_kind='feed_digest'")[0]
+    add_devices(db)
+    sql(
+        db,
+        "INSERT INTO account_deletion_tombstones(user_id_hash) VALUES('sha256:' || encode(digest('recipient','sha256'),'hex'))",
+    )
+
+    def forbidden_snapshot(*args, **kwargs):
+        pytest.fail("Deleted owner must be refused before Feed source reads")
+
+    monkeypatch.setattr(FeedAttentionService, "_snapshot", forbidden_snapshot)
+    with db.engine.begin() as conn:
+        assert pushes._source(conn, event) is None
+    pushes.dispatch_system_pushes(db)
+    assert db.sent == []
+    assert (
+        sql(db, "SELECT status FROM system_push_outbox WHERE source_kind='feed_digest'")[0][
+            "status"
+        ]
+        == "suppressed"
+    )
+
+
+def test_feed_digest_old_accepted_versions_survive_more_than_a_thousand_newer_summaries(
+    feed_digest_db,
+):
+    from datetime import timedelta
+
+    from hushh_mcp.services.feed_attention_digest import queue_owner_digest
+
+    db = feed_digest_db
+    reader = SimpleNamespace(_get_db=lambda: db)
+    assert queue_owner_digest(reader, "recipient", db.digest_now)
+    sql(
+        db,
+        "UPDATE feed_attention_digest_deliveries SET accepted_at=now(),created_at=now()-interval '2000 days'",
+    )
+    sql(db, "DELETE FROM system_push_outbox WHERE source_kind='feed_digest'")
+    sql(
+        db,
+        """INSERT INTO feed_attention_digest_deliveries
+      (id,user_id,local_date,slot_time,time_zone,scheduled_for,schedule_revision,case_versions,accepted_at)
+      SELECT gen_random_uuid(),'recipient',CURRENT_DATE-i,'09:00','UTC',now(),1,
+        jsonb_build_array(jsonb_build_object('case_id',encode(digest(i::text,'sha256'),'hex'),'version',repeat('d',64))),now()
+      FROM generate_series(1,1001) i""",
+    )
+    assert not queue_owner_digest(reader, "recipient", db.digest_now + timedelta(days=1))
+    assert (
+        sql(db, "SELECT count(*) AS count FROM system_push_outbox WHERE source_kind='feed_digest'")[
+            0
+        ]["count"]
+        == 0
+    )

@@ -1733,6 +1733,7 @@ async def startup_account_deletion_cleanup_worker() -> None:
 async def startup_feed_attention_push_worker() -> None:
     """Generic, capped pushes for notable feed rows. Off unless explicitly enabled."""
     try:
+        from hushh_mcp.one_feature_settings import one_feed_attention_uat_admitted
         from hushh_mcp.services.feed_attention_push import (
             ENABLE_ENV,
             SWEEP_INTERVAL_SECONDS,
@@ -1740,7 +1741,7 @@ async def startup_feed_attention_push_worker() -> None:
             start_feed_attention_loop,
         )
 
-        if not feed_attention_enabled():
+        if not feed_attention_enabled() and not one_feed_attention_uat_admitted():
             logger.info("startup.feed_attention_push_worker_disabled env=%s", ENABLE_ENV)
             return
         _track_startup_background_task(start_feed_attention_loop())

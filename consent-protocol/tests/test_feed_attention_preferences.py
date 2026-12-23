@@ -3,6 +3,8 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from hushh_mcp.services.feed_attention_policy import (
     AttentionConfig,
     AttentionEvent,
@@ -157,3 +159,90 @@ def test_acceptance_7_controls_hide_card_preserve_proof_and_resurface_only_on_ma
     snoozed = [AttentionFeedback("snooze", first.id, until=NOW + timedelta(days=30))]
     assert select_attention([item], snoozed, NOW, CONFIG).visible == []
     assert len(select_attention([item], snoozed, NOW + timedelta(days=31), CONFIG).visible) == 1
+
+
+@pytest.mark.parametrize(
+    ("instant", "zone", "slot", "expected"),
+    [
+        ("2026-12-23T03:35:00+00:00", "Asia/Kolkata", "09:00", "2026-12-23T03:30:00+00:00"),
+        ("2026-03-08T07:05:00+00:00", "America/New_York", "02:30", "2026-03-08T07:00:00+00:00"),
+        ("2026-11-01T05:35:00+00:00", "America/New_York", "01:30", "2026-11-01T05:30:00+00:00"),
+        ("2026-11-01T06:35:00+00:00", "America/New_York", "01:30", "2026-11-01T06:30:00+00:00"),
+    ],
+)
+def test_digest_slots_use_owner_zone_and_coalesce_dst_without_changing_slot_identity(
+    instant, zone, slot, expected
+):
+    from hushh_mcp.services.feed_attention_digest import due_slot
+
+    now = datetime.fromisoformat(instant)
+    due = due_slot(
+        now, AttentionPreferences(time_zone=zone, digest_enabled=True, digest_times=(slot,))
+    )
+    assert due.slot_time == slot and due.scheduled_for == datetime.fromisoformat(expected)
+    assert due.local_date.isoformat() == instant[:10]
+
+
+def test_digest_is_explicit_opt_in_quiet_and_bounded_catchup_with_no_burst():
+    from hushh_mcp.services.feed_attention_digest import due_slot
+
+    now = datetime(2026, 12, 23, 3, 35, tzinfo=timezone.utc)
+    prefs = AttentionPreferences(time_zone="Asia/Kolkata", digest_times=("08:55", "09:00"))
+    assert due_slot(now, prefs) is None
+    prefs = replace(prefs, digest_enabled=True)
+    assert due_slot(now, prefs).slot_time == "09:00"
+    assert due_slot(now + timedelta(minutes=30), prefs) is None
+    assert due_slot(now, replace(prefs, focus_mode=True)) is None
+    assert due_slot(now, replace(prefs, quiet_hours_start="22:00", quiet_hours_end="10:00")) is None
+    with pytest.raises(ValueError):
+        due_slot(now, replace(prefs, time_zone="Not/AZone"))
+
+
+def test_quiet_hours_and_context_use_saved_zone_and_enabled_digests_hold_tier_two_outcomes():
+    now = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)  # 05:30 in India
+    prefs = AttentionPreferences(
+        time_zone="Asia/Kolkata", quiet_hours_start="22:00", quiet_hours_end="07:00"
+    )
+    result = select_attention([_event()], [], now, CONFIG, preferences=prefs)
+    assert not result.visible and result.digest
+    result = select_attention(
+        [_event()], [], NOW, CONFIG, preferences=AttentionPreferences(digest_enabled=True)
+    )
+    assert not result.visible and result.digest
+    result = select_attention(
+        [_event()],
+        [],
+        NOW,
+        CONFIG,
+        preferences=AttentionPreferences(
+            digest_enabled=True, subagent_tiers={"location": "workspace"}
+        ),
+    )
+    assert not result.visible and not result.digest and result.suppressed
+
+
+@pytest.mark.asyncio
+async def test_digest_shutdown_stops_and_drains_its_mutating_thread(monkeypatch):
+    import asyncio
+    import threading
+
+    from hushh_mcp.services import feed_attention_digest, feed_attention_push
+
+    started, finished = threading.Event(), threading.Event()
+    saw_stop = []
+
+    def sweep(**options):
+        started.set()
+        saw_stop.append(options["stop_event"].wait(2))
+        finished.set()
+        return 0
+
+    monkeypatch.setattr(feed_attention_digest, "run_digest_sweep", sweep)
+    task = asyncio.create_task(
+        feed_attention_push._digest_tick(feed_attention_digest.DigestSweepCursor())
+    )
+    assert await asyncio.to_thread(started.wait, 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert saw_stop == [True] and finished.is_set()

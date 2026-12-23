@@ -10,11 +10,17 @@ import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { FeedAttentionView } from "@/components/feed/feed-attention-view";
+import { FeedAttentionPreferences } from "@/components/feed/feed-attention-preferences";
+import { attentionPreview } from "@/lib/feed/attention-preview";
+import type { AttentionCase, AttentionPreferences } from "@/lib/services/feed-attention-service";
 import { FeedPage } from "@/components/feed/feed-page";
 const mocks = feedPageTestMocks();
 import { CacheService } from "@/lib/services/cache-service";
 
 beforeEach(() => {
+  mocks.attentionPreferences.mockReset();
+  mocks.attentionUpdatePreferences.mockReset();
+  mocks.attentionDeletePreference.mockReset();
   CacheService.getInstance().clear();
   mocks.resourceMissing = false;
   mocks.historyLoading = false;
@@ -24,6 +30,70 @@ beforeEach(() => {
   mocks.progressLoading = false;
   mocks.progressError = null;
   mocks.attentionCapabilities.mockResolvedValue({ enabled: false, admitted: false, revision: "off", policy_revision: "test" });
+});
+
+it("caps the composed preview, preserves protected blockers and deduplicates operation aliases", () => {
+  const cases = Array.from({ length: 12 }, (_, index) => ({ id: `case-${index}`, protected: false }) as AttentionCase);
+  const action = (id: string, operationKeys: string[] = [], protect = false) => ({ id, operationKey: id,
+    operationKeys, protected: protect } as FeedActionable);
+  const pending = [action("first", ["shared"]), action("second", ["shared"]),
+    ...Array.from({ length: 20 }, (_, index) => action(`request-${index}`)), action("failed-run", [], true)];
+  const preview = attentionPreview(cases, cases.slice(0, 3), pending, 7);
+  expect(preview.needs.length + preview.actions.filter(item => !item.protected).length + preview.items.length).toBe(7);
+  expect(preview.actions.some(item => item.id === "failed-run")).toBe(true);
+  expect(preview.inventory.filter(item => item.operationKeys?.includes("shared"))).toHaveLength(1);
+  expect(preview.inventory).toHaveLength(22);
+  expect(preview.hiddenActions).toBeGreaterThan(0);
+});
+
+it("saves explicit notification preferences, paired local quiet hours and serialized optimistic changes", async () => {
+  let stored: AttentionPreferences = { digest_times: ["09:00", "14:00", "19:00"],
+    quiet_hours_start: null, quiet_hours_end: null, focus_mode: false, subagent_tiers: {},
+    favourite_people: [], favourite_circles: [], muted: [], time_zone: "Asia/Kolkata",
+    digest_enabled: false, digest_available: true };
+  mocks.attentionPreferences.mockImplementation(async () => stored);
+  mocks.attentionUpdatePreferences.mockImplementation(async (_scope, _owner, patch) => {
+    stored = { ...stored, ...patch }; return stored;
+  });
+  const view = render(<FeedAttentionPreferences owner="feed-user" getToken={async () => "memory-only"}
+    isCurrent={() => true} onChanged={async () => undefined} onDisabled={vi.fn()} />);
+  const focus = await screen.findByRole("button", { name: "Focus mode" });
+  expect(mocks.attentionUpdatePreferences).not.toHaveBeenCalled();
+  fireEvent.click(focus);
+  expect(focus).toHaveAttribute("aria-pressed", "true");
+  expect(focus).toBeEnabled();
+  fireEvent.click(focus);
+  expect(focus).toHaveAttribute("aria-pressed", "false");
+  await waitFor(() => expect(mocks.attentionUpdatePreferences).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save quiet hours" })).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("Quiet hours start"), { target: { value: "22:00" } });
+  fireEvent.change(screen.getByLabelText("Quiet hours end"), { target: { value: "22:00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("different start and end");
+  expect(mocks.attentionUpdatePreferences).toHaveBeenCalledTimes(2);
+  fireEvent.change(screen.getByLabelText("Quiet hours end"), { target: { value: "07:00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save quiet hours" }));
+  await waitFor(() => expect(mocks.attentionUpdatePreferences).toHaveBeenCalledWith(expect.anything(), "feed-user",
+    { quiet_hours_start: "22:00", quiet_hours_end: "07:00", time_zone: "Asia/Kolkata" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Scheduled summaries" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Scheduled summaries" }));
+  await waitFor(() => expect(mocks.attentionUpdatePreferences).toHaveBeenCalledWith(expect.anything(), "feed-user",
+    { digest_enabled: true, time_zone: "Asia/Kolkata" }));
+  view.unmount();
+});
+
+it("does not render a retired owner's late preference response", async () => {
+  let finish!: (value: AttentionPreferences) => void;
+  let current = true;
+  mocks.attentionPreferences.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const view = render(<FeedAttentionPreferences owner="feed-user" getToken={async () => "memory-only"}
+    isCurrent={() => current} onChanged={async () => undefined} onDisabled={vi.fn()} />);
+  await waitFor(() => expect(mocks.attentionPreferences).toHaveBeenCalled());
+  current = false;
+  await act(async () => finish({ digest_times: ["09:00"], quiet_hours_start: null,
+    quiet_hours_end: null, focus_mode: true, subagent_tiers: {}, favourite_people: [], favourite_circles: [], muted: [] }));
+  expect(screen.queryByRole("button", { name: "Focus mode" })).not.toBeInTheDocument();
+  view.unmount();
 });
 
 it("never acknowledges a hidden legacy page while attention admission is pending or enabled", async () => {

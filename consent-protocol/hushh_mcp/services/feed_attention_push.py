@@ -369,11 +369,42 @@ async def run_feed_attention_sweep(
     return counts
 
 
+async def _digest_tick(cursor) -> int:
+    import threading
+
+    from hushh_mcp.services.feed_attention_digest import run_digest_sweep
+
+    stop = threading.Event()
+    worker = asyncio.create_task(
+        asyncio.to_thread(run_digest_sweep, stop_event=stop, cursor=cursor)
+    )
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancellation:
+        stop.set()
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not worker.cancelled():
+            try:
+                worker.result()
+            except Exception as exc:
+                logger.warning("feed.digest_shutdown_error error_type=%s", type(exc).__name__)
+        raise cancellation
+
+
 async def _feed_attention_loop(store: FeedAttentionStore, interval_seconds: float) -> None:
+    from hushh_mcp.services.feed_attention_digest import DigestSweepCursor
+
+    cursor = DigestSweepCursor()
     logger.info("one.feed_attention_loop_started interval_s=%s", interval_seconds)
     while True:
         try:
-            counts = await run_feed_attention_sweep(store=store)
+            counts = await run_feed_attention_sweep(store=store) if feed_attention_enabled() else {}
             if any(counts.values()):
                 logger.info(
                     "one.feed_attention_sweep sent=%s throttled=%s no_device=%s",
@@ -381,6 +412,9 @@ async def _feed_attention_loop(store: FeedAttentionStore, interval_seconds: floa
                     counts["throttled"],
                     counts["no_device"],
                 )
+            queued = await _digest_tick(cursor)
+            if queued:
+                logger.info("feed.digest_queued count=%s", queued)
         except asyncio.CancelledError:
             return
         except Exception as error:  # noqa: BLE001 - a sweep failure must not end the loop

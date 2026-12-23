@@ -1097,7 +1097,7 @@ function FeedPageSession({
               </section>
             ) : null}
 
-            {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
+            {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView key={`attention:${userId}:${sessionGeneration}`} owner={userId} active={surfaceActive} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
             {!searchingActivity && attention.mode !== "attention" ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />

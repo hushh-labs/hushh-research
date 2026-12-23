@@ -30,6 +30,9 @@ export function feedAttentionTapTarget(
   const type = String(data?.type || "")
     .trim()
     .toLowerCase();
+  // A scheduled summary opens Feed; it must never impersonate a pushed numeric
+  // row or start a generated chat turn.
+  if (type === "feed_digest") return ROUTES.ONE_FEED;
   if (type !== FEED_ATTENTION_NOTIFICATION_TYPE) return null;
   const itemId = String(data?.feed_item_id || "").trim();
   // Without a usable id the durable Feed row is still the honest place to land.

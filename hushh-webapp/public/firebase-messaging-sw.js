@@ -202,6 +202,7 @@ function isSilentNotification(data) {
 }
 
 function notificationTapTarget(data) {
+  if (String(data?.type || "").trim().toLowerCase() === "feed_digest") return "/one/feed";
   if (data?.type === "scheduled_run_update") {
     const scheduleId = data.schedule_id;
     const occurrenceId = data.occurrence_id;

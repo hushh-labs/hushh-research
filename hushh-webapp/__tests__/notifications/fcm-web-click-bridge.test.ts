@@ -238,6 +238,10 @@ describe("web system-notification click bridge", () => {
     ).toBe("/one/feed");
   });
 
+  it("opens a scheduled summary in Feed without starting a generated chat turn", () => {
+    expect(buildNotificationTapTarget({ type: "feed_digest", digest_id: "opaque", feed_item_id: "4812", deep_link: "https://evil.example" })).toBe("/one/feed");
+  });
+
   it("accepts Feed navigation and acknowledges the matching click id", async () => {
     await prepareFCMListeners();
     const postMessage = vi.fn();

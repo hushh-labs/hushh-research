@@ -1,10 +1,20 @@
 """Participant-scoped joins for the read-only Feed projection."""
 
 from hushh_mcp.services.feed_group_queries import _GROUPED_FEED_PAGE_SELECT
-from hushh_mcp.services.feed_source_context import _uuid
+from hushh_mcp.services.feed_source_context import _integer, _uuid
 
 AUTHORITIES = {
     "account_deletion_tombstones": {"user_id_hash"},
+    "consent_audit": {"id", "user_id", "request_id", "action", "scope", "issued_at"},
+    "scope_commerce_purchases": {
+        "purchase_id",
+        "request_id",
+        "owner_user_id",
+        "payer_user_id",
+        "machine_scope",
+        "status",
+        "erased_at",
+    },
     "connection_requests": {"id", "requester_user_id", "addressee_user_id", "status"},
     "advisor_review_requests": {"id", "owner_user_id", "advisor_user_id", "status", "expires_at"},
     "drive_share_requests": {"request_id", "user_id", "recipient_user_id", "status", "expires_at"},
@@ -51,9 +61,14 @@ def _projection(columns):
           AND :user_id IN(attention_location_grant.owner_user_id,attention_location_grant.recipient_user_id)""")
         location_select = """CASE WHEN attention_location_grant.id IS NOT NULL THEN jsonb_build_object(
           'operation_id',to_jsonb(attention_location_grant)->'metadata'->>'client_operation_id',
+          'id',attention_location_grant.id::text,
           'owner',attention_location_grant.owner_user_id=:user_id,
-          'expires_at',to_jsonb(attention_location_grant)->>'expires_at') ELSE '{}'::jsonb END AS attention_location"""
+          'active',attention_location_grant.status='active' AND (attention_location_grant.expires_at IS NULL OR attention_location_grant.expires_at>now()),
+          'kind',COALESCE(to_jsonb(attention_location_grant)->'metadata'->>'share_kind','share'),
+          'expires_at',to_jsonb(attention_location_grant)->>'expires_at',
+          'circle_id',to_jsonb(attention_location_grant)->>'source_circle_id') ELSE '{}'::jsonb END AS attention_location"""
     _join_requests(columns, joins, facts)
+    _join_consent(columns, joins, facts)
     return peer_select, location_select, joins, facts
 
 
@@ -108,8 +123,42 @@ def _join_requests(columns, joins, facts):
           'person',CASE WHEN {alias}.{participants[0]}=:user_id THEN {alias}.{participants[1]} ELSE {alias}.{participants[0]} END,
           'expires_at',{expires},'revision',COALESCE(to_jsonb({alias})->>'revision',''),
           'created_at',to_jsonb({alias})->>'created_at',
+          'requested_access_days',to_jsonb({alias})->'requested_access_days',
+          'approved_access_days',to_jsonb({alias})->'approved_access_days',
+          'access_expires_at',to_jsonb({alias})->>'access_expires_at',
           'price',COALESCE(to_jsonb({alias})->>'quoted_amount_cents',to_jsonb({alias})->>'agreed_amount_cents',to_jsonb({alias})->>'amount_cents',''),
           'negotiation',COALESCE(to_jsonb({alias})->>'negotiation_state','')) ELSE '{{}}'::jsonb END""")
+
+
+def _join_consent(columns, joins, facts):
+    if not AUTHORITIES["consent_audit"] <= columns.get("consent_audit", set()):
+        return
+    joins.append(f"""LEFT JOIN consent_audit attention_consent
+      ON f.source_domain='consent' AND attention_consent.id={_integer("f.source_row_id")}
+      AND attention_consent.user_id=:user_id
+      LEFT JOIN LATERAL (SELECT c.* FROM consent_audit c
+        WHERE c.user_id=attention_consent.user_id AND c.request_id=attention_consent.request_id
+          AND c.scope=attention_consent.scope AND c.action IN ('REQUESTED','CONSENT_PAID_APPROVED',
+            'CONSENT_PAID_FUNDED','CONSENT_GRANTED','CONSENT_DENIED','REVOKED','CANCELLED','TIMEOUT')
+        ORDER BY c.issued_at DESC,c.id DESC LIMIT 1) attention_consent_latest ON TRUE""")
+    purchase = "'{}'::jsonb"
+    if AUTHORITIES["scope_commerce_purchases"] <= columns.get("scope_commerce_purchases", set()):
+        joins.append("""LEFT JOIN LATERAL (SELECT p.* FROM scope_commerce_purchases p
+          WHERE p.owner_user_id=:user_id AND p.request_id=attention_consent.request_id
+            AND p.machine_scope=attention_consent.scope AND p.erased_at IS NULL
+          ORDER BY p.purchase_id LIMIT 1) attention_purchase ON TRUE""")
+        purchase = """CASE WHEN attention_purchase.purchase_id IS NOT NULL THEN jsonb_build_object(
+          'status',attention_purchase.status,'purchase_id',attention_purchase.purchase_id::text,
+          'price_cents',to_jsonb(attention_purchase)->'price_cents',
+          'fee_micro_usd',to_jsonb(attention_purchase)->'fee_micro_usd',
+          'refunded_cents',to_jsonb(attention_purchase)->'refunded_cents',
+          'earnings_settled_at',to_jsonb(attention_purchase)->>'earnings_settled_at',
+          'expires_at',to_jsonb(attention_purchase)->>'expires_at',
+          'activation_at',to_jsonb(attention_purchase)->>'activation_at') ELSE '{}'::jsonb END"""
+    facts.append(f"""CASE WHEN attention_consent_latest.id IS NOT NULL THEN jsonb_build_object(
+      'authority','consent_audit','id',attention_consent.request_id,
+      'state',attention_consent_latest.action,'scope',attention_consent.scope,
+      'recorded_at',attention_consent_latest.issued_at,'purchase',({purchase})) ELSE '{{}}'::jsonb END""")
 
 
 def read_source_rows(reader, owner: str) -> list[dict]:

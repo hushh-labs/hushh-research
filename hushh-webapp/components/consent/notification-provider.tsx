@@ -1860,6 +1860,13 @@ export function ConsentNotificationProvider({
         return;
       }
 
+      if (msgType === "feed_digest") {
+        if (!applicationOwnerId || data.user_id !== applicationOwnerId) return;
+        detail.accepted = true;
+        dispatchFeedStateChanged("arrived");
+        return;
+      }
+
       if (msgType === "scheduled_run_update") {
         const target = scheduledRunNotificationTarget(data);
         const deliveryId = notificationEventDedupKey(msgType, data);

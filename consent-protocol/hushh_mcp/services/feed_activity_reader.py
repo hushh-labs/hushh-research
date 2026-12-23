@@ -93,6 +93,39 @@ class FeedActivityReader:
             "state_source": "recorded_domain_outcomes",
         }
 
+    def operation_histories(self, user_id: str, *, item_ids: list[int]) -> dict[str, Any]:
+        """Bounded recorded milestones across one grouped intent's authorized sources."""
+        identities = list(dict.fromkeys(item_ids))
+        if (
+            not identities
+            or len(identities) > 1000
+            or any(type(value) is not int or not 0 < value < 2**63 for value in identities)
+        ):
+            raise ValueError("Invalid operation receipt selection")
+        rows = (
+            self._db.execute_raw(
+                self._cte
+                + """
+          , history_targets AS (
+            SELECT DISTINCT current.thread_key,current.last_dismissed_id
+            FROM keyed target JOIN grouped current ON current.thread_key=target.thread_key
+            WHERE target.id=ANY(CAST(:item_ids AS bigint[])) AND target.dismissed_at IS NULL
+              AND (current.last_dismissed_id IS NULL OR target.id>current.last_dismissed_id)
+          )
+          SELECT milestone.* FROM keyed milestone JOIN history_targets t ON t.thread_key=milestone.thread_key
+          WHERE milestone.dismissed_at IS NULL AND (t.last_dismissed_id IS NULL OR milestone.id>t.last_dismissed_id)
+          ORDER BY milestone.created_at DESC,milestone.id DESC LIMIT 101
+        """,
+                {"user_id": user_id, "item_ids": identities},
+            ).data
+            or []
+        )  # nosec B608 -- canonical owner-scoped CTE, bound IDs.
+        return {
+            "milestones": [self._item(row, user_id) for row in self._photos(user_id, rows[:100])],
+            "more_milestones": len(rows) > 100,
+            "state_source": "recorded_domain_outcomes",
+        }
+
     def attention_items(self, user_id: str, item_ids: list[int]) -> dict[str, dict[str, Any]]:
         """Only currently admitted unread representatives may produce attention.
 

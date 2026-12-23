@@ -13,10 +13,20 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 Actionability = Literal["act", "approve", "inform"]
 Materiality = Literal["decision", "change", "outcome", "requested_result", "blocker", "routine"]
 FeedbackKind = Literal["dismiss", "mute_person", "mute_category", "not_interested", "snooze"]
+
+
+def validated_zone(value: str) -> ZoneInfo:
+    if not isinstance(value, str) or not 1 <= len(value) <= 64:
+        raise ValueError("Invalid time zone")
+    try:
+        return ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("Invalid time zone") from None
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,9 @@ class AttentionPreferences:
     subagent_tiers: dict[str, SubagentTierDefault] = field(default_factory=dict)
     favourite_people: frozenset[str] = frozenset()
     favourite_circles: frozenset[str] = frozenset()
+    time_zone: str | None = None
+    digest_enabled: bool = False
+    schedule_revision: int = 1
 
 
 def _in_quiet_hours(now: datetime, start: str | None, end: str | None) -> bool:
@@ -383,7 +396,7 @@ def _is_favourite(case: AttentionCase, prefs: AttentionPreferences) -> bool:
     for row in case.events:
         if row.person_key and row.person_key in prefs.favourite_people:
             return True
-        if row.object_id and row.object_id in prefs.favourite_circles:
+        if (row.proof.get("circle_key") or row.object_id) in prefs.favourite_circles:
             return True
     return False
 
@@ -474,6 +487,8 @@ def select_attention(
     effect on eligibility, proof, source actions or the full Needs-you inventory.
     """
     prefs = preferences or AttentionPreferences(digest_times=config.digest_times)
+    if prefs.time_zone:
+        now = now.astimezone(validated_zone(prefs.time_zone))
     quiet = prefs.focus_mode or _in_quiet_hours(now, prefs.quiet_hours_start, prefs.quiet_hours_end)
     result = AttentionSelection()
     buckets: dict[str, list[AttentionCase]] = defaultdict(list)
@@ -493,6 +508,9 @@ def select_attention(
         if not case.protected:
             if subagent_pref == "workspace":
                 result.suppressed.append(case.id)
+                continue
+            if prefs.digest_enabled and case.tier == 2:
+                deferred_digest.append(case)
                 continue
             if subagent_pref == "digest":
                 deferred_digest.append(case)
