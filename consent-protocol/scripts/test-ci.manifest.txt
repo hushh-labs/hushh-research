@@ -1453,6 +1453,7 @@ tests/test_morphy_a2ui_catalog.py
 tests/test_finance_pr1c_in_pod_mirrors.py
 tests/test_finance_turnaround_10747.py
 tests/services/test_sandbox_request_timing.py
+tests/services/test_muse_mail_draft_and_send.py
 tests/test_pod_command_proposals.py
 tests/test_pod_connector_advert.py
 tests/test_pod_connector_credential_seal.py

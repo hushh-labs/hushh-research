@@ -330,6 +330,14 @@ async def local_grounding(owner_user_id: str, *, log: Any = None) -> Optional[st
         summary = (summaries.get(domain) or {}).get("readable_summary")
         if summary:
             lines.append(f"{domain}: {summary}")
+    from hushh_mcp.services.pod_memory_document import current_deletion_fence  # noqa: PLC0415
+
+    # A summary can be older than a deletion, and nothing rewrites it. An unreadable
+    # fence matches every line, so none is used.
+    fence = await current_deletion_fence(
+        owner_user_id, hushh_id=str(getattr(store._log, "_owner_id", "") or ""), log=store._log
+    )
+    lines = [line for line in lines if fence is None or not fence.matches_text(line)]
     if not lines:
         return None
 

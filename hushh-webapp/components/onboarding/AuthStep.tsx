@@ -853,6 +853,12 @@ export function AuthStep({
       directiveId: context?.directiveId ?? null,
     }),
   );
+  useLocalOnboardingActionHandler("auth.sign_in_microsoft", (_slots, context) =>
+    handleProviderLogin("microsoft", {
+      initiator: "voice_confirmation",
+      directiveId: context?.directiveId ?? null,
+    }),
+  );
   useLocalOnboardingActionHandler("onboarding.back_to_intro", returnToWelcome);
   // Terms and Privacy Policy are ordinary pages. Voice takes the same
   // same-tab navigation the footer links do; Back returns to sign-in.
@@ -873,12 +879,14 @@ export function AuthStep({
     };
   });
 
+  // Microsoft sign-in has no native bridge, so phones neither show nor offer it.
+  const microsoftOffered = isWeb();
   usePublishVoiceSurfaceMetadata(
     {
       screenId: "login",
       title: "Sign in to One",
       purpose:
-        "This is the sign-in screen. Help the person sign in with Apple or Google so they can open their private vault. Terms and Privacy Policy open as their own pages.",
+        `This is the sign-in screen. Help the person sign in with ${microsoftOffered ? "Apple, Google or Microsoft" : "Apple or Google"} so they can open their private vault. Terms and Privacy Policy open as their own pages.`,
       actions: [
         ...(!browserHandoff && !providerBusy && !emailExpanded
           ? [
@@ -894,6 +902,16 @@ export function AuthStep({
                 label: "Continue with Apple",
                 purpose: "Open the Apple sign-in popup.",
               },
+              ...(microsoftOffered
+                ? [
+                    {
+                      id: "auth.sign_in_microsoft",
+                      actionId: "auth.sign_in_microsoft",
+                      label: "Continue with Microsoft",
+                      purpose: "Open the Microsoft sign-in popup.",
+                    },
+                  ]
+                : []),
             ]
           : []),
         {
@@ -937,6 +955,17 @@ export function AuthStep({
                 actionId: "auth.sign_in_apple",
                 role: "button",
               },
+              ...(microsoftOffered
+                ? [
+                    {
+                      id: "auth_microsoft",
+                      label: "Continue with Microsoft",
+                      purpose: "Open the Microsoft sign-in popup.",
+                      actionId: "auth.sign_in_microsoft",
+                      role: "button",
+                    },
+                  ]
+                : []),
             ]
           : []),
         {
@@ -1025,7 +1054,7 @@ export function AuthStep({
 
   const showReviewer = shouldAutoAuthenticateReviewer(nativeTestConfig) && nativeReviewerVisible;
 
-  if (isWeb()) {
+  if (microsoftOffered) {
     authOptions.push({
       id: "microsoft", label: "Continue with Microsoft",
       icon: <span aria-hidden="true" className={cn("grid size-6 grid-cols-2 gap-[2px]", lightStyles.microsoftProviderIcon)}>
@@ -1151,7 +1180,7 @@ export function AuthStep({
                       void option.onClick();
                     }}
                     disabled={providerBusy}
-                    voiceControlId={option.id === "microsoft" ? undefined : `auth_${option.id}`}
+                    voiceControlId={`auth_${option.id}`}
                     className={cn(
                       option.id === "apple" ? APPLE_BTN_CLASS : GOOGLE_BTN_CLASS,
                       lightStyles.providerButton,

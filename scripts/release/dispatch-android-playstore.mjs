@@ -47,6 +47,7 @@ export function parseArgs(argv) {
   const options = {
     backendTarget: "stage_dark",
     track: "internal",
+    releaseStatus: "completed",
     sha: null,
     dryRun: false,
     changesNotSentForReview: false,
@@ -78,6 +79,12 @@ export function parseArgs(argv) {
       case "--changes-not-sent-for-review":
         options.changesNotSentForReview = true;
         break;
+      case "--release-status":
+        options.releaseStatus = argv[++index] ?? "";
+        if (!["completed", "draft"].includes(options.releaseStatus)) {
+          fail("Release status must be completed or draft.");
+        }
+        break;
       case "--notes":
         options.notes = argv[++index] ?? "";
         break;
@@ -88,7 +95,7 @@ export function parseArgs(argv) {
       case "-h":
         console.log(
           "Usage: node scripts/release/dispatch-android-playstore.mjs " +
-            "[--backend <stage_dark|uat|production>] [--track <internal|internalsharing|production>] [--sha <green-main-sha>] [--dry-run] [--changes-not-sent-for-review] [--notes <text>] [--no-watch]",
+            "[--backend <stage_dark|uat|production>] [--track <internal|internalsharing|production>] [--release-status <completed|draft>] [--sha <green-main-sha>] [--dry-run] [--changes-not-sent-for-review] [--notes <text>] [--no-watch]",
         );
         process.exit(0);
         break;
@@ -156,13 +163,20 @@ export function requireCompletedRelease(result, runId) {
 
 export function validateReleaseTarget(options) {
   const backendTarget = options.backendTarget ?? "stage_dark";
+  const releaseStatus = options.releaseStatus ?? "completed";
   if (!BACKEND_TARGETS.includes(backendTarget)) {
     throw new Error(`Unsupported backend target: ${backendTarget}`);
+  }
+  if (!["completed", "draft"].includes(releaseStatus)) {
+    throw new Error(`Unsupported release status: ${releaseStatus}`);
   }
   if (options.track === "production" && !options.dryRun && backendTarget !== "production") {
     throw new Error(
       `Public Android upload is blocked unless backend_target=production (got ${backendTarget}). Verify production routing and legacy customer data transition first.`,
     );
+  }
+  if (options.track === "production" && !options.dryRun && releaseStatus === "draft") {
+    throw new Error("Refusing draft release_status on public production track.");
   }
 }
 
@@ -224,6 +238,7 @@ async function main() {
   const inputs = {
     backend_target: options.backendTarget,
     track: options.track,
+    release_status: options.releaseStatus,
     sha,
     dry_run: String(options.dryRun),
     changes_not_sent_for_review: String(options.changesNotSentForReview),

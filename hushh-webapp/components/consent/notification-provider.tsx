@@ -41,6 +41,7 @@ import { Capacitor } from "@capacitor/core";
 import { useVault } from "@/lib/vault/vault-context";
 import { type PendingConsent } from "@/lib/consent";
 import { consentInformationLabel } from "@/lib/consent/consent-owner-copy";
+import { buildConsentRequestSheetHref } from "@/lib/consent/consent-decision-contract";
 import {
   IncomingConsentChatBanner,
   type IncomingConsentBannerItem,
@@ -2776,10 +2777,18 @@ export function ConsentNotificationProvider({
     >
       <IncomingConsentChatBanner
         item={chatShortcutBanner}
-        onReviewInChat={(banner) => {
+        onReview={(banner) => {
           setChatShortcutBanner(null);
+          const from =
+            pathname && !isConsentWorkspaceRoute(pathname)
+              ? pathname
+              : undefined;
           router.push(
-            `${ROUTES.HOME}?focusConsentRequest=${encodeURIComponent(banner.requestId)}`,
+            buildConsentRequestSheetHref({
+              requestId: banner.requestId,
+              bundleId: banner.bundleId,
+              from,
+            }),
           );
         }}
         onDismiss={() => setChatShortcutBanner(null)}
