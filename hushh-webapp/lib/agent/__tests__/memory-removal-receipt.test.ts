@@ -128,6 +128,15 @@ describe("what the app says after One is asked to forget something", () => {
     expect(toasts()).toEqual([]);
   });
 
+  it("says it in a few words with a way to Memory when that chat is not open", async () => {
+    closeChat();
+    mocks.pod.mockImplementation(async () => new Response("{}", { status: 404 }));
+    await say("Forget my favourite flower", forget);
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledExactlyOnceWith(
+      "Removed, but your private agent hasn't confirmed it yet.",
+      { action: expect.objectContaining({ label: "Open Memory" }) }));
+  });
+
   it("says so once when the removal could not be saved", async () => {
     await say("Forget my favourite flower", () => { throw new Error("offline"); });
     await vi.waitFor(() => expect(said).toHaveLength(1));
