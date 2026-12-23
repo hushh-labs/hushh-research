@@ -22,7 +22,7 @@ import type { PreVaultOnboardingAnswers } from "@/lib/services/pre-vault-onboard
 
 // Unresolved onboarding opens One's value-first conversational A2UI setup at
 // `/one/setup` (silently provisioning the default private workspace while
-// keeping `/one/setup/cloud` reachable via Advanced hosting).
+// keeping `/one/setup/cloud` reachable via Hosting settings).
 const PRE_VAULT_ROUTE = ROUTES.ONE_SETUP;
 // The canonical post-auth landing is the root Chat workspace. `/one` remains
 // an explicit dashboard destination; it must not win over an organic login.

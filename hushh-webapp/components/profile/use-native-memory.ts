@@ -317,8 +317,8 @@ export function useNativeMemory(model: NativeMemoryModel) {
       model.connections.length ? model.connections.map(connection => action(`connection:${connection.id}`, connection.requesterLabel, () => model.openConnection(connection.id),
         { detail: `${connection.accessCount} active access point${connection.accessCount === 1 ? "" : "s"} · ${connection.domains.join(" · ")}`, chevron: true })) : read("sharing-empty", "No active access right now");
     content.push(action("sharing-location", "Location sharing", () => model.navigate(ROUTES.ONE_LOCATION), { chevron: true }),
-      action("sharing-consents", "Consent Center", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
-    page("memory-sharing", "Access & sharing", content);
+      action("sharing-consents", "Access", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
+    page("memory-sharing", "Memory sharing", content);
     if (model.detail.startsWith("connection:")) {
       const connection = model.selectedConnection;
       const content: NativeDrawerRow[] = [];
@@ -326,7 +326,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
       else for (const grant of connection.grants) {
         content.push(...field(`grant:${grant.id}`, grant.domainTitle, grant.readableAccessLabel));
         content.push(...field(`grant-expiry:${grant.id}`, "Expires", formatPkmTimestamp(grant.expiresAt)));
-        content.push(action(`grant-revoke:${grant.id}`, "Revoke this access category", () => change(value => ({ ...value,
+        content.push(action(`grant-revoke:${grant.id}`, "Stop sharing", () => change(value => ({ ...value,
           confirmation: { kind: "grant", key: grant.id, privacy: nativePrivacyObservation().state!.generation } })), { destructive: true }));
       }
       page("memory-connection", connection?.requesterLabel || "Connection access", content);
@@ -338,10 +338,10 @@ export function useNativeMemory(model: NativeMemoryModel) {
     const entity = previewEntities(model.preview.presentation).find(item => item.key === selection.key && item.entity.deletable)?.entity;
     const grant = model.selectedConnection?.grants.find(item => item.id === selection.key);
     const eligible = selection.privacy === nativePrivacyObservation().state?.generation && (selection.kind === "entity" ? !!entity : !!grant);
-    page("memory-confirm", selection.kind === "entity" ? "Remove saved entry?" : "Revoke access?", [
-      ...read("confirmation-copy", selection.kind === "entity" ? "Remove this saved entry from Memory?" : `${model.selectedConnection?.requesterLabel || "They"} can no longer see ${grant?.readableAccessLabel || "this"} once you stop. Access stops right away. Past use stays in History.`),
+    page("memory-confirm", selection.kind === "entity" ? "Remove saved entry?" : "Stop sharing?", [
+      ...read("confirmation-copy", selection.kind === "entity" ? "Remove this saved entry from Memory?" : `${model.selectedConnection?.requesterLabel || "They"} can no longer see ${grant?.readableAccessLabel || "this"} once you stop. You have 5 seconds to undo. Past use stays in History.`),
       ...(local.outcome ? read("confirmation-outcome", local.outcome) : []),
-      action("confirmation-submit", visit.pending ? "Updating…" : selection.kind === "entity" ? "Remove" : "Revoke access", async () => {
+      action("confirmation-submit", visit.pending ? "Updating…" : selection.kind === "entity" ? "Remove" : "Stop sharing", async () => {
         if (!eligible || visit.pending || nativePrivacyObservation().state?.generation !== selection.privacy) return;
         visit.pending = true; change(value => ({ ...value }));
         try {

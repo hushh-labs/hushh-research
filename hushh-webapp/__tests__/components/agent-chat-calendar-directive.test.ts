@@ -14,7 +14,7 @@ import {
 } from "@/components/agent/agent-chat-workspace";
 import { applyA2uiMessage, ONE_A2UI_CATALOG, type A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
-import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
+import { buildNativeAdkEmailDraftToolEvent, type AgentChatToolEvent } from "@/lib/services/agent-chat-client";
 
 function makeToolEvent(
   toolName: string,
@@ -429,6 +429,26 @@ describe("getGmailReplyDraftPayload", () => {
     });
   });
 
+  it("keeps the exact address and every Cc of a reply to all", () => {
+    // A private agent refuses a reply whose To is a name or whose Cc is missing.
+    const event = makeToolEvent(
+      "open_gmail_reply_draft",
+      {
+        status: "draft_opened",
+        source_mail_ref: validRef,
+        to: "ravi@sequoia.example",
+        recipient_display: "Ravi Gupta",
+        cc: "mia@sequoia.example, lee@sequoia.example",
+        subject: "Re: Term sheet catchup",
+      },
+      { ordinal: 1, body: "Works for me." },
+    );
+    expect(getGmailReplyDraftPayload(event)).toMatchObject({
+      to: "ravi@sequoia.example",
+      cc: "mia@sequoia.example, lee@sequoia.example",
+    });
+  });
+
   it("refuses malformed or unsealed reply refs and non-opened statuses", () => {
     expect(
       getGmailReplyDraftPayload(
@@ -588,6 +608,38 @@ describe("mergeOpenEmailDraft", () => {
     });
   });
 
+  it("removes a Cc or file the person asked to remove, and nothing else", () => {
+    const event = buildNativeAdkEmailDraftToolEvent(
+      {
+        callId: "call-1",
+        toolName: "open_gmail_email_draft",
+        response: {
+          status: "draft_opened",
+          envelope: { to: "pat@example.com", cc: "", bcc: "" },
+          draft: { instruction: "Take the team off Cc", to: "pat@example.com", subject: "", body: "" },
+          cleared: ["cc", "drive_file_id", "body"],
+        },
+      },
+      "conversation-1",
+    );
+    const payload = getGmailEmailDraftPayload(event)!;
+    expect(payload.cleared).toEqual(["cc", "drive_file_id"]);
+    expect(
+      mergeOpenEmailDraft(
+        { ...openDraft, bcc: "me@example.com" },
+        payload.initialDraft,
+        payload.driveFileId,
+        payload.cleared,
+      ),
+    ).toEqual({
+      to: "pat@example.com",
+      cc: "",
+      bcc: "me@example.com",
+      subject: "Launch notes",
+      body: "User edited body text",
+    });
+  });
+
   it("does not bleed stale cc, bcc, subject, or driveFileId when starting a fresh email to a different recipient", () => {
     expect(
       mergeOpenEmailDraft(
@@ -648,6 +700,11 @@ describe("buildPendingEmailDraftContext", () => {
       driveFileId: "drive-file-1",
       sourceBound: false,
     });
+  });
+
+  it("tells One who is copied on a reply to all", () => {
+    const envelope = { to: "ravi@sequoia.example", cc: "mia@sequoia.example", subject: "Re: Plan" };
+    expect(buildPendingEmailDraftContext(draft, envelope, true)).toMatchObject(envelope);
   });
 
   it("uses the server-derived envelope for a reply to the selected Gmail request", () => {

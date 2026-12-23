@@ -222,9 +222,9 @@ const FLAG = "NEXT_PUBLIC_ONBOARDING_LOCAL_FIRST_ENABLED";
 async function finishSetup() {
   expect(screen.getByText("Name your agent")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Continue" })); });
-  expect(screen.getByText("Conversation style")).toBeTruthy();
+  expect(screen.getByText("What I can help with")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Continue" })); });
-  expect(screen.getByText("Set up your connectors")).toBeTruthy();
+  expect(screen.getByText("Conversation style")).toBeTruthy();
   await act(async () => { fireEvent.click(screen.getByTestId("one-setup-master-ack")); });
 }
 const ORIGINAL_FLAG = process.env[FLAG];
