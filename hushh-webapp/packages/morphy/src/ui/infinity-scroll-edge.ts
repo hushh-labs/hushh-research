@@ -156,13 +156,47 @@ function registerForResize(scroller: HTMLElement): void {
   const firstChild = scroller.firstElementChild;
   if (firstChild instanceof HTMLElement) {
     sharedResizeObserver.observe(firstChild);
+    // A route's top spacer stays fixed when Suspense reveals taller content.
+    // Observe both siblings once so either can change the scroll range.
+    if (firstChild.hasAttribute("data-app-shell-top-spacer")) {
+      const content = firstChild.nextElementSibling;
+      if (content?.hasAttribute("data-app-shell-content")) {
+        sharedResizeObserver.observe(content);
+      }
+    }
   }
+}
+
+// The canonical composer lives in the persistent dock outside the split.
+// Embedded composers inherit progress directly from their own transcript.
+let dockMask: HTMLElement | null = null;
+
+function syncDock(bottom: string): void {
+  if (!dockMask?.isConnected) {
+    dockMask = document.querySelector<HTMLElement>("[data-app-bottom-shell] .ambient-chrome-mask--bottom");
+  }
+  if (dockMask && dockMask.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
+    dockMask.style.setProperty("--infinity-shell-bottom-edge", bottom);
+  }
+}
+
+function releaseDock(): void {
+  dockMask?.style.removeProperty("--infinity-shell-bottom-edge");
+  dockMask = null;
 }
 
 export function syncInfinityScrollElement(scroller: HTMLElement): void {
   if (!scroller.isConnected || !isScrollableElement(scroller)) return;
   const resolved = resolveInfinityMaskTarget(scroller);
-  if (!resolved) return;
+  if (!resolved) {
+    // A pinned bottom-only route can reuse the previous tab's dock. The
+    // fullscreen Chat root delegates to the transcript and must not clear it.
+    if (dockMask && scroller.dataset.appScrollRoot === "true" &&
+        !scroller.closest("[hidden], [data-app-chat-active]")) {
+      releaseDock();
+    }
+    return;
+  }
 
   const { target, selfStage } = resolved;
   const scrollTop = Math.max(0, scroller.scrollTop);
@@ -190,8 +224,6 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
-  // The persistent bottom mask owns its opacity (CSS fallback 1) and
-  // follows chrome travel. Only the embedded composer follows the transcript.
   const syncShellEdgeChrome = () => {
     if (clientHeight <= 0) return;
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
@@ -205,6 +237,9 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
         if (chatSplit.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
           chatSplit.style.setProperty("--infinity-shell-bottom-edge", bottom);
         }
+        if (chatSplit.dataset.agentSurfaceMode !== "puppy" && chatSplit.closest("[data-app-chat-active]")) {
+          syncDock(bottom);
+        }
       } else if (target.dataset.puppyChatViewport === "true") {
         if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
           chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
@@ -212,8 +247,12 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
         if (chatSplit.style.getPropertyValue("--infinity-puppy-bottom-edge") !== bottom) {
           chatSplit.style.setProperty("--infinity-puppy-bottom-edge", bottom);
         }
+        if (chatSplit.dataset.agentSurfaceMode === "puppy" && chatSplit.closest("[data-app-chat-active]")) {
+          syncDock(bottom);
+        }
       }
     } else if (!selfStage) {
+      if (scroller.hasAttribute("data-app-scroll-root")) syncDock(bottom);
       const topShellNodes = document.querySelectorAll<HTMLElement>(
         "[data-app-top-bar], .ambient-chrome-mask--top",
       );
@@ -368,6 +407,7 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
       activeScanRaf = null;
       pendingScanRoots.clear();
     }
+    releaseDock();
     sharedResizeObserver?.disconnect();
     sharedResizeObserver = null;
   };

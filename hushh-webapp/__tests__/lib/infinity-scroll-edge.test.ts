@@ -68,7 +68,49 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
     }
   });
 
-  it("finds the destination after pointer release and leaves the visible shell mask opaque at the bottom", () => {
+  it("updates the dock when lazy route content grows behind a fixed spacer without scrolling", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <div data-app-bottom-shell><div class="ambient-chrome-mask--bottom"></div></div>
+      <div data-infinity-scroll-stage="route">
+        <div data-app-scroll-root="true">
+          <div data-app-shell-top-spacer="true"></div>
+          <div data-app-shell-content="true"></div>
+        </div>
+      </div>`;
+    document.body.append(host);
+    const scroller = host.querySelector<HTMLElement>("[data-app-scroll-root]")!;
+    const content = scroller.lastElementChild!;
+    const dock = host.querySelector<HTMLElement>(".ambient-chrome-mask--bottom")!;
+    const observe = vi.fn();
+    let resize!: (target: Element) => void;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = (target) => callback([{ target } as ResizeObserverEntry], this);
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    const dispose = createInfinityScrollEdgeEngine();
+    try {
+      defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 600, clientHeight: 600 });
+      syncInfinityScrollElement(scroller);
+      expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      expect(observe).toHaveBeenCalledWith(content);
+      observe.mockClear();
+      defineScrollGeometry(scroller, { scrollTop: 0, scrollHeight: 1200, clientHeight: 600 });
+      resize(content);
+      expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("1");
+      expect(observe).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+      host.remove();
+    }
+  });
+
+  it("finds the destination after pointer release and fades the dock with remaining route travel", () => {
     vi.useFakeTimers();
     const host = document.createElement("div");
     host.innerHTML = `
@@ -94,9 +136,26 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
       vi.advanceTimersByTime(32);
       expect(scopedScan).toHaveBeenCalledTimes(1);
       expect(feed.style.getPropertyValue("--infinity-bottom-edge")).toBe("0");
-      // The shell pseudo-element defaults to 1 unless overridden or inherited.
-      expect(shell.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("");
-      expect(mask.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("");
+      const progress = () => mask.style.getPropertyValue("--infinity-shell-bottom-edge");
+      expect(progress()).toBe("0");
+      scroller.scrollTop = 592;
+      syncInfinityScrollElement(scroller);
+      expect(progress()).toBe("0.50");
+      scroller.scrollTop = 300;
+      syncInfinityScrollElement(scroller);
+      expect(progress()).toBe("1");
+      const writes = vi.spyOn(mask.style, "setProperty");
+      scroller.scrollTop = 200;
+      syncInfinityScrollElement(scroller);
+      expect(writes).not.toHaveBeenCalled();
+      writes.mockRestore();
+
+      scroller.dataset.appScrollMode = "hidden-shell";
+      syncInfinityScrollElement(scroller);
+      expect(progress()).toBe("");
+      scroller.dataset.appScrollMode = "standard";
+      syncInfinityScrollElement(scroller);
+      expect(progress()).toBe("1");
     } finally {
       dispose();
       scopedScan.mockRestore();
@@ -112,18 +171,29 @@ describe("Infinity Display scroll-edge alpha mask engine", () => {
       <div data-one-transcript-viewport="true"><div role="region"></div></div>
       <div data-testid="puppy-transcript" data-puppy-chat-viewport="true"></div>
       <div data-infinity-scroll="true"></div>`;
-    document.body.append(split);
+    const app = document.createElement("div");
+    app.dataset.appChatActive = "true";
+    app.innerHTML = '<div data-app-bottom-shell><div class="ambient-chrome-mask--bottom"></div></div>';
+    const dock = app.querySelector<HTMLElement>(".ambient-chrome-mask--bottom")!;
+    app.append(split);
+    document.body.append(app);
     try {
       const scrollers = split.querySelectorAll<HTMLElement>('[role="region"], [data-testid], [data-infinity-scroll]');
       scrollers.forEach((node, index) => {
         node.style.overflowY = "auto";
-        defineScrollGeometry(node, { scrollTop: index === 0 ? 128 : 0, scrollHeight: 1200, clientHeight: 600 });
+        defineScrollGeometry(node, { scrollTop: index === 0 ? 600 : 0, scrollHeight: 1200, clientHeight: 600 });
         syncInfinityScrollElement(node);
       });
       expect(split.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
       expect(split.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
+      expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
+      split.dataset.agentSurfaceMode = "puppy";
+      syncInfinityScrollElement(scrollers[1]!);
+      syncInfinityScrollElement(scrollers[0]!);
+      expect(dock.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("1");
+      expect(split.style.getPropertyValue("--infinity-shell-bottom-edge")).toBe("0");
     } finally {
-      split.remove();
+      app.remove();
     }
   });
 
