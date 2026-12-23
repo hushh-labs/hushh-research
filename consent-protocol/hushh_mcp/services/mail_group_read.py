@@ -38,6 +38,7 @@ async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
         async for _ in run._assess(stale):
             yield
         return
+    ledger = run.ledger
     if not stale:
         return
     from hushh_mcp.services.private_mail_brief_batches import SIFT_MESSAGES, _entry
@@ -45,10 +46,20 @@ async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
     rest = []
     for row in stale:
         thread, members, signature = row
-        if owner_replied(run.ledger.threads.get(thread), members):
-            run.ledger.answered(thread, signature, run.wall())
-        else:
-            rest.append(row)
+        entry = ledger.threads.get(thread)
+        if owner_replied(entry, members):
+            waited = ledger.waiting.get(thread)
+            unread = waited or any(
+                member["at"] > entry[1] and not member.get("sent") for member in members
+            )
+            # What the owner answered is off their list either way. Mail that One has not read yet
+            # still waits: with no signature kept, the conversation counts as changed.
+            ledger.answered(thread, "" if unread else signature, run.wall())
+            if not unread:
+                continue
+            if waited:
+                ledger.waiting[thread] = waited
+        rest.append(row)
     ruled: set[str] = set()
     for group in run._packed([_entry(row) for row in rest], SIFT_MESSAGES, SIFT_MESSAGES):
         settled, found = await run._settle(group)
@@ -63,10 +74,59 @@ async def arrived(run: Any, stale: list[tuple]) -> AsyncIterator[None]:
 # -- the group read ---------------------------------------------------------------------------
 
 
+async def first_read_again(run: Any) -> bool:
+    """May a first read that did not finish be tried again now? It counts toward the daily limit."""
+    ledger, now = run.ledger, run.wall()
+
+    def claim(held: dict, others: list[dict]) -> tuple[dict | None, Any]:
+        decision = policy.may_read_group(
+            waiting=ledger.waiting or {"": [0, 0]},
+            record=held,
+            others=others,
+            read_after=ledger.read_after,
+            now=now,
+            read_now=False,
+            mail_open=not run.background,
+        )
+        if not decision.run:
+            return None, decision
+        record = policy.claimed(held, now=now, read_now=False)
+        del record["busy"]  # `read_after` already keeps a second device out.
+        return record, decision
+
+    decision = await run.store.update_group(run.credential, run.subject, claim)
+    if decision.next_at and decision.next_at > ledger.read_after:
+        ledger.read_after, ledger.dirty = decision.next_at, True
+    return bool(decision.run)
+
+
+async def _read_left_over(run: Any) -> AsyncIterator[None]:
+    """The switch was turned off while mail waited: read it the usual way, so none is left unread."""
+    from hushh_mcp.services.private_mail_brief_batches import THREAD_STATE_CHUNK, _chunks
+
+    ledger = run.ledger
+    for chunk in _chunks(list(ledger.waiting), THREAD_STATE_CHUNK):
+        states = await run._read(lambda reader, ids=chunk: reader.thread_states(ids))
+        stale = run._stale(states)
+        for thread in states.keys() - {row[0] for row in stale}:
+            ledger.waiting.pop(thread, None)
+            ledger.dirty = True
+        async for _ in run._assess(stale):
+            yield
+        if run.paused:
+            return
+    ledger.first_read, ledger.read_after, ledger.dirty = False, 0.0, True
+
+
 async def read_waiting(run: Any) -> AsyncIterator[None]:
     """Read what waits in one request, if the policy allows it now. Call after the history check."""
     ledger = getattr(run, "ledger", None)
-    if not _on(run) or ledger is None or ledger.scan["state"] != "ready":
+    if ledger is None or ledger.scan["state"] != "ready":
+        return
+    if not _on(run):
+        if ledger.waiting:
+            async for _ in _read_left_over(run):
+                yield
         return
     record = await run.store.update_group(
         run.credential, run.subject, lambda held, others: (None, held)
