@@ -7,7 +7,6 @@ import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoint } from "@/lib/pkm/markdown-memory";
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
-import { isSurelyStillSaved } from "./memory-removal-receipt";
 import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
 import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
@@ -197,8 +196,6 @@ export function createChatMemoryRuntime(deps: {
   const settledRemovals = new Set<string>();
   /** Told "will try again", so they are owed the outcome. */
   const promisedRetries = new Set<string>();
-  /** Said since the vault was unlocked. What the owner was told about older requests is not known. */
-  const saidThisSession = new Set<string>();
   /** Removals the chat shows as running, until the owner is told or nothing more will be said. */
   const shownRemovals = new Set<{ conversationId: string; end: () => void; reporting: boolean }>();
   let rewriteAbort: AbortController | null = null;
@@ -295,18 +292,14 @@ export function createChatMemoryRuntime(deps: {
     if (!memory) throw new Error("Private memory is unavailable.");
     return memory;
   };
-  const reconcile = (checkpoint: ChatMemoryCheckpoint, markdown: string) => {
+  const reconcile = (checkpoint: ChatMemoryCheckpoint) => {
     const messageCount = pending.messages.length, requestCount = pending.requests.length;
     const previousGeneration = pending.editGeneration;
     if (pending.editGeneration !== checkpoint.editGeneration) {
-      // The owner edited memory by hand, so nothing waiting is tried again. One already told of a
-      // failure may have removed the fact that way, and hears more only if it is surely still saved.
-      reportFailedRemoval(pending.messages.filter(message => {
-        const id = key(message);
-        if (checkpoint.conversations[message.conversationId]?.includes(message.id)) return false;
-        if (!settledRemovals.has(id) && (saidThisSession.has(id) || pickedUp?.has(id))) return true;
-        return (promisedRetries.has(id) || !settledRemovals.has(id)) && isSurelyStillSaved(message.content, markdown);
-      }), "MEMORY_CHANGED_ELSEWHERE", false);
+      // The owner edited memory by hand, so nothing waiting is tried again.
+      reportFailedRemoval(pending.messages.filter(message =>
+        !checkpoint.conversations[message.conversationId]?.includes(message.id) &&
+        (promisedRetries.has(key(message)) || !settledRemovals.has(key(message)))), "MEMORY_EDITED_BY_OWNER", false);
       pending.withdrawn = [...new Set([...pending.withdrawn, ...pending.messages.map(key)])];
       pending.messages = [];
       pending.editGeneration = checkpoint.editGeneration;
@@ -335,7 +328,7 @@ export function createChatMemoryRuntime(deps: {
       if (withdrawnConversations.has(input.conversationId)) return [];
       const memory = await loadMemory();
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
-      const reconciled = reconcile(checkpoint, memory.markdown);
+      const reconciled = reconcile(checkpoint);
       const seen = new Set([...pending.withdrawn, ...pending.messages.map(key)]);
       const messages = [...pending.messages];
       const previousCount = messages.length;
@@ -348,7 +341,7 @@ export function createChatMemoryRuntime(deps: {
         if (!content) continue;
         for (const part of sourceParts(message, content)) {
           if (seen.has(key(part)) || checkpoint.conversations[part.conversationId]?.includes(part.id)) continue;
-          messages.push(part); seen.add(key(part)); saidThisSession.add(key(part));
+          messages.push(part); seen.add(key(part));
         }
       }
       if (messages.reduce((sum, message) => sum + message.content.length, 0) > MAX_PENDING_CHARS)
@@ -426,7 +419,7 @@ export function createChatMemoryRuntime(deps: {
       await initialize();
       const memory = await loadMemory();
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
-      const reconciled = reconcile(checkpoint, memory.markdown);
+      const reconciled = reconcile(checkpoint);
       if (checkpoint.requests.includes(input.requestId)) { if (reconciled) await writePending(); return; }
       const prior = pending.requests.find(request => request.requestId === input.requestId);
       if (prior?.inputTokens === input.inputTokens && !reconciled) return;
@@ -532,7 +525,7 @@ export function createChatMemoryRuntime(deps: {
         await initialize();
         const memory = await loadMemory(true);
         const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
-        if (reconcile(checkpoint, memory.markdown)) await writePending();
+        if (reconcile(checkpoint)) await writePending();
         let chars = 0;
         const messages: ChatMemoryMessage[] = [];
         for (const message of pending.messages) {
@@ -692,7 +685,7 @@ export function createChatMemoryRuntime(deps: {
       }
       await enqueue(async () => {
         const latest = await loadMemory(true);
-        reconcile(latest.chatMemoryCheckpoint ?? emptyCheckpoint(), latest.markdown);
+        reconcile(latest.chatMemoryCheckpoint ?? emptyCheckpoint());
         await writePending();
       });
       // Bounded prefixes drain without another UI or timer trigger.
