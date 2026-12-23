@@ -101,3 +101,21 @@ test("an email sized by the window cannot make its frame grow", async ({ page })
   await page.waitForTimeout(500);
   expect(await page.locator('iframe[title="Email"]').evaluate((element: HTMLIFrameElement) => element.offsetHeight)).toBeLessThan(200);
 });
+
+test("an email's pictures are not fetched until Show images", async ({ page }) => {
+  const fetched: string[] = [];
+  await page.route("https://pictures.test/**", (route) => {
+    fetched.push(route.request().url());
+    return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"/>' });
+  });
+  await open(page, 390, "light", "state=remote%20pictures");
+  await expect(page.frameLocator('iframe[title="Email"]').getByText("Hi")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(fetched).toEqual([]);
+  const button = page.getByRole("button", { name: "Show images" });
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // By keyboard: Safari does not focus a button that is clicked.
+  await button.press("Enter");
+  await expect.poll(() => fetched.length).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: "Hide images" })).toBeFocused();
+});

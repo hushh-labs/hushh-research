@@ -28,6 +28,10 @@ const pages: Record<string, MailConversationPage> = {
     body: "New words\n\nOn Thu, 6 Nov, Sam wrote:\n> Old words",
     html: `<h1>New words</h1><div style="height:300px"></div><div class="gmail_quote">On Thu, 6 Nov, Sam wrote:<blockquote style="height:200px">Old words</blockquote></div>`,
   })] },
+  "remote pictures": { truncated: false, earlier: [], items: [email(1, {
+    html: `<style>.hero{background:url(https://pictures.test/style.png)}</style><table class="hero" background="https://pictures.test/attribute.png"><tr><td>
+      <img src="https://pictures.test/logo.png" srcset="https://pictures.test/logo2.png 2x" width="300" height="200" alt="Fern Coffee"><b>Hi</b></td></tr></table>`,
+  })] },
   "sized by the window": { truncated: false, earlier: [], items: [email(1, { html: '<table style="height:100vh"><tr><td>Hi</td></tr></table>' })] },
   "short": { truncated: false, earlier: [], items: [email(1), email(2, { body: "", unreadable: true }), newest(3)] },
   "long": {
