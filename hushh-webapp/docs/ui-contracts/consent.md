@@ -19,9 +19,6 @@ previous decision. After dispatch only confirmed grants leave Shared. Failed
 items return for review. Closing the browser before dispatch can leave access
 active. Check Shared again after returning.
 
-**Hide routine check-ins** asks for confirmation, leaves consent records intact
-and shows an inline retry on failure. No full page reload is required.
-
 The dated inventory below describes the earlier baseline.
 
 ## Visual Map

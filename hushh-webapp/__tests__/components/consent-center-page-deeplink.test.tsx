@@ -32,7 +32,6 @@ const mocks = vi.hoisted(() => ({
   getCenter: vi.fn(),
   listEntries: vi.fn(),
   listConnectionsPage: vi.fn(),
-  clearSystemLogs: vi.fn(),
   clearHistory: vi.fn(),
   lookupPendingRequests: vi.fn(),
   handleApprove: vi.fn(),
@@ -297,7 +296,6 @@ vi.mock("@/lib/services/consent-center-service", () => ({
     getSummary: mocks.getSummary,
     getCenter: mocks.getCenter,
     listEntries: mocks.listEntries,
-    clearSystemLogs: mocks.clearSystemLogs,
     clearHistory: mocks.clearHistory,
     lookupPendingRequests: mocks.lookupPendingRequests,
     // Only ever called by HandshakeTimeline, which must NOT render for
@@ -2158,35 +2156,15 @@ describe("ConsentCenterPage requestId deep links", () => {
     ).toBeTruthy();
   });
 
-  it("confirms hiding routine check-ins and keeps a failed attempt open for retry", async () => {
+  it("offers no way to clear check-ins from the private agent's History entry", async () => {
     mocks.search = "tab=history&requestId=identifier:macy";
     const history = groupedHistoryListResponse();
     Object.assign(history.items[0]!, { counterpart_id: "personal_agent" });
     mocks.listEntries.mockResolvedValue(history);
-    mocks.clearSystemLogs
-      .mockRejectedValueOnce(new Error("internal service failure"))
-      .mockResolvedValueOnce({ cleared: 2 });
 
     render(<ConsentCenterPage />);
-    const openConfirmation = async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Hide routine check-ins" }));
-      return screen.findByRole("alertdialog", { name: "Hide routine check-ins?" });
-    };
-    const first = await openConfirmation();
-    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
-    expect(mocks.clearSystemLogs).not.toHaveBeenCalled();
-
-    const dialog = await openConfirmation();
-    const confirm = () => within(dialog).getByRole("button", { name: "Hide check-ins" });
-    fireEvent.click(confirm());
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Could not hide routine check-ins. Try again.",
-    );
-    expect(mocks.clearSystemLogs).toHaveBeenCalledWith({ idToken: "id-token", userId: "user-1" });
-    fireEvent.click(confirm());
-    await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(mocks.clearSystemLogs).toHaveBeenCalledTimes(2);
-    expect(mocks.handleRevoke).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Stop sharing" })).toBeTruthy();
+    expect(screen.queryByText(/check-ins/i)).toBeNull();
   });
 
   it("clears history only after confirming, and a failure hides nothing", async () => {
