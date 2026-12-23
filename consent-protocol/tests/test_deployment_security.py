@@ -495,6 +495,7 @@ class DeploymentSecurityTest(unittest.TestCase):
                     if key == "release-control-center" and name in (
                         "deploy-production.yml",
                         "ship-ios-testflight.yml",
+                        "ship-android-playstore-v1.yml",
                     ):
                         self.assertEqual(
                             job["uses"], "./.github/workflows/release-control-center-sync.yml"
