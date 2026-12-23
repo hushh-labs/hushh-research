@@ -14,7 +14,6 @@ import { SurfaceStack } from "../../components/app-ui/surfaces";
 import { GmailReceiptOnboardingHero } from "../../components/gmail/gmail-receipt-onboarding-hero";
 import { ReceiptSyncToolbar } from "../../components/gmail/receipt-sync-toolbar";
 import { GmailRecentReceipts } from "../../components/gmail/gmail-recent-receipts";
-import { GmailWorkspaceNavigation } from "../../components/gmail/gmail-workspace-navigation";
 import type { ReceiptListItem } from "../../lib/services/gmail-receipts-service";
 
 const receiptStatuses: Array<ReceiptListItem["status"]> = [
@@ -148,7 +147,6 @@ function Fixture() {
       </AppPageHeaderRegion>
       <AppPageContentRegion className="mx-auto !mt-0 max-w-[820px]">
         <SurfaceStack compact>
-          <GmailWorkspaceNavigation onValueChange={() => {}} value="receipts" />
           {returning ? <ReceiptSyncToolbar snapshot={{ schema: "mail_receipt_snapshot.v1", account_binding: "a".repeat(64), freshness: "2026-10-22T12:00:00Z",
             coverage: { partial: false, truncated: false, source_count: visibleReceipts.length, window_from: null, window_to: null, source: "gmail_live" }, rows: [] }}
             refreshing={syncStarted} error={null} disabled={false} /> : <GmailReceiptOnboardingHero

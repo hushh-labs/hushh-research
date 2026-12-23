@@ -1,0 +1,121 @@
+/* The card, row and footer that Reminders and Recent updates share: a title over a note, 56px a row. */
+.heading:focus { outline: none; }
+/* Takes the rest of the line, so a button that comes later moves none of the others. */
+.tools { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 4px 16px; }
+/* "N new" stays beside the heading, whatever else comes to the line. */
+.tools > [aria-live] { margin-inline-end: auto; }
+.panel {
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
+}
+.list { margin: 0; padding: 0; list-style: none; }
+.row + .row { border-top: 1px solid var(--app-separator); }
+.line { display: flex; align-items: center; }
+.open {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 56px;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding-block: 8px;
+  padding-inline: 14px 8px;
+}
+/* The whole row is the button. What has its own tap sits on top of it. */
+.cover { position: absolute; inset: 0; cursor: pointer; }
+.cover:focus-visible, .dismiss:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -3px; border-radius: var(--mail-radius-inner); }
+.icon { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: var(--mail-radius-inner); }
+.icon[data-tone="done"] { background: var(--app-success-tint); color: var(--app-success-deep); }
+:global(.dark) .icon[data-tone="done"] { color: var(--app-success-bright); }
+.icon[data-tone="warning"] { background: var(--app-warning-tint); color: var(--app-warning-deep); }
+:global(.dark) .icon[data-tone="warning"] { color: var(--app-warning-bright); }
+.icon[data-tone="accent"] { background: var(--app-accent-tint); color: var(--app-accent); }
+.icon[data-tone="neutral"] { background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+.text { display: grid; min-width: 0; flex: 1; }
+.title {
+  overflow: hidden;
+  color: var(--app-label);
+  font-size: var(--one-type-body-size);
+  line-height: 20px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Text wide, so the rest of the line still belongs to the row. */
+.open .titleButton { position: relative; z-index: 1; min-height: 0; max-width: 100%; justify-self: start; text-align: start; cursor: pointer; }
+.titleButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -1px; border-radius: var(--mail-radius-inner); }
+/* A full touch target that takes no room of its own. */
+@media (width < 768px) { .open .titleButton { padding-block: 9px 15px; margin-block: -9px -15px; } }
+.cover[aria-expanded="true"] ~ .text .title { overflow-wrap: anywhere; white-space: normal; }
+.note { overflow: hidden; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.time { padding-block: 5px; }
+.time { flex: none; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-variant-numeric: tabular-nums; }
+.dismiss { display: grid; width: 44px; height: 44px; flex: none; place-items: center; color: var(--app-secondary-label); cursor: pointer; }
+.detail { padding-inline: 52px 16px; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; overflow-wrap: anywhere; }
+.detail p { margin: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; }
+/* What a row offers to do: a 32px pill inside a full touch target. */
+.action {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px;
+  isolation: isolate;
+  color: var(--app-accent);
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.action::before { position: absolute; z-index: -1; inset: 6px 0; border-radius: var(--mail-radius-button, var(--app-radius-pill)); background: var(--app-accent-tint); content: ""; }
+.action:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -4px; border-radius: var(--mail-radius-button, var(--app-radius-pill)); }
+.action:active { opacity: 0.7; }
+.action:disabled { cursor: default; opacity: 0.55; }
+.fresh {
+  position: relative;
+  min-height: 44px;
+  padding-inline: 12px;
+  isolation: isolate;
+  color: var(--app-accent);
+  font-size: var(--one-type-caption-size);
+  font-weight: 600;
+  cursor: pointer;
+}
+/* A small pill inside a full touch target. */
+.fresh::before { position: absolute; z-index: -1; inset: 8px 0; border-radius: var(--mail-radius-button, var(--app-radius-pill)); background: var(--app-accent-tint); content: ""; }
+.quiet { margin: 0; padding: 12px 14px; color: var(--app-secondary-label); font-size: var(--one-type-body-size); line-height: 20px; }
+/* What a list says in the last of the space it does not use. It stays there while rows fill the space above. */
+.left { position: absolute; inset: auto 0 0; display: grid; min-height: 45px; margin: 0; place-items: center; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
+.pager {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: 14px;
+  border-top: 1px solid var(--app-separator);
+  color: var(--app-secondary-label);
+  font-size: var(--one-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.pager > .tools { flex: none; }
+@media (hover: hover) {
+  .open:hover .title { color: var(--app-accent); }
+  .dismiss:hover { color: var(--app-label); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel { animation: updatesIn 260ms ease-out; }
+}
+@keyframes updatesIn { from { opacity: 0; } }

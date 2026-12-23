@@ -14,7 +14,7 @@
     font-weight: 600 !important;
     line-height: 22px !important;
   }
-  .guidance h3, .conversation h3, .conversation h4 {
+  .guidance h3 {
     font-size: 14px !important;
     font-weight: 600 !important;
     line-height: 20px !important;
@@ -30,24 +30,24 @@
   outline-offset: 1px;
 }
 .surface button:active { opacity: 0.75; }
-.address, .addresses, .guidance, .conversation, .reviews {
+.address, .addresses, .guidance, .reviews {
   font-size: 12px;
   line-height: 18px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.address, .file, .heading, .tones, .toggle {
+.address, .heading, .tones {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.address, .addresses, .to, .toggle time, .prompt span, .review span:first-of-type {
+.address, .addresses, .prompt span, .review span:first-of-type {
   color: var(--app-secondary-label);
 }
-.address svg, .file svg, .toggle svg { flex: none; color: var(--mail-link); }
+.address svg { flex: none; color: var(--mail-link); }
 .address { margin: 0 0 12px; }
 .reviews { list-style: none; margin: 0; padding: 0; }
-.reviews li + li, .message { border-top: 1px solid var(--mail-line); }
+.reviews li + li { border-top: 1px solid var(--mail-line); }
 .review {
   display: grid;
   gap: 6px;
@@ -59,10 +59,10 @@
   font: inherit;
   color: inherit;
 }
-.review :is(strong,span), .toggle span, .heading h3 { min-width: 0; }
+.review :is(strong,span), .heading h3 { min-width: 0; }
 .review span:last-child { color: var(--mail-link); font-weight: 500; }
-.review:hover strong, .toggle:hover strong { color: var(--mail-link); }
-.review strong, .prompt strong, .toggle strong {
+.review:hover strong { color: var(--mail-link); }
+.review strong, .prompt strong {
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -70,7 +70,7 @@
 .back, .mark {
   display: inline-grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: var(--mail-radius-inner);
   border: 0;
   background: var(--app-neutral-fill);
   color: var(--mail-link);
@@ -80,19 +80,19 @@
 .guidance, .prompt, .suggestions { display: grid; gap: 10px; }
 .guidance { gap: 14px; min-width: 0; }
 .guidance > * { min-width: 0; }
-.guidance p, .heading h3, .conversation h4 { margin: 0; }
+.guidance p, .heading h3 { margin: 0; }
 .prompt { gap: 4px; }
-.prompt textarea, .guidance button, .file, .toggle {
+.prompt textarea, .guidance button {
   color: inherit;
   font: inherit;
   border: 1px solid var(--mail-line);
-  border-radius: 12px;
+  border-radius: var(--mail-radius-inner);
   padding: 8px 12px;
   background: var(--mail-tint);
   min-width: 0;
   max-width: 100%;
 }
-.guidance button { border-radius: var(--app-radius-pill, 9999px); }
+.guidance button { border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */ }
 .prompt textarea {
   width: 100%;
   font-size: var(--one-type-caption-size);
@@ -108,7 +108,7 @@
 .suggestions p { color: var(--app-secondary-label); }
 .suggestions button:hover, .tones button:hover { background: var(--app-neutral-fill); }
 .suggestions button { padding-inline: 18px; }
-.suggestions button, .file {
+.suggestions button {
   text-align: start;
   color: var(--mail-link);
   font-weight: 550;
@@ -130,22 +130,3 @@
   font-weight: 600;
   border: 0;
 }
-.conversation h3 { margin: 16px 0; }
-.conversation .toggle {
-  width: 100%;
-  justify-content: space-between;
-  text-align: start;
-  border: 0;
-  background: transparent;
-  padding: 12px 0;
-}
-.toggle time { display: block; }
-.toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.letter {
-  white-space: pre-wrap;
-  background: var(--mail-tint);
-  padding: 10px;
-  margin-block: 12px;
-  border-radius: 8px;
-}
-.file { width: 100%; margin-bottom: 10px; background: transparent; }

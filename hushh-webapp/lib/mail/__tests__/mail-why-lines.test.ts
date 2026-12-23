@@ -41,26 +41,25 @@ describe("who asked whom", () => {
 });
 
 describe("the Why lines", () => {
-  it("name who asked, what is owed and why that date", () => {
+  it("label what is owed and why that date, one row each", () => {
     const lines = whyLines(
       { kind: "reply", person: "Acme Billing", title: "Pay invoice INV-TEST-101.", due: { date: "2026-12-15", role: "due", label: "Due 15 December" } },
       noon(2026, 12, 10),
     );
     expect(lines).toEqual([
-      "Acme Billing asked you.",
-      "Owed: Pay invoice INV-TEST-101.",
-      "Due 15 December. That is in 5 days.",
+      { label: "Owed", text: "Pay invoice INV-TEST-101" },
+      { label: "Due", text: "15 December. That is in 5 days." },
     ]);
   });
 
   it("says so when the mail states no date, instead of leaving the line out", () => {
     const lines = whyLines({ kind: "reply", person: "Sharuk", title: "Create new salary", due: null }, noon(2026, 12, 10));
-    expect(lines[2]).toBe("The email states no date.");
+    expect(lines[1]).toEqual({ label: "Due", text: "The email states no date." });
   });
 
   it("never repeats a stale claim: the same card read two days later says so", () => {
     const item = { kind: "reply" as const, person: "Maya", title: "Confirm the demo", due: { date: "2026-12-09", role: "needed_by" as const, label: "Needed by 9 December" } };
-    expect(whyLines(item, noon(2026, 12, 9))[2]).toBe("Needed by 9 December. That is today.");
-    expect(whyLines(item, noon(2026, 12, 11))[2]).toBe("Needed by 9 December. That was 2 days ago.");
+    expect(whyLines(item, noon(2026, 12, 9))[1]?.text).toBe("Needed by 9 December. That is today.");
+    expect(whyLines(item, noon(2026, 12, 11))[1]?.text).toBe("Needed by 9 December. That was 2 days ago.");
   });
 });

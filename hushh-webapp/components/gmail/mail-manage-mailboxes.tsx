@@ -5,7 +5,8 @@ import { useRef, useState } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
-import { Loader2 } from "@/components/icons";
+import { Loader2, Plus } from "@/components/icons";
+import { useMailBanner } from "./mail-hero";
 import styles from "./mail-manage-mailboxes.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
@@ -21,13 +22,17 @@ export function MailManageMailboxes({
   mailboxes,
   busy,
   onDisconnect,
+  onAdd,
 }: {
   mailboxes: readonly ManagedMailbox[];
   busy: boolean;
   /** Resolves true once that one mailbox is disconnected. */
   onDisconnect: (id: string) => Promise<boolean>;
+  /** Connects another mailbox. Absent when no more fit. */
+  onAdd?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [banner, showBanner] = useMailBanner();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const disconnectTrigger = useRef<HTMLButtonElement | null>(null);
@@ -60,6 +65,7 @@ export function MailManageMailboxes({
         <button ref={managerTrigger} type="button" className={styles.trigger} onClick={() => setOpen(true)} data-testid="mail-manage-mailboxes">
           Manage mailboxes
         </button>
+        {banner ? null : <button type="button" className={styles.trigger} onClick={() => showBanner(true)}>Show banner</button>}
       </div>
       <AdaptiveDetailSurface
         open={open}
@@ -89,6 +95,12 @@ export function MailManageMailboxes({
               </li>
             ))}
           </ul>
+          {onAdd ? (
+            <button type="button" className={styles.add} disabled={busy} onClick={() => { close(); onAdd(); }} data-testid="mail-manage-add">
+              <Plus aria-hidden="true" className="size-4" />
+              Add account
+            </button>
+          ) : null}
       </AdaptiveDetailSurface>
       <AlertDialog open={pending !== null} onOpenChange={next => { if (!next && !working) setPendingId(null); }}>
         <TaskAlertDialogContent

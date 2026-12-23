@@ -5,6 +5,7 @@
   flex-direction: column;
   gap: 16px;
 }
+.body > article:first-child { margin-top: 8px; }
 .mailbox {
   display: flex;
   min-width: 0;
@@ -35,6 +36,10 @@
   line-height: 18px;
   overflow-wrap: anywhere;
 }
+.facts { margin: 8px 0 0; }
+.facts > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding-block: 4px; font-size: var(--one-type-caption-size); line-height: 18px; }
+.facts dt { color: var(--app-secondary-label); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 .status {
   display: grid;
   gap: 0;
@@ -42,7 +47,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 14px;
+  border-radius: var(--mail-radius-inner);
   background: var(--app-card-surface-default-solid);
 }
 .status li {
@@ -104,7 +109,7 @@
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 14px;
+  border-radius: var(--mail-radius-inner);
   background: var(--app-card-surface-default-solid);
   cursor: pointer;
 }
@@ -148,13 +153,13 @@
   grid-template-columns: 1fr 1fr;
   gap: 2px;
   padding: 2px;
-  border-radius: 12px;
+  border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */
   background: var(--app-neutral-fill);
 }
 .segmented button {
   min-height: 40px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */
   background: transparent;
   color: var(--app-secondary-label);
   font: inherit;
@@ -194,7 +199,7 @@
   min-height: 48px;
   padding: 10px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 14px;
+  border-radius: var(--mail-radius-inner);
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
@@ -228,7 +233,7 @@
   min-height: 52px;
   padding-inline: 20px;
   border: 0;
-  border-radius: var(--app-radius-pill, 9999px);
+  border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */
   background: var(--app-accent);
   color: var(--app-accent-fg, #fff);
   font: inherit;
@@ -306,7 +311,7 @@
   gap: 12px;
   padding: 10px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 14px;
+  border-radius: var(--mail-radius-inner);
   background: var(--app-card-surface-default-solid);
 }
 .file > span {
@@ -326,41 +331,4 @@
   color: var(--app-secondary-label);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
-}
-.skeleton {
-  display: grid;
-  gap: 10px;
-}
-/* The words of a draft as they are written: the same size as the draft that replaces them. */
-.streamed {
-  margin: 0;
-  min-height: 48px;
-  color: var(--app-secondary-label);
-  font-size: var(--one-type-caption-size);
-  line-height: 18px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.skeleton i {
-  display: block;
-  height: 16px;
-  border-radius: 8px;
-  background: var(--app-neutral-fill);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-.skeleton i:nth-child(1) {
-  width: 55%;
-}
-.skeleton i:nth-child(3) {
-  width: 80%;
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton i {
-    animation: none;
-  }
 }

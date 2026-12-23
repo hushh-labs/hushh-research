@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { MailHeader } from "../../components/gmail/mail-header";
+import { MailboxProvider, MailboxSwitch } from "../../components/gmail/mail-header";
 
 const ACCOUNTS = [
   { id: "a", email: "sharukhan18vk@gmail.com" },
@@ -14,16 +14,15 @@ function Fixture() {
   const [selectedId, setSelectedId] = useState("c");
   return (
     <div className="min-h-screen bg-background p-4 text-foreground">
-      <MailHeader
-        email={selectedId === "all" ? "All Mail" : ACCOUNTS.find((a) => a.id === selectedId)?.email ?? null}
-        attentionCount={33}
-        accounts={ACCOUNTS}
-        selectedId={selectedId}
-        allMail={{ count: 33 }}
-        counts={{ a: 0, b: 0, c: 33 }}
-        onChoose={setSelectedId}
-        onAddAccount={() => {}}
-      />
+      <MailboxProvider value={{
+        email: selectedId === "all" ? "All mailboxes" : ACCOUNTS.find((a) => a.id === selectedId)?.email ?? null,
+        accounts: ACCOUNTS,
+        selectedId: selectedId,
+        allMail: { count: 33 },
+        counts: { a: 0, b: 0, c: 33 },
+        onChoose: setSelectedId,
+        onAddAccount: () => {},
+      }}><MailboxSwitch /></MailboxProvider>
       <div style={{ marginTop: 24, display: "grid", gap: 12 }}>
         <div style={{ height: 120, borderRadius: 24, background: "linear-gradient(120deg,#ff7aa8,#7aa8ff)" }} />
         <p>Asked by sharukhan18vk@gmail.com · Due 9 December</p>

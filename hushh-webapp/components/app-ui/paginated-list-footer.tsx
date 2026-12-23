@@ -6,11 +6,13 @@ import { cn } from "@/lib/utils";
 export function shouldRenderPaginatedListFooter(params: {
   page: number;
   limit: number;
-  total: number;
+  /** Null when the list's length is not known; only `hasMore` then says whether there is more. */
+  total: number | null;
   hasMore: boolean;
 }) {
   const safePage = Math.max(1, params.page || 1);
   const safeLimit = Math.max(1, params.limit || 1);
+  if (params.total === null) return safePage > 1 || params.hasMore;
   const safeTotal = Math.max(0, params.total || 0);
 
   if (safeTotal === 0) return false;
@@ -28,16 +30,19 @@ export function PaginatedListFooter({
   pending = false,
   buttonSize = "sm",
   className,
+  range,
 }: {
   page: number;
   limit: number;
-  total: number;
+  total: number | null;
   hasMore: boolean;
   onPrevious: () => void;
   onNext: () => void;
   pending?: boolean;
   buttonSize?: "sm" | "compact" | "action";
   className?: string;
+  /** Says what is shown in place of the page number, such as "1 to 50 of 2,341". */
+  range?: string;
 }) {
   if (!shouldRenderPaginatedListFooter({ page, limit, total, hasMore })) {
     return null;
@@ -56,7 +61,7 @@ export function PaginatedListFooter({
       )}
     >
       <span>
-        Page {safePage} of {pageCount}
+        {range ?? (total === null ? `Page ${safePage}` : `Page ${safePage} of ${pageCount}`)}
       </span>
       <div className="flex gap-2">
         <Button

@@ -92,11 +92,3 @@ export function splitQuotedHistory(text: string): SplitEmail {
   }
   return { fresh: text.trim(), quoted: null };
 }
-
-/** A mail this long is shown as a short summary first, with the whole mail one tap away. */
-export const LONG_MAIL_CHARS = 900;
-export const LONG_MAIL_LINES = 16;
-
-export function isLongMail(fresh: string): boolean {
-  return fresh.length > LONG_MAIL_CHARS || fresh.split("\n").length > LONG_MAIL_LINES;
-}

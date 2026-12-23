@@ -46,11 +46,14 @@ export function MailOverviewBanner({
   checkingMailbox,
   mailboxFailed,
   needsInput,
+  reviewable,
   review,
   failed,
 }: OverviewBannerProps & {
   brief?: MailBrief | null;
+  /** The rows under "Needs your attention". */
   needsInput: number;
+  reviewable: boolean;
   review: () => void;
   failed: boolean;
 }) {
@@ -83,32 +86,38 @@ export function MailOverviewBanner({
   const canChoose = !!(extendHistory || changeHistory);
   return (
     <>
-      <MailHero variant="overview">
+      <MailHero
+        variant="overview"
+        keep
+        action={
+          <button type="button" disabled={!reviewable} onClick={review}>
+            Review emails <ChevronRight aria-hidden="true" className="size-4" />
+          </button>
+        }
+        chip={
+          <button
+            type="button"
+            aria-label={state === "Mail history" ? state : "Mail history, " + state}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+          >
+            <span data-synced={complete}>
+              <i aria-hidden="true" /><span>{state}</span><ChevronDown aria-hidden="true" className="size-4" />
+            </span>
+          </button>
+        }
+      >
         <h2>
           {count === undefined || (!count && (partial || initial || syncing)) ? (
             failed ? "Mail needs another check" : initial ? "Setting up your mailbox" : "Your mail"
           ) : (
             <>
               {first && !first.includes("@") ? first + ", " : ""}
-              {count} {count === 1 ? "email needs" : "emails need"} your input{partial ? " so far" : ""}
+              {count} {count === 1 ? "email needs" : "emails need"} you{partial ? <span className={styles.soFar}> so far</span> : null}
             </>
           )}
         </h2>
-        <button type="button" className={styles.review} disabled={!needsInput} onClick={review}>
-          Review emails <ChevronRight aria-hidden="true" className="size-4" />
-        </button>
-        <button
-          type="button"
-          aria-label={state === "Mail history" ? state : "Mail history, " + state}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          className={styles.chip}
-          onClick={() => setOpen(true)}
-        >
-          <span data-synced={complete}>
-            <i aria-hidden="true" />{state}<ChevronDown aria-hidden="true" className="size-4" />
-          </span>
-        </button>
       </MailHero>
       {open && (
         <AdaptiveDetailSurface
@@ -151,7 +160,7 @@ export function MailOverviewBanner({
                       Custom date
                       <input
                         type="date"
-                        className="block min-h-11 w-full rounded-xl border px-3 ui-text-input-value"
+                        className="block min-h-11 w-full rounded-[var(--mail-radius-inner)] border px-3 ui-text-input-value"
                         max={new Date().toISOString().slice(0, 10)}
                         value={custom}
                         onChange={(event) => setCustom(event.target.value)}
@@ -159,7 +168,7 @@ export function MailOverviewBanner({
                     </label>
                     <button
                       type="button"
-                      className="min-h-11 rounded-[var(--app-radius-pill)] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
+                      className="min-h-11 rounded-[var(--mail-radius-button,var(--app-radius-pill))] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
                       disabled={!(customEpoch > 0 && customEpoch < Date.now() / 1000)}
                       onClick={() => {
                         extendHistory({ since: customEpoch });

@@ -55,7 +55,7 @@ type Gesture = {
  * slides back exactly as it was. Removing asks the caller, and only the caller changes the list.
  *
  * `region` is for a row that has its own buttons and text on it (a Recent update). It is a group, not one button:
- * its controls keep their taps, its text can still be selected and copied (a mouse moves the row only after the
+ * its controls keep their taps (one marked `data-swipe-through` also lets the row be moved from it), its text can still be selected and copied (a mouse moves the row only after the
  * button is held, a finger or pen moves it at once), and right-click is left to the browser.
  */
 export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
@@ -186,10 +186,11 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (busy || event.isPrimary === false) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    // A press on one of the row's own controls is for that control.
-    if (region && event.target instanceof Element && event.target.closest(CONTROL_SELECTOR)) return;
-    cancelWheelRef.current();
     suppressClickRef.current = false;
+    // A press on one of the row's own controls is for that control.
+    const control = region && event.target instanceof Element ? event.target.closest(CONTROL_SELECTOR) : null;
+    if (control && !control.hasAttribute("data-swipe-through")) return;
+    cancelWheelRef.current();
     // The native iOS edge gesture owns the first 28px of the viewport.
     if (event.pointerType === "touch" && event.clientX <= 28) return;
     const mouseOnText = region && event.pointerType === "mouse";
@@ -291,10 +292,17 @@ export const SwipeKeepRemoveRow = memo(function SwipeKeepRemoveRow({
           className={`${styles.surface} ${styles.region} ${surfaceClassName ?? ""}`}
           style={{ transform: "translate3d(0px,0,0)" }}
           onKeyDown={(event) => {
+            suppressClickRef.current = false;
             if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
             if (event.key !== "Delete" && event.key !== "Backspace") return;
             event.preventDefault();
             setConfirmOpen(true);
+          }}
+          onClickCapture={(event) => {
+            // The end of a swipe or a hold is not a tap on the control it started on.
+            if (!suppressClickRef.current) return;
+            suppressClickRef.current = false;
+            event.stopPropagation();
           }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
