@@ -1,5 +1,6 @@
 import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
 import { LIVE_MEMORY_BOUNDARY_COPY, type LiveMirrorClaim, type LiveMirrorView } from "@/lib/pkm/live-mirror-contract";
@@ -243,6 +244,7 @@ describe("One agent profile feed preview", () => {
     openProfileTab();
     const requests = within(screen.getByTestId("one-approvals-group"));
     expect(requests.getAllByText("This request couldn’t be displayed.")).toHaveLength(4);
+    fireEvent.click(requests.getByRole("button", { name: approval.title }));
     expect(requests.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/one/consent");
     expect(requests.getByText("Some requests couldn’t be refreshed.")).toBeVisible();
   });
@@ -259,6 +261,10 @@ describe("One agent profile feed preview", () => {
     render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
     openProfileTab();
     const requests = within(screen.getByTestId("one-approvals-group"));
+    for (const id of ["request", "decision"]) {
+      const row = within(requests.getByTestId(`one-approval-row-${id}`));
+      fireEvent.click(row.getByRole("button", { name: approval.title }));
+    }
     fireEvent.click(requests.getByRole("button", { name: /Deny .*tap again/ }));
     expect(run).not.toHaveBeenCalled();
     fireEvent.click(requests.getByRole("button", { name: "Confirm Deny" }));
@@ -434,6 +440,39 @@ describe("One agent profile feed preview", () => {
     openProfileTab();
     const memory = await screen.findByRole("link", { name: "Open Memory" });
     expect(memory).toHaveAttribute("href", "/one/pkm");
+  });
+
+  it("expands approvals independently and keeps decisions and navigation separate from disclosure", async () => {
+    const run = vi.fn();
+    const request: FeedActionable = {
+      id: "first", title: "Share calendar", description: "Share availability for this week only.",
+      icon: () => null, iconTone: "accent", sortAt: 1,
+      actions: [{ key: "allow", label: "Allow", tone: "success", run }],
+    };
+    mocks.approvals.mockReturnValue({
+      actionables: [
+        request,
+        { ...request, id: "second", title: "Access request", description: "Review permissions.",
+          href: "/one/consents", actions: [] },
+      ],
+    });
+    render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    openProfileTab();
+    const first = await screen.findByRole("button", { name: request.title });
+    const second = screen.getByRole("button", { name: "Access request" });
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(request.description)).toBeVisible();
+    fireEvent.click(second);
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/one/consents");
+    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    expect(run).not.toHaveBeenCalled();
+    expect(mocks.close).not.toHaveBeenCalled();
   });
 
   it("keeps native One on the shared hero and tabs without replacing the pane or leaking another owner's name", async () => {

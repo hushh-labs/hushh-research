@@ -9,6 +9,7 @@ import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { humanizeToolBadge } from "@/components/app-ui/stream-progress-panel";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
@@ -983,58 +984,69 @@ function ApprovalActionRow({
     }
   };
 
-  return (
-    <div
-      data-testid={`one-approval-row-${item.id}`}
-      className="flex min-w-0 flex-col gap-2 px-3.5 py-3 text-left [overflow-wrap:anywhere]"
-    >
-      <div className="flex items-start gap-3">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
-          <Icon className="size-4 shrink-0" aria-hidden="true" />
+  const canExpand = Boolean(item.description || item.href || primaryActions.length);
+  const summary = (
+    <>
+      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="block text-[13.5px] font-medium leading-[1.3] text-foreground">
+          {item.title}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium leading-[1.3] text-foreground">
-            {item.title}
-          </p>
+        {item.sourceLabel ? (
+          <span className="mt-0.5 block text-[11px] font-medium text-muted-foreground">
+            {item.sourceLabel}
+          </span>
+        ) : null}
+      </span>
+      {canExpand && <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+    </>
+  );
+
+  return (
+    <Collapsible data-testid={`one-approval-row-${item.id}`} className="min-w-0 px-3">
+      {canExpand ? (
+        <CollapsibleTrigger className={styles.approvalSummary}>{summary}</CollapsibleTrigger>
+      ) : (
+        <div className={styles.approvalSummary}>{summary}</div>
+      )}
+      <CollapsibleContent className={styles.approvalDetails}>
+        <div className="flex min-w-0 flex-col gap-3 pb-3">
           {item.description ? (
-            <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.35] text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {item.description}
             </p>
           ) : null}
-          {item.sourceLabel ? (
-            <p className="mt-1 text-[11px] font-medium text-muted-foreground/80">
-              {item.sourceLabel}
+          {item.href && primaryActions.length === 0 ? (
+            <Link
+              href={item.href}
+              onClick={onNavigate}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-full bg-[color:var(--app-neutral-fill)] px-3 text-xs font-medium"
+            >
+              Review
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Link>
+          ) : null}
+          {status === "uncertain" ? (
+            <p role="alert" className="text-sm text-muted-foreground">
+              We couldn’t confirm the result. Reopen Approvals to check the request.
             </p>
+          ) : primaryActions.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {primaryActions.map((action) => (
+                <ApprovalButton
+                  key={action.key}
+                  action={action}
+                  locked={status === "busy"}
+                  run={() => void run(action)}
+                />
+              ))}
+            </div>
           ) : null}
         </div>
-        {item.href && primaryActions.length === 0 ? (
-          <Link
-            href={item.href}
-            onClick={onNavigate}
-            className="inline-flex min-h-11 shrink-0 items-center gap-0.5 rounded-full px-2 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:bg-foreground/[0.04] dark:text-[color:var(--app-accent-bright)]"
-          >
-            Review
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        ) : null}
-      </div>
-      {status === "uncertain" ? (
-        <p role="alert" className="pl-11 text-sm text-muted-foreground">
-          We couldn’t confirm the result. Reopen Approvals to check the request.
-        </p>
-      ) : primaryActions.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-11">
-          {primaryActions.map((action) => (
-            <ApprovalButton
-              key={action.key}
-              action={action}
-              locked={status === "busy"}
-              run={() => void run(action)}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
