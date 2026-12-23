@@ -4,6 +4,7 @@ import {
   Activity,
   Suspense,
   createContext,
+  lazy,
   memo,
   startTransition,
   useCallback,
@@ -17,12 +18,10 @@ import {
   type ComponentType,
 } from "react";
 
-import ConnectPageClient from "@/app/connect/page-client";
-import OneHomePage from "@/app/one/page";
-import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import {
+  RetainedDeckMain,
   RetainedTabActiveProvider,
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
@@ -32,7 +31,6 @@ import {
   resolveTopShellGeometryStyle,
 } from "@/components/app-ui/signed-in-shell-content-offset";
 import { SandboxCutoverStatusPill } from "@/components/connections/hussh-pods-cloud-card";
-import { FeedWithRecordDetail } from "@/components/feed/feed-funding-detail";
 import { OneAppNotificationBanner } from "@/components/feed/feed-push-prompt";
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
 import {
@@ -46,6 +44,17 @@ import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-
 import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral-attribution";
+
+// The shell imports this deck even before admission. Request each workspace
+// only when its pane opens or the existing idle prewarmer admits it.
+const AgentChatWorkspace = lazy(async () => ({
+  default: (await import("@/components/agent/agent-chat-workspace")).AgentChatWorkspace,
+}));
+const OneHomePage = lazy(() => import("@/app/one/page"));
+const ConnectPageClient = lazy(() => import("@/app/connect/page-client"));
+const FeedWithRecordDetail = lazy(async () => ({
+  default: (await import("@/components/feed/feed-funding-detail")).FeedWithRecordDetail,
+}));
 
 export type PrimaryRetainedTabSlot = "chat" | "dashboard" | "connect" | "feed";
 
@@ -173,6 +182,16 @@ const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
   connect: "Connect",
   feed: "Feed",
 };
+
+// Activity pauses effects on hidden panes. Schedule after each visible
+// commit, including a lazy workspace that replaces its shell without a tap.
+function ScanPaneOnReveal() {
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => requestInfinityScrollScan());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  return null;
+}
 
 // Activity pauses hidden effects. Keep the scroll host outside it so the
 // pane stays in the layout tree and the deck owns scroll restoration.
@@ -325,7 +344,17 @@ const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
                   surfaceId={`tab-${paneId}`}
                   surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
                 >
-                  <Body />
+                  <Suspense
+                    fallback={
+                      <>
+                        <RouteSuspenseFallback label={`Loading ${SLOT_SURFACE_LABELS[paneId]}…`} />
+                        <ScanPaneOnReveal />
+                      </>
+                    }
+                  >
+                    <Body />
+                    <ScanPaneOnReveal />
+                  </Suspense>
                 </WorkspaceSurfaceErrorBoundary>
               </Activity>
             </RetainedTabActiveProvider>
@@ -355,76 +384,66 @@ function RetainedSlotNotification({ pathname }: { pathname: string }) {
 
 const RetainedChatSlotBody = memo(function RetainedChatSlotBody() {
   return (
-    <Suspense fallback={null}>
-      <OnboardingJourneyGuard>
-        <RetainedSlotNotification pathname={ROUTES.HOME} />
-        <VaultLockGuard>
-          <PhoneMandateGuard>
-            <NativeTestBeacon
-              routeId="/"
-              marker="native-route-home"
-              authState="authenticated"
-              dataState="loaded"
-            />
-            <AgentChatWorkspace retainedCanonicalRoot />
-            <SandboxCutoverStatusPill />
-          </PhoneMandateGuard>
-        </VaultLockGuard>
-      </OnboardingJourneyGuard>
-    </Suspense>
+    <OnboardingJourneyGuard>
+      <RetainedSlotNotification pathname={ROUTES.HOME} />
+      <VaultLockGuard>
+        <PhoneMandateGuard>
+          <NativeTestBeacon
+            routeId="/"
+            marker="native-route-home"
+            authState="authenticated"
+            dataState="loaded"
+          />
+          <AgentChatWorkspace retainedCanonicalRoot />
+          <SandboxCutoverStatusPill />
+        </PhoneMandateGuard>
+      </VaultLockGuard>
+    </OnboardingJourneyGuard>
   );
 });
 
 const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody() {
   return (
-    <Suspense fallback={null}>
-      <OnboardingJourneyGuard>
-        <RetainedSlotNotification pathname={ROUTES.ONE_HOME} />
-        <LocationFunnelObserver />
-        <VaultLockGuard>
-          <LocationVaultUnlockedObserver />
-          <PhoneMandateGuard>
-            <OneHomePage />
-          </PhoneMandateGuard>
-        </VaultLockGuard>
-      </OnboardingJourneyGuard>
-    </Suspense>
+    <OnboardingJourneyGuard>
+      <RetainedSlotNotification pathname={ROUTES.ONE_HOME} />
+      <LocationFunnelObserver />
+      <VaultLockGuard>
+        <LocationVaultUnlockedObserver />
+        <PhoneMandateGuard>
+          <OneHomePage />
+        </PhoneMandateGuard>
+      </VaultLockGuard>
+    </OnboardingJourneyGuard>
   );
 });
 
 const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody() {
   return (
-    <Suspense fallback={null}>
-      <OnboardingJourneyGuard>
-        <RetainedSlotNotification pathname={ROUTES.CONNECT} />
-        <LocationFunnelObserver />
-        <VaultLockGuard>
-          <LocationVaultUnlockedObserver />
-          <PhoneMandateGuard>
-            <ConnectPageClient />
-          </PhoneMandateGuard>
-        </VaultLockGuard>
-      </OnboardingJourneyGuard>
-    </Suspense>
+    <OnboardingJourneyGuard>
+      <RetainedSlotNotification pathname={ROUTES.CONNECT} />
+      <LocationFunnelObserver />
+      <VaultLockGuard>
+        <LocationVaultUnlockedObserver />
+        <PhoneMandateGuard>
+          <ConnectPageClient />
+        </PhoneMandateGuard>
+      </VaultLockGuard>
+    </OnboardingJourneyGuard>
   );
 });
 
 const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody() {
   return (
-    <Suspense fallback={null}>
-      <OnboardingJourneyGuard>
-        <RetainedSlotNotification pathname={ROUTES.ONE_FEED} />
-        <LocationFunnelObserver />
-        <VaultLockGuard>
-          <LocationVaultUnlockedObserver />
-          <PhoneMandateGuard>
-            <Suspense fallback={<RouteSuspenseFallback label="Loading feed…" />}>
-              <FeedWithRecordDetail />
-            </Suspense>
-          </PhoneMandateGuard>
-        </VaultLockGuard>
-      </OnboardingJourneyGuard>
-    </Suspense>
+    <OnboardingJourneyGuard>
+      <RetainedSlotNotification pathname={ROUTES.ONE_FEED} />
+      <LocationFunnelObserver />
+      <VaultLockGuard>
+        <LocationVaultUnlockedObserver />
+        <PhoneMandateGuard>
+          <FeedWithRecordDetail />
+        </PhoneMandateGuard>
+      </VaultLockGuard>
+    </OnboardingJourneyGuard>
   );
 });
 
@@ -633,16 +652,6 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     };
   }, [effectiveWarmed, enabled, prewarmEpoch]);
 
-  useEffect(() => {
-    if (!enabled || activeSlot === null || typeof window === "undefined") return;
-    // Defer the scroll-edge scan strictly past the tab-switch commit + paint
-    // frame so frame 1 stays free of container queries and layout reads.
-    const raf = window.requestAnimationFrame(() => {
-      requestInfinityScrollScan();
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeSlot, enabled]);
-
   const notificationSettings = useMemo(
     () => ({
       showDialog: showNotificationPermissionDialog,
@@ -655,7 +664,8 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
 
   return (
     <NotificationSettings.Provider value={notificationSettings}>
-      <div
+      <RetainedDeckMain
+        hidden={activeSlot === null}
         data-retained-tab-deck=""
         className="relative min-h-0 overflow-hidden"
         style={{ flex: activeSlot === null ? "0 0 0px" : "1 1 0%" }}
@@ -714,7 +724,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             Body={RetainedFeedSlotBody}
           />
         ) : null}
-      </div>
+      </RetainedDeckMain>
     </NotificationSettings.Provider>
   );
 });

@@ -162,6 +162,22 @@ describe("PhoneMandatePageContent always asks", () => {
     expect(resolveAfterLoginMock).toHaveBeenCalledWith(expect.objectContaining({ redirectPath: "/one" }));
   });
 
+  it("sends a new person to setup, never to hosting, even where they could host their own", async () => {
+    vi.stubEnv("NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED", "1");
+    vi.stubEnv("NEXT_PUBLIC_BYOC_SELECTABLE", "1");
+    try {
+      resolveAfterLoginMock.mockResolvedValue("/register-phone?redirect=%2Fone%2Fsetup");
+      syncIdentityMock.mockResolvedValue({ phone_verified: true });
+      render(<PhoneMandatePageContent />);
+      fireEvent.click(await screen.findByRole("button", { name: "Complete phone verification" }));
+      await waitFor(() => expect(replace).toHaveBeenCalled());
+      const destination = String(replace.mock.calls.at(-1)?.[0]);
+      expect(destination).toMatch(/^\/one\/setup(\?|$)/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("explicitly checks the real phone requirement instead of the route-audit shortcut", async () => {
     resolveAfterLoginMock.mockResolvedValue("/register-phone?redirect=%2Fone%2Fsetup");
     render(<PhoneMandatePageContent />);

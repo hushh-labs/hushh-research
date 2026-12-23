@@ -34,6 +34,7 @@ import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completi
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { countGoalsActionsFromDomain } from "@/lib/goals/goals-action-count";
+import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import {
   markdownMemoryToAgentContext,
@@ -109,6 +110,10 @@ function readPersistedRosterView(): AgentRosterView {
   } catch {
     return "grid";
   }
+}
+
+function requestMetric(count: number): AgentMetric {
+  return { value: String(count), label: count === 1 ? "request" : "requests" };
 }
 
 function positiveNumber(value: unknown): number | null {
@@ -219,10 +224,7 @@ export function resolveCachedAgentMetrics(
     CACHE_KEYS.PENDING_CONSENTS(userId),
   )?.data;
   if (Array.isArray(pendingConsents)) {
-    metrics.consent = {
-      value: String(pendingConsents.length),
-      label: pendingConsents.length === 1 ? "request" : "requests",
-    };
+    metrics.consent = requestMetric(pendingConsents.length);
   }
 
   const location = cache.peek<OneLocationState>(
@@ -405,11 +407,7 @@ function resolvePrimaryMetric({
     if (!status || status.state === "unknown") {
       return { value: "--", label: "checking" };
     }
-    const pendingConsentCount = status.pendingCount;
-    return {
-      value: String(pendingConsentCount),
-      label: pendingConsentCount === 1 ? "request" : "requests",
-    };
+    return requestMetric(status.pendingCount);
   }
 
   if (!status || status.state === "unknown") {
@@ -753,6 +751,7 @@ export function useOneAgentRosterModel({
   goalsActionCount = null,
 }: OneAgentRosterProps) {
   const cachedMetrics = useCachedAgentMetrics(userId);
+  const pendingRequests = useConsentPendingSummaryCount({ enabled: Boolean(userId) });
   const privateMail = usePrivateMailSession();
   const connectedPrivateMailboxes = useMemo(
     () =>
@@ -843,6 +842,7 @@ export function useOneAgentRosterModel({
   }, [goalsActionCount]);
   const modes = buildModes(effectiveStatusById, {
     ...cachedMetrics,
+    ...(pendingRequests !== null ? { consent: requestMetric(pendingRequests) } : {}),
     ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
     ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null
