@@ -339,6 +339,13 @@ class DeploymentSecurityTest(unittest.TestCase):
             inputs = (caller.get("on") or caller[True])["workflow_dispatch"]["inputs"]
             declared = (implementation.get("on") or implementation[True])["workflow_call"]["inputs"]
             self.assertEqual(set(inputs), set(declared))
+            sync = caller["jobs"].pop("release-control-center")
+            self.assertEqual(sync["uses"], "./.github/workflows/release-control-center-sync.yml")
+            self.assertEqual(
+                sync["permissions"], {"contents": "read", "id-token": "write", "issues": "write"}
+            )
+            self.assertEqual(sync["if"], "always() && inputs.operation == 'deploy'")
+            self.assertEqual(set(sync), {"name", "needs", "if", "permissions", "uses"})
             self.assertEqual(
                 set(caller["jobs"]),
                 {"release", "pod-publication"} if lane == "dev" else {"release"},
@@ -484,6 +491,22 @@ class DeploymentSecurityTest(unittest.TestCase):
                         self.assertEqual(job["uses"], "./.github/workflows/deployment-security.yml")
                         self.assertEqual(job["permissions"]["actions"], "read")
                         self.assertEqual(job["secrets"], protected_secrets)
+                        continue
+                    if key == "release-control-center" and name in (
+                        "deploy-production.yml",
+                        "ship-ios-testflight.yml",
+                        "ship-android-playstore-v1.yml",
+                    ):
+                        self.assertEqual(
+                            job["uses"], "./.github/workflows/release-control-center-sync.yml"
+                        )
+                        self.assertEqual(
+                            job["permissions"],
+                            {"contents": "read", "id-token": "write", "issues": "write"},
+                        )
+                        self.assertEqual(job["if"], "always()")
+                        self.assertNotIn("secrets", job)
+                        self.assertNotIn("environment", job)
                         continue
                     if key == "deployment-security" or (
                         name == "deploy-uat.yml" and key == "select-target"
