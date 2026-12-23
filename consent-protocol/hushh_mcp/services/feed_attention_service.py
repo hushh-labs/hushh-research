@@ -17,6 +17,7 @@ from hushh_mcp.services.feed_attention_policy import (
     AttentionFeedback,
     build_seller_digest,
     group_cases,
+    is_action_required_case,
     is_urgent_case,
     price_breakdown,
     select_attention,
@@ -255,11 +256,15 @@ class FeedAttentionService:
         now, events, rows, states, preferences, selection = self._snapshot(owner)
         # Default "for_you" view shows ONLY action-needed items (urgent pinned on top,
         # then latest remaining); passive outcomes stay in digest / searchable All activity.
+        digest_cases = [
+            *[case for case in selection.visible if not is_action_required_case(case)],
+            *selection.digest,
+        ]
         cases = {
             "for_you": selection.needs_you,
             "following": selection.following,
             "needs_you": selection.needs_you,
-            "digest": selection.digest,
+            "digest": digest_cases,
         }[view]
         revision = hashlib.sha256(
             json.dumps(
@@ -299,7 +304,7 @@ class FeedAttentionService:
             "urgent_count": total_urgent,
             "revision": revision,
             "view": view,
-            "overflow_count": len(selection.digest),
+            "overflow_count": len(digest_cases),
             "following_count": len(selection.following),
             "needs_you_count": len(selection.needs_you),
             "needs_you_preview": [
