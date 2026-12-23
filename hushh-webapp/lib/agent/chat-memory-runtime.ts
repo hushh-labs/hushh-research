@@ -322,7 +322,7 @@ export function createChatMemoryRuntime(deps: {
     if (!input.conversationId || withdrawnConversations.has(input.conversationId)) return;
     const added = await enqueue(async () => {
       await initialize();
-      if (withdrawnConversations.has(input.conversationId)) return false;
+      if (withdrawnConversations.has(input.conversationId)) return [];
       const memory = await loadMemory();
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
       const reconciled = reconcile(checkpoint);
@@ -345,14 +345,12 @@ export function createChatMemoryRuntime(deps: {
         throw new Error("Pending memory is full. Let the current update finish.");
       pending.messages = messages;
       if (messages.length > previousCount || reconciled) await writePending();
-      return messages.length > previousCount;
+      return messages.slice(previousCount);
     });
-    if (added) {
-      const immediateMutation = input.messages.some(
-        (message) =>
-          message.role === "user" &&
-          !message.consentDerived &&
-          hasImmediateMemoryMutationCue(message.content),
+    if (added.length) {
+      // Only what is new: an earlier request must not pay for a rewrite at every later message.
+      const immediateMutation = added.some(
+        (message) => message.role === "user" && hasImmediateMemoryMutationCue(message.content),
       );
       if (immediateMutation) {
         if (timer) {
