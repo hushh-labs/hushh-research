@@ -71,6 +71,24 @@ describe("incremental owner chat memory", () => {
     await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke"), source("d", "Forget my old job")] });
     await vi.waitFor(() => expect(rewrite).toHaveBeenCalledTimes(2));
   });
+  it("pays once when the screen asks twice and One replies during the rewrite", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { runtime, rewrite } = create(vi.fn(async () => { await held; return { markdown: "# Memory" }; }));
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledOnce());
+    const again = runtime.trigger("remember");
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    release();
+    await again;
+    expect(rewrite).toHaveBeenCalledOnce();
+    // The reply never pays on its own: it goes with the owner's next words.
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "My sister is called Ana")] });
+    await runtime.trigger("switch");
+    expect(rewrite.mock.calls.at(-1)![0].messages.map((message: ChatMemoryMessage) => message.id)).toEqual(["b", "c"]);
+  });
   it("keeps one owner writer across navigation and cancels it immediately on lock", async () => {
     const owner = { ...session, token: session.vaultOwnerToken, vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken };
     const first = ownerChatMemory(owner);
