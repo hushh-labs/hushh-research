@@ -223,9 +223,11 @@ export function AttentionCard({
           {...openIntent(onOpenIntent && (() => onOpenIntent(item.action.sourceId)))}
           data-testid="attention-open"
         />
-        {mailbox ? <span id={mailboxId} hidden>Mailbox: {mailbox}</span> : null}
         <MailRowFace identity={senderIdentity} />
-        <p className={styles.cardSender} data-testid="attention-sender">{label}</p>
+        <p className={styles.cardSender} data-testid="attention-sender">
+          <span>{label}</span>
+          {mailbox ? <><span aria-hidden="true">·</span><span id={mailboxId} data-testid="attention-mailbox"><span className="sr-only">Mailbox: </span>{mailbox}</span></> : null}
+        </p>
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">
           <button type="button" title="View conversation" aria-describedby={mailboxDescription} aria-haspopup="dialog" onClick={openThread} {...openIntent(onOpenIntent && (() => onOpenIntent(item.action.sourceId)))} data-testid="attention-thread"><span>{item.title}</span></button>
         </h3>
