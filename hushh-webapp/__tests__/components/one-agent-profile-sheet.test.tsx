@@ -20,6 +20,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { buildTodo } from "@/lib/services/todo-list-pkm-service";
 
 const mocks = vi.hoisted(() => ({
+  approvals: vi.fn(),
   uid: "viewer",
   epoch: 0,
   unlocked: true,
@@ -82,7 +83,7 @@ vi.mock("@/lib/services/todo-list-pkm-service", async original => {
   return { ...actual, TodoListPkmService: { ...actual.TodoListPkmService, load: mocks.loadTasks,
     setStatus: vi.fn().mockResolvedValue({ success: true }), remove: vi.fn().mockResolvedValue({ success: true }) } };
 });
-vi.mock("@/lib/feed/use-feed-actionables", () => ({ useFeedActionables: () => ({ actionables: [], loading: false, retry: vi.fn() }) }));
+vi.mock("@/lib/feed/use-feed-actionables", () => ({ useFeedActionables: mocks.approvals }));
 vi.mock("@/lib/feed/use-feed-briefing", () => ({ useFeedBriefing: () => ({ pendingKyc: null, kycLoading: false, retryKyc: vi.fn() }) }));
 vi.mock("@/lib/calendar/use-calendar-connection-status", () => ({ useCalendarConnectionStatus: () => ({ connected: false, loaded: true, refresh: vi.fn() }) }));
 vi.mock("@/lib/calendar/use-calendar-upcoming-events", () => ({ useCalendarUpcomingEvents: () => ({ events: [], loaded: true, refresh: vi.fn() }) }));
@@ -171,6 +172,7 @@ const mirrorStatus = () => within(screen.getByTestId("live-mirror-status"));
 describe("One agent profile feed preview", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.approvals.mockReturnValue({ actionables: [], loading: false, retry: vi.fn() });
     mocks.uid = "viewer";
     mocks.epoch = 0;
     mocks.peekLiveMirror.mockReset().mockReturnValue(null);
@@ -200,6 +202,70 @@ describe("One agent profile feed preview", () => {
       next_cursor: null,
       unread_count: 3,
     });
+  });
+
+  const approval = {
+    id: "request", title: "Review access", description: "From Alex",
+    icon: () => <svg />, href: "/one/consent", actions: [],
+  };
+
+  it("keeps a failed approvals read distinct from an empty inbox and retries the read", () => {
+    const retry = vi.fn().mockResolvedValue(undefined);
+    mocks.approvals.mockReturnValue({ actionables: [], error: "private provider detail", retry });
+    const view = render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    openProfileTab();
+    const requests = within(screen.getByTestId("one-approvals-group"));
+    expect(requests.queryByText("No approvals waiting.")).toBeNull();
+    expect(requests.queryByText("private provider detail")).toBeNull();
+    fireEvent.click(requests.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    mocks.approvals.mockReturnValue({ actionables: [], inventoryIncomplete: true });
+    view.rerender(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    expect(requests.queryByText("No approvals waiting.")).toBeNull();
+    mocks.approvals.mockReturnValue({ actionables: [] });
+    view.rerender(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    expect(requests.getByText("No approvals waiting.")).toBeVisible();
+  });
+
+  it("isolates malformed approvals and preserves the valid review during a partial refresh", () => {
+    mocks.approvals.mockReturnValue({
+      error: "offline",
+      actionables: [
+        null,
+        { ...approval, id: "missing", actions: null },
+        { ...approval, id: "unsafe", href: "//example.invalid/" },
+        { ...approval, id: "broken", actions: [null] },
+        { ...approval, id: "hidden", feedVisibility: "routine" },
+        approval,
+      ],
+    });
+    render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    openProfileTab();
+    const requests = within(screen.getByTestId("one-approvals-group"));
+    expect(requests.getAllByText("This request couldn’t be displayed.")).toHaveLength(4);
+    expect(requests.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/one/consent");
+    expect(requests.getByText("Some requests couldn’t be refreshed.")).toBeVisible();
+  });
+
+  it.each(["throw", "reject"])("requires confirmation and isolates uncertain approvals on %s", async failure => {
+    const run = vi.fn(() => {
+      if (failure === "throw") throw new Error("private provider detail");
+      return Promise.reject(new Error("private provider detail"));
+    });
+    const deny = { key: "deny", label: "Deny", tone: "danger", confirm: true, run };
+    mocks.approvals.mockReturnValue({
+      actionables: [approval, { ...approval, id: "decision", actions: [deny] }],
+    });
+    render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    openProfileTab();
+    const requests = within(screen.getByTestId("one-approvals-group"));
+    fireEvent.click(requests.getByRole("button", { name: /Deny .*tap again/ }));
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(requests.getByRole("button", { name: "Confirm Deny" }));
+    expect(await requests.findByText(/couldn’t confirm the result/)).toBeVisible();
+    expect(requests.queryByRole("button", { name: /Deny/ })).toBeNull();
+    expect(requests.getByRole("link", { name: "Review" })).toBeVisible();
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("updates the header name and clears it on lock or owner mismatch", () => {
