@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
@@ -25,6 +25,8 @@ vi.mock("@/lib/onboarding/one-capabilities", () => ({
 
 import { IdentityVerificationPageClient } from "@/app/one/identity-verification/identity-verification-page-client";
 import { kycIntroSessionKey } from "@/app/one/identity-verification/kyc-intro-screen";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ROUTES } from "@/lib/navigation/routes";
 
 describe("KYC initial intro pages (Steps 1 and 2)", () => {
   beforeEach(() => {
@@ -34,7 +36,7 @@ describe("KYC initial intro pages (Steps 1 and 2)", () => {
     fixture.refresh.mockReset();
   });
 
-  it("renders Page 1 (Step 1 of 2) for a not_started user", () => {
+  it("renders Page 1 (Step 1 of 2) with honest hosted-Stripe copy for a not_started user", () => {
     render(<IdentityVerificationPageClient />);
 
     const section = screen.getByTestId("kyc-intro-screen");
@@ -43,7 +45,7 @@ describe("KYC initial intro pages (Steps 1 and 2)", () => {
     expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
     expect(
       screen.getByRole("heading", {
-        name: /You don’t have to stay online\.\s*One submits and tracks your KYC\./i,
+        name: /Stripe verifies your identity\.\s*One shows your status\./i,
       }),
     ).toBeTruthy();
     expect(screen.getByRole("img", { name: "Step 1 of 2" })).toBeTruthy();
@@ -51,8 +53,11 @@ describe("KYC initial intro pages (Steps 1 and 2)", () => {
     expect(screen.queryByRole("button", { name: "Continue to Stripe" })).toBeNull();
   });
 
-  it("advances to Page 2 on Show me how, supports Back, and finishes on Upload documents", () => {
+  it("advances to Page 2, unifies shared shell Back with local Back, and finishes on See what you'll need", () => {
     render(<IdentityVerificationPageClient />);
+
+    // Step 0 leaves shared Back free for Dashboard navigation
+    expect(unwindBackLayer(ROUTES.ONE_IDENTITY_VERIFICATION)).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Show me how" }));
 
@@ -61,21 +66,29 @@ describe("KYC initial intro pages (Steps 1 and 2)", () => {
     expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
     expect(
       screen.getByRole("heading", {
-        name: /We verify your documents, then One\s*submits your KYC with your consent\./i,
+        name: /Review what you’ll need,\s*then finish verification on Stripe\./i,
       }),
     ).toBeTruthy();
     expect(screen.getByRole("img", { name: "Step 2 of 2" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Upload documents" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "See what you’ll need" })).toBeTruthy();
     expect(window.sessionStorage.getItem(kycIntroSessionKey("owner-1"))).toBeNull();
 
-    // Back returns cleanly to Step 1
+    // Shared shell Back unwinds Step 2 -> Step 1 identically to local Back
+    let handled = false;
+    act(() => {
+      handled = unwindBackLayer(ROUTES.ONE_IDENTITY_VERIFICATION);
+    });
+    expect(handled).toBe(true);
+    expect(screen.getByTestId("kyc-intro-screen")).toHaveAttribute("data-step", "0");
+
+    // Forward again, verify local Back also returns to Step 1
+    fireEvent.click(screen.getByRole("button", { name: "Show me how" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous screen" }));
     expect(screen.getByTestId("kyc-intro-screen")).toHaveAttribute("data-step", "0");
-    expect(screen.getByRole("button", { name: "Show me how" })).toBeTruthy();
 
-    // Forward again and complete via Upload documents
+    // Forward again and complete via See what you'll need
     fireEvent.click(screen.getByRole("button", { name: "Show me how" }));
-    fireEvent.click(screen.getByRole("button", { name: "Upload documents" }));
+    fireEvent.click(screen.getByRole("button", { name: "See what you’ll need" }));
 
     expect(screen.queryByTestId("kyc-intro-screen")).toBeNull();
     expect(screen.getByRole("button", { name: "Continue to Stripe" })).toBeTruthy();
