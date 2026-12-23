@@ -9,7 +9,6 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import brief from "./mail-brief.module.css";
-import { useMailboxItems } from "./mail-header";
 import { useMailBanner } from "./mail-hero";
 import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
@@ -50,7 +49,6 @@ function InboxMenu({ value, onChange, counts = {}, snoozed, compact, onCheck }: 
   /** Offered here once the banner that has it is dismissed. */
   onCheck?: () => void;
 }) {
-  const mailboxes = useMailboxItems();
   const [banner] = useMailBanner();
   const Open = value ? ICONS[value] : Search;
   const label = inboxMenu.find((list) => list.value === value)?.label ?? "Results";
@@ -105,7 +103,6 @@ function InboxMenu({ value, onChange, counts = {}, snoozed, compact, onCheck }: 
             {compact.on ? <CheckCircle2 aria-hidden="true" className="size-5 text-[color:var(--app-accent)]" /> : null}
           </DropdownMenuCheckboxItem>
         ) : null}
-        {mailboxes ? <><DropdownMenuSeparator className={brief.menuRule} />{mailboxes}</> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -20,6 +20,8 @@ export type InboxListState = {
   total: number | null;
   /** Unread conversations in the whole Inbox when it was read, or null when that is not known. */
   unreadTotal: number | null;
+  /** The same for each mailbox, by its account. */
+  unreadIn: Readonly<Record<string, number | null>>;
   /** When the read behind this list began. Null until there is one. */
   checkedAt: number | null;
   /** The first screenful is shown and the rest of its page is still on its way. */
@@ -54,7 +56,7 @@ export class MailInboxList {
   private controller = new AbortController();
   private listeners = new Set<() => void>();
   private state: InboxListState = {
-    status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0,
+    status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0,
   };
 
   constructor(
@@ -77,7 +79,7 @@ export class MailInboxList {
     this.stop();
     const { signal } = this.controller;
     this.reading = this.fresh();
-    this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
+    this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
     const { reading } = this;
     const current = () => !signal.aborted && reading === this.reading;
     try {
@@ -213,6 +215,7 @@ export class MailInboxList {
       hasNext: Boolean(pages[page + 1]) || this.more(),
       total: sum(streams.map((stream) => (stream.failed ? null : stream.total))),
       unreadTotal: sum(streams.map((stream) => (stream.failed ? null : stream.unread))),
+      unreadIn: Object.fromEntries(streams.map((stream) => [stream.box.account, stream.failed ? null : stream.unread])),
       unread: streams.filter((stream) => stream.failed).map((stream) => stream.box),
     });
   }

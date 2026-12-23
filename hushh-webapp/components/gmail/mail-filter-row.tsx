@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Check, ChevronDown } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -49,7 +49,9 @@ function PersonFilter({ word, value, people, onChange }: {
 }
 
 /** What narrows the list on screen. One press clears it all. */
-export function MailFilterRow({ offered, filters, people, onChange }: {
+export function MailFilterRow({ mailbox, offered, filters, people, onChange }: {
+  /** Whose mail is listed, when there are several mailboxes. Clear leaves it as it is. */
+  mailbox?: ReactNode;
   offered: readonly MailFilterKey[];
   filters: MailFilters;
   people: MailPeople;
@@ -61,6 +63,7 @@ export function MailFilterRow({ offered, filters, people, onChange }: {
   );
   return (
     <div role="group" aria-label="Filters" className={styles.filters}>
+      {mailbox}
       {offered.map((key) => {
         if (key === "attachment") return toggle(key, "Has attachment");
         if (key === "unread") return toggle(key, "Unread");

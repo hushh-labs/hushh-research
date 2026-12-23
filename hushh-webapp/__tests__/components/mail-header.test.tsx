@@ -49,6 +49,16 @@ describe("the mailbox menu", () => {
     expect(menu.onChoose).toHaveBeenCalledWith("a");
   });
 
+  it("counts what is unread when it filters a list, never what needs the owner, and leaves out what is not known", async () => {
+    render(<MailboxProvider value={{ email: "a@example.test", accounts: [box("a"), box("b")], selectedId: "a", allMail: { count: 6 }, counts: { a: 4, b: 2 } }}>
+      <MailboxSwitch filter={{ unread: { a: 1200, b: null } }} />
+    </MailboxProvider>);
+    const chip = screen.getByTestId("mail-account-chip");
+    expect(chip).toHaveAttribute("data-on");
+    fireEvent.keyDown(chip, { key: "Enter" });
+    expect((await screen.findAllByRole("menuitemradio")).map((row) => row.textContent)).toEqual(["All mailboxes", "a@example.test, 1,200 unread1,200", "b@example.test"]);
+  });
+
   it("shows nothing for a single mailbox, whose address would say nothing new, and nothing for none", () => {
     const show = (accounts: MailHeaderAccount[]) => render(<MailboxProvider value={{ email: "a@example.test", accounts, selectedId: "a", onAddAccount: vi.fn() }}><MailboxSwitch /></MailboxProvider>);
     show([box("a")]);
