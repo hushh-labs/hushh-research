@@ -101,7 +101,7 @@ export function ChatGoalDraft({ plan, controls }: {
 
 export function ChatGoalPlanCard({
   proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
-  actionsDisabled = false, onAnswer, earlierTurn = false,
+  actionsDisabled = false, onAnswer, earlierTurn = false, initialDraftId,
 }: {
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
@@ -112,6 +112,7 @@ export function ChatGoalPlanCard({
   conversational?: boolean;
   actionsDisabled?: boolean;
   onAnswer?: (answer: string) => void;
+  initialDraftId?: string;
 }) {
   const { approaches, clarification, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
@@ -134,7 +135,7 @@ export function ChatGoalPlanCard({
   const [checking, setChecking] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftId] = useState(() => crypto.randomUUID());
+  const [draftId] = useState(() => initialDraftId || crypto.randomUUID());
   const [admission] = useState(() => ({
     owner: snapshotValidatedAuthSessionOwner(),
     epoch: snapshotVaultSessionEpoch(),
