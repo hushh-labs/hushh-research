@@ -27,6 +27,7 @@ import {
   hydrateAgentChatHistoryFromEncryptedCache,
   loadAgentChatConversationHistory,
   loadOlderAgentChatConversationHistory,
+  peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
@@ -101,6 +102,29 @@ describe("agent chat history memory cache", () => {
     vi.clearAllMocks();
     mocks.list.mockReset().mockResolvedValue([conversation]);
     mocks.history.mockResolvedValue(messages);
+  });
+
+  it.each(["idle", "locked first", "page hidden first"])("saves an opened chat to the device after it shows: %s", async (when) => {
+    const vaultKey = "ab".repeat(32);
+    const input = { userId: "user-idle", vaultOwnerToken: "token", vaultKey, conversationId: conversation.id };
+    let idle = () => {};
+    vi.stubGlobal("requestIdleCallback", (run: () => void) => { idle = run; return 1; });
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      expect(await loadAgentChatConversationHistory(input)).toEqual(messages);
+      expect(encode).not.toHaveBeenCalled();
+      if (when === "locked first") clearAgentChatHistoryCache(input.userId, { includeDevice: false });
+      if (when === "page hidden first") window.dispatchEvent(new Event("pagehide"));
+      else idle();
+      await flushEncryptedOwnerUiWritesForTests();
+      evictInMemoryAgentChatHistoryForTests();
+      await hydrateAgentChatHistoryFromEncryptedCache(input);
+      expect(peekAgentChatConversationMessages(input.userId, conversation.id))
+        .toEqual(when === "locked first" ? null : messages);
+    } finally {
+      encode.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("single-flights list warming and warms the latest history independently", async () => {

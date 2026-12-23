@@ -30,7 +30,8 @@ type CachedEdgeState = {
 };
 
 const cachedStates = new WeakMap<HTMLElement, CachedEdgeState>();
-let activeScanRaf = 0;
+let activeScanRaf: number | null = null;
+const pendingScanRoots = new Set<ParentNode | "activePane">();
 let observedContainers = new WeakSet<HTMLElement>();
 let sharedResizeObserver: ResizeObserver | null = null;
 
@@ -189,18 +190,8 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
-  const syncBottomShellEdge = (value: string) => {
-    const bottomShellNodes = document.querySelectorAll<HTMLElement>(
-      "[data-app-bottom-shell], .ambient-chrome-mask--bottom",
-    );
-    for (let i = 0; i < bottomShellNodes.length; i += 1) {
-      const node = bottomShellNodes[i]!;
-      if (node.style.getPropertyValue("--infinity-shell-bottom-edge") !== value) {
-        node.style.setProperty("--infinity-shell-bottom-edge", value);
-      }
-    }
-  };
-
+  // The persistent bottom mask owns its opacity (CSS fallback 1) and
+  // follows chrome travel. Only the embedded composer follows the transcript.
   const syncShellEdgeChrome = () => {
     if (clientHeight <= 0) return;
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
@@ -214,18 +205,12 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
         if (chatSplit.style.getPropertyValue("--infinity-shell-bottom-edge") !== bottom) {
           chatSplit.style.setProperty("--infinity-shell-bottom-edge", bottom);
         }
-        if (chatSplit.dataset.agentSurfaceMode !== "puppy") {
-          syncBottomShellEdge(bottom);
-        }
       } else if (target.dataset.puppyChatViewport === "true") {
         if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
           chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
         }
         if (chatSplit.style.getPropertyValue("--infinity-puppy-bottom-edge") !== bottom) {
           chatSplit.style.setProperty("--infinity-puppy-bottom-edge", bottom);
-        }
-        if (chatSplit.dataset.agentSurfaceMode === "puppy") {
-          syncBottomShellEdge(bottom);
         }
       }
     } else if (!selfStage) {
@@ -238,7 +223,6 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
           node.style.setProperty("--infinity-shell-top-edge", top);
         }
       }
-      syncBottomShellEdge(bottom);
     }
   };
 
@@ -289,7 +273,7 @@ const CANDIDATE_SCROLL_SELECTOR = [
   ".overflow-y-scroll",
 ].join(", ");
 
-export function scanInfinityScrollContainers(root?: ParentNode): void {
+export function scanInfinityScrollContainers(root?: ParentNode | null): void {
   if (typeof document === "undefined") return;
   const scope = root ?? document;
   const nodes = scope.querySelectorAll<HTMLElement>(CANDIDATE_SCROLL_SELECTOR);
@@ -298,14 +282,26 @@ export function scanInfinityScrollContainers(root?: ParentNode): void {
   }
 }
 
-export function requestInfinityScrollScan(root?: ParentNode): void {
+export function requestInfinityScrollScan(root?: ParentNode | null): void {
+  if (typeof document === "undefined") return;
+  scheduleInfinityScan(root ?? document);
+}
+
+function scheduleInfinityScan(root: ParentNode | "activePane"): void {
   if (typeof window === "undefined") return;
-  if (activeScanRaf) {
-    window.cancelAnimationFrame(activeScanRaf);
-  }
+  pendingScanRoots.add(root);
+  if (activeScanRaf !== null) return;
   activeScanRaf = window.requestAnimationFrame(() => {
-    activeScanRaf = 0;
-    scanInfinityScrollContainers(root);
+    activeScanRaf = null;
+    // pointerup precedes click. Resolve the destination after the tab commit.
+    if (pendingScanRoots.delete("activePane") && !pendingScanRoots.has(document)) {
+      pendingScanRoots.add(document.querySelector("[data-retained-tab-pane]:not([hidden])") ?? document);
+    }
+    const roots = pendingScanRoots.has(document) ? [document] : Array.from(pendingScanRoots);
+    pendingScanRoots.clear();
+    for (const scope of roots) {
+      if (scope !== "activePane") scanInfinityScrollContainers(scope);
+    }
   });
 }
 
@@ -343,7 +339,12 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     requestInfinityScrollScan();
   };
 
-  const onInteractionSettle = () => {
+  const onInteractionSettle = (event: Event) => {
+    if (event.target instanceof Element &&
+        event.target.closest("[data-app-bottom-shell], [data-retained-tab-pane]")) {
+      scheduleInfinityScan("activePane");
+      return;
+    }
     requestInfinityScrollScan();
   };
 
@@ -362,9 +363,10 @@ export function createInfinityScrollEdgeEngine(enabled = true): () => void {
     window.removeEventListener("resize", onResize);
     document.removeEventListener("focusin", onInteractionSettle);
     document.removeEventListener("pointerup", onInteractionSettle);
-    if (activeScanRaf) {
+    if (activeScanRaf !== null) {
       window.cancelAnimationFrame(activeScanRaf);
-      activeScanRaf = 0;
+      activeScanRaf = null;
+      pendingScanRoots.clear();
     }
     sharedResizeObserver?.disconnect();
     sharedResizeObserver = null;

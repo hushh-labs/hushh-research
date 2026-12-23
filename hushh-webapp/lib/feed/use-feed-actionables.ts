@@ -2278,7 +2278,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
           scopeId: "finance", icon: FinanceAgentIcon,
           iconTone: "capability",
           title: item.institute || "Linked institution",
-          description: "Sign-in needed",
+          description: "Reconnect needed",
           href,
           actions: [{ key: "reconnect", label: "Review", tone: "primary", run: () => navigate(href) }],
           sortAt: toTimestamp(item.timestamp),

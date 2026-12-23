@@ -336,6 +336,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     pathname: string;
   } | null>(null);
   const deferredHistoryFrameRef = useRef<number | null>(null);
+  const cancelRetainedIntentRef = useRef<(() => void) | null>(null);
   const cancelDeferredRetainedHistory = useCallback(() => {
     if (
       deferredHistoryFrameRef.current !== null &&
@@ -343,6 +344,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     ) {
       window.cancelAnimationFrame(deferredHistoryFrameRef.current);
       deferredHistoryFrameRef.current = null;
+      cancelRetainedIntentRef.current?.();
+      cancelRetainedIntentRef.current = null;
     }
   }, []);
 
@@ -988,7 +991,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       // zero server RSC round-trips while keeping drill-in router trees intact.
       beginRouteTransition(
         href,
-        () => {
+        (markRetainedSwap) => {
           if (
             retainedDeckEnabledRef.current &&
             activeRetainedSlotRef.current !== null &&
@@ -1031,8 +1034,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     normalizedTargetPath &&
                   window.location.search === targetUrl.search;
                 if (!alreadyAtTarget) {
+                  const cancelSwap = markRetainedSwap?.();
                   const commitHistory = () => {
                     deferredHistoryFrameRef.current = null;
+                    cancelRetainedIntentRef.current = null;
                     startTransition(() => {
                       if (replace) {
                         window.history.replaceState(null, "", href);
@@ -1042,6 +1047,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     });
                   };
                   if (typeof window.requestAnimationFrame === "function") {
+                    cancelRetainedIntentRef.current = cancelSwap;
                     deferredHistoryFrameRef.current =
                       window.requestAnimationFrame(commitHistory);
                   } else {
