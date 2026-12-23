@@ -112,7 +112,9 @@ describe("SosPanel", () => {
         ]}
       />,
     );
-    expect(screen.queryByTestId("sos-recipient-summary")).toBeNull();
+    expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
+      "Your SMS circle will receive an alert",
+    );
     expect(
       screen.queryByText("Send your location to emergency contacts."),
     ).toBeNull();
@@ -268,7 +270,9 @@ describe("SosPanel", () => {
     expect(
       screen.queryByText("Send your location to emergency contacts."),
     ).toBeNull();
-    expect(screen.queryByTestId("sos-recipient-summary")).toBeNull();
+    expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
+      "Your SMS circle will receive an alert",
+    );
     expect(
       screen.queryByText("Your live location is included."),
     ).toBeNull();
