@@ -14,9 +14,8 @@ vi.mock("@/lib/services/api-service", () => ({
     getComputerUseAdmission: mocks.admission,
   },
 }));
-vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "owner" }) } }));
 vi.mock("@/lib/auth/session-owner", () => ({
-  snapshotValidatedAuthSessionOwner: () => ({ userId: "owner" }),
+  snapshotValidatedAuthSessionOwner: () => ({ userId: "private-owner-1" }),
   isValidatedAuthSessionOwnerCurrent: () => true,
 }));
 vi.mock("@/lib/vault/session-epoch", () => ({
@@ -87,7 +86,7 @@ describe("EmailDeliveryService private connector custody guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.ownerUsesPrivateConnectorCustody.mockResolvedValue(true);
-    mocks.admission.mockResolvedValue({ ownerId: "owner", podId: "pod-1" });
+    mocks.admission.mockResolvedValue({ ownerId: "private-owner-1", podId: "pod-1" });
   });
 
   it("says scheduling is unavailable, and prepares nothing, on an agent that cannot do it yet", async () => {
