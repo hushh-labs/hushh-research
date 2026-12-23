@@ -75,7 +75,6 @@ type ExtensionOwnerEntry = {
 let hostElement: HTMLDivElement | null = null;
 const ownerStack: ExtensionOwnerEntry[] = [];
 const listeners = new Set<() => void>();
-let lastPublishedHeightPx = -1;
 
 function notify() {
   listeners.forEach((listener) => listener());
@@ -148,14 +147,14 @@ function releaseOwner(ownerId: string) {
 function publishExtensionHeight(heightPx: number) {
   if (typeof document === "undefined") return;
   const rounded = Math.max(0, Math.ceil(heightPx));
-  if (rounded === lastPublishedHeightPx) return;
-  lastPublishedHeightPx = rounded;
   const root = document.documentElement;
+  const value = String(rounded) + "px";
+  if (root.style.getPropertyValue(EXTENSION_HEIGHT_VAR) !== value) {
+    root.style.setProperty(EXTENSION_HEIGHT_VAR, value);
+  }
   if (rounded > 0) {
-    root.style.setProperty(EXTENSION_HEIGHT_VAR, `${rounded}px`);
-    root.dataset.topShellHasExtension = "true";
-  } else {
-    root.style.setProperty(EXTENSION_HEIGHT_VAR, "0px");
+    if (root.dataset.topShellHasExtension !== "true") root.dataset.topShellHasExtension = "true";
+  } else if (root.dataset.topShellHasExtension !== undefined) {
     delete root.dataset.topShellHasExtension;
   }
 }
@@ -221,7 +220,10 @@ export function TopBarRouteExtensionHost() {
       publishExtensionHeight(0);
       return;
     }
-    publishExtensionHeight(node.getBoundingClientRect().height);
+    // The observer owns size changes. Equal-height swaps need no layout read.
+    if (typeof ResizeObserver === "undefined" || !document.documentElement.dataset.topShellHasExtension) {
+      remeasureHost();
+    }
   }, [activeOwner]);
 
   return (
@@ -278,11 +280,7 @@ export function TopBarRouteExtension({
       return;
     }
     claimOwner(ownerId, width);
-    remeasureHost();
-    return () => {
-      releaseOwner(ownerId);
-      remeasureHost();
-    };
+    return () => releaseOwner(ownerId);
   }, [isActive, ownerId, target, width]);
 
   if (!target) {
