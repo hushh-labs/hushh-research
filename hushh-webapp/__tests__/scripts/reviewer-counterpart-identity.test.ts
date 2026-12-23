@@ -324,6 +324,10 @@ describe("test surface identity resolver", () => {
     expect(unlockBody).toContain('PERF_UNLOCK dismissed=quicker-unlock-prompt');
     expect(unlockBody).toContain('host.staticTexts["Allow notifications?"].firstMatch');
     expect(unlockBody).toContain('PERF_UNLOCK dismissed=notifications-prompt');
+    expect(unlockBody).toContain('springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Low Battery"))');
+    expect(unlockBody).toContain('["Close", "Dismiss", "OK"]');
+    expect(unlockBody).toContain('PERF_UNLOCK dismissed=low-battery-alert');
+    expect(unlockBody).not.toContain('"Low Power Mode"');
   });
 });
 
