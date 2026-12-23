@@ -17,6 +17,8 @@ MANIFEST_PATH = REPO_ROOT / "consent-protocol" / "db" / "release_migration_manif
 UAT_ONLY_TABLES = {
     "feed_attention_activations",
     "feed_attention_case_state",
+    "feed_attention_decision_metrics",
+    "feed_attention_digest_deliveries",
     "feed_attention_favourites",
     "feed_attention_preferences",
     "feed_attention_runtime",

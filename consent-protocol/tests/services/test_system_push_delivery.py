@@ -1,5 +1,6 @@
 """Real PostgreSQL regressions for source-atomic, per-installation alerts."""
 
+import json
 import os
 import uuid
 from pathlib import Path
@@ -198,12 +199,37 @@ def test_feed_digest_atomic_claims_are_unique_and_receipts_contain_only_structur
         "case_versions"
     ]
     assert receipt == [{"case_id": "a" * 64, "version": "b" * 64}]
-    with pytest.raises(IntegrityError):
-        sql(
-            db,
-            """UPDATE feed_attention_digest_deliveries
-          SET case_versions='[{"case_id":"not-a-hash","version":"bad","title":"private"}]'::jsonb""",
-        )
+    # PostgreSQL must reject private payloads, malformed hashes and structural
+    # lookalikes, including lax JSONPath array unwrapping and SQL NULL checks.
+    valid = {"case_id": "a" * 64, "version": "b" * 64}
+    for invalid in (
+        None,
+        {},
+        [],
+        [None],
+        [[valid]],
+        [valid, None],
+        [{"case_id": "a" * 64}],
+        [{"version": "b" * 64}],
+        [{**valid, "case_id": ["a" * 64]}],
+        [{**valid, "version": None}],
+        [{**valid, "version": "B" * 64}],
+        [{**valid, "case_id": "a" * 63}],
+        [{**valid, "title": "private"}],
+        [valid] * 21,
+    ):
+        with pytest.raises(IntegrityError):
+            sql(
+                db,
+                """UPDATE feed_attention_digest_deliveries
+                   SET case_versions=CAST(:value AS JSONB)""",
+                {"value": json.dumps(invalid)},
+            )
+    sql(
+        db,
+        "UPDATE feed_attention_digest_deliveries SET case_versions=CAST(:value AS JSONB)",
+        {"value": json.dumps([valid] * 20)},
+    )
     assert sql(
         db, "SELECT relrowsecurity FROM pg_class WHERE relname='feed_attention_digest_deliveries'"
     )[0]["relrowsecurity"]

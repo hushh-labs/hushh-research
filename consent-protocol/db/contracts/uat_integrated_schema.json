@@ -119,7 +119,6 @@
     "erasure_runtime_grants_complete",
     "expected_erasure_bootstrap_release",
     "expected_erasure_never_hosted",
-    "feed_attention_digest_versions_valid",
     "feed_from_agent_outcome",
     "feed_from_bulk_share_outcome",
     "fence_one_attempt_email_preference",

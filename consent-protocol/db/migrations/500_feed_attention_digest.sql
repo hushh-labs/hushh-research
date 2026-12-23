@@ -1,19 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
 -- Owner opt-in and structural delivery receipts; no case text or private content.
-CREATE OR REPLACE FUNCTION feed_attention_digest_versions_valid(value JSONB) RETURNS BOOLEAN
-LANGUAGE sql IMMUTABLE STRICT AS $$
-  SELECT CASE WHEN jsonb_typeof(value) <> 'array' THEN FALSE ELSE
-    jsonb_array_length(value) BETWEEN 1 AND 20 AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(value) entry WHERE
-      CASE WHEN jsonb_typeof(entry) <> 'object' THEN TRUE ELSE
-        jsonb_typeof(entry->'case_id') IS DISTINCT FROM 'string'
-        OR jsonb_typeof(entry->'version') IS DISTINCT FROM 'string'
-        OR entry->>'case_id' !~ '^[a-f0-9]{64}$'
-        OR entry->>'version' !~ '^[a-f0-9]{64}$'
-        OR entry - 'case_id' - 'version' <> '{}'::jsonb END
-    ) END;
-$$;
 ALTER TABLE feed_attention_settings
   ADD COLUMN IF NOT EXISTS time_zone TEXT CHECK(time_zone IS NULL OR length(time_zone) BETWEEN 1 AND 64),
   ADD COLUMN IF NOT EXISTS digest_enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -29,7 +16,15 @@ CREATE TABLE IF NOT EXISTS feed_attention_digest_deliveries (
   time_zone TEXT NOT NULL CHECK(length(time_zone) BETWEEN 1 AND 64),
   scheduled_for TIMESTAMPTZ NOT NULL,
   schedule_revision BIGINT NOT NULL CHECK(schedule_revision > 0),
-  case_versions JSONB NOT NULL CHECK(feed_attention_digest_versions_valid(case_versions)),
+  case_versions JSONB NOT NULL CHECK(CASE WHEN jsonb_typeof(case_versions) = 'array' THEN
+    jsonb_array_length(case_versions) BETWEEN 1 AND 20 AND COALESCE(
+      jsonb_path_query_array(case_versions, 'strict $[*] ? (
+        @.type() == "object"
+        && exists(@.case_id ? (@.type() == "string" && @ like_regex "^[a-f0-9]{64}$"))
+        && exists(@.version ? (@.type() == "string" && @ like_regex "^[a-f0-9]{64}$"))
+        && !exists(@.keyvalue() ? (@.key != "case_id" && @.key != "version"))
+      )', '{}'::jsonb, TRUE) = case_versions, FALSE)
+    ELSE FALSE END),
   accepted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE(user_id,local_date,slot_time)

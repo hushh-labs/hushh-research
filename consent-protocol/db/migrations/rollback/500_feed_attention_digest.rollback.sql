@@ -12,7 +12,6 @@ DO $$ BEGIN
 END $$;
 DROP TABLE IF EXISTS feed_attention_digest_deliveries;
 DROP TABLE IF EXISTS feed_attention_decision_metrics;
-DROP FUNCTION IF EXISTS feed_attention_digest_versions_valid(JSONB);
 ALTER TABLE feed_attention_settings DROP CONSTRAINT IF EXISTS feed_attention_digest_zone_required;
 ALTER TABLE feed_attention_settings DROP COLUMN IF EXISTS time_zone,
   DROP COLUMN IF EXISTS digest_enabled, DROP COLUMN IF EXISTS schedule_revision;
