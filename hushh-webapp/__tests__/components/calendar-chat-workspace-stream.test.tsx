@@ -705,7 +705,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const chatRequest = vi.mocked(ApiService.agentChatRequest);
     const request = chatRequest.getMockImplementation()!;
     chatRequest.mockImplementation((...args) => args[0].endsWith("/stop")
-      ? new Promise(resolve => { acknowledgeStop = () => resolve(Response.json({ stopped: true })); })
+      ? new Promise(resolve => { acknowledgeStop = () => resolve(Response.json({ stopped: true, stepMayHaveFinished: phase === "tool execution" })); })
       : request(...args));
     const view = workspace();
     const visiblePose = () => view.container.querySelector(
@@ -741,6 +741,10 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await expectPose("connected");
     expect(screen.queryByText("LATE OUTPUT", { exact: false })).not.toBeInTheDocument();
     await act(async () => acknowledgeStop());
+    // A step that already started may have gone through, so Stop says so.
+    const uncertain = screen.queryByText("Stopped. The step that was running may have finished.");
+    if (phase === "tool execution") expect(uncertain).toBeVisible();
+    else expect(uncertain).toBeNull();
     push({ type: "RUN_FINISHED", threadId: "same-conversation", runId: "stoppable" });
     act(() => channels[0].close());
 
@@ -751,6 +755,33 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     push({ type: "RUN_ERROR", code: "MODEL_FAILED", message: "Please try again." });
     act(() => channels[1].close());
     await expectPose("connected");
+  });
+
+  it.each([true, false])("says a running step may have finished when the reply is replaced (%s)", async uncertain => {
+    const channels: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const encoder = new TextEncoder();
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () =>
+      new Response(new ReadableStream<Uint8Array>({ start(controller) { channels.push(controller); } }),
+        { headers: { "Content-Type": "text/event-stream" } }));
+    const chatRequest = vi.mocked(ApiService.agentChatRequest);
+    const request = chatRequest.getMockImplementation()!;
+    chatRequest.mockImplementation(async (...args) => args[0].endsWith("/stop")
+      ? Response.json({ stopped: true, stepMayHaveFinished: uncertain }) : request(...args));
+    workspace();
+    const push = (event: Record<string, unknown>) => act(() => channels.at(-1)!.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)));
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Describe a river." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(1));
+    push({ type: "RUN_STARTED", threadId: "same-conversation", runId: "replaced" });
+    push({ type: "TOOL_CALL_START", toolCallId: "running-tool", toolCallName: "propose_calendar_event" });
+    fireEvent.change(composer, { target: { value: "What is an ocean?" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(2));
+    const note = screen.queryByText("Stopped. The step that was running may have finished.");
+    if (uncertain) expect(note).toBeVisible();
+    else expect(note).toBeNull();
+    act(() => channels.forEach(channel => { try { channel.close(); } catch { /* Already closed. */ } }));
   });
 
   it("shows Working for written output in both avatars and recovers after a failed draft", async () => {
