@@ -206,3 +206,32 @@ def test_verified_person_filter_matches_counterpart_before_pagination_without_re
     with feed_db.begin() as conn:
         conn.execute(text("UPDATE connections SET status='revoked'"))
     assert reader.search_activity(OWNER, person_ref="person-one")["items"] == []
+
+
+def test_search_ignores_internal_event_type_words_and_midword_substrings_while_matching_sos(
+    feed_db,
+):
+    share_grant = str(uuid.uuid4())
+    sos_grant = str(uuid.uuid4())
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO feed_events(user_id,source_domain,event_type,actor_label,source_row_id,metadata,created_at)
+            VALUES
+              (:owner,'location','location_share_created','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T10:00:00Z'),
+              (:owner,'location','location_share_expired','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T12:00:00Z'),
+              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,'{"share_kind":"sos"}'::jsonb,'2026-11-20T10:00:00Z'),
+              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,'{"share_kind":"sos"}'::jsonb,'2026-11-20T12:00:00Z')"""),
+            {"owner": OWNER, "share": share_grant, "sos": sos_grant},
+        )
+    reader = session(feed_db)
+    # Typing "crea" must not match hidden internal "location_share_created" milestones.
+    assert reader.search_activity(OWNER, query="crea")["items"] == []
+    # Mid-word substrings ("at" inside "location", "ea" inside "created") must not match.
+    assert reader.search_activity(OWNER, query="at")["items"] == []
+    assert reader.search_activity(OWNER, query="ea")["items"] == []
+    # Visible SOS and location labels remain searchable by word prefix.
+    sos_hits = reader.search_activity(OWNER, query="emergency")["items"]
+    assert len(sos_hits) == 1
+    assert sos_hits[0]["actor_label"] == "Ankit Kumar Singh"
+    expired_hits = reader.search_activity(OWNER, query="expired")["items"]
+    assert len(expired_hits) == 2
