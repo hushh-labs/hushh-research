@@ -58,13 +58,33 @@ _INTERNAL_EVENT_TOKENS = frozenset(
     {"created", "detected", "received", "required", "status", "outcome", "sms"}
 )
 
+_VISIBLE_EVENT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "consent_granted": ("sharing started", "shared"),
+    "consent_revoked": ("sharing ended", "stopped sharing"),
+    "consent_denied": ("declined",),
+    "consent_cancelled": ("withdrawn",),
+    "connection_rejected": ("declined",),
+    "connection_revoked": ("removed",),
+    "location_sms_contact_removed": ("emergency alerts", "emergency contact"),
+}
+
+
+def scope_label_sql(alias: str) -> str:
+    """Resolve the human-facing scope label (including classified and connector scopes)."""
+    if alias not in {"g", "m", "keyed"}:
+        raise ValueError("Authored SQL alias required")
+    scope_expr = scope_sql(alias)
+    cases = " ".join(
+        f"WHEN '{scope_id}' THEN '" + str(meta["label"]).replace("'", "''") + "'"
+        for scope_id, meta in SCOPES.items()
+        if meta.get("label")
+    )
+    return f"CASE ({scope_expr}) {cases} ELSE '' END"
+
 
 def event_search_terms(event: str, rule: dict[str, Any]) -> list[str]:
     """Return human-facing search terms for an event without leaking internal DB tokens."""
     terms: list[str] = []
-    scope_label = str(SCOPES.get(rule.get("scope", ""), {}).get("label") or "").strip()
-    if scope_label:
-        terms.append(scope_label)
     if "search_terms" in rule:
         authored = rule.get("search_terms") or []
         terms.extend(str(term).strip() for term in authored if str(term).strip())
@@ -74,6 +94,7 @@ def event_search_terms(event: str, rule: dict[str, Any]) -> list[str]:
         ]
         if visible_words:
             terms.append(" ".join(visible_words))
+    terms.extend(_VISIBLE_EVENT_SYNONYMS.get(event, ()))
     seen: set[str] = set()
     unique: list[str] = []
     for term in terms:
