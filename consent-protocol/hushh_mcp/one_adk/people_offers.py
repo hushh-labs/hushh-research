@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from dataclasses import replace
 from typing import Any
 
 from hushh_mcp.one_adk.connector_continuation import STATE_CONNECTOR_CONTINUATION
@@ -79,6 +80,27 @@ def note_people(context: Any, owner: str, people: list[PersonLookup]) -> None:
             found[key] = {"until": time.time() + TTL_SECONDS, "rows": rows}
     found = dict(list(found.items())[-_MAX_NAMES:])
     write_private(context.state, _OFFERED, {**held, "found": found})
+
+
+def asked_as(context: Any, owner: str, name: str) -> str:
+    """The name the owner asked about, when ``name`` is one of the people shown for it.
+
+    One may look up "Kushal Trivedi" after the owner answered "2" to a list for "Kushal".
+    Only the owner's own word may be searched, and only their answer picks from the list.
+    """
+    key = normalize_spoken_name(name)
+    found = _held(context, owner)["found"]
+    if key in found:
+        return name
+    earlier = [
+        said
+        for said, one in found.items()
+        if one["until"] > time.time()
+        and any(
+            row.get("number") and normalize_spoken_name(row["name"]) == key for row in one["rows"]
+        )
+    ]
+    return earlier[0] if len(earlier) == 1 else name
 
 
 def _words(row: dict[str, Any]) -> set[str]:
@@ -232,7 +254,8 @@ def offer_cards(
             "shown_for": [card["name"] for card in cards],
             "note": "Their card is under your reply. If no request is waiting, it has Send "
             "request and No thanks, and only the owner's tap sends one. Say in one line that "
-            "they are on Hussh and not connected yet. Do not claim a request was sent."
+            "they are on Hussh and not connected yet, by name, never he or she. Do not claim a "
+            "request was sent."
             + (
                 " The owner can also type an email address or leave this person out, and the "
                 "rest of the plan stays as it is."
@@ -244,16 +267,29 @@ def offer_cards(
 
 
 async def offer_connection(
-    context: Any, owner: str, name: str, result: dict[str, Any]
+    context: Any, owner: str, name: str, result: dict[str, Any], *, asked: str = ""
 ) -> dict[str, Any]:
-    """``result`` for a task that needs a connection first, with that person's card."""
+    """``result`` for a task that needs a connection first, with that person's card.
+
+    ``name`` is who the task found and ``asked`` is what was looked for. Only a name the
+    owner typed is searched, so "Ros" finds the card of the Ros Menon the task found.
+    """
     from hushh_mcp.one_adk.people_context import reach
-    from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY, lookup_people
+    from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY, lookup_people, owner_named
 
     if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return result
-    look = reach(context, owner, [name])
-    people = await lookup_people(owner, [name], **{**look, "history": None})
+    typed = [*owner_named(context, [name, asked]), name][0]
+    look = reach(context, owner, [typed])
+    people = await lookup_people(owner, [typed], **{**look, "history": None})
+    if typed != name:
+        full = normalize_spoken_name(name)
+        people = [
+            replace(one, directory=same)
+            if (same := tuple(r for r in one.directory if normalize_spoken_name(r["name"]) == full))
+            else one
+            for one in people
+        ]
     note_people(context, owner, people)
     shown = [person.public() for person in people]
     return offer_cards(
@@ -264,6 +300,7 @@ async def offer_connection(
 __all__ = [
     "ACTION_ID",
     "CONNECT_DIRECTIVE",
+    "asked_as",
     "note_declined",
     "note_people",
     "offer_cards",

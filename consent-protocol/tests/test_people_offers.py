@@ -151,7 +151,18 @@ async def test_two_people_are_numbered_before_any_card(chat, answer):
         (row["number"], row["name"], row.get("role"))
         for row in asked["people"][0]["directory_matches"]
     ] == [(1, "Kushal Shah", "Advisor"), (2, "Kushal Trivedi", None)]
+    # One is told how a pick becomes a card, so it never looks for another way to send.
+    assert "list_my_connections again" in asked["next_step"]
     await action_tools.list_my_connections(chat.context(answer), query="Kushal")
+    assert [one["name"] for one in cards(chat)["people"]] == ["Kushal Trivedi"]
+
+
+async def test_looking_up_the_full_name_after_a_pick_still_needs_the_owners_pick(chat):
+    await action_tools.list_my_connections(chat.context("do you know Kushal"), query="Kushal")
+    # One may not choose for the owner by naming someone from the list.
+    await action_tools.list_my_connections(chat.context("hmm"), query="Kushal Trivedi")
+    assert cards(chat) is None
+    await action_tools.list_my_connections(chat.context("2"), query="Kushal Trivedi")
     assert [one["name"] for one in cards(chat)["people"]] == ["Kushal Trivedi"]
 
 
@@ -333,3 +344,30 @@ def test_the_hub_checks_again_before_sending(sealed, hub, conversation, code):
 def test_an_older_answered_request_does_not_block_a_new_one(sealed):
     hub = Hub(_row("owner", "rejected"))
     assert hub.tap(sealed)["id"] == "req-1"
+
+
+@pytest.mark.parametrize(
+    ("said", "asked", "name"),
+    [
+        ("get the lease from Ros", "Ros", "Ros Menon"),
+        ("ask ros menon for the lease", "Ros Menon", "Ros Menon"),
+        # Two people share the word, and the task already knows which one it means.
+        ("share the deck with kushal", "kushal", "Kushal Trivedi"),
+    ],
+)
+async def test_asking_for_a_file_first_offers_the_connection(chat, said, asked, name):
+    """Documents and Drive sharing find the person first, then need the connection."""
+    refused = {"status": "connection_required", "message": "Connect first."}
+    result = await people_offers.offer_connection(
+        chat.context(said), "owner", name, refused, asked=asked
+    )
+    assert [one["name"] for one in cards(chat)["people"]] == [name]
+    assert result["status"] == "connection_required" and not private(result)
+
+
+async def test_a_person_the_owner_never_named_gets_no_card(chat):
+    refused = {"status": "connection_required", "message": "Connect first."}
+    await people_offers.offer_connection(
+        chat.context("get me the lease"), "owner", "Ros Menon", refused, asked="Ros"
+    )
+    assert cards(chat) is None
