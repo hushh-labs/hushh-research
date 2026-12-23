@@ -1087,6 +1087,55 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Schedule and send reply" })).toBeNull());
   });
+  it.each([true, false])("shows what became of a removal under the reply, or as a toast once the chat is gone (%s)", async stays => {
+    const line = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+    const run = { threadId: "", runId: "forget" };
+    let reply!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async (_url, init) => new Response(new ReadableStream({
+      start(controller) {
+        reply = controller;
+        run.threadId = JSON.parse(String(init?.body)).threadId;
+        controller.enqueue(line({ type: "RUN_STARTED", ...run }));
+        controller.enqueue(line({ type: "TEXT_MESSAGE_START", messageId: "m", role: "assistant" }));
+        controller.enqueue(line({ type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "I'm removing your address from memory." }));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } }));
+    const toast = vi.spyOn((await import("sonner")).toast, "error");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = workspace();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Drop my address" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const said = await screen.findByText("I'm removing your address from memory.");
+    const { reportMemoryRemoval } = await import("@/lib/agent/memory-removal-receipt");
+    await act(() => reportMemoryRemoval("owner", { conversationId: run.threadId, clear: true, request: "", removalPages: [],
+      previousMarkdown: "", markdown: null, failure: { code: "OWNER_AI_KEY_REFUSED", retrying: true } }, () => true));
+    expect(screen.queryByTestId("memory-removal-notice")).toBeNull();
+    if (!stays) {
+      view.unmount();
+      await waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith("Memory not removed. You can change it yourself in Memory."));
+      return;
+    }
+    await act(async () => {
+      for (const event of [
+        { type: "TEXT_MESSAGE_END", messageId: "m" },
+        { type: "TOOL_CALL_START", toolCallId: "f", toolCallName: "suggest_follow_ups" },
+        { type: "TOOL_CALL_END", toolCallId: "f" },
+        { type: "TOOL_CALL_RESULT", messageId: "m-f", toolCallId: "f", role: "tool",
+          content: JSON.stringify({ status: "shown", suggestions: ["Show my memory", "Forget something else"] }) },
+        { type: "RUN_FINISHED", ...run },
+      ]) reply.enqueue(line(event));
+      reply.close();
+    });
+    const notice = await screen.findByTestId("memory-removal-notice");
+    expect(within(notice).getByRole("alert")).toHaveTextContent(
+      "Memory not removed. Your AI provider refused your key. Check it in your AI settings. One will try again soon.");
+    expect(within(notice).getByRole("link", { name: "View Memory" })).toHaveAttribute("href", "/one/pkm");
+    expect(said.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Show my memory" })).toBeEnabled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(stream).toHaveBeenCalledOnce();
+  });
+
   it("keeps the Calendar connect card beside its source across two Mail turns", async () => {
     const mailReply = (messageId: string, text: string) => new Response(
       [

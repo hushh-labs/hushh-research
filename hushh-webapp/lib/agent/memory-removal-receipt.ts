@@ -31,27 +31,29 @@ function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryR
   return wasAsked ? "asked" : lost.length || maybeAsked ? "other" : "nothing";
 }
 
-export type MemoryRemovalNote = { conversationId: string; text: string; failed: boolean };
+export type MemoryRemovalNote = { conversationId: string; text: string; failed: boolean; isCurrent: () => boolean };
 let openChat: ((note: MemoryRemovalNote) => boolean) | null = null;
-let latest: MemoryRemovalNote | null = null;
+const latest = new Map<string, string>();
 
-/** The open chat shows what One says. It answers false for a conversation it is not showing. */
+/** The open chat shows the notice. It answers false for a conversation it is not showing. */
 export function sayMemoryRemovalsInChat(say: (note: MemoryRemovalNote) => boolean): () => void {
   openChat = say;
   return () => { if (openChat === say) openChat = null; };
 }
 
 /** Outside that chat, so that a failed removal is never silent. Must fit a toast's two lines at 390px. */
-export async function toastMemoryRemoval({ text, failed }: MemoryRemovalNote): Promise<void> {
+export async function toastMemoryRemoval({ text, failed, isCurrent }: MemoryRemovalNote): Promise<void> {
   const { toast } = await import("sonner");
-  if (failed) toast.error("One couldn't remove that yet. You can remove it yourself in Memory.");
-  else toast(text.replace(/^I /, "One "));
+  if (!isCurrent()) return;
+  if (failed) toast.error(`${text.slice(0, text.indexOf(".") + 1)} You can change it yourself in Memory.`);
+  else toast(text);
 }
 
-/** One did not write that message, so its next turn is told what the owner read. */
+/** The notice is not part of the conversation, so One's next turn is told what the owner read. */
 export function memoryRemovalForAgent(conversationId: string | null): string {
-  if (!latest || latest.conversationId !== conversationId) return "";
-  return `LATEST MEMORY REMOVAL RESULT (from the person's device, already shown to them in this chat as your message): "${latest.text}" ` +
+  const text = conversationId && latest.get(conversationId);
+  if (!text) return "";
+  return `LATEST MEMORY REMOVAL RESULT (reported to the person by the app, not by you): "${text}" ` +
     "If they ask about that removal, answer from this. For what is saved now, go by the saved memory.";
 }
 
@@ -65,7 +67,7 @@ const WHY = {
   unsafe_update: "The update didn't pass the safety check that protects your other facts, so nothing was changed.",
   changed_elsewhere: "Your memory was being changed somewhere else at the same time.",
   not_saved: "The change couldn't be saved.",
-  unknown: "Something went wrong on my side.",
+  unknown: "Something went wrong.",
 } as const;
 
 function whyNot(code: string): keyof typeof WHY {
@@ -78,13 +80,13 @@ function whyNot(code: string): keyof typeof WHY {
   if (code === "MEMORY_CHANGED_ELSEWHERE") return "changed_elsewhere";
   if (code === "MEMORY_NOT_SAVED") return "not_saved";
   // The browser's own words for a request that got no answer, and the direct connection's codes.
-  if (/^(?:POD_(?:NOT_REACHED|WAKE_TIMEOUT)|ENDPOINT_|BINDING_)|^(?:Failed to fetch|Load failed|NetworkError)/.test(code)) return "agent_unreachable";
+  if (/^(?:POD_(?:NOT_REACHED|WAKE_TIMEOUT|(?:ADMISSION|CHALLENGE)_REFUSED:5\d\d)|ENDPOINT_|BINDING_)|^(?:Failed to fetch|Load failed|NetworkError)/.test(code)) return "agent_unreachable";
   return "unknown";
 }
 
 /**
- * One only says it is removing a fact. Here One says what happened, and never more
- * than is known.
+ * One only says it is removing a fact. This says what happened, and never more than
+ * is known.
  */
 export async function reportMemoryRemoval(
   userId: string, result: MemoryRemovalResult, isCurrent: () => boolean,
@@ -93,15 +95,16 @@ export async function reportMemoryRemoval(
   if (result.markdown === null) {
     const why = whyNot(result.failure?.code ?? "");
     console.warn(`[ChatMemory] removal_failed reason=${why}`);
-    text = `I couldn't remove that from your memory. ${WHY[why]} ${result.failure?.retrying ? "I'll try again soon. " : ""}` +
-      "You can also remove it yourself in Memory.";
+    // "Delete my address" may not have been about memory.
+    text = `Memory not ${result.clear ? "removed" : "updated"}. ${WHY[why]} ` +
+      (result.failure?.retrying ? "One will try again soon." : "You can change it yourself in Memory.");
   } else {
     const went = whatWent({ ...result, markdown: result.markdown });
     if (went !== "asked") {
       if (!result.clear) return;
       text = went === "nothing"
-        ? "I didn't remove any saved fact. You can check what is saved in Memory."
-        : "I updated your memory. You can check what is saved in Memory.";
+        ? "No saved memory was removed."
+        : "Memory updated.";
     } else {
       const [{ peekMarkdownMemory }, { syncMemoryDocumentToPod }] = await Promise.all([
         import("@/lib/pkm/markdown-memory"),
@@ -109,12 +112,13 @@ export async function reportMemoryRemoval(
       ]);
       const saved = peekMarkdownMemory(userId);
       text = saved && await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt })
-        ? "I removed that from your memory."
-        : "I removed that here, but your private agent hasn't confirmed it. I may still mention it.";
+        ? "Memory removed."
+        : "Memory removed here, but your private agent hasn't confirmed it. One may still mention it.";
     }
   }
   // Waiting can outlast the unlocked vault.
   if (!isCurrent()) return;
-  latest = { conversationId: result.conversationId, text, failed: result.markdown === null };
-  if (!openChat?.(latest)) await toastMemoryRemoval(latest);
+  latest.set(result.conversationId, text);
+  const note = { conversationId: result.conversationId, text, failed: result.markdown === null, isCurrent };
+  if (!openChat?.(note)) await toastMemoryRemoval(note);
 }

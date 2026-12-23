@@ -394,7 +394,7 @@ type TranscriptMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
-  kind?: "selection";
+  kind?: string;
   /** Set on the live chip and answer; restored from history metadata when the server tags it. */
   consentBundleId?: string;
   /** Client-only optimistic tag cleared if authoritative server history confirms no consent linkage. */

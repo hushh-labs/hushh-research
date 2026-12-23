@@ -121,7 +121,8 @@ export type AgentMessage = {
     kind?: "portfolio" | "account";
   };
   receiptRedacted?: boolean;
-  kind?: "selection";
+  /** `memory-removal`: what became of a request to forget. A notice, not something One said. */
+  kind?: "selection" | "memory-removal";
   /** Sent while One was working and taken into that reply at its next step. */
   queuedPlacement?: "joined";
   /** Session-only source handle for the owner-selected Gmail KYC request. */
