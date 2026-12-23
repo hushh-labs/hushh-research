@@ -302,21 +302,20 @@ async function putStoredRecord(
 /** Resolves when the page is idle, or at once when it is being hidden or closed. */
 function whenIdle(): Promise<void> {
   if (typeof window === "undefined" || document.visibilityState === "hidden") return Promise.resolve();
-  // Held here because the wait can end after the page's own globals are gone.
-  const page = window;
-  const doc = document;
   return new Promise((resolve) => {
+    // Aborting removes the listeners without touching the page, which can
+    // already be gone when the wait ends.
+    const waiting = new AbortController();
     const done = () => {
-      page.removeEventListener("pagehide", done);
-      doc.removeEventListener("visibilitychange", done);
+      waiting.abort();
       resolve();
     };
-    page.addEventListener("pagehide", done);
-    doc.addEventListener("visibilitychange", done);
-    if (typeof page.requestIdleCallback === "function") {
-      page.requestIdleCallback(done, { timeout: 1_000 });
+    window.addEventListener("pagehide", done, { signal: waiting.signal });
+    document.addEventListener("visibilitychange", done, { signal: waiting.signal });
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(done, { timeout: 1_000 });
     } else {
-      page.setTimeout(done, 100);
+      window.setTimeout(done, 100);
     }
   });
 }

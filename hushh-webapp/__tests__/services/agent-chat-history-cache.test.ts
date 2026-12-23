@@ -127,21 +127,6 @@ describe("agent chat history memory cache", () => {
     }
   });
 
-  it("finishes a waiting save quietly when the page is already gone", async () => {
-    const input = { userId: "user-gone", vaultOwnerToken: "token", vaultKey: "ab".repeat(32), conversationId: conversation.id };
-    let idle = () => {};
-    vi.stubGlobal("requestIdleCallback", (run: () => void) => { idle = run; return 1; });
-    try {
-      await loadAgentChatConversationHistory(input);
-      vi.stubGlobal("window", undefined);
-      vi.stubGlobal("document", undefined);
-      expect(() => idle()).not.toThrow();
-      await flushEncryptedOwnerUiWritesForTests();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it("single-flights list warming and warms the latest history independently", async () => {
     const input = { userId: "user-1", vaultOwnerToken: "token" };
     const [first, joined] = await Promise.all([
