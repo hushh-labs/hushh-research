@@ -2978,8 +2978,11 @@ async def list_my_connections(
                 tool_context, user_id, all_connections, clean_query
             )
             from hushh_mcp.one_adk.people_offers import offer_cards
+            from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY
 
             result = offer_cards(tool_context, user_id, result)
+            if any(person.get("status") != "matched_unique" for person in result["people"]):
+                result["next_step"] = PLAIN_REPLY
             if any(
                 match.get("number")
                 for person in result["people"]
@@ -2988,7 +2991,8 @@ async def list_my_connections(
                 result["next_step"] = (
                     "Show the numbered people and ask which one. When the owner answers, call "
                     "list_my_connections again with this same query, whatever their answer "
-                    "looks like. That puts the card of the one they picked on screen."
+                    "looks like. That puts the card of the one they picked on screen. "
+                    f"{PLAIN_REPLY}"
                 )
             trace_rows = filtered["connections"]
         else:

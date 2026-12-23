@@ -9,7 +9,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from hushh_mcp.one_adk import action_tools, email_draft_tool, native_chat_output, people_offers
+from hushh_mcp.one_adk import (
+    action_tools,
+    email_draft_tool,
+    native_chat_output,
+    people_offers,
+    person_lookup,
+)
 from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
@@ -137,7 +143,9 @@ async def test_one_person_gets_a_card_with_public_facts_only(chat, ask):
 
 
 async def test_a_waiting_request_is_shown_as_waiting(chat):
-    await action_tools.list_my_connections(chat.context("find Pema"), query="Pema")
+    looked = await action_tools.list_my_connections(chat.context("find Pema"), query="Pema")
+    # The direct lookup speaks by the same plain-words rule as Calendar and Email.
+    assert looked["next_step"] == person_lookup.PLAIN_REPLY
     assert cards(chat)["people"][0]["relationship"] == "pending_outgoing"
 
 
