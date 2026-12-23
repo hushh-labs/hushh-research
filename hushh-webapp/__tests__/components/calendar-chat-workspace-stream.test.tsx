@@ -26,6 +26,9 @@ import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault
 import type { ChatMemoryMessage } from "@/lib/agent/chat-memory-runtime";
 import { WAKE_LINE_FIRST } from "@/lib/agent/use-rotating-wake-line";
 import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
+import { ConnectionsService } from "@/lib/services/connections-service";
+import * as voicePreferences from "@/lib/agent/voice-preferences";
+import { readAlwaysAllow, setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { calendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 
 beforeEach(() => resetCalendarChatFixture());
@@ -453,7 +456,12 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   const ref = `cp1.${"m".repeat(80)}`;
   const person = { name: "Menasri Vale", personRef: ref, relationship: "none", role: "Product designer" };
 
-  async function plan(slots: Record<string, unknown>, refusal?: string) {
+  type Directive = { id: string; actionId: string; slots: Record<string, unknown> } & Record<string, unknown>;
+
+  /** Opens the real chat, sends one message, and answers it with these directives. */
+  async function plan(slots: Record<string, unknown>, refusal?: string, { payload = {}, directives, card = true }: {
+    payload?: Record<string, unknown>; directives?: Directive[]; card?: boolean;
+  } = {}) {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
     const turns: Array<Record<string, unknown>> = [];
     const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -463,11 +471,12 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       turns.push(JSON.parse(String(init?.body)));
       const body = frame("start", { sessionId: turns[0]!.threadId }) +
         frame("message", { author: "one", content: { parts: [{ text: `Planning turn ${turns.length}` }] } }) +
-        (turns.length === 1 ? frame("client_directive", {
-          id: "people", kind: "action",
-          payload: { actionId: "connect.send_request", needsConfirmation: true, trustedActivationRequired: false,
-            slots: { person: "Menasri Vale", people: [person], resume: true, otherQuestion: false, ...slots } },
-        }) : "") + frame("done", {});
+        (turns.length === 1 ? (directives ?? [{
+          id: "people", actionId: "connect.send_request",
+          slots: { person: "Menasri Vale", people: [person], resume: true, otherQuestion: false, ...slots }, ...payload,
+        }]).map(({ id, ...rest }) => frame("client_directive", {
+          id, kind: "action", payload: { needsConfirmation: true, trustedActivationRequired: false, ...rest },
+        })).join("") : "") + frame("done", {});
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
     });
     vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("test-id-token");
@@ -481,7 +490,8 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     };
     await send("Plan with Giri and Menasri at 5");
-    await screen.findByTestId("connect-person-card");
+    if (card) await screen.findByTestId("connect-person-card");
+    else await screen.findByText("Planning turn 1");
     const rerender = () => act(async () => {
       view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
     });
@@ -503,12 +513,39 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
   });
 
-  it("never sends on a typed yes, and takes a typed no as No thanks", async () => {
+  it.each(["yes", "send", "proceed", "ama", "pannu", "haan", "kar do"])("sends once on a typed %s, the same way as the tap", async (reply) => {
+    const { turns, sent, send } = await plan({});
+    await send(reply);
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await screen.findByText("Planning turn 2");
+    expect(sent()).toHaveLength(1);
+    expect(JSON.parse(String(sent()[0]![1]!.body))).toMatchObject({ person_ref: ref, conversation_id: turns[0]!.threadId });
+    expect(JSON.stringify(turns[1])).toContain('"provider":"connections"');
+    expect(screen.getByText(reply)).toBeInTheDocument();
+  });
+
+  it.each(["ok make it 6", "ok make it shorter", "ama wait who is he?", "yes but skip Ankit", "send it?"])(
+    "never reads %j as a yes", async (reply) => {
+      const { turns, sent, send } = await plan({});
+      await send(reply);
+      await screen.findByText("Planning turn 2");
+      expect(turns).toHaveLength(2);
+      expect(sent()).toHaveLength(0);
+    });
+
+  it("asks for a tap when the owner chose to always tap", async () => {
+    vi.spyOn(voicePreferences, "readVoicePreferences").mockReturnValue({
+      ...voicePreferences.readVoicePreferences(null), requireTapConfirmation: true,
+    });
     const { turns, sent, send } = await plan({});
     await send("yes");
-    await screen.findByText("Tap Send request on the card to send it.");
+    await screen.findByText("Tap Send request to confirm.");
     expect(sent()).toHaveLength(0);
     expect(turns).toHaveLength(1);
+  });
+
+  it("takes a typed no as No thanks", async () => {
+    const { turns, sent, send } = await plan({});
     await send("no thanks");
     await screen.findByText("Planning turn 2");
     expect(sent()).toHaveLength(0);
@@ -556,19 +593,25 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
 
   it("turns down only the person not answered yet, and keeps the other's receipt", async () => {
     const { turns, sent, send } = await plan({ people: [person, other] });
-    await tapSend("Menasri Vale");
-    await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
+    const finish = hold();
+    await tapSend("Menasri Vale, Pema Holt");
+    await finish[ref]!();
+    await finish[other.personRef]!(Response.json({}, { status: 500 }));
+    await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("failed"));
+    expect(row("Menasri Vale").dataset.status).toBe("sent");
     await send("no");
     await screen.findByText("Connection request sent to Menasri Vale.");
     await screen.findByText("Planning turn 2");
-    expect(sent()).toHaveLength(1);
+    expect(sent()).toHaveLength(2);
     expect(JSON.stringify(turns[1])).toContain(`"declined":["${other.personRef}"]`);
   });
 
   it("keeps the card for the one in flight after a no to the rest", async () => {
     const { turns, send } = await plan({ people: [person, other] });
     const finish = hold();
-    await tapSend("Menasri Vale");
+    await tapSend("Menasri Vale, Pema Holt");
+    await finish[other.personRef]!(Response.json({}, { status: 500 }));
+    await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("failed"));
     await send("no");
     await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("declined"));
     expect(row("Menasri Vale").dataset.status).toBe("sending");
@@ -585,7 +628,9 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   it("still says what was sent when a new message arrives first", async () => {
     const { turns, sent, send } = await plan({ people: [person, other] });
     const finish = hold();
-    await tapSend("Menasri Vale");
+    await tapSend("Menasri Vale, Pema Holt");
+    await finish[other.personRef]!(Response.json({}, { status: 500 }));
+    await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("failed"));
     await send("make it 6 instead");
     await screen.findByText("Planning turn 2");
     // Only the request on its way stays. The other person's button is gone.
@@ -594,15 +639,14 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     await finish[ref]!();
     await screen.findByText("Connection request sent to Menasri Vale.");
     await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
-    expect(sent()).toHaveLength(1);
+    expect(sent()).toHaveLength(2);
     expect(turns).toHaveLength(2);
   });
 
   it("says what was already sent as soon as a new message moves on", async () => {
     const { send } = await plan({ people: [person, other] });
     const finish = hold();
-    await tapSend("Menasri Vale");
-    await tapSend("Pema Holt");
+    await tapSend("Menasri Vale, Pema Holt");
     await finish[ref]!();
     await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
     await send("make it 6 instead");
@@ -635,7 +679,7 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     }] as never);
     const { turns, sent, rerender } = await plan({ people: [person, other] });
     const finish = hold();
-    await tapSend("Menasri Vale");
+    await tapSend("Menasri Vale, Pema Holt");
     if (move === "another chat") {
       act(() => { requestOpenAgentConversation("owner", "11111111-1111-4111-8111-111111111111"); });
     } else if (move === "a new chat") {
@@ -648,9 +692,10 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
     if (move === "another chat") await screen.findByText("Hello from chat B");
     await finish[ref]!(outcome === "expired" ? gone.clone() : undefined);
+    await finish[other.personRef]!(outcome === "expired" ? gone.clone() : undefined);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
-    // Sent once, and neither the receipt, the 410 nor a hidden next turn reaches this chat.
-    expect(sent()).toHaveLength(1);
+    // Sent once each, and neither a receipt, a 410 nor a hidden next turn reaches this chat.
+    expect(sent()).toHaveLength(2);
     expect(turns).toHaveLength(1);
     expect(screen.queryByText(/Connection request sent|That card has expired/)).toBeNull();
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
@@ -682,15 +727,131 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
   it("keeps the card and its answer through a silent token renewal", async () => {
     const { sent, rerender } = await plan({ people: [person, other] });
     const finish = hold();
-    await tapSend("Menasri Vale");
+    await tapSend("Menasri Vale, Pema Holt");
     await act(async () => { advanceVaultSessionEpoch(); });
     fixture.vault.vaultOwnerToken = "renewed-owner-token";
     await rerender();
     expect(row("Menasri Vale").dataset.status).toBe("sending");
     await finish[ref]!();
     await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
-    expect(row("Pema Holt").dataset.status).toBe("idle");
-    expect(sent()).toHaveLength(1);
+    expect(row("Pema Holt").dataset.status).toBe("sending");
+    expect(sent()).toHaveLength(2);
+  });
+
+  describe("several people on one card", () => {
+    const third = { ...person, name: "Kushal Rao", personRef: `cp1.${"k".repeat(80)}` };
+    const refs = (calls: unknown[][]) => calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)).person_ref);
+
+    it.each(["ama", "send all", "send all 3"])("sends to everyone still waiting on %j", async (reply) => {
+      const { sent, send } = await plan({ people: [person, other, third] });
+      expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 3");
+      await send(reply);
+      await screen.findByText("Connection request sent to Menasri Vale, Pema Holt and Kushal Rao.");
+      expect(refs(sent())).toEqual([ref, other.personRef, third.personRef]);
+    });
+
+    it("sends nothing when the number is not the number on the card", async () => {
+      const { sent, send } = await plan({ people: [person, other, third] });
+      await send("send all 2");
+      await screen.findByText("Tap Send all 3 to confirm.");
+      expect(sent()).toHaveLength(0);
+    });
+
+    it("leaves out someone skipped and someone already asked", async () => {
+      const { sent, send } = await plan({ people: [person, other, { ...third, relationship: "pending_outgoing" }] });
+      expect(screen.getByTestId("connect-person-send").textContent).toBe("Send all 2");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skip Pema Holt" })); });
+      await send("yes");
+      await screen.findByText("Connection request sent to Menasri Vale.");
+      expect(refs(sent())).toEqual([ref]);
+    });
+  });
+
+  describe("Always allow", () => {
+    const allowed = { payload: { alwaysAllowed: true } };
+    afterEach(() => { for (const kind of readAlwaysAllow("owner")) setAlwaysAllow("owner", kind, false); });
+
+    it("sends the next request by itself, says so, and stops after Turn off", async () => {
+      setAlwaysAllow("owner", "connect_requests", true);
+      const { sent, turns } = await plan({ resume: false }, undefined, { ...allowed, card: false });
+      await screen.findByText("Connection request sent to Menasri Vale.");
+      expect(sent()).toHaveLength(1);
+      expect(turns).toHaveLength(1);
+      fireEvent.click(within(screen.getByTestId("auto-allowed-note")).getByRole("button"));
+      await screen.findByText("Turned off. One will ask next time.");
+      expect(readAlwaysAllow("owner")).toEqual([]);
+    });
+
+    it.each([
+      ["the server did not see the owner ask", true, {}, false],
+      ["this device has no such choice", false, { alwaysAllowed: true }, false],
+      ["a meeting only needs this person", true, { alwaysAllowed: true }, true],
+    ])("still asks when %s", async (_why, saved, payload, resume) => {
+      setAlwaysAllow("owner", "connect_requests", saved);
+      const { sent } = await plan({ resume }, undefined, { payload });
+      expect(screen.getByTestId("connect-person-send")).toBeInTheDocument();
+      expect(sent()).toHaveLength(0);
+    });
+
+    it("turns off when asked in words, without a turn", async () => {
+      setAlwaysAllow("owner", "connect_requests", true);
+      const { turns, send } = await plan({}, undefined, { directives: [], card: false });
+      await send("stop auto-approving connection requests");
+      await screen.findByText("One will ask you again before sending connection requests.");
+      expect(readAlwaysAllow("owner")).toEqual([]);
+      expect(turns).toHaveLength(1);
+    });
+
+    it("turns on from the card", async () => {
+      await plan({});
+      await act(async () => { fireEvent.click(screen.getByTestId("always-allow-toggle")); });
+      expect(readAlwaysAllow("owner")).toEqual(["connect_requests"]);
+    });
+  });
+
+  describe("something the owner asked for that needs no question", () => {
+    const cancel = { id: "cancel", actionId: "connect.cancel_request", slots: { person: "Ankit" } };
+    const pending = (names: string[]) => names.map((counterpartDisplayName, index) => ({
+      id: `r${index}`, requesterUserId: "owner", addresseeUserId: `u${index}`, counterpartUserId: `u${index}`,
+      status: "pending", message: null, counterpartDisplayName,
+    }));
+    const watch = (names: string[]) => {
+      vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue(pending(names));
+      return vi.spyOn(ConnectionsService, "cancel").mockResolvedValue(undefined as never);
+    };
+
+    it("runs after the reply with a receipt and no card", async () => {
+      const cancelled = watch(["Ankit Shah", "Pema Holt"]);
+      await plan({}, undefined, { directives: [{ ...cancel, needsConfirmation: false }], card: false });
+      await screen.findByText("Cancelled your connection request to Ankit Shah.");
+      expect(cancelled).toHaveBeenCalledExactlyOnceWith({ idToken: "test-id-token", requestId: "r0" });
+      expect(screen.queryByTestId("specialist-directive-card")).toBeNull();
+    });
+
+    it("never guesses between two people with the same first name", async () => {
+      const cancelled = watch(["Ankit Shah", "Ankit Rao"]);
+      await plan({}, undefined, { directives: [{ ...cancel, needsConfirmation: false }], card: false });
+      await screen.findByText("More than one person matches Ankit. Open Connect to choose the right one.");
+      expect(cancelled).not.toHaveBeenCalled();
+    });
+
+    it("shows a card when the server did not clear it, and a typed yes runs it", async () => {
+      const cancelled = watch(["Ankit Shah"]);
+      const { send } = await plan({}, undefined, { directives: [cancel], card: false });
+      await screen.findByTestId("specialist-directive-card");
+      expect(cancelled).not.toHaveBeenCalled();
+      await send("yes");
+      await screen.findByText("Cancelled your connection request to Ankit Shah.");
+      expect(cancelled).toHaveBeenCalledOnce();
+    });
+
+    it("never lets the server clear an action that needs a yes", async () => {
+      vi.spyOn(ConnectionsService, "listRequests").mockResolvedValue(pending(["Ankit Shah"]));
+      const accept = vi.spyOn(ConnectionsService, "accept");
+      await plan({}, undefined, { directives: [{ ...cancel, actionId: "connect.accept_request", needsConfirmation: false }], card: false });
+      await screen.findByTestId("specialist-directive-card");
+      expect(accept).not.toHaveBeenCalled();
+    });
   });
 
   it("closes an expired card with its reason and no receipt", async () => {
@@ -709,6 +870,72 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(turns).toHaveLength(2);
     expect(sent()).toHaveLength(0);
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+});
+
+describe("one answer for whatever is waiting", { timeout: 15000 }, () => {
+  const payload = result.directive.payload;
+  const solo = { ...payload, attendees: [], sendUpdates: false, summary: "Add Call to your calendar?" };
+  const event = (change: Record<string, unknown>) => ({ ...result, directive: { ...result.directive, payload: { ...solo, ...change } } });
+  const infoRequest = {
+    status: "proposal_ready", proposalId: "ask-1", connectorReady: true,
+    person: { displayName: "Pema Holt", personRef: "person_ref_pema_holt", profilePath: "/people/person_ref_pema_holt" },
+    proposed: [{ scope: "scope-1", label: "Food preferences" }], duration_default: "P7D", reason_suggestion: "dinner planning",
+  };
+
+  async function open(calendar: unknown, request?: unknown) {
+    const frames = (await sse("tool", calendar).text()).split("\n\n");
+    const more = request ? [
+      { type: "TOOL_CALL_START", toolCallId: "call-ask", toolCallName: "propose_information_request" },
+      { type: "TOOL_CALL_ARGS", toolCallId: "call-ask", delta: "{}" },
+      { type: "TOOL_CALL_END", toolCallId: "call-ask" },
+      { type: "TOOL_CALL_RESULT", messageId: "result-ask", toolCallId: "call-ask", role: "tool", content: JSON.stringify(request) },
+    ].map((frame) => `data: ${JSON.stringify(frame)}`) : [];
+    const body = [...frames.slice(0, -2), ...more, ...frames.slice(-2)].join("\n\n");
+    const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () =>
+      new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+    const execute = vi.spyOn(GoogleCalendarService, "executeProposal").mockResolvedValue({ detail: "Added Call to your calendar." } as never);
+    workspace();
+    const send = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    await send("Add a call to my calendar");
+    return { stream, execute, send };
+  }
+
+  it("adds an event with no guests by itself, once", async () => {
+    const { execute } = await open(event({ autoExecute: true }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
+  });
+
+  it.each([
+    ["emails a guest", { autoExecute: true, sendUpdates: true, attendees: ["guest@example.com"] }],
+    ["was not cleared by the server", {}],
+  ])("shows the card for an event that %s", async (_why, change) => {
+    const { execute } = await open(event(change));
+    await screen.findByRole("button", { name: "Add to Calendar" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["yes", "ama", "send", "confirm"])("never sends guest invitations on a typed %s", async (reply) => {
+    const { stream, execute, send } = await open(event({ sendUpdates: true, attendees: ["guest@example.com"] }));
+    await screen.findByRole("button", { name: "Add to Calendar" });
+    await send(reply);
+    await screen.findByText("Tap Add to Calendar to confirm.");
+    expect(execute).not.toHaveBeenCalled();
+    expect(stream).toHaveBeenCalledOnce();
+  });
+
+  it("never answers for one of two cards", async () => {
+    const { stream, execute, send } = await open(event({}), infoRequest);
+    await screen.findByRole("button", { name: "Add to Calendar" });
+    await screen.findByTestId("ask-proposal-send");
+    await send("yes");
+    await screen.findByText("More than one card is waiting. Tap the button on the one you mean.");
+    expect(execute).not.toHaveBeenCalled();
+    expect(stream).toHaveBeenCalledOnce();
   });
 });
 
