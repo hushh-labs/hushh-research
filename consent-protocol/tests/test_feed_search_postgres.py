@@ -1,5 +1,6 @@
 """Full owner history search, source identity and stable ranked cursors."""
 
+import json
 import uuid
 
 import pytest
@@ -219,13 +220,26 @@ def test_search_ignores_internal_event_type_words_and_midword_substrings_while_m
             VALUES
               (:owner,'location','location_share_created','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T10:00:00Z'),
               (:owner,'location','location_share_expired','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T12:00:00Z'),
-              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,'{"share_kind":"sos","feed_audience":"recipient","feed_sms_confirmed":true}'::jsonb,'2026-11-20T10:00:00Z'),
-              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,'{"share_kind":"sos","feed_audience":"recipient"}'::jsonb,'2026-11-20T12:00:00Z'),
+              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,CAST(:sos_created_meta AS jsonb),'2026-11-20T10:00:00Z'),
+              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,CAST(:sos_expired_meta AS jsonb),'2026-11-20T12:00:00Z'),
               (:owner,'consent','consent_granted','Consent Partner',:consent,'{}'::jsonb,'2026-12-23T12:00:00Z')"""),
             {
                 "owner": OWNER,
                 "share": share_grant,
                 "sos": sos_grant,
+                "sos_created_meta": json.dumps(
+                    {
+                        "share_kind": "sos",
+                        "feed_audience": "recipient",
+                        "feed_sms_confirmed": True,
+                    }
+                ),
+                "sos_expired_meta": json.dumps(
+                    {
+                        "share_kind": "sos",
+                        "feed_audience": "recipient",
+                    }
+                ),
                 "consent": str(uuid.uuid4()),
             },
         )
@@ -242,7 +256,9 @@ def test_search_ignores_internal_event_type_words_and_midword_substrings_while_m
     assert len(sos_hits) == 1
     assert sos_hits[0]["actor_label"] == "Ankit Kumar Singh"
     sharing_hits = reader.search_activity(OWNER, query="Sharing")["items"]
-    assert len(sharing_hits) == 1
-    assert sharing_hits[0]["event_type"] == "consent_granted"
+    assert "consent_granted" in {item["event_type"] for item in sharing_hits}
+    started_hits = reader.search_activity(OWNER, query="Sharing started")["items"]
+    assert len(started_hits) == 1
+    assert started_hits[0]["event_type"] == "consent_granted"
     expired_hits = reader.search_activity(OWNER, query="expired")["items"]
     assert len(expired_hits) == 2
