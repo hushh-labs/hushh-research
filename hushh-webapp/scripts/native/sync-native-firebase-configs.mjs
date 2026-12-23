@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validateNativeFirebaseIdentity } from "./native-firebase-identity.mjs";
 import { bindIosFirebaseBridges } from "./ios-firebase-bridge.mjs";
-import { iosFirebaseField, readUatIosAnalyticsPlist, SHARED_IOS_FIREBASE_RESOURCE, verifySharedIosFirebasePlist } from "./ios-firebase-config.mjs";
+import { iosFirebaseField, readUatIosAnalyticsPlist, SHARED_IOS_FIREBASE_RESOURCE, UAT_IOS_ANALYTICS_APP_ID, verifySharedIosFirebasePlist } from "./ios-firebase-config.mjs";
 
 function resolveAppRoot(cwd = process.cwd()) {
   if (fs.existsSync(path.join(cwd, "capacitor.config.ts"))) {
@@ -118,10 +118,15 @@ export function syncNativeFirebaseConfigs({
   if (["uat", "dev", "prod", "production"].includes(profile) && (!expectedProject || !expectedSender)) {
     throw new Error("Hosted native builds require an explicit Firebase project and sender.");
   }
-  if (includeIos && expectedProject) {
+  if (includeIos) {
     const plist = fs.readFileSync(iosSource, "utf8");
     const field = key => iosFirebaseField(plist, key);
-    validateNativeFirebaseIdentity({ projectId: field("PROJECT_ID"), senderId: field("GCM_SENDER_ID"), nativeAppId: field("GOOGLE_APP_ID") }, { expectedProject, expectedSender });
+    const nativeAppId = field("GOOGLE_APP_ID");
+    validateNativeFirebaseIdentity({ projectId: field("PROJECT_ID"), senderId: field("GCM_SENDER_ID"), nativeAppId }, { expectedProject, expectedSender });
+    // AppDelegate requires the nested identity whenever this is the default app.
+    if (nativeAppId === UAT_IOS_ANALYTICS_APP_ID && profile !== "uat") {
+      throw new Error("UAT iOS Firebase requires the uat runtime profile. Run npm run ios:prepare:uat.");
+    }
   }
   if (includeAndroid && expectedProject) {
     const payload = readJson(androidSource);
@@ -144,9 +149,6 @@ export function syncNativeFirebaseConfigs({
     defaultIosSource = readUatIosAnalyticsPlist(appRoot);
     verifySharedIosFirebasePlist(iosSource);
     bindIosFirebaseBridges(appRoot);
-    copyIfDifferent(iosSource, sharedDestination);
-  } else if (includeIos) {
-    fs.rmSync(sharedDestination, { force: true });
   }
   let iosGoogleSignInUpdated = false;
   if (includeIos) {
@@ -162,7 +164,9 @@ export function syncNativeFirebaseConfigs({
       throw error;
     }
   }
+  if (isolateIosAnalytics) copyIfDifferent(iosSource, sharedDestination);
   const iosCopied = includeIos ? copyIfDifferent(defaultIosSource, iosDestination) : false;
+  if (includeIos && !isolateIosAnalytics) fs.rmSync(sharedDestination, { force: true });
   const androidCopied = includeAndroid ? copyIfDifferent(androidSource, androidDestination) : false;
 
   return {
