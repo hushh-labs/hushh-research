@@ -67,8 +67,8 @@ export function MailSearchBox({ boxes, people, search, opened, onOpenChange, onS
   onClear: () => void;
 }) {
   const phone = useIsMobile();
-  const [text, setText] = useState("");
-  const [filters, setFilters] = useState<MailFilters>({});
+  const [text, setText] = useState(() => (search ? searchLabel(search) : ""));
+  const [filters, setFilters] = useState<MailFilters>(search?.filters ?? {});
   const [active, setActive] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLButtonElement>(null);

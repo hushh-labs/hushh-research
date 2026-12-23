@@ -270,11 +270,11 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await expect(page.getByRole("navigation", { name: "Mail" })).toHaveCount(0);
       await expect(page.getByRole("tablist", { name: "Mail" }).getByRole("tab")).toHaveText(["Overview", "Inbox", "Follow-ups"]);
       await mailMenu(page).click();
-      // The lists, then how they look, then whose mail it is: All mailboxes and both of them.
+      // The lists, then how they look. Whose mail it is has its own filter above the list.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
       await expect(items).toHaveCount(6);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
-      await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" }).getByRole("menuitemradio")).toHaveCount(3);
+      await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" })).toHaveCount(0);
       for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       // Every name starts at the same place, beside its icon.
       expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Important|Promotions|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
@@ -371,14 +371,13 @@ test("a mailbox chosen on one tab is followed by every place", async ({ page }) 
   await open(page, 1280, "light", 'data-boxes="2"');
   await expect(page.getByText("1 to 50 of 174")).toBeAttached();
   const switcher = page.getByRole("button", { name: "Mailbox All mailboxes. Change" }).locator("visible=true");
-  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it in the menu.
+  // Overview and Follow-ups name it at the same place, under their heading. The Inbox has it first among the filters.
   await goToMail(page, "Overview");
   const at = await switcher.boundingBox();
   await goToMail(page, "Follow-ups");
   expect(await switcher.boundingBox()).toEqual(at);
   await goToMail(page, "Inbox");
-  await expect(switcher).toHaveCount(0);
-  await mailMenu(page).click();
+  await switcher.click();
   await page.getByRole("menuitemradio", { name: /neha\.home@example\.com/ }).click();
   await expect(list(page).getByRole("listitem")).toHaveCount(40);
   await page.evaluate(() => { (window as unknown as { __mailInbox: { boxes: string[] } }).__mailInbox.boxes.length = 0; });

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useState } from "react";
 
+import { MailboxProvider } from "@/components/gmail/mail-header";
 import { MailInbox, type MailInboxProps } from "@/components/gmail/mail-inbox";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
@@ -74,6 +75,65 @@ describe("Compose from the Inbox", () => {
     expect(onCompose).toHaveBeenCalledTimes(1);
     expect(opened).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the mailbox filter", () => {
+  function Filtered() {
+    const [chosen, setChosen] = useState("all");
+    const [section, setSection] = useState<MailPlace>("inbox");
+    const boxes = [work, home].filter((box) => chosen === "all" || box.account === chosen);
+    return (
+      <MailboxProvider value={{ email: boxes.length > 1 ? "All mailboxes" : boxes[0]!.address, accounts: [work, home].map((box) => ({ id: box.account, email: box.address })), selectedId: chosen, allMail: { count: 9 }, counts: { [work.account]: 5, [home.account]: 4 }, onChoose: setChosen }}>
+        <MailInbox boxes={boxes} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />
+      </MailboxProvider>
+    );
+  }
+  const chip = () => screen.getByRole("button", { name: /^Mailbox .*\. Change$/ });
+  const openChip = () => { fireEvent.keyDown(chip(), { key: "Enter" }); return screen.getAllByRole("menuitemradio"); };
+  beforeEach(() => mail.page.mockImplementation(async (box: typeof work, { folder }: { folder: string }) => {
+    const name = box === work ? "work" : "home";
+    return { items: rowsOf(name, 3, box === work ? 0 : 30), next_cursor: null, total: 3, unread: folder === "inbox" ? (box === work ? 7 : 2) : null };
+  }));
+
+  it("stands above every list, narrows it to one mailbox, and keeps the unread counts it already read", async () => {
+    render(<Filtered />);
+    expect(await screen.findByText("home subject 1")).toBeVisible();
+    // Beside the unread mail of a list, the numbers are unread mail too.
+    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes, 9 unread9", "work@example.test, 7 unread7", "home@example.test, 2 unread2"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^home/ }));
+    await waitFor(() => expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]));
+    expect(chip()).toHaveAttribute("data-on");
+    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes, 9 unread9", "work@example.test, 7 unread7", "home@example.test, 2 unread2"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    for (const name of ["Important", "Promotions", "Receipts", "Sent", "Drafts"]) {
+      goToMail(name);
+      expect(chip()).toHaveAccessibleName("Mailbox home@example.test. Change");
+    }
+    // Another list has no count of its own, so it shows none rather than the Inbox's.
+    expect(openChip().map((option) => option.textContent)).toEqual(["All mailboxes", "work@example.test", "home@example.test"]);
+  });
+
+  it("is not repeated in the menu of lists", async () => {
+    render(<Filtered />);
+    await screen.findByText("home subject 1");
+    expect(openMailMenu()).toHaveLength(6);
+  });
+
+  it("keeps a search while the mailbox changes", async () => {
+    render(<Filtered />);
+    await screen.findByText("home subject 1");
+    const input = screen.getByRole("combobox", { name: "Search mail" });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "plan" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByRole("region", { name: "Results" });
+    openChip();
+    mail.page.mockClear();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^home/ }));
+    await waitFor(() => expect(mail.page).toHaveBeenCalledWith(home, expect.objectContaining({ folder: "all", query: "plan" }), expect.anything()));
+    expect(screen.getByRole("region", { name: "Results" })).toBeVisible();
+    expect(mail.page.mock.calls.some(([box]) => box === work)).toBe(false);
   });
 });
 

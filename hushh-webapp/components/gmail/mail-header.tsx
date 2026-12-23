@@ -37,10 +37,13 @@ export type MailHeaderProps = {
   counts?: Readonly<Record<string, number>>;
 };
 
-const countBadge = (count: number | undefined) =>
+/** Unread emails by mailbox id. One that is not known has no number, and leaves the sum without one. */
+export type MailboxUnread = Readonly<Record<string, number | null | undefined>>;
+
+const countBadge = (count: number | null | undefined) =>
   typeof count === "number" && count > 0 ? (
     <span className={styles.count} aria-hidden="true" data-testid="mail-attention-count">
-      {count}
+      {count.toLocaleString()}
     </span>
   ) : null;
 
@@ -48,14 +51,17 @@ const MailboxContext = createContext<MailHeaderProps | null>(null);
 /** The mailboxes every place in Mail can switch between. */
 export const MailboxProvider = MailboxContext.Provider;
 
-/** The mailboxes as menu rows, or null with fewer than two: one alone needs no switch. */
-export function useMailboxItems() {
+/** The mailboxes as menu rows, or null with fewer than two: one alone needs no switch. Beside a list they count what is unread in it. */
+function useMailboxItems(unread?: MailboxUnread) {
   const props = useContext(MailboxContext);
   if (!props || props.accounts.length < 2) return null;
-  const { busy = false, accounts, selectedId = null, allMail, onChoose, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
+  const { busy = false, accounts, selectedId = null, allMail, onChoose, onAddAccount, onReconnectAccount, maxAccounts = 3 } = props;
+  const counts = unread ?? props.counts;
+  const unreadOf = (count?: number | null) => (unread && count ? <span className="sr-only">, {count.toLocaleString()} unread</span> : null);
   const canAdd = Boolean(onAddAccount) && accounts.length < maxAccounts;
   const usable = accounts.filter((account) => !account.needsReconnect);
   const lapsed = accounts.filter((account) => account.needsReconnect);
+  const all = unread ? usable.reduce<number | null>((sum, { id }) => (sum === null || unread[id] == null ? null : sum + unread[id]), 0) : allMail?.count;
   return (
     <>
     <DropdownMenuRadioGroup aria-label="Mailboxes" value={selectedId ?? ""} onValueChange={(id) => onChoose?.(id)}>
@@ -66,12 +72,12 @@ export function useMailboxItems() {
           className={`${styles.accountRow} min-h-12 rounded-[var(--mail-radius-inner)] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
           data-testid="mail-account-all"
         >
-          <span className={styles.accountEmail}>All mailboxes</span>
+          <span className={styles.accountEmail}>All mailboxes{unreadOf(all)}</span>
           <span className={styles.accountMeta}>
             {selectedId === "all" ? (
               <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />
             ) : null}
-            {countBadge(allMail.count)}
+            {countBadge(all)}
           </span>
         </DropdownMenuRadioItem>
       ) : null}
@@ -83,7 +89,7 @@ export function useMailboxItems() {
           className={`${styles.accountRow} min-h-12 rounded-[var(--mail-radius-inner)] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
           data-testid="mail-account-option"
         >
-          <span className={styles.accountEmail}>{account.email}</span>
+          <span className={styles.accountEmail}>{account.email}{unreadOf(unread?.[account.id])}</span>
           <span className={styles.accountMeta}>
             {account.id === selectedId ? (
               <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />
@@ -134,15 +140,18 @@ export function useMailboxItems() {
  * chosen one checked, each with what needs them), then Add account while there is room. Disconnect is not here: a menu
  * row cannot say which one it would remove, so each is disconnected by name from Manage mailboxes.
  */
-export function MailboxSwitch() {
+export function MailboxSwitch({ filter }: {
+  /** Among the filters of a list, with what is unread in each mailbox. It stands out once it narrows the list. */
+  filter?: { unread: MailboxUnread };
+}) {
   const props = useContext(MailboxContext);
-  const items = useMailboxItems();
+  const items = useMailboxItems(filter?.unread);
   if (!props || !items) return null;
   const label = props.email ?? "Choose a mailbox";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={styles.mailbox} disabled={props.busy} aria-label={`Mailbox ${label}. Change`} data-testid="mail-account-chip">
+        <button type="button" className={filter ? undefined : styles.mailbox} data-on={filter && props.selectedId !== "all" ? "" : undefined} disabled={props.busy} aria-label={`Mailbox ${label}. Change`} data-testid="mail-account-chip">
           <span>{label}</span>
           <ChevronDown aria-hidden="true" />
         </button>
@@ -154,3 +163,6 @@ export function MailboxSwitch() {
     </DropdownMenu>
   );
 }
+
+/** Whether there is more than one mailbox to choose from. */
+export const useSeveralMailboxes = () => (useContext(MailboxContext)?.accounts.length ?? 0) > 1;

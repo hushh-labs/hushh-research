@@ -22,6 +22,7 @@ import { getAppScrollRoot, restoreAppScroll, scrollAppToTop } from "@/lib/naviga
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { whenLabel } from "./mail-brief-menu";
 import { MailFilterRow } from "./mail-filter-row";
+import { MailboxSwitch, useSeveralMailboxes, type MailboxUnread } from "./mail-header";
 import { MailInboxBanner } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
@@ -72,10 +73,14 @@ const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
-  return <ScopedInbox key={JSON.stringify([epoch, props.boxes.map((box) => [box.account, box.connection, box.address])])} {...props} />;
+  // Another mailbox is another list, but the same search and the unread counts already known.
+  const [kept] = useState(() => new Map<number, Kept>());
+  return <ScopedInbox kept={kept} epoch={epoch} key={JSON.stringify([epoch, props.boxes.map((box) => [box.account, box.connection, box.address])])} {...props} />;
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps) {
+type Kept = { search: MailSearch | null; unread: MailboxUnread };
+
+function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps & { kept: Map<number, Kept>; epoch: number }) {
   // The key above starts this over whenever a mailbox changes.
   const [boxes] = useState(given);
   const [changes] = useState(() => new MailInboxChanges());
@@ -110,7 +115,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const filters = (filterable && narrowed[filterable]) || NO_FILTERS;
   const inbox = listOf("inbox");
   // A search is another list over the same mail. The section stays as it was underneath it.
-  const [search, setSearch] = useState<MailSearch | null>(null);
+  const [search, setSearch] = useState<MailSearch | null>(() => kept.get(epoch)?.search ?? null);
   const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read), [boxes, people, read, search]);
   const [searching, setSearching] = useState(false);
   const own = useMemo(() => listOf(listed, filters), [listOf, listed, filters]);
@@ -214,8 +219,15 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const gone = pages.reduce((sum, read) => sum + read.length - visible(read).length, 0);
   const total = state.total === null ? null : Math.max(0, state.total - gone);
   // What was read or archived here counts before Gmail is asked again.
-  const unread = inboxState.unreadTotal === null ? null : Math.max(0, inboxState.pages.flat().reduce((sum, item) =>
-    sum + Number(Boolean(changes.view(item)?.unread)) - Number(item.unread), inboxState.unreadTotal));
+  const unreadNow = (counted: number | null | undefined, account?: string) => (counted == null ? null : Math.max(0, inboxState.pages.flat().reduce((sum, item) =>
+    (account && item.box.account !== account ? sum : sum + Number(Boolean(changes.view(item)?.unread)) - Number(item.unread)), counted)));
+  const unread = unreadNow(inboxState.unreadTotal);
+  // Only the mailboxes listed are counted here. The others keep the number they had when they were.
+  const several = useSeveralMailboxes();
+  const [known] = useState<MailboxUnread>(() => kept.get(epoch)?.unread ?? {});
+  const unreadIn: Record<string, number | null | undefined> = { ...known };
+  for (const { account } of boxes) unreadIn[account] = unreadNow(inboxState.unreadIn[account], account) ?? known[account];
+  useEffect(() => { kept.clear(); kept.set(epoch, { search, unread: unreadIn }); });
   // A group change reaches the whole conversation, so a draft among the results would take its emails along.
   const pickable = rows.filter((item) => !item.draft);
   const picked = chosen ? pickable.filter((item) => chosen.has(item.source)) : [];
@@ -451,11 +463,13 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
             onSearch={find} onClear={() => find(null)} onOpenMail={open} />
         </MailControls>
-        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : inside ? null : (
+        {several || search || filterable ? (
           <div className={styles.bar}>
-            <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
+            <MailFilterRow mailbox={<MailboxSwitch filter={{ unread: section === "inbox" && !search ? unreadIn : {} }} />}
+              offered={search || filterable ? mailListFilters[search ? "results" : filterable!] : []} filters={narrowing} people={people} onChange={narrow} />
           </div>
-        )}
+        ) : null}
+        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : null}
         <div className={styles.browse}>
         {allow}
         {state.unread.length ? (

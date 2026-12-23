@@ -79,6 +79,8 @@
 :global(.dark) .filters button:is([aria-pressed="true"], [data-on], .clear) { color: var(--app-accent-bright); }
 .filters svg { flex: none; width: 14px; height: 14px; }
 .filters span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An address is told apart by its end, so it gets more room than the other filters. */
+.filters [data-testid="mail-account-chip"] span { max-width: min(70vw, 280px); }
 .filters .time { display: grid; }
 .filters .time > * { grid-area: 1 / 1; text-align: start; }
 .filters .time > [aria-hidden] { visibility: hidden; }
