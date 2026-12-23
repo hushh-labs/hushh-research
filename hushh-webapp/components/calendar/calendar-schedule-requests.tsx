@@ -100,7 +100,7 @@ export function CalendarScheduleRequests({ userId, accountIds, now, zone, today,
   });
   return <ScheduleRequestList entries={entries} busy={busy || saving}>
     {partial && <button type="button" className={styles.connectMail} onClick={() => setRefresh(value => value + 1)}>Some Mail requests couldn’t be checked. Retry</button>}
-    {missing && <button type="button" className={styles.connectMail} onClick={() => setConnect(true)}>Connect Mail to see meeting requests</button>}
+    {missing && <button type="button" className={styles.connectMail} onClick={() => setConnect(true)}>Connect Gmail to see meeting requests</button>}
     {connect && <CalendarConnectorRequiredDialog open connector="mail" onClose={() => setConnect(false)} />}
     {selected && activeSelection && (selected.meeting.startAt ? <EmailMeetingSheet meeting={selected.meeting as EmailMeeting} zone={zone} busy={saving || busy} notice={notice}
       onClose={() => select(null)} onDismiss={() => void dismiss(selected)} onAdd={minutes => {

@@ -42,8 +42,16 @@ describe("Recent on the first Files screen", () => {
 
   it("hides Recent while searching", async () => {
     render(<FilesWorkspace />);
-    await screen.findByTestId("files-recent");
-    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "lease" } });
+    // Cached wiki rows can render before the pod's Recent response.
+    await waitFor(() => {
+      expect(within(screen.getByTestId("files-recent")).getByText("lease.pdf")).toBeInTheDocument();
+    });
+    const search = screen.getByRole("textbox", { name: "Search files and wiki" });
+    fireEvent.change(search, { target: { value: "lease" } });
+    expect(search).toHaveValue("lease");
     expect(screen.queryByTestId("files-recent")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "" } });
+    expect(within(screen.getByTestId("files-recent")).getByText("lease.pdf")).toBeInTheDocument();
   });
 });

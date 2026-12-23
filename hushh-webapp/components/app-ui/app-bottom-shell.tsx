@@ -68,6 +68,10 @@ function isComposerOrEditableShellTarget(target: EventTarget | null): boolean {
   );
 }
 
+function reservesComposerSeparately(model: BottomShellModel) {
+  return Boolean(model.agentBarHidden && !model.includeComposerHeight && !model.retainedChatHeightScoped);
+}
+
 /** Shared persistent bottom chrome: separate voice and navigation bars. */
 export const AppBottomShell = memo(function AppBottomShell({ model }: { model: BottomShellModel }) {
   const command = useOptionalLocationCommand();
@@ -103,7 +107,8 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
   const modelRef = useRef(model);
   useLayoutEffect(() => {
     modelRef.current = model;
-  });
+  }, [model]);
+  const subtractAgentHeight = reservesComposerSeparately(model);
   const applyHeightRef = useRef<(() => void) | null>(null);
   const scheduleRemeasureRef = useRef<(() => void) | null>(null);
 
@@ -136,12 +141,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
       const { shellHeight, measuredAgentHeight, navigationHeight } = geom;
       // Chat reserves the composer separately. Publishing its height twice
       // creates a feedback loop between transcript padding and shell layout.
-      const agentHeight =
-        activeModel.agentBarHidden &&
-        !activeModel.includeComposerHeight &&
-        !activeModel.retainedChatHeightScoped
-          ? measuredAgentHeight
-          : 0;
+      const agentHeight = reservesComposerSeparately(activeModel) ? measuredAgentHeight : 0;
       const height = `${Math.ceil(shellHeight - agentHeight)}px`;
       const navCollapsedByKeyboard =
         navigationHeight === 0 && root.classList.contains("kb-open");
@@ -301,11 +301,7 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
   // getBoundingClientRect() layout reflow during the tap commit frame.
   useLayoutEffect(() => {
     applyHeightRef.current?.();
-  }, [
-    model.agentBarHidden,
-    model.includeComposerHeight,
-    model.retainedChatHeightScoped,
-  ]);
+  }, [subtractAgentHeight]);
 
   // Only remeasure when the voice slot mounts/unmounts, coalesced on rAF.
   useLayoutEffect(() => {

@@ -2446,7 +2446,7 @@ class GmailMetadataReader:
             or not re.fullmatch(r"[^\s@<>,]+@[^\s@<>,]+", account)
         ):
             return None
-        return f"https://mail.google.com/mail/u/{quote(account, safe='')}/#all/{thread_id}"
+        return f"https://mail.google.com/mail/?authuser={quote(account, safe='')}#all/{thread_id}"
 
     def _message_item(
         self,

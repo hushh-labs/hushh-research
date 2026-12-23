@@ -7813,13 +7813,13 @@
     {
       "route_pattern": "/r/[slug]",
       "page_file": "app/r/[slug]/page.tsx",
-      "route_mode": "redirect",
+      "route_mode": "hidden",
       "orchestration_class": "transitional",
       "instruction_id": "route.r.slug",
       "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.r.slug",
-        "purpose": "Explain that the referral link is being opened and the person is being taken into sign-in.",
+        "purpose": "Introduce One and let the visitor explore the introduction or sign in.",
         "screen": "app",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -7847,7 +7847,7 @@
       "action_ids": [],
       "action_coverage": "none",
       "delegation_policy": {
-        "mode": "block_delegation",
+        "mode": "no_delegation",
         "allowed_delegate_agent_ids": []
       },
       "trust_boundary": "none",

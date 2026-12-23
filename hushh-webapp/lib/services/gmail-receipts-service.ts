@@ -1155,7 +1155,7 @@ export class GmailReceiptsService {
 
     if (!response.ok) {
       throw new Error(
-        await extractError(response, "Failed to load Mail connector status."),
+        await extractError(response, "Failed to load Gmail connector status."),
       );
     }
 
@@ -1397,7 +1397,7 @@ export class GmailReceiptsService {
     if (!response.ok) {
       trackGmailEventForOwner(params.userId, "gmail_disconnect_result", { result: "error" });
       throw new Error(
-        await extractError(response, "Failed to disconnect Mail."),
+        await extractError(response, "Failed to disconnect Gmail."),
       );
     }
 
@@ -1443,7 +1443,7 @@ export class GmailReceiptsService {
       throw new Error(
         await extractError(
           response,
-          "Failed to refresh Mail connector status.",
+          "Failed to refresh Gmail connector status.",
         ),
       );
     }
