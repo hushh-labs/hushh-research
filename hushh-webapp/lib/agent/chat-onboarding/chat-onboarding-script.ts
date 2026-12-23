@@ -50,7 +50,7 @@ const FOCUS_LABEL: Record<ChatOnboardingFocus, string> = {
   location: "Location",
   advisor: "Advisor",
   wallet: "Wallet",
-  consent: "Consent",
+  consent: "Access",
   messages: "Messages",
 };
 
@@ -108,8 +108,8 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
   consent: {
     focus: "consent",
-    explanation: "Review who can access what you share. You can change or revoke access.",
-    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Consent" },
+    explanation: "See who can view your information and stop sharing at any time.",
+    action: { kind: "route", href: ROUTES.CONSENTS, label: "Open Access" },
   },
   messages: {
     focus: "messages",
