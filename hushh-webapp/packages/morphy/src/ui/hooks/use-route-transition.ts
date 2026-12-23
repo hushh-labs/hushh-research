@@ -107,6 +107,7 @@ let clearTimer: number | null = null;
 let maxPendingTimer: number | null = null;
 let contextualSettleTimer: number | null = null;
 let activeRouteIntentId: string | null = null;
+let retainedSwapIntentId: string | null = null;
 let lastCommittedRouteKey: string | null = null;
 
 // True while an explicitly coordinated navigation is committing. The History
@@ -305,13 +306,13 @@ function playEnter(direction?: RouteTransitionDirection) {
  */
 export function beginRouteTransition(
   targetHref: string,
-  navigate: () => void,
+  navigate: (markRetainedSwap: () => () => void) => void,
   source: InteractionIntentSource = "programmatic",
   transitionMode: NavigationTransitionMode = "full",
   feedback?: "selection" | "light",
 ): void {
   if (typeof window === "undefined") {
-    navigate();
+    navigate(() => () => {});
     return;
   }
   appInteractionCoordinator.requestNavigation({
@@ -319,6 +320,17 @@ export function beginRouteTransition(
     source,
     transitionMode,
     start: (intent) => {
+      // Only the provider knows whether it actually admitted a deferred
+      // History write. Keep ownership until the route key commits, or until
+      // the provider cancels that frame (popstate, deck disabled, unmount).
+      const markRetainedSwap = () => {
+        if (transitionMode === "contextual") retainedSwapIntentId = intent.id;
+        return () => {
+          if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+            appInteractionCoordinator.cancelNavigation(intent.id, "retained_history_cancelled");
+          }
+        };
+      };
       const commit = () => {
         if (
           feedback &&
@@ -330,7 +342,7 @@ export function beginRouteTransition(
         ) {
           appHaptic(feedback, intent.id);
         }
-        navigate();
+        navigate(markRetainedSwap);
       };
       activeRouteIntentId = intent.id;
       clearRouteTimers();
@@ -369,7 +381,7 @@ export function beginRouteTransition(
               "contextual_already_committed",
             );
             activeRouteIntentId = null;
-          } else {
+          } else if (retainedSwapIntentId !== intent.id) {
             contextualSettleTimer = window.setTimeout(() => {
               if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
                 appInteractionCoordinator.settleNavigation(
@@ -725,18 +737,27 @@ export function useRouteTransition() {
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.routeClass;
       document.documentElement.removeAttribute("aria-busy");
+      retainedSwapIntentId = null;
       lastCommittedRouteKey = null;
     };
   }, [router]);
 
-  // Warm visible same-origin links on idle after each route settles so tapping
-  // capabilities on /one (Memory, Files, Location, Finance, etc.) commits
-  // synchronously from the client router cache without cold chunk waterfalls.
+  // Retained peers share one mounted link inventory. Check admission at
+  // idle, not on the tap frame. Non-retained routes still warm independently.
+  const warmedRetainedFamily = useRef(false);
   useEffect(() => {
     if (typeof window === "undefined" || typeof router.prefetch !== "function") {
       return;
     }
+    // A provider-confirmed swap has no new route family to warm, even
+    // when a rapid tap cancelled the initial idle callback.
+    if (activeRouteIntentId && activeRouteIntentId === retainedSwapIntentId) return;
+    if (!isPeerTabPathname(pathname)) warmedRetainedFamily.current = false;
     const warmVisibleLinks = () => {
+      const retained = isPeerTabPathname(pathname) &&
+        document.querySelector("[data-retained-tab-pane]:not([hidden])") !== null;
+      if (retained && warmedRetainedFamily.current) return;
+      warmedRetainedFamily.current = retained;
       const anchors = document.querySelectorAll<HTMLAnchorElement>("a[href]");
       let warmed = 0;
       for (const anchor of anchors) {

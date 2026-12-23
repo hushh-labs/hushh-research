@@ -136,12 +136,7 @@ function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatH
   };
 }
 
-function persistEntryToEncryptedCache(
-  userId: string,
-  vaultKey: string | undefined,
-  entry: AgentChatHistoryCacheEntry,
-): void {
-  if (!userId || !canSealOwnerUiCache(vaultKey)) return;
+function persistedEntry(entry: AgentChatHistoryCacheEntry): PersistedAgentChatHistoryEntry {
   const boundedConversations = entry.conversations.slice(0, CONVERSATION_LIMIT);
   const main = entry.conversations.find(item => item.is_main_chat === true);
   if (main && !boundedConversations.includes(main)) boundedConversations[CONVERSATION_LIMIT - 1] = main;
@@ -159,7 +154,7 @@ function persistEntryToEncryptedCache(
       }
     }
   }
-  const payload: PersistedAgentChatHistoryEntry = {
+  return {
     conversations: boundedConversations,
     ...(typeof entry.totalFocusedCount === "number"
       ? { totalFocusedCount: entry.totalFocusedCount }
@@ -170,11 +165,22 @@ function persistEntryToEncryptedCache(
       [...entry.locationRepliesByConversation].filter(([id]) => allowedIds.has(id)).slice(0, CONVERSATION_LIMIT),
     ) } : {}),
   };
+}
+
+function persistEntryToEncryptedCache(
+  userId: string,
+  vaultKey: string | undefined,
+  entry: AgentChatHistoryCacheEntry,
+): void {
+  if (!userId || !canSealOwnerUiCache(vaultKey)) return;
+  const generation = generationFor(userId);
   void writeEncryptedOwnerUiRecord({
     ownerId: userId,
     vaultKey,
     namespace: CHAT_HISTORY_IDB_NAMESPACE,
-    value: payload,
+    // Built when the page is idle: opening a chat never waits for this save,
+    // and a lock or clear before then drops it.
+    buildValue: () => generationFor(userId) === generation ? persistedEntry(entry) : null,
     updatedAt: entry.cachedAt,
   });
 }

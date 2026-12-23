@@ -108,7 +108,7 @@ for (const theme of ["light", "dark"] as const)
         page.on("pageerror", (error) => errors.push(error.message));
         await open(page, theme, revoked);
         await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
-        const action = revoked ? "Reconnect Mail" : "Connect Mail";
+        const action = revoked ? "Reconnect Gmail" : "Connect Gmail";
         const overview = page.getByRole("tabpanel", { name: "Overview", exact: true });
         // Selected state precedes Embla positioning its retained initial pane.
         expect(await page.evaluate(() => innerWidth)).toBe(width);
@@ -119,7 +119,7 @@ for (const theme of ["light", "dark"] as const)
         expect(baseline.buttonHeight).toBeGreaterThanOrEqual(44);
         expect(baseline.buttonCenter).toBeLessThanOrEqual(0.5);
         expect(Math.abs(baseline.x - (width - baseline.x - baseline.width))).toBeLessThanOrEqual(0.5);
-        await expect(overview.getByRole("heading", { name: revoked ? "Reconnect Mail" : "Mail not connected", exact: true })).toBeVisible();
+        await expect(overview.getByRole("heading", { name: revoked ? "Reconnect Gmail" : "Gmail not connected", exact: true })).toBeVisible();
         if (revoked) await expect(overview).toContainText("Refresh access to keep receipts syncing.");
 
         for (const view of ["Follow-ups", "Receipts", "Overview"]) {
@@ -154,7 +154,7 @@ test("leaving Overview retains its pane and limits Connect to the active tab", a
   const inactive = page.locator("#top-shell-gmail-workspace-panel-overview");
   await expect(inactive).toHaveAttribute("inert", "");
   await expect(inactive).toHaveAttribute("aria-hidden", "true");
-  await expect(page.getByRole("button", { name: "Connect Mail", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toHaveCount(1);
   await expect(page.getByTestId("kyc-connects")).toHaveText("0");
 });
 
@@ -183,7 +183,7 @@ test("Mail keeps explicit tab selection during sideways drag and receipt scrolli
   await receipts.press("Home");
   await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
   await expect(page.getByTestId("kyc-connects")).toHaveText("0");
-  await expect(page.getByText("Connect Mail to set up receipts and KYC requests.")).toHaveCount(0);
+  await expect(page.getByText("Connect Gmail to set up receipts and KYC requests.")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--top-shell-tab-swipe-gmail-workspace-position"))).toBe("");
 });

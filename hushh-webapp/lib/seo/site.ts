@@ -73,8 +73,8 @@ export type PublicRouteSemantic = {
  */
 export const PUBLIC_ROUTE_SEMANTICS: Record<PublicRoute, PublicRouteSemantic> = {
   "/": {
-    title: "Hussh One | Your Private Agent",
-    description: "Private AI agents with consent at the core. Your information, your control.",
+    title: "hussh One",
+    description: "Your private personal agent for mail, calendars and everyday plans. You choose what One can see and share.",
     schemaType: "WebPage",
     // `/` is dual-mode: anonymous visitors receive the intro surface, while
     // the authenticated canonical route is the Chat workspace.

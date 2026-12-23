@@ -163,6 +163,130 @@ type VoiceCaseContext = {
 };
 
 export function registerDirectMessageVoiceCases({ mocks, validVoiceWav }: VoiceCaseContext) {
+  const recording = (durationMs = 1000) => {
+    const bytes = new Uint8Array(44 + durationMs * 32);
+    bytes.set(validVoiceWav().subarray(0, 44));
+    const view = new DataView(bytes.buffer);
+    view.setUint32(4, bytes.length - 8, true);
+    view.setUint32(40, bytes.length - 44, true);
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    return { audioBase64: btoa(binary), mimeType: "audio/wav" };
+  };
+
+  it("pauses without sending or advancing time, then resumes and sends all recorded audio exactly once", async () => {
+    vi.useFakeTimers();
+    mocks.captureFinish.mockResolvedValue(recording());
+    const onRecorded = vi.fn(), onRecordingChange = vi.fn();
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded, onRecordingChange }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pause recording" })); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:01 · Paused");
+    expect(onRecordingChange).toHaveBeenLastCalledWith(true);
+    expect(onRecorded).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:01 · Paused");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resume recording" }));
+      fireEvent.click(screen.getByRole("button", { name: "Resume recording" }));
+    });
+    expect(mocks.captureStart).toHaveBeenCalledTimes(2);
+    act(() => { mocks.captureStart.mock.calls[0]![1](); mocks.captureStart.mock.calls[0]![3](); });
+    expect(screen.getByRole("button", { name: "Pause recording" })).toBeEnabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:02");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send voice message" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send voice message" }));
+    });
+    expect(onRecorded).toHaveBeenCalledOnce();
+    expect(onRecorded.mock.calls[0]![0]).toMatchObject({ size: 64044, type: "audio/wav" });
+    expect(mocks.captureFinish).toHaveBeenCalledTimes(2);
+    expect(onRecordingChange).toHaveBeenLastCalledWith(false);
+    view.unmount();
+  });
+
+  it.each(["start", "finish"])("retains earlier paused audio when a resumed segment fails to %s", async (failure) => {
+    mocks.captureFinish.mockResolvedValue(recording());
+    const onRecorded = vi.fn();
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded, onRecordingChange: vi.fn() }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pause recording" })); });
+    if (failure === "start") mocks.captureStart.mockRejectedValueOnce(new Error("Microphone unavailable"));
+    else mocks.captureFinish.mockRejectedValueOnce(new Error("No audio was captured."));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Resume recording" })); });
+    if (failure === "finish") await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pause recording" })); });
+    expect(screen.getByRole("status")).toHaveTextContent("0:01 · Paused");
+    expect(onRecorded).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send voice message" })); });
+    expect(onRecorded).toHaveBeenCalledOnce();
+    expect(onRecorded.mock.calls[0]![0]).toMatchObject({ size: 32044 });
+    view.unmount();
+  });
+
+  it.each(["discard", "background", "disabled", "unmount", "superseded"])("discards a late pause completion after %s", async (reason) => {
+    let resolvePause!: (value: ReturnType<typeof recording>) => void;
+    mocks.captureFinish.mockImplementationOnce(() => new Promise(resolve => { resolvePause = resolve; }));
+    const onRecorded = vi.fn();
+    const props = { disabled: false, onRecorded, onRecordingChange: vi.fn() };
+    const view = render(createElement(DirectMessageVoiceRecorder, props));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Pause recording" }));
+    expect(screen.getByRole("button", { name: "Pause recording" })).toBeDisabled();
+    if (reason === "discard") fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    else if (reason === "background") act(() => appInteractionCoordinator.handleLifecycle("background"));
+    else if (reason === "disabled") view.rerender(createElement(DirectMessageVoiceRecorder, { ...props, disabled: true }));
+    else if (reason === "unmount") view.unmount();
+    else act(() => { appInteractionCoordinator.acquireVoiceLease({ owner: "other-recording", onRevoked: vi.fn() }).release(); });
+    await act(async () => { resolvePause(recording()); });
+    expect(onRecorded).not.toHaveBeenCalled();
+    expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Voice recording" })).not.toBeInTheDocument();
+    if (reason !== "unmount") view.unmount();
+  });
+
+  it.each([59000, 59999.9375])("stops resumed capture at the combined minute limit after %sms without counting pauses", async (duration) => {
+    vi.useFakeTimers();
+    mocks.captureFinish.mockResolvedValueOnce(recording(duration)).mockResolvedValueOnce(recording(2000));
+    const onRecorded = vi.fn();
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded, onRecordingChange: vi.fn() }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Pause recording" })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(onRecorded).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Resume recording" })); });
+    const remaining = 60000 - duration;
+    if (remaining >= 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(remaining - 1); });
+      expect(onRecorded).not.toHaveBeenCalled();
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(remaining >= 1 ? 1 : 2); });
+    expect(onRecorded).toHaveBeenCalledOnce();
+    expect(onRecorded.mock.calls[0]![0]).toMatchObject({ size: 44 + 60000 * 32 });
+    expect(mocks.captureFinish).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it("never lets an old pause completion replace a new recording after Discard", async () => {
+    let resolvePause!: (value: ReturnType<typeof recording>) => void;
+    mocks.captureFinish.mockImplementationOnce(() => new Promise(resolve => { resolvePause = resolve; }))
+      .mockResolvedValue(recording());
+    const onRecorded = vi.fn();
+    const view = render(createElement(DirectMessageVoiceRecorder, { disabled: false, onRecorded, onRecordingChange: vi.fn() }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Pause recording" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Record voice message" })); });
+    await act(async () => { resolvePause(recording()); });
+    expect(screen.getByRole("button", { name: "Pause recording" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Resume recording" })).not.toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send voice message" })); });
+    expect(onRecorded).toHaveBeenCalledOnce();
+    expect(onRecorded.mock.calls[0]![0]).toMatchObject({ size: 32044 });
+    view.unmount();
+  });
+
   it.each(["resolve", "reject"])("retires a stalled microphone and ignores its late %s after a retry", async (outcome) => {
     vi.useFakeTimers();
     let resolveStart!: () => void;
