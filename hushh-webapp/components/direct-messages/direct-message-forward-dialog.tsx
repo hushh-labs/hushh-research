@@ -57,10 +57,19 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     mounted.current = true;
     heading.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !singleFlight.current) {
-        event.preventDefault();
-        onClose();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || singleFlight.current) {
+        return;
       }
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="alert-dialog-content"], [data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
