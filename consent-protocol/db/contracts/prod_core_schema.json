@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 498,
-  "expected_schema_head": 498,
+  "expected_migration_version": 500,
+  "expected_schema_head": 500,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -3953,6 +3953,19 @@
       "dashboard_longest_streak",
       "last_activity_date",
       "longest_streak"
+    ],
+    "one_signup_campaign_attributions": [
+      "bound_at",
+      "first_seen_at",
+      "landing_route",
+      "referral_attribution_id",
+      "referrer_host",
+      "user_id",
+      "utm_campaign",
+      "utm_content",
+      "utm_medium",
+      "utm_source",
+      "utm_term"
     ],
     "one_voice_conversations": [
       "audio_in_seconds",
