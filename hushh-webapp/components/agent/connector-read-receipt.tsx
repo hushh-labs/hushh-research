@@ -6,6 +6,7 @@ import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
+import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
@@ -539,8 +540,9 @@ function useLiveConnection(provider: WorkspaceConnectorProvider): LiveConnection
   if (provider === "calendar") {
     if (!calendar.loaded) return user ? "checking" : "unknown";
     if (calendar.error || !calendar.status) return "unknown";
-    if (calendar.connected) return "connected";
-    return calendar.status.status === "needs_reauth" ? "reconnect" : "not_connected";
+    const connection = calendarConnection(calendar.status);
+    if (connection.connected) return "connected";
+    return connection.needsReconnect ? "reconnect" : "not_connected";
   }
   if (provider === "drive") {
     if (!vaultOwnerToken) return "unknown";
