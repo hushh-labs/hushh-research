@@ -28,7 +28,7 @@ describe("buildInviteToOneUrl", () => {
   it("points at the public guest entry with invitation context but no connection authority", () => {
     // Option B, deliberately: no token, no code, no pending connection. What
     // is shared is the app, and the recipient decides for themselves.
-    expect(buildInviteToOneUrl()).toBe("https://one.hushh.ai/?invite=one");
+    expect(buildInviteToOneUrl()).toBe("https://one.hussh.si/?invite=one");
   });
 
   it("carries only a presentation marker, not a Circle code or invite token", () => {
@@ -62,7 +62,7 @@ describe("buildInviteToOneShare", () => {
       title: INVITE_TO_ONE_SHARE_TITLE,
       text: INVITE_TO_ONE_SHARE_TEXT,
       dialogTitle: INVITE_TO_ONE_DIALOG_TITLE,
-      url: "https://one.hushh.ai/?invite=one",
+      url: "https://one.hussh.si/?invite=one",
     });
   });
 
