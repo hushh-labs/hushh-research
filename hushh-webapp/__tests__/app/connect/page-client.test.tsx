@@ -1082,7 +1082,6 @@ describe("Connect — People", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
     await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalledTimes(3));
     expect(
       mocks.searchDirectory.mock.calls.map(([options]) => options.page),
@@ -3812,7 +3811,9 @@ describe("Connect — contact sync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
+    expect(
+      screen.queryByTestId("connect-sync-contacts-consent-dialog"),
+    ).toBeNull();
     const sheet = await screen.findByRole("dialog", {
       name: "Contact sync results",
     });
@@ -3854,7 +3855,6 @@ describe("Connect — contact sync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Sync contacts" }),
     );
-    fireEvent.click(await screen.findByTestId("connect-sync-contacts-continue"));
 
     await waitFor(() =>
       expect(mocks.syncContactSignals).toHaveBeenCalledWith(
@@ -3944,11 +3944,9 @@ describe("Connect — contact sync", () => {
     // nothing until this was written properly. The attribute cannot be the
     // guard in any case, because the "Check more" and "Sync again" remedies
     // re-enter through a sonner toast button that carries no disabled at all.
-    fireEvent.click(button);
-    const continueButton = await screen.findByTestId("connect-sync-contacts-continue");
     await act(async () => {
-      fireEvent.click(continueButton);
-      fireEvent.click(continueButton);
+      fireEvent.click(button);
+      fireEvent.click(button);
     });
 
     expect(mocks.syncContactSignals).toHaveBeenCalledTimes(1);
