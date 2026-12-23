@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
-import { FeedRowMetadata, FeedRowTimestamp } from "./feed-row-metadata";
+import { FeedRowTimestamp } from "./feed-row-metadata";
 import type { FeedItem } from "@/lib/services/feed-service";
 
 const SWIPE_LIMIT_PX = 132;
@@ -70,6 +70,9 @@ export const FeedRow = memo(function FeedRow({
   openable?: boolean;
 }) {
   const presentation = presentFeedItem(item);
+  const sourceLabel = presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(feedItemScope(item));
+  const hasDescription = Boolean(presentation.description);
+  const hasMetaLine = Boolean(sourceLabel || hasDescription);
   const read = unread === undefined ? item.read : !unread;
   const hasRoute = openable || Boolean(presentation.href);
   const canRemove = Boolean(onRemove);
@@ -321,7 +324,7 @@ export const FeedRow = memo(function FeedRow({
           setConfirmOpen(true);
         }}
         style={{ transform: swiping ? "translate3d(calc(var(--feed-swipe-x, 0) * 1px),0,0)" : "translateX(0)" }}
-        className={`relative z-[1] grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 border-0 bg-[color:var(--app-card-surface-default-solid)] px-3 py-2.5 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer [&:not([data-disabled])]:hover:bg-[color:var(--app-accent-tint)] data-[disabled=true]:cursor-default motion-reduce:transition-none max-[360px]:gap-x-[7px] max-[360px]:px-[9px] ${canRemove ? "touch-pan-y" : ""}`}
+        className={`relative z-[1] grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 border-0 bg-[color:var(--app-card-surface-default-solid)] px-3 py-2 text-left text-[color:var(--app-label)] outline-none transition-transform duration-300 ease-[cubic-bezier(.2,.9,.2,1)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)] data-[disabled=false]:cursor-pointer [&:not([data-disabled])]:hover:bg-[color:var(--app-accent-tint)] data-[disabled=true]:cursor-default motion-reduce:transition-none max-[360px]:gap-x-[7px] max-[360px]:px-[9px] ${canRemove ? "touch-pan-y" : ""}`}
       >
         <span className="grid w-[30px] place-items-center">
           {presentation.person && presentation.domainLabel !== "Location" ? (
@@ -335,8 +338,22 @@ export const FeedRow = memo(function FeedRow({
             <FeedEntityIcon icon={presentation.icon} symbol={presentation.symbol} />
           )}
         </span>
-        <FeedRowMetadata source={presentation.domainLabel === "Circle chat" ? "Circle chat" : feedScopeLabel(feedItemScope(item))} title={<span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="inline break-words">{!read ? <span className="sr-only">Unread: </span> : null}{presentation.label}</span>}
-          description={presentation.description} descriptionId={descriptionId} />
+        <span data-slot="feed-inline-copy" className="flex min-w-0 items-start gap-1.5 whitespace-normal">
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+            <span data-slot="settings-row-title" data-profile-role="name" data-feed-unread={!read ? "true" : undefined} className="block leading-snug break-words [overflow-wrap:anywhere]">{!read ? <span className="sr-only">Unread: </span> : null}{presentation.label}</span>
+            {hasMetaLine ? (
+              <span className="mt-0.5 block text-one-caption leading-snug text-[color:var(--app-secondary-label)]">
+                {sourceLabel ? <span data-slot="feed-source-label" className="font-medium text-[color:var(--app-secondary-label)]">{sourceLabel}</span> : null}
+                {sourceLabel && hasDescription ? <span aria-hidden="true"> · </span> : null}
+                {hasDescription ? (
+                  <span id={descriptionId} data-slot="feed-event-description" data-profile-role="description">
+                    {presentation.description}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
+          </span>
+        </span>
         <span className="flex shrink-0 items-center gap-1">
           {!read ? <span data-slot="feed-unread-marker" data-state="unread" aria-hidden="true" className="size-1.5 rounded-full bg-[color:var(--app-accent)]" /> : null}
           <FeedRowTimestamp timestamp={item.created_at} />
