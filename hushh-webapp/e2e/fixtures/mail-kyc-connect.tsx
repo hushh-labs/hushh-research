@@ -27,7 +27,7 @@ function Fixture() {
   const statusPanel = (
     <MailConnectionStatus
       statusSummary={statusSummary}
-      primaryActionLabel={revoked ? "Reconnect Mail" : "Connect Mail"}
+      primaryActionLabel={revoked ? "Reconnect Gmail" : "Connect Gmail"}
       onConnect={() => setConnects((count) => count + 1)}
     />
   );

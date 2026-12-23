@@ -26,6 +26,10 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+# Hardware mode attaches only. Dispatch before any build, sign-in or install.
+if [[ "${PERF_SECTION:-}" == hardware || "$#" -gt 0 ]]; then
+  exec node scripts/perf/hardware-sweep.mjs ios "$@"
+fi
 WEB_DIR="$(pwd)"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT_DIR="${PERF_OUT_DIR:-$WEB_DIR/tmp/perf/$STAMP}"

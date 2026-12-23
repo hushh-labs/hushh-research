@@ -61,14 +61,17 @@
   font-size: var(--one-type-label-size, 14px); font-weight: 700;
 }
 .slot > span[data-slot="avatar"], .slot > [data-slot="avatar"] { width: 34px; height: 34px; }
-.slot[data-tone="all"] { background: #eff6ff; color: #0071e3; }
+.slot[data-tone="all"] { background: var(--app-accent-surface); color: var(--app-accent-deep); }
 .slot[data-tone="add"] { background: #f1f5f9; color: #475569; }
-:global(.dark) .slot[data-tone="all"] { background: rgb(47 143 240 / 0.2); color: #8ec5ff; }
+/* Gold's deep tone is too pale for small text on light surfaces, so it takes the same step darker as chat links. */
+:global(html[data-accent="gold"]:not(.dark)) .slot[data-tone="all"] { color: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
+:global(html[data-accent="gold"]:not(.dark)) .tick { background: color-mix(in oklab, var(--app-accent-deep) 76%, black); }
+:global(.dark) .slot[data-tone="all"] { color: color-mix(in srgb, var(--app-accent) 72%, white); }
 :global(.dark) .slot[data-tone="add"] { background: rgb(255 255 255 / 0.1); color: rgb(255 255 255 / 0.76); }
 /* Connected is a small emerald dot on the avatar; a lapsed account's dot is amber. */
 .status { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border: 2px solid #ffffff; border-radius: 999px; background: #10b981; }
 .slot[data-lapsed="true"] .status { background: #f59e0b; }
 :global(.dark) .status { border-color: var(--app-card-surface-default-solid, #1c1c1f); }
-.tick { display: inline-grid; width: 20px; height: 20px; place-items: center; border-radius: 999px; background: #0071e3; color: #ffffff; }
+.tick { display: inline-grid; width: 20px; height: 20px; place-items: center; border-radius: 999px; background: var(--app-accent-deep); color: var(--app-accent-fg); }
 .count { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: var(--one-type-caption-size, 12px); line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 :global(.dark) .count { background: rgb(255 255 255 / 0.1); color: rgb(255 255 255 / 0.76); }
