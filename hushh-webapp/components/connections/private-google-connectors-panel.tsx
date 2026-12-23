@@ -18,7 +18,7 @@ import { connectGoogleConnector, connectRefusalMessage, type PhoneHandoff } from
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
-import { connectorAccessPurpose } from '@/lib/agent/connector-access-copy';
+import { connectorAccessPurpose, RECONNECT_NEEDED } from '@/lib/agent/connector-access-copy';
 import {
   GOOGLE_APPS_CLEARANCE_NOTE,
   isProductionVisitorPostureEnabled,
@@ -407,12 +407,12 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const lead = accountLead || (providerAccounts.length > 1 ? `${providerAccounts.length} accounts` : 'Connected');
     const status = (() => {
       if (statuses[connector] === 'unavailable') return 'Your agent could not verify this connection';
-      if (statuses[connector] === 'needs_reauth') return 'Sign in again';
+      if (statuses[connector] === 'needs_reauth') return RECONNECT_NEEDED;
       if (statuses[connector] !== 'connected') return statuses[connector] ? 'Not connected' : 'Checking connection…';
       if (detail && check === undefined) return 'Checking accounts…';
       if (check === null || (missingCheck && providerAccounts.length)) return 'Could not verify accounts. Refresh to try again.';
       if (check && !providerAccounts.length) return 'No accounts found. Refresh to check access.';
-      if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
+      if (providerAccounts.some(account => account.status === 'needs_reauth')) return RECONNECT_NEEDED;
       if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
       if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
       if (connector === "calendar" && managed.calendar && !calendarAccess) {
@@ -513,7 +513,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
                 )}
                 {((!connected && canConnect) || canDisconnect) && <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
                   onClick={() => void run(connector, connected)}>
-                  {busy === connector ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
+                  {busy === connector ? 'Working…' : connected ? 'Disconnect' : status === RECONNECT_NEEDED ? 'Reconnect' : 'Connect'}
                 </Button>}
               </div>
             }
