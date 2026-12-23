@@ -95,12 +95,17 @@ input[type="search"]:focus-visible {
   --tw-ring-inset: inset;
 }
 
-/* Prevent auto-zoom on iOS Safari when focusing inputs */
-@media screen and (max-width: 767px) {
-  input,
-  select,
-  textarea {
-    font-size: 16px !important;
+/* Prevent auto-zoom on iOS Safari and touch/hybrid tablets when focusing inputs or rich-text editors */
+@media (max-width: 767px), (any-pointer: coarse) {
+  @layer base {
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+    select,
+    textarea,
+    [contenteditable=""],
+    [contenteditable="true"],
+    [contenteditable="plaintext-only"] {
+      font-size: max(16px, 1rem) !important;
+    }
   }
 }
 
@@ -6971,8 +6976,8 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
     line-height: 21px !important;
     font-weight: 550 !important;
   }
-  @media (max-width: 620px) {
-    [data-pkm-workspace], [data-pkm-overlay] { --type-input-value-size: 16px; }
+  @media (max-width: 767px), (any-pointer: coarse) {
+    [data-pkm-workspace], [data-pkm-overlay] { --type-input-value-size: max(16px, var(--one-type-input-mobile-floor)); }
     :is([data-pkm-workspace], [data-pkm-overlay]) button[data-pkm-action="compact"] > span:first-child {
       min-width: 78px;
       padding-inline: 11px;
@@ -8085,9 +8090,15 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
   --type-input-value-size: 16px;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 768px) and (pointer: fine) {
   [data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
     --type-input-value-size: 12px;
+  }
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  [data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
+    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
   }
 }
 
@@ -13752,13 +13763,14 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   }
 }
 
-/* Connect semantic fields change at 620px. Raw native-safe fields retain the
-   shared <=767px floor; Task fields retain their independent 768px breakpoint,
-   and explicit Circle fields retain the matching shared Circle hierarchy. */
-@media (max-width: 620px) {
+/* Connect semantic fields retain the 16px iOS auto-zoom floor on mobile and
+   coarse-pointer devices (iPhone landscape and iPad). Task fields retain their
+   independent 768px breakpoint, and explicit Circle fields retain the matching
+   shared Circle hierarchy. */
+@media (max-width: 767px), (any-pointer: coarse) {
   @layer base {
     [data-location-type-scale="connect"] {
-      --type-input-value-size: var(--one-type-input-mobile-floor);
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
     }
     [data-location-type-scale="connect"] [data-location-type-role="utility-action"][data-location-type-role] {
       font-size: var(--one-type-action-size) !important;
@@ -14327,20 +14339,20 @@ html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-descrip
   opacity: 0.6;
 }
 
-@media (max-width: 620px) {
+@media (max-width: 767px), (any-pointer: coarse) {
   @layer base {
     :is(
     .profile-pane-scroll-root .app-page-shell [data-profile-stack-content="true"] .consent-presentation-surface,
     [data-consent-presentation], .consent-presentation-surface
   ) {
-      --type-input-value-size: 16px;
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
     }
     :is(
     .profile-pane-scroll-root .app-page-shell [data-profile-stack-content="true"] .consent-presentation-surface,
     [data-consent-presentation], .consent-presentation-surface
   )
       [data-consent-input] {
-      font-size: 16px !important;
+      font-size: max(16px, var(--one-type-input-mobile-floor)) !important;
     }
     :is(
     .profile-pane-scroll-root .app-page-shell [data-profile-stack-content="true"] .consent-presentation-surface,
@@ -14440,11 +14452,12 @@ html[data-theme-transitioning="true"]
 }
 
 /* Shared 16 / 14 / 12 agent typography hierarchy opt-in.
-   Every One agent workspace that carries `data-one-type-scale="16-14-12"`
-   reads exclusively from the single-source `--one-type-*` tokens defined in
-   `:root`, adopting Apple Design §15 optical sizing, inverse leading, and
-   size-specific tracking without altering layout geometry or unrelated
-   surfaces (Profile, Connect, Feed). */
+   Every workspace that carries `data-one-type-scale="16-14-12"` reads
+   exclusively from the single-source `--one-type-*` tokens defined in `:root`,
+   adopting Apple Design §15 optical sizing, inverse leading, and size-specific
+   tracking. Scoped to opted-in subtrees only; routes without the attribute keep
+   the default global hierarchy, and inputs stay >=16px at <=767px or on
+   coarse-pointer devices to prevent iOS Safari auto-zoom. */
 @layer base {
   html:has([data-one-type-scale="16-14-12"])
     :is(
@@ -14638,7 +14651,7 @@ html[data-theme-transitioning="true"]
     letter-spacing: var(--one-type-label-tracking) !important;
   }
 
-  /* Body & Input rung (14px at 1x root; 16px floor on <=620px mobile iOS) */
+  /* Body & Input rung (14px at 1x root; 16px floor on <=767px or coarse pointer) */
   [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
     :is(
       [data-one-type-role="body"],
@@ -14732,10 +14745,40 @@ html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-description
   letter-spacing: var(--one-type-caption-tracking);
 }
 
-@media (max-width: 620px) {
+@media (max-width: 767px), (any-pointer: coarse) {
   @layer base {
     [data-one-type-scale="16-14-12"] {
-      --type-input-value-size: var(--one-type-input-mobile-floor);
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+    }
+    [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+      :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+        textarea,
+        select,
+        [data-slot="select-trigger"],
+        [contenteditable=""],
+        [contenteditable="true"],
+        [contenteditable="plaintext-only"]
+      ),
+    html:has([data-one-type-scale="16-14-12"])
+      :is(
+        [role="dialog"],
+        [data-slot="dialog-content"],
+        [data-slot="alert-dialog-content"],
+        [data-slot="sheet-content"],
+        [data-slot="drawer-content"],
+        [data-slot="popover-content"]
+      )
+      :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+        textarea,
+        select,
+        [data-slot="select-trigger"],
+        [contenteditable=""],
+        [contenteditable="true"],
+        [contenteditable="plaintext-only"]
+      ) {
+      font-size: max(16px, var(--one-type-input-mobile-floor)) !important;
     }
   }
 }
@@ -14987,13 +15030,26 @@ input[type="password"]::-ms-clear,
     line-height: var(--one-type-caption-line) !important;
   }
 
-  /* Keep 16px on <640px mobile viewports to prevent iOS Safari auto-zoom on focus;
-     enforce 12px on >=640px viewports. */
-  @media (min-width: 640px) {
+  /* Keep 16px on mobile and coarse-pointer/hybrid-tablet viewports to prevent iOS Safari
+     auto-zoom on focus; enforce 12px on >=768px fine-pointer-only desktop viewports. */
+  @media (min-width: 768px) and (pointer: fine) {
     :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
       input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
       font-size: var(--one-type-caption-size) !important;
       line-height: var(--one-type-caption-line) !important;
+    }
+  }
+  @media (max-width: 767px), (any-pointer: coarse) {
+    :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+      :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+        textarea,
+        select,
+        [contenteditable=""],
+        [contenteditable="true"],
+        [contenteditable="plaintext-only"]
+      ) {
+      font-size: max(16px, var(--one-type-input-mobile-floor)) !important;
     }
   }
 }
