@@ -6,8 +6,8 @@ import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { notifyCalendarChanged } from "./calendar-refresh";
 import { runCalendarSync, SYNC_POLL_MS } from "./calendar-sync-feed";
 
-/** Start after first paint, so the first schedule read never waits for it. */
-export const SYNC_START_DELAY_MS = 1_200;
+/** Start well after initial paint and cold board reads settle, so sync never aborts cold loads. */
+export const SYNC_START_DELAY_MS = 15_000;
 
 /**
  * Keep Schedule, Invitations and Insights current from the account's change feed.
@@ -32,7 +32,7 @@ export function useCalendarSyncFeed(options: {
     const alive = () => snapshotValidatedAuthSessionOwner()?.userId === options.userId && !controller.signal.aborted
       && getAuthSessionGeneration() === generation && current.current.userId === options.userId
       && current.current.connectionRevision === options.connectionRevision;
-    const checkAll = () => {
+    const checkAll = (baselineOnly = false) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void (async () => {
         for (const accountId of accounts) {
@@ -40,19 +40,21 @@ export function useCalendarSyncFeed(options: {
           await runCalendarSync({
             userId: options.userId, accountId, getIdToken: current.current.getIdToken,
             onChanged: () => notifyCalendarChanged(options.userId),
+            baselineOnly,
             signal: controller.signal, isCurrent: alive,
           });
         }
       })();
     };
-    const start = setTimeout(checkAll, SYNC_START_DELAY_MS);
-    const poll = setInterval(checkAll, SYNC_POLL_MS);
-    document.addEventListener("visibilitychange", checkAll);
+    const onVisibility = () => checkAll(false);
+    const start = setTimeout(() => checkAll(true), SYNC_START_DELAY_MS);
+    const poll = setInterval(() => checkAll(false), SYNC_POLL_MS);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       controller.abort();
       clearTimeout(start);
       clearInterval(poll);
-      document.removeEventListener("visibilitychange", checkAll);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [options.userId, accountKey, options.connectionRevision]);
 }

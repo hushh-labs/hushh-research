@@ -232,13 +232,13 @@ class PodGoogleConnections:
         import asyncio  # noqa: PLC0415
 
         from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-            PodHubClient,
             PodHubUnavailable,
+            get_pod_hub_client,
         )
 
         try:
             body = await asyncio.to_thread(
-                PodHubClient().broker_google_connector_token,
+                get_pod_hub_client().broker_google_connector_token,
                 service="calendar",
                 action="accounts",
             )
@@ -264,47 +264,22 @@ class PodGoogleConnections:
     def _brokered_additional_grant(self, service: str) -> credentials.ConnectorCredential | None:
         if self._account_id == "default" or not self._hosted_ace_brokered():
             return None
-        from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-            PodHubClient,
-            PodHubUnavailable,
-        )
-
         try:
-            body = PodHubClient().broker_google_connector_token(
-                service=service,
-                action="grant",
-                account_id=self._account_id,
-            )
-        except PodHubUnavailable:
+            bridged = credentials._hub_bridged_credential(service, account_id=self._account_id)
+        except credentials.ConnectorCredentialsUnavailable:
             raise GoogleConnectionError(
                 "Google connection lookup unavailable", status_code=503
             ) from None
-        status = str(body.get("status") or credentials.STATUS_ABSENT)
-        if status not in {credentials.STATUS_CONNECTED, credentials.STATUS_NEEDS_REAUTH}:
+        if bridged is None:
             return None
-        email = str(body.get("accountEmail") or "")
+        email = bridged.account_email
         if self._expected_email and email.casefold() != self._expected_email:
             raise GoogleConnectionError(
                 "Calendar connection changed",
                 status_code=409,
                 reason_code="calendar_account_mismatch",
             )
-        return credentials.ConnectorCredential(
-            credential_id=str(body.get("credentialId") or f"hub-{service}:{self._account_id}"),
-            connector_id=service,
-            provider="google",
-            account_subject=str(body.get("accountSubject") or ""),
-            granted_scopes=tuple(str(s) for s in (body.get("grantedScopes") or ())),
-            client_profile=credentials.HUB_BRIDGED_PROFILE,
-            client_id="",
-            generation=max(1, int(body.get("generation") or 1)),
-            status=status,
-            connected_at_ms=int(body.get("connectedAtMs") or 1),
-            issued_at_ms=0,
-            refresh_token="",
-            account_id=self._account_id,
-            account_email=email,
-        )
+        return bridged
 
     def require_current(self, service: str = "calendar") -> credentials.ConnectorCredential:
         if self._local_only:

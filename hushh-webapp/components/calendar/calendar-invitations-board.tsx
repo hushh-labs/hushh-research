@@ -111,7 +111,7 @@ export function CalendarInvitationsBoard(props: Props) {
   const [working, setWorking] = useState(false);
   const [shown, setShown] = useState(RESPONDED_PAGE);
   // Who is free for each suggested time: one read of that day per invitation, run after the check that found the opening.
-  const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>({});
+  const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>(seed?.dayViews ?? {});
   const flight = useRef(false), request = useRef(0), controller = useRef<AbortController | null>(null);
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const nowRef = useRef(now); nowRef.current = now;
@@ -134,7 +134,15 @@ export function CalendarInvitationsBoard(props: Props) {
       })().catch(() => { if (current()) { setEmail([]); setEmailFailed(true); } });
     };
     const cached = CacheService.getInstance().peek<Snapshot>(resourceKey);
-    if (!force && cached?.isFresh) { setData(cached.data.data); setOffers(cached.data.offers); setChecks(cached.data.checks); readMail(cached.data.data); setLoading(false); return; }
+    if (!force && cached?.isFresh) {
+      setData(cached.data.data);
+      setOffers(cached.data.offers);
+      setChecks(cached.data.checks);
+      setDayViews(cached.data.dayViews ?? {});
+      readMail(cached.data.data);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       // A background warm-up of this very read is already on its way: wait for it rather than ask twice.
@@ -143,7 +151,14 @@ export function CalendarInvitationsBoard(props: Props) {
         await warming.catch(() => undefined);
         if (!current()) return;
         const warmed = CacheService.getInstance().peek<Snapshot>(resourceKey);
-        if (warmed?.isFresh) { setData(warmed.data.data); setOffers(warmed.data.offers); setChecks(warmed.data.checks); readMail(warmed.data.data); return; }
+        if (warmed?.isFresh) {
+          setData(warmed.data.data);
+          setOffers(warmed.data.offers);
+          setChecks(warmed.data.checks);
+          setDayViews(warmed.data.dayViews ?? {});
+          readMail(warmed.data.data);
+          return;
+        }
       }
       const firebaseIdToken = await tokenGetter.current();
       if (!current()) return;
@@ -154,7 +169,7 @@ export function CalendarInvitationsBoard(props: Props) {
         readInvitationHolds({ ...auth, accountId }).catch(() => ({ open: new Map<string, InvitationHold>(), offersEnabled: false })),
       ]);
       if (!current()) return;
-      setData({ ...list, window: window_ }); setOffers(holds); setChecks({});
+      setData({ ...list, window: window_ }); setOffers(holds); setChecks({}); setDayViews({});
       readMail({ ...list, window: window_ }, firebaseIdToken);
     } catch (failure) {
       if (current()) { setData(null); setError(failure instanceof Error ? failure : new Error("Invitations could not be loaded.")); }
@@ -163,7 +178,11 @@ export function CalendarInvitationsBoard(props: Props) {
 
   useEffect(() => { void load(); return () => { controller.current?.abort(); }; }, [load]);
   useEffect(() => CacheService.getInstance().subscribe(event => { if (event.type === "set" && event.key === calendarRefreshKey(userId)) void load(true); }), [userId, load]);
-  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, INVITATION_SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
+  useEffect(() => {
+    if (data && data.window.startAt === window_.startAt && data.window.endAt === window_.endAt) {
+      CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email, dayViews }, INVITATION_SNAPSHOT_TTL);
+    }
+  }, [resourceKey, data, offers, checks, email, dayViews, window_.startAt, window_.endAt]);
 
   const emailOf = data?.account_email || accountEmail;
   // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.

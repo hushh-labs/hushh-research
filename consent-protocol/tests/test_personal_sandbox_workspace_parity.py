@@ -605,12 +605,12 @@ async def test_pod_drive_discovery_uses_only_connected_authorized_local_schemas(
 def test_hub_bridged_connector_grant_revocation_takes_effect_on_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Proof #5: zero-lag connector grant revocation (no 15s stale positive cache)."""
+    """Bounded TTL coalesces rapid Hub grant reads while explicit invalidation or TTL=0 reflects revocation at once."""
     from hushh_mcp.services import pod_connector_credentials as creds
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
     _activate_empty_broker_store(monkeypatch)
-    assert creds._HUB_GRANT_TTL_S == 0.0
+    assert creds._HUB_GRANT_TTL_S == 30.0
 
     state = {"connected": True}
     calls: list[str] = []
@@ -633,12 +633,27 @@ def test_hub_bridged_connector_grant_revocation_takes_effect_on_next_request(
     monkeypatch.setattr(PodHubClient, "broker_google_connector_token", fake_broker)
 
     first = creds.active_connector_credential("calendar")
+    second_cached = creds.active_connector_credential("calendar")
     assert first is not None and first.status == creds.STATUS_CONNECTED
-    assert not creds._HUB_GRANT_CACHE
+    assert second_cached is first
+    assert calls == ["calendar:grant"]
 
-    # Revoke connector on Hub: the very next request must observe absent immediately.
+    # Explicit invalidation (disconnect/reauth) drops the cached grant immediately.
     state["connected"] = False
-    second = creds.active_connector_credential("calendar")
-    assert second is None
-    assert not creds._HUB_GRANT_CACHE
+    creds.invalidate_hub_grant_cache("calendar")
+    after_revoke = creds.active_connector_credential("calendar")
+    assert after_revoke is None
     assert calls == ["calendar:grant", "calendar:grant"]
+
+    # Setting HUSHH_POD_HUB_GRANT_TTL_S=0 disables positive/negative caching completely.
+    monkeypatch.setenv("HUSHH_POD_HUB_GRANT_TTL_S", "0")
+    creds.invalidate_hub_grant_cache()
+    state["connected"] = True
+    third = creds.active_connector_credential("calendar")
+    assert third is not None and third.status == creds.STATUS_CONNECTED
+    assert not creds._HUB_GRANT_CACHE
+    state["connected"] = False
+    fourth = creds.active_connector_credential("calendar")
+    assert fourth is None
+    assert not creds._HUB_GRANT_CACHE
+    assert calls == ["calendar:grant", "calendar:grant", "calendar:grant", "calendar:grant"]

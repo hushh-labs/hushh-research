@@ -1,9 +1,10 @@
 import { CacheService } from "@/lib/services/cache-service";
-import { readCalendarActivity } from "@/lib/services/calendar-insights-activity-service";
+import * as calendarInsightsActivityService from "@/lib/services/calendar-insights-activity-service";
 import type { CalendarInvitationsResponse } from "@/lib/services/google-calendar-service";
 import { coalescedInsightsRead, insightsResourceKey, insightsSnapshot, storeInsightsSnapshot } from "./calendar-insights-resource";
 import { invitationResourceKey } from "./calendar-invitations-resource";
 import { readInvitationHolds, readInvitations, type InvitationWindow } from "./calendar-invitation-reads";
+import type { InvitationDayView } from "./calendar-invitation-day";
 import type { InvitationCheck, InvitationHold } from "./calendar-invitation-model";
 import type { EmailMeeting } from "./calendar-invitation-email";
 import { dayBounds } from "./calendar-schedule-model";
@@ -22,7 +23,13 @@ import { dayBounds } from "./calendar-schedule-model";
 
 export type LoadedInvitations = CalendarInvitationsResponse & { custody: "private" | "shared"; window: InvitationWindow };
 export type InvitationOffers = { open: Map<string, InvitationHold>; offersEnabled: boolean };
-export type InvitationSnapshot = { data: LoadedInvitations; offers: InvitationOffers; checks: Record<string, InvitationCheck | "failed">; email: EmailMeeting[] };
+export type InvitationSnapshot = {
+  data: LoadedInvitations;
+  offers: InvitationOffers;
+  checks: Record<string, InvitationCheck | "failed">;
+  email: EmailMeeting[];
+  dayViews?: Record<string, InvitationDayView | "failed">;
+};
 
 export const INVITATION_SNAPSHOT_TTL = 60_000;
 const WINDOW_DAYS = 60;
@@ -80,7 +87,7 @@ export function warmInvitations(params: {
 
 // ---- Insights --------------------------------------------------------------------------------------------------
 
-export type ActivityPage = Awaited<ReturnType<typeof readCalendarActivity>>;
+export type ActivityPage = Awaited<ReturnType<typeof calendarInsightsActivityService.readCalendarActivity>>;
 export type ActivityMode = "activity" | "history";
 
 type ActivityKeyParams = {
@@ -97,14 +104,18 @@ export function activityPageKey(params: ActivityKeyParams) {
 export const rememberedActivityPage = (key: string) => insightsSnapshot<ActivityPage>(key);
 
 /**
- * Read the first page of an account's activity and remember it. A read of the same key already in flight (the
- * warm-up, or the tab itself) is shared rather than repeated.
+ * Read the first page of an account's activity and remember it. Fresh cached pages (within TTL)
+ * return immediately unless `force` is set; concurrent reads for the same key share one transport.
  */
 export async function readActivityPage(params: {
   key: string; accountId: string; accountEmail: string | null; today: string; zone: string; mode: ActivityMode;
-  getIdToken: () => Promise<string>; signal: AbortSignal;
+  getIdToken: () => Promise<string>; signal: AbortSignal; force?: boolean;
 }): Promise<ActivityPage> {
-  const page = await coalescedInsightsRead(params.key, params.signal, signal => readCalendarActivity({
+  if (!params.force) {
+    const cached = CacheService.getInstance().peek<ActivityPage>(params.key);
+    if (cached?.isFresh) return cached.data;
+  }
+  const page = await coalescedInsightsRead(params.key, params.signal, signal => calendarInsightsActivityService.readCalendarActivity({
     accountId: params.accountId, accountEmail: params.accountEmail, today: params.today, timeZone: params.zone,
     getIdToken: params.getIdToken, signal, mode: params.mode,
   }));
@@ -112,6 +123,66 @@ export async function readActivityPage(params: {
   // opens, before the fresh read can replace it.
   if (page.complete !== false && page.memory_complete !== false) storeInsightsSnapshot(params.key, page);
   return page;
+}
+
+/**
+ * Read both `activity` and `history` slices for an account in one combined request when supported,
+ * reusing fresh cached slices within TTL and falling back to individual mode calls for older pods.
+ */
+export async function readActivityPair(params: {
+  activityKey: string; historyKey: string; accountId: string; accountEmail: string | null;
+  today: string; zone: string; getIdToken: () => Promise<string>; signal: AbortSignal; force?: boolean;
+}): Promise<{ activity: ActivityPage; history: ActivityPage }> {
+  if (!params.force) {
+    const cachedActivity = CacheService.getInstance().peek<ActivityPage>(params.activityKey);
+    const cachedHistory = CacheService.getInstance().peek<ActivityPage>(params.historyKey);
+    if (cachedActivity?.isFresh && cachedHistory?.isFresh) {
+      return { activity: cachedActivity.data, history: cachedHistory.data };
+    }
+  }
+  const combinedFn = calendarInsightsActivityService.readCalendarActivityCombined;
+  if (typeof combinedFn === "function") {
+    try {
+      const combinedKey = `${params.activityKey}|combined`;
+      const pair = await coalescedInsightsRead(combinedKey, params.signal, signal => combinedFn({
+        accountId: params.accountId, accountEmail: params.accountEmail, today: params.today,
+        timeZone: params.zone, getIdToken: params.getIdToken, signal,
+      }));
+      if (pair.activity.complete !== false && pair.activity.memory_complete !== false) {
+        storeInsightsSnapshot(params.activityKey, pair.activity);
+      }
+      if (pair.history.complete !== false && pair.history.memory_complete !== false) {
+        storeInsightsSnapshot(params.historyKey, pair.history);
+      }
+      return pair;
+    } catch (error) {
+      if (params.signal.aborted) throw error;
+      const status = typeof error === "object" && error && "status" in error ? Number((error as { status?: unknown }).status) : null;
+      if (status !== 404 && status !== 405 && status !== 422) throw error;
+    }
+  }
+  const [activityRes, historyRes] = await Promise.allSettled([
+    readActivityPage({
+      key: params.activityKey, accountId: params.accountId, accountEmail: params.accountEmail,
+      today: params.today, zone: params.zone, mode: "activity", getIdToken: params.getIdToken,
+      signal: params.signal, force: params.force,
+    }),
+    readActivityPage({
+      key: params.historyKey, accountId: params.accountId, accountEmail: params.accountEmail,
+      today: params.today, zone: params.zone, mode: "history", getIdToken: params.getIdToken,
+      signal: params.signal, force: params.force,
+    }),
+  ]);
+  const emptyFail = (accountId: string): ActivityPage => ({
+    account_id: accountId, events: [], complete: false, memory_complete: false, next_offset: null,
+  });
+  if (activityRes.status === "rejected" && historyRes.status === "rejected") {
+    throw activityRes.reason;
+  }
+  return {
+    activity: activityRes.status === "fulfilled" ? activityRes.value : emptyFail(params.accountId),
+    history: historyRes.status === "fulfilled" ? historyRes.value : emptyFail(params.accountId),
+  };
 }
 
 /** Warm one page in the background, unless a fresh copy is already remembered. */
