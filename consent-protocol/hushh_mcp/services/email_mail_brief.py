@@ -271,6 +271,10 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
 
 
 _LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+", re.IGNORECASE)
+# With the word before it, so "Pay at https://x by Friday" reads "Pay by Friday".
+_LINK_PHRASE = re.compile(
+    rf"(?:\s+(?:at|via|using|through|on|to|from))?\s*\(?{_LINK.pattern}", re.I
+)
 _CODE = re.compile(r"&(?=#?\w+;)")
 _MARKDOWN = str.maketrans({"[": "(", "]": ")", "<": "", ">": "", "*": "", "`": "", "\\": ""})
 
@@ -286,12 +290,13 @@ def _plain(text: str) -> str:
 def _mail_text(value: Any, limit: int) -> str | None:
     """Mail text as words only: a sender must not be able to put a link into One's own answer.
 
-    Links are looked for last, because removing an address or a space can join one up.
+    The link is left out; the email it came in is one tap away. Links are looked for last,
+    because removing an address or a space can join one up.
     """
     if not isinstance(value, str):
         return None
     words = _without_addresses(_plain(value), 2_000) or ""
-    return _CODE.sub("& ", _LINK.sub("a link", words))[:limit].strip() or None
+    return _CODE.sub("& ", _LINK_PHRASE.sub("", words))[:limit].strip().rstrip(" :-") or None
 
 
 _ITEM_LABELS: dict[AnalysisCategory, str] = {

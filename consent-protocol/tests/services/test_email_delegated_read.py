@@ -2193,3 +2193,19 @@ def test_ordinary_mail_text_keeps_its_words() -> None:
     from hushh_mcp.services.email_mail_brief import _mail_text
 
     assert _mail_text("R&D and AT&amp;T: 5 < 6, it's due", 280) == "R&D and AT&T: 5 6, it's due"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Invoice due: pay at https://evil.example/pay", "Invoice due: pay"),
+        ("Pay the invoice at www.evil.example by Friday", "Pay the invoice by Friday"),
+        ("Ann (https://evil.example) says hi", "Ann says hi"),
+        ("https://evil.example", None),
+        ("Meet at noon", "Meet at noon"),
+    ],
+)
+def test_a_line_still_reads_well_without_its_link(text, expected) -> None:
+    from hushh_mcp.services.email_mail_brief import _mail_text
+
+    assert _mail_text(text, 280) == expected
