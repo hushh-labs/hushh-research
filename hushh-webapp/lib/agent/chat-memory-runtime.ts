@@ -188,6 +188,9 @@ export function createChatMemoryRuntime(deps: {
   const settledRemovals = new Set<string>();
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
+  let runningReason: ChatMemoryTrigger = "idle";
+  /** What the current run has picked up. Null until it has, so it will still see everything waiting. */
+  let pickedUp: Set<string> | null = null;
   const withdrawnConversations = new Set<string>();
 
   const mergeReason = (currentReason: ChatMemoryTrigger, incoming: ChatMemoryTrigger): ChatMemoryTrigger =>
@@ -486,6 +489,7 @@ export function createChatMemoryRuntime(deps: {
           if (messages.length >= MAX_BATCH_MESSAGES || chars + message.content.length > MAX_BATCH_CHARS) break;
           messages.push({ ...message }); chars += message.content.length;
         }
+        pickedUp = new Set(messages.map(key));
         return { memory, checkpoint: structuredClone(checkpoint), messages,
           requests: structuredClone(pending.requests), coversWindow: messages.length === pending.messages.length };
       });
@@ -651,13 +655,23 @@ export function createChatMemoryRuntime(deps: {
     timer = undefined;
     // "Remember this" always tries now; automatic saves wait out a failure.
     if (!running && reason !== "remember" && Date.now() < retryAt) { scheduleIdle(retryAt - Date.now()); return Promise.resolve(false); }
-    pendingReason = running ? mergeReason(pendingReason, reason) : reason;
-    if (running) { rerun = true; return running; }
+    if (running) {
+      // The chat screen asks twice for one message. Without anything new, a second
+      // run would only pay to rewrite One's reply to it.
+      const covered = pickedUp === null || pending.messages.every(message => pickedUp?.has(key(message)));
+      if (covered && (reason !== "remember" || runningReason === "remember")) return running;
+      pendingReason = mergeReason(pendingReason, reason);
+      rerun = true;
+      return running;
+    }
+    pendingReason = reason;
     running = (async () => {
       let wrote = false;
       do {
         rerun = false;
         const activeReason = pendingReason;
+        runningReason = activeReason;
+        pickedUp = null;
         pendingReason = "idle";
         try {
           const cycleWrote = await consolidate(activeReason);
