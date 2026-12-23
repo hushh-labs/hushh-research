@@ -92,6 +92,7 @@ import {
   ConsentHistoryTrails,
   formatConsentHistoryStatus,
   formatLifecycleEventLabel,
+  isOwnerReceiptEntry,
   sortedConsentTrails,
   sortedTrailEvents,
 } from "@/components/consent/consent-history-trails";
@@ -416,6 +417,11 @@ function entrySummary(entry: ConsentCenterEntry) {
     const price = priceViewFromEntryMetadata(entry.metadata);
     const line = price ? requesterPriceLine(price) : null;
     if (line) return line;
+  }
+  if (isOwnerReceiptEntry(entry)) {
+    return [entry.scope_description, formatDate(entry.issued_at)]
+      .filter(Boolean)
+      .join(" · ");
   }
   if (entry.consent_trails && entry.consent_trails.length > 0) {
     const trailCount = entry.trail_count || entry.consent_trails.length;
@@ -1065,6 +1071,21 @@ function ConsentHistoryLifecycleDetails({
 }) {
   const trails = sortedConsentTrails(entry);
   if (trails.length === 0) return null;
+
+  if (isOwnerReceiptEntry(entry)) {
+    return (
+      <ConsentHistoryTrails
+        embedded
+        items={trails.map((trail) => ({
+          key: String(trail.id || trail.trail_key),
+          title: trail.scope_description || "",
+          meta: formatDate(trail.issued_at),
+          statusLabel: formatStatus(trail.status),
+          statusTone: trail.status,
+        }))}
+      />
+    );
+  }
 
   return (
     <ConsentHistoryTrails
@@ -2023,8 +2044,9 @@ function ConsentEntryDetail({
 
       {hasGroupedHistory ? (
         <div className="space-y-3">
-          {String(entry.counterpart_id || "").toLowerCase() === "personal_agent" ||
-          entry.status === "pod_access_allowed" ? (
+          {!isOwnerReceiptEntry(entry) &&
+          (String(entry.counterpart_id || "").toLowerCase() === "personal_agent" ||
+            entry.status === "pod_access_allowed") ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-secondary-surface)] px-4 py-3 dark:border-white/[0.10]">
               <p className="text-xs leading-5 text-muted-foreground">
                 Routine agent check-ins can be hidden without affecting your consent records.
@@ -4532,7 +4554,9 @@ export function ConsentCenterPage() {
                               ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
                               : "Active access"
                             : selectedEntry.kind === "history"
-                              ? selectedEntry.status === "pod_access_allowed" ||
+                              ? isOwnerReceiptEntry(selectedEntry)
+                                ? "What was deleted, stopped or removed"
+                                : selectedEntry.status === "pod_access_allowed" ||
                                   String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
                                 ? "Automatic agent check-in"
                                 : formatStatus(selectedEntry.status)
