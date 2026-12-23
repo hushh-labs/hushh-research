@@ -427,19 +427,19 @@ class TestAgentTreeShape:
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "delegate only work your tools cannot do" in ONE_IDENTITY_INSTRUCTION
-        assert "Requestable-information discovery has a mandatory tool boundary" in (
-            ONE_IDENTITY_INSTRUCTION
+        assert "Requestable-information discovery:" in ONE_IDENTITY_INSTRUCTION
+        assert "call discover_person_information this turn" in ONE_IDENTITY_INSTRUCTION
+        assert (
+            '(also "list the fields", "what can I request", "check financial information")'
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            'Follow-ups such as "list the fields", "what can I request", '
-            '"check financial information"' in ONE_IDENTITY_INSTRUCTION
+            "Never answer from memory, prior prose, PKM, cached labels, or guesses"
+            in ONE_IDENTITY_INSTRUCTION
         )
         assert (
-            "Never answer this intent from memory, prior prose, PKM context, "
-            "cached labels, or guessed fields" in ONE_IDENTITY_INSTRUCTION
+            "Connected person's email: call list_my_connections first." in ONE_IDENTITY_INSTRUCTION
         )
-        assert "What is my connected person's email?" in ONE_IDENTITY_INSTRUCTION
-        assert "call list_my_connections first" in ONE_IDENTITY_INSTRUCTION
 
     def test_calendar_instruction_requires_asking_missing_scheduling_details(self):
         from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
@@ -1439,7 +1439,7 @@ class TestOpenScreen:
 
 class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
-        assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
+        assert "Personal emails: `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
     def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
         with pytest.raises(ValueError, match="prepare a private draft in Mail"):
