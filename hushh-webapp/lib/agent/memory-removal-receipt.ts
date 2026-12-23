@@ -168,6 +168,7 @@ export async function reportMemoryRemoval(
     const went = whatWent({ ...result, markdown: result.markdown });
     if (went !== "asked") {
       if (!result.clear) return;
+      if (went === "other") toastText = "One updated your memory. Please check it.";
       say = (that) => went === "nothing"
         ? "I didn't remove anything. You can see what I have saved in Memory."
         : `I updated your memory, but I can't tell if ${that} was removed. You can check in Memory.`;
@@ -179,6 +180,7 @@ export async function reportMemoryRemoval(
       const saved = peekMarkdownMemory(userId);
       const confirmed = saved &&
         await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt });
+      if (!confirmed) toastText = "Removed, but your private agent hasn't confirmed it yet.";
       say = (that) => !confirmed
         ? `I've removed ${that}, but your private agent hasn't confirmed it yet. I may still mention it.`
         : that === THAT ? "Done, I've removed that from your memory." : `Done, I've removed ${that}.`;
