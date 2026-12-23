@@ -2888,15 +2888,17 @@ def _filter_connections_with_near_matches(
 async def _connection_query_people(
     tool_context: ToolContext, user_id: str, connections: list[dict[str, Any]], query: str
 ) -> list[dict[str, Any]]:
-    """The shared per-person status for each queried name, directory included."""
-    from hushh_mcp.one_adk.person_lookup import match_connection, owner_said, search_directory_for
+    """The shared per-person status for each queried name, every permitted source included."""
+    from hushh_mcp.one_adk.email_recipient_offer import without_addresses
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.person_lookup import lookup_people
 
     names = [name for name in split_spoken_names(query) if "@" not in name]
-    results = [match_connection(connections, name) for name in names]
-    checked = await search_directory_for(
-        results, owner=user_id, directory_names=owner_said(tool_context, names)
+    people = await lookup_people(
+        user_id, names, rows=connections, **reach(tool_context, user_id, names)
     )
-    return [person.public() for person in checked]
+    # A past address is shown as a hint until the owner takes it for an email or a meeting.
+    return [without_addresses(p) if p.history else p.public() for p in people]
 
 
 async def list_my_connections(
@@ -3555,21 +3557,21 @@ def _resolve_person_for_information(
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
         from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said
+        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said, search_scope
 
         if connections_only(tool_context):
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections. "
-                "I didn't look anywhere else, as you asked.",
+                f"I only checked your connections and didn't find "
+                f"{unresolved.spoken_text or spoken} there.",
             )
         typed = tool_context and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
         if typed and not owner_said(tool_context, [spoken]):
             # A name One filled in or lengthened is not the owner's to search with.
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections. Use the name "
-                "exactly as you were given it, or say who you mean.",
+                f"I didn't find {unresolved.spoken_text or spoken} in your connections. Use the "
+                "name exactly as you were given it, or say who you mean.",
             )
         try:
             candidates, candidates_complete = _directory_candidates(
@@ -3581,16 +3583,24 @@ def _resolve_person_for_information(
             )
             raise ConsentLifecycleError(
                 "PERSON_LOOKUP_UNAVAILABLE",
-                f"{unresolved.spoken_text or spoken} is not in your connections, and other "
-                "Hussh members could not be checked just now. Try again in a moment.",
+                f"I didn't find {unresolved.spoken_text or spoken} in your connections, and I "
+                "couldn't check other people right now. Want me to try again?",
             ) from None
+        if tool_context is not None and search_scope(tool_context) == "mutuals":
+            if candidates and not any("mutualConnectionCount" in c for c in candidates):
+                raise ConsentLifecycleError(
+                    "PERSON_LOOKUP_UNAVAILABLE",
+                    "I couldn't check your mutual connections right now. Want me to try again?",
+                )
+            candidates = [c for c in candidates if c.get("mutualConnectionCount")]
         matches = match_by_name(candidates, spoken, _person_display_name)
         if not candidates_complete:
             raise InformationPersonAmbiguous(matches, candidates_complete=False)
         if not matches:
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
-                f"{unresolved.spoken_text or spoken} is not in your connections or the directory.",
+                f"I couldn't find {unresolved.spoken_text or spoken} in your connections or "
+                "among people you can search.",
             )
         if len(matches) > 1:
             raise InformationPersonAmbiguous(matches)

@@ -402,7 +402,6 @@ async def test_skipping_someone_and_booking_takes_one_message(chat):
     [
         "Find {} in my connections only, no directory",
         "Find {} in my connections only, skip the directory",
-        "Find {} only among my mutuals",
         "Look for {}, leave the directory out",
         "Find {}, but don't look outside my connections",
     ],

@@ -2026,11 +2026,12 @@ async def _resolve_calendar_connection_attendees(
             "message": str(exc),
         }
     from hushh_mcp.agents.calendar.guest_resolution import guest_question
-    from hushh_mcp.one_adk.person_lookup import lookup_people, owner_said
+    from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.person_lookup import lookup_people
     from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
     names = [part for name in spoken_names for part in split_spoken_names(name)]
-    people = await lookup_people(user_id, names, directory_names=owner_said(tool_context, names))
+    people = await lookup_people(user_id, names, **reach(tool_context, user_id, names))
     question = guest_question(people)
     if question is not None:
         return [], question

@@ -60,14 +60,16 @@ from hushh_mcp.one_adk.contacts_tool import (
     open_contact_guests,
 )
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
+from hushh_mcp.one_adk.people_context import reach, remember_person
+from hushh_mcp.one_adk.person_history import from_named_source
 from hushh_mcp.one_adk.person_lookup import (
+    THIS_CHAT,
     PersonLookup,
     active_connections,
     connections_only,
     is_same_name,
     lookup_people,
     match_connection,
-    owner_said,
 )
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.phonetic_person_matcher import is_definite_name_match
@@ -86,7 +88,8 @@ _MAX_GUESTS = 50
 _MAX_TITLE = 200
 _NAMED_ADDRESS = re.compile(r"\A(?P<name>[^<>]*)<\s*(?P<address>[^<>\s]+@[^<>\s]+)\s*>\Z")
 
-Source = Literal["connection", "typed", "contact", "selected"]
+# "history" is an address from the owner's own past meetings, mail or contacts that the owner took.
+Source = Literal["connection", "typed", "contact", "selected", "history"]
 Action = Literal["create", "reschedule"]
 
 
@@ -370,7 +373,7 @@ def _offers(facts: dict[str, Any]) -> list[dict[str, Any]]:
     """Everyone a lookup put forward for a name that did not settle."""
     return [
         row
-        for key in ("choices", "directory_matches", "suggestions")
+        for key in ("choices", "directory_matches", "suggestions", "past_addresses")
         for row in facts.get(key) or ()
     ]
 
@@ -405,8 +408,8 @@ def _pieces(address: str) -> set[str]:
 
 def _picked(address: str, name: str, choices: list[dict[str, Any]], text: str) -> bool:
     """Whether the owner's current words single out this one offered mailbox."""
-    if address.casefold() in typed_addresses(text):
-        return True
+    if typed := typed_addresses(text):
+        return address.casefold() in typed  # Another address, even at the same domain, is not it.
     chosen = next((c for c in choices if c.get("email", "").casefold() == address.casefold()), {})
     others = [c for c in choices if c is not chosen]
     said = set(re.findall(r"[a-z0-9]+", text.casefold()))
@@ -756,9 +759,9 @@ def _number(guests: list[Guest], earlier: dict[tuple[str, str], int]) -> None:
     for guest in guests:
         if not guest.open:
             continue
-        for key in ("choices", "suggestions"):
+        for key in ("choices", "suggestions", "past_addresses"):
             rows = guest.lookup.get(key) or []
-            if key == "suggestions" and len(rows) < 2:
+            if key != "choices" and len(rows) < 2:
                 continue
             numbered = []
             for row in rows:
@@ -776,7 +779,8 @@ def _resolve(guest: Guest, person: PersonLookup) -> None:
     guest.lookup = person.public()
     if person.status == "matched_unique" and person.address:
         guest.email, guest.matched_name = person.address, person.matched_name
-        guest.source, guest.lookup = "connection", {}
+        guest.source = "typed" if person.origin == THIS_CHAT else "connection"
+        guest.lookup = {}
     else:
         guest.email, guest.matched_name, guest.source = "", person.matched_name, None
     guest.contact_ref = ""
@@ -785,6 +789,43 @@ def _resolve(guest: Guest, person: PersonLookup) -> None:
 def _settle(guest: Guest, address: str, source: Source, matched_name: str = "") -> None:
     guest.email, guest.contact_ref, guest.source, guest.lookup = address, "", source, {}
     guest.matched_name = matched_name
+
+
+def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alone: bool) -> str:
+    """The suggested address the owner took for this guest in a later message, or nothing.
+
+    Decided here from the owner's own words, so it is the same whichever address One passes.
+    ``alone`` says this guest's list is the only one the owner can be answering.
+    """
+    rows = guest.lookup.get("past_addresses") or []
+    earlier = [turn for turn in guest.offered if turn != words.turn]
+    if not rows or not earlier:
+        return ""
+    quote = "\n".join(evidence.chosen)
+    mine = alone or _mentions(guest.name, evidence.picks)
+    options = [dict(row) for row in rows]
+    taken = [
+        row["email"]
+        for place, row in enumerate(rows, 1)
+        if owner_answer.picks(
+            quote,
+            int(row.get("number") or 0),
+            position=place if mine and len(rows) > 1 else 0,
+            last=mine and place == len(rows) > 1,
+        )
+        or _picked(row["email"], guest.name, options, evidence.picks)
+    ]
+    if not taken and mine:
+        taken = [row["email"] for row in from_named_source(rows, quote)]
+    if not taken and len(rows) == 1 and any(words.follows(turn) for turn in earlier):
+        # One suggestion and the owner's very next words: a plain yes, or a quoted pick of it.
+        agreed = owner_answer.accepts(words.current)
+        elsewhere = any(owner_answer.picks(quote, n, position=n) for n in range(2, 6))
+        picked = bool(quote.strip()) and mine and not elsewhere
+        picked = picked and not owner_answer.declines(words.current)
+        if (agreed or picked) and not typed_addresses(words.current):
+            taken = [rows[0]["email"]]
+    return taken[0] if len(taken) == 1 else ""
 
 
 def _ask_address(name: str, address: str) -> dict[str, Any]:
@@ -976,12 +1017,15 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     )
     first = [guest.name for guest in held if guest.open] + [n for n in asked_for if "@" not in n]
     limited = connections_only(context)
-    may_search = {normalize_spoken_name(name) for name in owner_said(context, [*first, *names])}
+    look = reach(context, user_id, [*first, *names])
+    may_search = {normalize_spoken_name(name) for name in look.pop("directory_names")}
     if not limited:
         may_search |= {g.said for g in held if g.said and g.said == normalize_spoken_name(g.name)}
     lookups = {
         normalize_spoken_name(person.name): person
-        for person in await lookup_people(user_id, first, directory_names=may_search, rows=rows)
+        for person in await lookup_people(
+            user_id, first, directory_names=may_search, rows=rows, **look
+        )
     }
     waiting = [
         *(_Asked(g.name, g.lookup, g.offered) for g in held if g.open),
@@ -1004,6 +1048,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             # Taking a suggestion One read out is the owner's own word for that name.
             directory_names=may_search | (set() if limited else chosen_names),
             rows=rows,
+            **look,
         )
         lookups |= {normalize_spoken_name(person.name): person for person in found}
 
@@ -1205,6 +1250,13 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         for row in _offers(guest.lookup)
         if row.get("number")
     }
+    # A suggested address the owner took is settled here, whatever One passes with the call.
+    with_history = [g for g in guests if g.open and g.lookup.get("past_addresses")]
+    open_lists = [g for g in guests if g.open and g.offered and _offers(g.lookup)]
+    for guest in with_history:
+        alone = all(one is guest for one in open_lists)
+        if address := _took_past_address(guest, words, evidence, alone=alone):
+            _settle(guest, address, "history")
     claimed: set[int] = set()
     added: set[int] = set()
 
@@ -1505,6 +1557,16 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             opened[guest.contact_ref] = address
     _number(guests, numbers)
     for guest in guests:
+        if guest.email and guest.source in ("connection", "typed", "history"):
+            remember_person(
+                context,
+                user_id,
+                guest.name,
+                guest.email,
+                guest.matched_name,
+                connection=guest.source == "connection",
+            )
+    for guest in guests:
         if guest.open and _offers(guest.lookup) and words.turn not in guest.offered:
             guest.offered = [*guest.offered, words.turn][-4:]
     question = guest_question(
@@ -1544,6 +1606,7 @@ def _open_person(guest: Guest) -> PersonLookup:
         omitted_choices=facts.get("omitted_choices", 0),
         directory=tuple(facts.get("directory_matches", ())),
         suggestions=tuple(facts.get("suggestions", ())),
+        history=tuple(facts.get("past_addresses", ())),
         searched=tuple(facts.get("searched", ())),
         unavailable=tuple(facts.get("unavailable", ())),
         unchecked=tuple(facts.get("unchecked", ())),

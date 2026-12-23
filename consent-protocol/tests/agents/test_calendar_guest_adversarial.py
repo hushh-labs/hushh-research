@@ -534,3 +534,124 @@ async def test_the_draft_time_and_title_outlive_a_model_switch(team):
     await team.say("make it 6", hour=18, title="Project Mango")
     draft = facts(team)["draft_not_booked"]
     assert draft["title"] == "Project Mango" and draft["start_at"] == "2099-11-06T18:00:00Z"
+
+
+# --- Someone known only from the owner's own past meetings and mail ---------------------
+
+OLD = "jhumma@past.example"
+FROM_EACH_MODEL = [
+    {"attendee_names": ["Ari", "Jhumma"]},  # Hydrogen missed the old address.
+    {"attendee_names": ["Ari"], "attendees": [f"Jhumma <{OLD}>"]},  # Helium used it unasked.
+    {"attendee_names": ["Ari", "Jhumma"], "attendees": [OLD]},
+]
+
+
+@pytest.fixture
+def history(chat, monkeypatch):
+    """The owner's own accounts know an address for Jhumma, who is no connection."""
+    chat.history = [{"name": "Jhumma Roy", "email": OLD, "source": "past_meeting"}]
+
+    async def read(_context, _owner, names):
+        return {name: chat.history for name in names if name.casefold() == "jhumma"}
+
+    monkeypatch.setattr("hushh_mcp.one_adk.people_context.past_addresses", read)
+    chat.rows = [r for r in chat.rows if "umma" not in r["displayName"]]
+    chat.reader.chosen |= {
+        text: [text] for text in ("use that", "use the past meeting email", "2", "the second one")
+    }
+    return chat
+
+
+def _jhumma(result):
+    return next(p for p in result["people"] if p["name"].casefold() == "jhumma")
+
+
+async def test_an_old_address_passed_with_no_name_is_a_question_too(history):
+    bare = {"attendee_names": ["Ari"], "attendees": [OLD]}
+    asked = await history.say("meet Ari and Jhumma", **bare)
+    assert asked["status"] == "input_required" and OLD in asked["message"]
+    done = await history.say("yes", **bare)
+    assert done["status"] == "confirmation_required"
+    assert history.invited() == ["ari@example.com", OLD]
+
+
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_an_old_address_is_offered_the_same_way_to_every_model(history, fields):
+    asked = await history.say("meet Ari and Jhumma", **fields)
+    assert asked["status"] == "input_required" and history.state.get(CARD) is None
+    person = _jhumma(asked)
+    assert person["status"] == "address_from_history"
+    assert person["past_addresses"] == history.history
+    # The same turn again, and a turn about something else, never take it.
+    await history.say("make it 6", hour=18, **fields)
+    history.service.propose.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fields", [{}, *FROM_EACH_MODEL])
+@pytest.mark.parametrize("answer", ["yes", "haan", "use that", "use the past meeting email"])
+async def test_one_casual_reply_takes_the_only_old_address(history, answer, fields):
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    done = await history.say(answer, **fields)
+    assert done["status"] == "confirmation_required"
+    assert history.invited() == ["ari@example.com", OLD]
+    # Later edits and the next meeting ask nothing about her again.
+    assert (await history.say("make it 6", hour=18))["status"] == "confirmation_required"
+    again = await history.say(
+        "also a separate one with Jhumma", new_meeting=True, attendee_names=["Jhumma"]
+    )
+    assert again["status"] == "confirmation_required" and history.invited() == [OLD]
+
+
+async def test_a_number_never_offered_takes_nothing(history):
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    assert (await history.say("2"))["status"] == "input_required"
+
+
+async def test_several_old_addresses_are_numbered(history):
+    second = {"name": "Jhumma", "email": "jroy@mail.example", "source": "past_email"}
+    history.history = [*history.history, second]
+    asked = await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    assert [row["number"] for row in _jhumma(asked)["past_addresses"]] == [1, 2]
+    still = await history.say("yes")
+    assert still["status"] == "input_required"  # A yes does not say which one.
+    done = await history.say("the second one")
+    assert done["status"] == "confirmation_required"
+    assert history.invited() == ["ari@example.com", "jroy@mail.example"]
+
+
+@pytest.mark.parametrize("answer", ["no", "nahi, not that"])
+async def test_refusing_the_old_address_keeps_the_guest_open(history, answer):
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    asked = await history.say(answer, attendee_names=["Ari", "Jhumma"])
+    assert asked["status"] == "input_required" and _jhumma(asked)["past_addresses"]
+    typed = "jhumma@new.example"
+    done = await history.say(f"use {typed}", attendees=[f"Jhumma <{typed}>"])
+    assert done["status"] == "confirmation_required" and typed in history.invited()
+
+
+async def test_each_source_reads_only_whole_names(monkeypatch):
+    """A past guest or sender is that person by a whole word, never by part of an address."""
+    from hushh_mcp.one_adk import person_history as past
+
+    people = [
+        {"email": "ian@past.example"},
+        {"email": "brian@past.example", "display_name": "Brian Lee"},
+        {"email": "sam@ian.example"},
+        {"email": "Ian.Cole@past.example", "display_name": "Ian Cole"},
+        {"email": "ian.me@past.example", "self": True},
+        {"email": "ian@past.example"},
+    ]
+    service = SimpleNamespace(
+        list_events=AsyncMock(return_value={"events": [{"attendees": people}]})
+    )
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: service)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.calendar_turn_refusal", AsyncMock(return_value=None)
+    )
+    context = SimpleNamespace(state={}, user_id="owner")
+    found = await past.past_addresses(context, "owner", ["Ian"])
+    assert [row["email"] for row in found["Ian"]] == ["ian@past.example", "ian.cole@past.example"]
+    assert {row["source"] for row in found["Ian"]} == {"past_meeting"}
+    # A source that fails or is not allowed adds nothing and breaks nothing.
+    service.list_events.side_effect = TimeoutError("synthetic")
+    assert await past.past_addresses(context, "owner", ["Ian"]) == {}

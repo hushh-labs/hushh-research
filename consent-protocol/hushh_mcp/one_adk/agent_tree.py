@@ -1904,7 +1904,9 @@ async def open_gmail_email_draft(
     refusal = draft_field_refusal(fields, drive_file_id)
     if refusal is not None:
         return refusal
-    envelope = await resolve_draft(user_id, fields, tool_context)
+    envelope = await resolve_draft(
+        user_id, fields, tool_context, to_self=to_self and not str(to or "").strip()
+    )
     if envelope.get("status") != "ok":
         # Ambiguous, unknown or address-less people, and names an older app can't
         # show, park no directive: One asks one question or looks the address up.
