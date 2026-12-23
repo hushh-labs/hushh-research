@@ -20,8 +20,13 @@ read path.
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any, Optional, Protocol
+import time
+from contextlib import nullcontext
+from typing import Any, Literal, Optional, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.constants import ConsentScope
 from hushh_mcp.runtime_settings import personal_agent_enabled
@@ -37,8 +42,118 @@ logger = logging.getLogger(__name__)
 ACTION_ALLOWED = "POD_ACCESS_ALLOWED"
 ACTION_DENIED = "POD_ACCESS_DENIED"
 
+# Receipts for what the owner took back inside their private agent, reported on its
+# heartbeat: ledger action, scope and the words the owner reads. The scopes are their
+# own, so a receipt is never the newest event of a grant.
+OWNER_RECEIPT_KIND = "owner_receipt"
+_OWNER_RECEIPTS = {
+    "memory_deleted": ("MEMORY_DELETED", "private_agent.memory", "Memory was deleted"),
+    "reply_stopped": ("REPLY_STOPPED", "private_agent.reply", "A reply was stopped"),
+    "device_removed": ("DEVICE_REMOVED", "private_agent.device", "A device's access was removed"),
+}
+OWNER_RECEIPT_ACTIONS = frozenset(action for action, _, _ in _OWNER_RECEIPTS.values())
+_MAX_RECEIPTS_PER_BEAT = 32
+#: The rest wait in the pod, so one pod cannot flood its owner's ledger.
+_MAX_RECEIPTS_PER_DAY = 200
+_DAY_MS = 86_400_000
+
 # Registry status that means a real, live pod exists for this owner.
 STATUS_PROVISIONED = "provisioned"
+
+
+class _OwnerReceipt(BaseModel):
+    """What a pod may report. Anything else it sends is dropped."""
+
+    model_config = ConfigDict(strict=True)
+    id: str = Field(pattern=r"^rcp_[0-9a-f]{32}$")
+    event: Literal["memory_deleted", "reply_stopped", "device_removed"]
+    atMs: int
+    stepMayHaveFinished: bool = False
+
+
+def _receipt_event(user_id: str, item: Any, now_ms: int) -> Optional[dict[str, Any]]:
+    """One reported receipt as a ledger event, or None. Nothing the pod wrote is copied."""
+    try:
+        receipt = _OwnerReceipt.model_validate(item)
+    except ValidationError:
+        return None
+    at_ms = receipt.atMs
+    if at_ms < now_ms - 366 * _DAY_MS:
+        return None
+    action, scope, description = _OWNER_RECEIPTS[receipt.event]
+    if receipt.stepMayHaveFinished:
+        description += ", but a step may already have finished"
+    return {
+        "user_id": user_id,
+        "agent_id": PERSONAL_AGENT_ID,
+        "scope": scope,
+        "action": action,
+        # Not a request, so no request id: nothing can answer, count or remind about it.
+        "token_id": receipt.id,
+        "scope_description": description,
+        # A pod clock that runs ahead must not date a receipt in the future.
+        "metadata": {"audit_kind": OWNER_RECEIPT_KIND, "occurred_at_ms": min(at_ms, now_ms)},
+    }
+
+
+async def store_owner_receipts(user_id: str, receipts: Any) -> list[str]:
+    """Write each receipt once. Returns the ids now in the ledger; the pod keeps the rest.
+
+    ``user_id`` is the authenticated pod's registered owner, never the payload's.
+    """
+    from db.connection import get_pool  # noqa: PLC0415
+    from hushh_mcp.services.consent_db import ConsentDBService  # noqa: PLC0415
+    from hushh_mcp.services.consent_event_authority import append_event_receipt  # noqa: PLC0415
+
+    now_ms = int(time.time() * 1000)
+    reported = receipts[:_MAX_RECEIPTS_PER_BEAT] if isinstance(receipts, list) else []
+    parsed = [_receipt_event(user_id, item, now_ms) for item in reported]
+    events = {event["token_id"]: event for event in parsed if event is not None}
+    if len(events) < len(reported):
+        logger.warning("pod_owner_receipts.ignored count=%d", len(reported) - len(events))
+    if not user_id or not events:
+        return []
+    ledger = ConsentDBService()
+    pool = await get_pool()
+    # One local process on SQLite, which has no advisory lock and one writer at a time.
+    offline = pool.__class__.__module__.startswith("db.offline")
+    stored: list[str] = []
+    written: list[tuple[int, int, dict[str, Any]]] = []
+    async with pool.acquire() as conn, nullcontext() if offline else conn.transaction():
+        # Two deliveries at once must not both find a receipt missing. The second one
+        # leaves at once instead of holding a connection; the pod offers again.
+        if not offline and not await conn.fetchval(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "owner-receipts:" + user_id
+        ):
+            return []
+        today = await conn.fetchval(
+            "SELECT COUNT(*) FROM consent_audit"
+            " WHERE user_id=$1 AND scope LIKE 'private_agent.%' AND issued_at>$2",
+            user_id,
+            now_ms - _DAY_MS,
+        )
+        for receipt_id, event in events.items():
+            if not await conn.fetchval(
+                "SELECT 1 FROM consent_audit WHERE user_id=$1 AND token_id=$2", user_id, receipt_id
+            ):
+                if today + len(written) >= _MAX_RECEIPTS_PER_DAY:
+                    continue
+                event_id = await ledger.insert_event(**event, connection=None if offline else conn)
+                issued_at = await conn.fetchval(
+                    "SELECT issued_at FROM consent_audit WHERE id=$1", event_id
+                )
+                written.append((event_id, issued_at, event))
+            stored.append(receipt_id)
+    # An insert on its own connection adds itself to the hash chain, which is off by
+    # default. The heartbeat's deadline can fall here and leave the chain without an
+    # entry; the rows above are stored and the next beat settles them.
+    for event_id, issued_at, event in [] if offline else written:
+        await append_event_receipt(
+            {**event, "metadata": json.dumps(event["metadata"])},
+            issued_at=issued_at,
+            event_id=event_id,
+        )
+    return stored
 
 
 def _is_read_scope(scope: str) -> bool:
