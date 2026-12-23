@@ -261,7 +261,7 @@ function ColdPodGoalsWorkspace({
                   })}
                 </ul>
               ) : (
-                <HelperText>No steps yet.</HelperText>
+                <p data-one-type-role="body" className="text-one-body text-muted-foreground">No steps yet.</p>
               )}
             </section>
           </div>
@@ -776,12 +776,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               </li>)}</ul>
             </section> : null;
           })}
-          {!goals.some(goal => goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
+          {!goals.some(goal => goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <p data-one-type-role="body" className="text-one-body text-muted-foreground">No goals match your search.</p> : null}
         </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
           <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
-          <HelperText>Create a goal, then add its steps.</HelperText>
+          <p data-one-type-role="body" className="text-one-body text-muted-foreground">Create a goal, then add its steps.</p>
         </SurfaceCard>
       ) : null}
       <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>

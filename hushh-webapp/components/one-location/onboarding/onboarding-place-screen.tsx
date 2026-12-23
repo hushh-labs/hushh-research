@@ -111,12 +111,12 @@ export function OnboardingPlaceScreen({
             aria-describedby={addressSummaryId}
             disabled={busy || saved}
             onClick={() => setEditing(true)}
-            className="flex min-h-[68px] w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
+            className="flex min-h-11 w-full items-center gap-3 rounded-[16px] border border-border/60 bg-[color:var(--app-primary-surface)] px-3 py-2 text-left disabled:opacity-60"
           >
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">
               <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
-              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 min-h-[42px]" title={address}>
+              <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 leading-snug" title={address}>
                 {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Not found yet")}
               </span>
             </span>
@@ -126,7 +126,7 @@ export function OnboardingPlaceScreen({
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}
           {error ? <p role="status" data-location-type-role="status" className="text-left text-[color:var(--app-destructive)]">{error}</p> : null}
           {!error && !saved && hasPoint && !canSave && saveBlockedReason ? (
-            <p role="status" data-location-type-role="helper" className="text-left text-xs text-muted-foreground">
+            <p role="status" data-location-type-role="helper" className="text-left text-one-caption text-muted-foreground">
               {saveBlockedReason}
             </p>
           ) : null}

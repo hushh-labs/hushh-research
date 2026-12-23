@@ -403,6 +403,7 @@ export function FilesEntryRow({
           <ActionMenu
             label={`Actions for ${entry.name}`}
             title={entry.name}
+            contentClassName="[&_[role=menuitem]]:text-one-label [&_[role=menuitem]]:[@media(pointer:coarse)]:min-h-11"
             items={actions.map((action) => ({ ...action, disabled: busy }))}
             trigger={
               <Button
