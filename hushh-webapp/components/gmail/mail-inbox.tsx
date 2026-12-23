@@ -11,6 +11,7 @@ import { MailInboxChanges, type ChangeOutcome } from "@/lib/mail/mail-inbox-chan
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
 import { MailInboxList, type InboxItem } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
+import type { ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
@@ -24,6 +25,8 @@ import { MailFilterRow } from "./mail-filter-row";
 import { MailInboxBanner } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
+import { MailReceiptMath } from "./mail-receipt-math";
+import { MailReceiptTotal } from "./mail-receipt-total";
 import { MailSearchBox } from "./mail-search";
 import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
 import { MailComposeButton } from "./mail-compose-button";
@@ -31,6 +34,7 @@ import { MailInboxReader } from "./mail-inbox-reader";
 import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type MailRowKind } from "./mail-message-list";
 import { useDraftCount } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
+import { useReceiptMonth } from "./use-receipt-month";
 import { useMailListView } from "./mail-view-toggle";
 import styles from "./mail-inbox.module.css";
 
@@ -56,6 +60,8 @@ export type MailInboxProps = {
   tasks?: readonly TodoItem[];
   /** Saves a snooze, or ends it with null. Without it there is no Snooze. */
   onSnooze?: (item: InboxItem, until: Date | null) => Promise<void>;
+  /** Where the owner's answers about unclear receipts are kept. Without it they are not asked. */
+  answers?: ReceiptAnswerStore;
 };
 
 const NO_TASKS: readonly TodoItem[] = [];
@@ -68,7 +74,7 @@ export function MailInbox(props: MailInboxProps) {
   return <ScopedInbox key={JSON.stringify([epoch, props.boxes.map((box) => [box.account, box.connection, box.address])])} {...props} />;
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze }: MailInboxProps) {
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps) {
   // The key above starts this over whenever a mailbox changes.
   const [boxes] = useState(given);
   const [changes] = useState(() => new MailInboxChanges());
@@ -120,6 +126,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [checking, setChecking] = useState(false);
   const frame = useRef<HTMLElement>(null);
 
+  const receipts = useReceiptMonth(boxes, section === "receipts", answers);
+  const [showMath, setShowMath] = useState(false);
   const drafts = useDraftCount(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
   const started = useRef(new Set<MailInboxList>());
@@ -153,6 +161,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const [shown, setShown] = useState(section);
   if (section !== shown) {
     setShown(section);
+    setShowMath(false);
     setSearch(null);
     setOpened(null);
     setSearching(false);
@@ -387,6 +396,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     if (checking) return;
     setChecking(true);
     if (list !== inbox) void inbox.check();
+    if (section === "receipts" && !search) void receipts.read();
     if (!await list.reload()) toast.error("Couldn’t check for new mail. Try again.");
     setNow(new Date());
     setChecking(false);
@@ -440,7 +450,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
             onSearch={find} onClear={() => find(null)} onOpenMail={open} />
         </MailControls>
-        {inside ? null : (
+        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : inside ? null : (
           <div className={styles.bar}>
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
           </div>
@@ -514,6 +524,9 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         if (opened && !search) close();
         snooze(item, until);
       }} />
+      {showMath && receipts.state?.status === "ready" ? (
+        <MailReceiptMath title={`${receipts.state.start.toLocaleDateString(undefined, { month: "long" })} spending`} month={receipts.state.month} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
+      ) : null}
       <MailSnoozedDialog open={showSnoozed} rows={snoozed} onClose={() => setShowSnoozed(false)}
         onOpenMail={(item) => { setShowSnoozed(false); open(pages.flat().find((row) => row.source === item.source) ?? item); }}
         onWake={(item) => { if (snoozed.length === 1) setShowSnoozed(false); snooze(item, null); }} />

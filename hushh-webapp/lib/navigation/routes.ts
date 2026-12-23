@@ -306,7 +306,7 @@ export const ROUTES = {
 
 /**
  * Names a link may carry in `/one/gmail?workspace=...`: a tab, or a
- * list in the Inbox menu. `receipts` is an old name that opens the Overview. `kyc` is not a place in Mail: personal-detail
+ * list in the Inbox menu. `kyc` is not a place in Mail: personal-detail
  * requests are answered on their own screen (`ROUTES.ONE_KYC`), and the Mail page
  * sends every existing `workspace=kyc` link there.
  */

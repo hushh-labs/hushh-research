@@ -172,3 +172,11 @@ it("shows an email without formatting as text", async () => {
   expect(await screen.findByText("Words of m1")).toBeVisible();
   expect(screen.queryByTitle("Email")).toBeNull();
 });
+
+it("keeps the email that was asked for open when it is not the newest", async () => {
+  open.mockResolvedValue({ subject: "Lease terms", sender: "Sender m1", body: "The whole of m1", body_truncated: false, files: [] });
+  show({ truncated: false, earlier: [head("m1")], items: [message("m2")] }, { keepOpen: true });
+  expect(await screen.findByText("The whole of m1")).toBeVisible();
+  expect(await toggle("m1")).toHaveAttribute("aria-expanded", "true");
+  expect(await toggle("m2")).toHaveAttribute("aria-expanded", "true");
+});

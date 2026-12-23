@@ -16,6 +16,7 @@ test.beforeAll(async () => {
       "@/lib/services/todo-list-pkm-service": "e2e/fixtures/mail-inbox-boundaries.ts",
       "@/lib/services/mail-followups-service": "e2e/fixtures/mail-inbox-boundaries.ts",
       "@/lib/services/mail-inbox-service": "e2e/fixtures/mail-inbox-boundaries.ts",
+      "@/lib/services/private-mail-state-service": "e2e/fixtures/mail-inbox-boundaries.ts",
       "@/lib/services/pod-scheduled-tasks": "e2e/fixtures/mail-inbox-boundaries.ts",
       "@/lib/mail/mail-saved-drafts": "e2e/fixtures/mail-inbox-boundaries.ts",
     },
@@ -46,7 +47,7 @@ const phone = (page: Page) => page.viewportSize()!.width < 768;
 const whole = async (page: Page) => {
   for (const tab of await page.getByRole("tab").all()) expect(await tab.evaluate((button) => [button, ...button.querySelectorAll("*")].every((part) => part.scrollWidth <= part.clientWidth || getComputedStyle(part).display === "inline")), await tab.innerText()).toBe(true);
 };
-const PLACES = ["Inbox", "Important", "Promotions", "Overview", "Sent", "Drafts", "Follow-ups"];
+const PLACES = ["Inbox", "Important", "Promotions", "Receipts", "Overview", "Sent", "Drafts", "Follow-ups"];
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const list = (page: Page) => page.getByRole("list", { name: "Conversations" });
 const scrollTop = (page: Page) => page.evaluate(() => document.querySelector("[data-app-scroll-root]")!.scrollTop);
@@ -271,12 +272,12 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
       await mailMenu(page).click();
       // The lists, then how they look, then whose mail it is: All mailboxes and both of them.
       const items = page.getByRole("menu").getByRole("group", { name: "Lists" }).getByRole("menuitemradio");
-      await expect(items).toHaveCount(5);
+      await expect(items).toHaveCount(6);
       await expect(page.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeVisible();
       await expect(page.getByRole("menu").getByRole("group", { name: "Mailboxes" }).getByRole("menuitemradio")).toHaveCount(3);
       for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       // Every name starts at the same place, beside its icon.
-      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Important|Promotions|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
+      expect(new Set(await items.evaluateAll((all) => all.map((item) => { const range = document.createRange(); range.selectNodeContents([...item.querySelectorAll("span")].find((span) => /^(Main|Important|Promotions|Receipts|Sent|Drafts)$/.test(span.textContent!))!); return Math.round(range.getBoundingClientRect().x); }))).size).toBe(1);
       await shot("menu");
       await page.keyboard.press("Escape");
       await expect(mailMenu(page)).toBeFocused();
@@ -446,11 +447,135 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const [link, name] of [["overview", "Overview"], ["followups", "Follow-ups"], ["important", "Important"], ["promotions", "Promotions"], ["sent", "Sent"], ["drafts", "Drafts"], ["receipts", "Overview"]] as const) {
+for (const [link, name] of [["overview", "Overview"], ["followups", "Follow-ups"], ["important", "Important"], ["promotions", "Promotions"], ["sent", "Sent"], ["drafts", "Drafts"], ["receipts", "Receipts"]] as const) {
   test(`a link to ${link} opens ${name}`, async ({ page }) => {
     await open(page, 1280, "light", "", link);
     await atMail(page, name);
     expect(await uncovered(page)).toBe(true);
+  });
+}
+for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [1280, "light"], [1280, "dark"]] as const) {
+  test(`Receipts says what this month adds up to at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    test.slow();
+    const cases = [
+      ["one", "", "December spending$412.60From 14 receipts. 3 unclear, not counted."],
+      ["all", 'data-boxes="2"', "December spending$432.60From 15 receipts, 2 mailboxes added together. 3 unclear, not counted."],
+      ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50From 187 receipts. 13 unclear, not counted. Some receipts weren’t read."],
+      ["none", 'data-receipts="none"', "December spendingNothing yet"],
+      ["slow", 'data-receipts="slow"', "December spendingAdding up…Reading this month’s receipts."],
+    ] as const;
+    for (const [name, attributes, copy] of cases) {
+      const tab = await page.context().newPage();
+      const errors = await open(tab, width, theme, attributes, "receipts");
+      const total = tab.getByRole("status").filter({ hasText: "December spending" });
+      await expect(total, name).toHaveText(copy);
+      await expect(list(tab), name).toBeVisible();
+      const box = (await total.locator("..").boundingBox())!, rows = (await list(tab).boundingBox())!;
+      // In line with the list and above it, and as tall while it is still being added up.
+      expect([box.x, box.width], name).toEqual([rows.x, rows.width]);
+      expect(box.y + box.height, name).toBeLessThan(rows.y);
+      if (name !== "large" && name !== "all") expect(box.height, name).toBe(97);
+      expect(await total.evaluate((node) => [node, ...node.children].every((part) => part.scrollWidth <= part.clientWidth)), name).toBe(true);
+      expect(await fits(tab), name).toBe(true);
+      await tab.screenshot({ path: testInfo.outputPath(`receipts-${name}-${width}-${theme}.png`) });
+      expect(errors).toEqual([]);
+      await tab.close();
+    }
+  });
+}
+for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1280, "dark"]] as const) {
+  test(`Receipts shows the math behind the total at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    for (const [name, attributes, copy] of [["one", 'data-delay="300"', "13 purchases$580.591 refund−$167.99Total$412.60"], ["large", 'data-receipts="large"', "1 purchase$1,284,512.40Total$1,284,512.401 purchase₹9,48,210Total₹9,48,2101 refund−€120.50Total−€120.50"]] as const) {
+      const tab = await page.context().newPage();
+      const pictures: string[] = [];
+      await tab.route("https://pictures.test/**", (route) => {
+        pictures.push(route.request().url());
+        return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48"><rect width="180" height="48" rx="8" fill="#e2b04a"/></svg>' });
+      });
+      const errors = await open(tab, width, theme, attributes, "receipts");
+      await tab.getByRole("button", { name: "See the math" }).click();
+      const math = tab.getByRole("dialog", { name: "December spending" });
+      await expect(math.getByLabel("How it adds up"), name).toHaveText(copy);
+      await expect(math.getByRole("list", { name: "Counted", exact: true }).getByRole("button").first()).toContainText("Oak Lane");
+      const unclear = math.getByRole("list", { name: "Unclear, not counted" });
+      if (name === "one") {
+        // Every unclear receipt can be answered, and the total follows.
+        await expect(unclear.getByRole("listitem")).toHaveCount(3);
+        await tab.waitForTimeout(400);
+        await tab.screenshot({ path: testInfo.outputPath(`answer-ask-${width}-${theme}.png`) });
+        const studio = unclear.getByRole("listitem").filter({ hasText: "Lee Studio" });
+        await studio.getByRole("button", { name: "I paid this" }).click();
+        await studio.getByRole("textbox").fill("abc");
+        await studio.getByRole("button", { name: "Add" }).click();
+        await expect(studio.getByRole("alert")).toBeVisible();
+        expect(await math.evaluate((node) => [node, ...node.querySelectorAll("li, ul, form")].every((part) => part.scrollWidth <= part.clientWidth + 1))).toBe(true);
+        await tab.screenshot({ path: testInfo.outputPath(`answer-amount-${width}-${theme}.png`) });
+        await studio.getByRole("textbox").fill("1,020.50");
+        await studio.getByRole("button", { name: "Add" }).click();
+        await expect(math.getByLabel("How it adds up")).toContainText("Total$1,433.10");
+        await unclear.getByRole("listitem").filter({ hasText: "Harbor Inn" }).getByRole("button", { name: "Not a cost" }).click();
+        await expect(unclear.getByRole("listitem")).toHaveCount(1);
+        await math.getByRole("list", { name: "Left out by you" }).scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: testInfo.outputPath(`answer-done-${width}-${theme}.png`) });
+        for (const undo of [/^Undo, Lee Studio/, /^Undo, Harbor Inn/]) await math.getByRole("button", { name: undo }).click();
+        await expect(unclear.getByRole("listitem")).toHaveCount(3);
+        await expect(math.getByLabel("How it adds up")).toHaveText(copy);
+      }
+      await tab.waitForTimeout(400);
+      // Nothing is wider than the window, and every row can be pressed.
+      expect(await math.evaluate((node) => [node, ...node.querySelectorAll("li, dl div, ul")].every((part) => part.scrollWidth <= part.clientWidth + 1)), name).toBe(true);
+      for (const box of await math.getByRole("listitem").getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+      await tab.screenshot({ path: testInfo.outputPath(`math-${name}-${width}-${theme}.png`) });
+      if (name === "one") {
+        await math.getByRole("button", { name: /^Sort: / }).click();
+        await tab.screenshot({ path: testInfo.outputPath(`math-sort-${width}-${theme}.png`) });
+        await tab.getByRole("menuitem", { name: "Least expensive" }).click();
+        await expect(math.getByRole("list", { name: "Counted", exact: true }).getByRole("button").nth(1)).toContainText("City Parking");
+        await expect(tab.getByRole("menu")).toHaveCount(0);
+        // Sorting again works, and Escape in the menu leaves the window open.
+        await math.getByRole("button", { name: /^Sort: / }).click();
+        await tab.getByRole("menuitem", { name: "Newest" }).click();
+        await expect(math.getByRole("list", { name: "Counted", exact: true }).getByRole("button").first()).toContainText("Fernbank Books");
+        await expect(tab.getByRole("menu")).toHaveCount(0);
+        await math.getByRole("button", { name: /^Sort: / }).click();
+        await tab.keyboard.press("Escape");
+        await expect(math).toBeVisible();
+        // An email opens in the same window, from its top. Going back finds the row that was pressed.
+        const last = math.getByRole("button", { name: /^Oak Lane.*Refund/ });
+        // The window keeps its size and place in every frame, from the list to the loaded email.
+        await math.evaluate((node) => {
+          const sizes = new Set<string>();
+          Object.assign(window, { sizes });
+          const look = () => { const { y, height } = node.getBoundingClientRect(); sizes.add(`${Math.round(y)} ${Math.round(height)}`); requestAnimationFrame(look); };
+          look();
+        });
+        await last.click();
+        await expect(math.getByRole("button", { name: "Back to the math" })).toBeInViewport();
+        await expect(math.getByText("Loading conversation")).toBeAttached();
+        await tab.screenshot({ path: testInfo.outputPath(`math-loading-${width}-${theme}.png`) });
+        await expect(math.getByLabel("How it adds up")).toBeHidden();
+        // As the shop sent it, with its pictures, whole and inside the window.
+        const email = math.getByTitle("Email");
+        await expect(email.contentFrame().getByRole("heading", { name: "Your refund is on its way" })).toBeVisible();
+        const whole = () => email.evaluate((frame: HTMLIFrameElement) => {
+          const inside = frame.contentDocument!.documentElement;
+          return inside.scrollWidth <= frame.clientWidth && inside.getBoundingClientRect().height <= frame.clientHeight + 1;
+        });
+        await expect.poll(() => pictures.length).toBeGreaterThan(0);
+        await expect.poll(whole).toBe(true);
+        expect(await math.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await tab.waitForTimeout(200);
+        await tab.screenshot({ path: testInfo.outputPath(`math-email-${width}-${theme}.png`) });
+        await math.getByRole("button", { name: "Back to the math" }).click();
+        await expect(last).toBeInViewport();
+        await expect(last).toBeFocused();
+        expect(await tab.evaluate(() => [...(window as unknown as { sizes: Set<string> }).sizes])).toHaveLength(1);
+        await expect(math.getByRole("button", { name: "Sort: Newest. Change" })).toBeAttached();
+      }
+      expect(await fits(tab), name).toBe(true);
+      expect(errors).toEqual([]);
+      await tab.close();
+    }
   });
 }
 for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"], [768, "light"], [360, "light"]] as const) {
@@ -509,7 +634,7 @@ for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1
     await page.getByRole("button", { name: /^Bring back/ }).click();
     await expect(row(page, /Sam Iyer/)).toBeVisible();
     await mailMenu(page).click();
-    await expect(page.getByRole("menuitemradio")).toHaveCount(5);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(6);
     await expect(page.getByRole("menuitem", { name: /^Snoozed/ })).toHaveCount(0);
     expect(errors).toEqual([]);
   });

@@ -938,7 +938,7 @@ describe("ProfileReceiptsPage", () => {
       }),
     );
 
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
+    render(<ProfileReceiptsPage initialWorkspace="overview" />);
 
     expect(
       screen.getByRole("heading", { name: /gmail not connected/i }),
@@ -1343,9 +1343,9 @@ describe("ProfileReceiptsPage", () => {
     expectMailPlace("Sent");
   });
 
-  it("opens an old link to Receipts on the Overview, and starts no scan", () => {
+  it("opens a link to Receipts under the Inbox, and starts no scan", () => {
     render(<ProfileReceiptsPage forceWorkspace="receipts" />);
-    expectMailPlace("Overview");
+    expect(mailTab("Inbox")).toHaveAttribute("aria-selected", "true");
     expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
   });
 

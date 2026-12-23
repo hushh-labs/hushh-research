@@ -11,6 +11,7 @@ import {
   type MailInboxActionResult,
   type MailInboxPage,
 } from "@/lib/mail/mail-inbox-model";
+import { receiptMonthSchema, type ReceiptMonth } from "@/lib/mail/mail-receipt-month";
 import { forgetConversations } from "@/lib/mail/prepared-conversation";
 import { ApiService } from "./api-service";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
@@ -95,6 +96,21 @@ const outcomeUnknown = () =>
   new MailOutcomeUnknownError("Gmail didn't confirm this change. Check Gmail before trying again.");
 
 export const MailInboxService = {
+  /** What this mailbox's receipts add up to since a day. The agent reads them by fixed rules and says which ones it added. */
+  async receiptsSince(box: FollowupMailbox, since: Date, signal: AbortSignal): Promise<ReceiptMonth> {
+    signal.throwIfAborted();
+    const body = { credential_id: box.connection, since: Math.floor(since.getTime() / 1000) };
+    const response = await readOwnerConnectorWithWake(
+      () => post(`connectors/gmail/accounts/${box.account}/receipts/month`, body, signal, () => !signal.aborted),
+      signal,
+    );
+    // An older agent does not know this read.
+    if (response.status === 404 || response.status === 422)
+      throw new MailInboxNotAvailableError("Your private agent needs an update to show this.");
+    if (!response.ok) throw new Error("Couldn't add up your receipts.");
+    return receiptMonthSchema.parse(await response.json());
+  },
+
   /** One page of conversations. `folder` "all" with a query is search. */
   async page(
     box: FollowupMailbox,
@@ -125,7 +141,7 @@ export const MailInboxService = {
       // An older agent only knows whole pages.
       if (code === "INVALID_MAIL_REQUEST" && input.limit) return MailInboxService.page(box, { ...input, limit: undefined }, signal);
       // An older agent knows the Inbox but not its newer sections or filters, and refuses both.
-      if (code === "INVALID_MAIL_REQUEST" && (narrowed || input.folder === "important" || input.folder === "promotions"))
+      if (code === "INVALID_MAIL_REQUEST" && (narrowed || ["important", "promotions", "receipts"].includes(input.folder)))
         throw new MailInboxNotAvailableError("Your private agent needs an update to show this.");
       if (code === "MAIL_PAGE_TOKEN_EXPIRED")
         throw new MailPageExpiredError("This list is out of date. Load it again.");

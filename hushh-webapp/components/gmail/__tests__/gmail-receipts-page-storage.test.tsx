@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 afterEach(async () => { cleanup(); await vi.dynamicImportSettled(); });
 
-// Receipts are shelved: reading them was most of what Mail spent on AI.
+// Reading receipts with AI was most of what Mail spent. The Receipts list adds them up by rules instead.
 it.each(["overview", "inbox", "followups", "receipts"] as const)("reads no receipts when the vault opens and Mail opens on %s", async (workspace) => {
   render(<><ReceiptDeviceSyncBridge /><GmailReceiptsPage forceWorkspace={workspace} /></>);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
@@ -48,7 +48,6 @@ it.each(["overview", "inbox", "followups", "receipts"] as const)("reads no recei
   fireEvent(window, new Event("online"));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
   expect(fixture.scan).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: /receipts/i })).toBeNull();
 });
 
 it("finishes Mail setup without reading receipts", async () => {

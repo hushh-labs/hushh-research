@@ -6,6 +6,7 @@ import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { reminderInstant } from "@/lib/mail/mail-reminder-model";
+import { receiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
@@ -47,11 +48,12 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
     });
     if (!saved.success) throw new Error("That did not save. Try again.");
   } : undefined), [userId, vaultKey, vaultOwnerToken]);
+  const answers = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptAnswerStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
   const boxes = session?.viewAll ? session.readableLanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
   return (
     <>
       <MailInbox boxes={boxes} section={section} onSection={onSection} tasks={session?.mailItems}
-        onSnooze={snooze} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
+        onSnooze={snooze} answers={answers} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
       <MailComposer request={request} boxes={boxes} onClose={() => setRequest(null)} onDrafts={() => setDraftsChanged((count) => count + 1)} />
     </>
   );

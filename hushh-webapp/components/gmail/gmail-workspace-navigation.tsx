@@ -14,9 +14,9 @@ import styles from "./mail-workspace.module.css";
  */
 export type GmailWorkspace = MailPlace | "kyc";
 
-/** What the Mail screen shows for a link; `kyc` is its own screen, and an old link to Receipts opens the Overview. */
+/** What the Mail screen shows for a link; `kyc` is its own screen. */
 export function gmailWorkspaceView(workspace: GmailDeepLinkWorkspace): MailPlace {
-  return workspace === "kyc" || workspace === "receipts" ? "overview" : workspace;
+  return workspace === "kyc" ? "overview" : workspace;
 }
 
 /** The tab a value belongs to. */

@@ -15,6 +15,7 @@ export function BriefDialog({
   title,
   description,
   onCloseAutoFocus,
+  className = "",
   children,
 }: {
   open: boolean;
@@ -22,13 +23,14 @@ export function BriefDialog({
   title: string;
   description?: string;
   onCloseAutoFocus?: (event: Event) => void;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <AdaptiveDetailSurface
       open={open}
       onCloseAutoFocus={onCloseAutoFocus}
-      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${className}`}
       onOpenChange={onOpenChange}
       title={title}
       description={description}

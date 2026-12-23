@@ -29,6 +29,8 @@ type Props = {
   count?: number;
   /** The email a card or a follow-up came from. */
   marked?: string | null;
+  /** Opens the email that was asked for as well as the newest one, when it is not the newest. */
+  keepOpen?: boolean;
   onReply?: (source: string) => void;
   /** Where the emails are read from. It must stay the same object between renders. */
   mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document">;
@@ -49,7 +51,7 @@ export function MailThread(props: Props): ReactNode {
   return <Thread key={`${props.box.account}:${props.box.connection}:${props.source}`} {...props} />;
 }
 
-function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, onReply, mail = MailFollowupsService }: Props) {
+function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, keepOpen = false, onReply, mail = MailFollowupsService }: Props) {
   const { account, connection, address } = box;
   const mailbox = useMemo(() => ({ account, connection, address }), [account, connection, address]);
   const [read, setRead] = useState<{ page?: MailConversationPage; failed?: boolean }>({});
@@ -93,13 +95,16 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, o
         seenAt.current = known.current?.firstElementChild?.getBoundingClientRect().top ?? null;
         setRead({ page });
         // Words already on screen stay there.
-        setOpened(new Set(early ? [newest.source, source] : [newest.source]));
+        setOpened(new Set(early || keepOpen ? [newest.source, source] : [newest.source]));
         if (newest.body_truncated && !(early && newest.source === source)) readText(newest.source, signal);
+        const asked = page.items.find((item) => item.source === source);
+        const named = asked ?? page.earlier?.find((head) => head.source === source);
+        if (keepOpen && !early && source !== newest.source && named && (!asked || asked.body_truncated)) readText(source, signal);
       },
       () => { if (!signal.aborted) setRead({ failed: true }); },
     );
     return () => controller.abort();
-  }, [mailbox, source, attempt, readText, mail]);
+  }, [mailbox, source, attempt, keepOpen, readText, mail]);
 
   // Rows that arrive above the opened email must not move it, so the page scrolls by what they added.
   useLayoutEffect(() => {

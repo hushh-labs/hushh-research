@@ -11,9 +11,9 @@ import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnkno
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const mail = vi.hoisted(() => ({ page: vi.fn(), act: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
+const mail = vi.hoisted(() => ({ page: vi.fn(), receiptsSince: vi.fn(), act: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
-  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: mail.act },
+  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, receiptsSince: mail.receiptsSince, act: mail.act },
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: mail.conversationAhead, folderCounts: mail.folderCounts } }));
 vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
@@ -50,12 +50,13 @@ const undo = () => (mail.toast.mock.lastCall![1] as { action: { onClick: () => v
 beforeEach(() => {
   serve({ [work.account]: rowsOf("work", 120), [home.account]: rowsOf("home", 60, 30) });
   mail.act.mockImplementation(confirmAll);
+  mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "412.60" }], counted: 14, not_counted: 3, partial: false, rows: [] });
   mail.folderCounts.mockResolvedValue({ inbox: null, drafts: 2 });
   mail.conversation.mockImplementation(async (_box: unknown, source: string) => ({ truncated: false, items: [
     { source, subject: "work subject 1", sender: "Sender 1", body: "The whole letter.", body_truncated: false, files: [], received_at: "2026-12-20T12:00:00Z" },
   ] }));
 });
-afterEach(() => { cleanup(); for (const mock of [mail.page, mail.act, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); for (const mock of [mail.page, mail.receiptsSince, mail.act, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 it("reads an email ahead when the owner reaches for its row", async () => {
   show();
@@ -81,7 +82,7 @@ describe("Places in Mail", () => {
     const [section, setSection] = useState<MailPlace>(props.start ?? "inbox");
     return <MailInbox boxes={[work]} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} {...props} />;
   }
-  const names: Record<string, string> = { inbox: "work", important: "vital", promotions: "offer", sent: "sent", all: "draft" };
+  const names: Record<string, string> = { inbox: "work", important: "vital", promotions: "offer", receipts: "bought", sent: "sent", all: "draft" };
   /** Each folder holds its own made-up mail, and says which one was asked for. */
   const folders = (counts: Record<string, number> = {}) => mail.page.mockImplementation(async (_box, { folder, cursor }) => {
     const rows = rowsOf(names[folder]!, counts[folder] ?? 60);
@@ -100,14 +101,14 @@ describe("Places in Mail", () => {
     const oneRowOfTabs = () => expect(screen.getAllByRole("tablist").map((list) => list.getAttribute("aria-label"))).toEqual(["Mail"]);
     oneRowOfTabs();
     expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
-    for (const [name, first] of [["Important", "vital"], ["Promotions", "offer"], ["Sent", "sent"], ["Drafts", "draft"]] as const) {
+    for (const [name, first] of [["Important", "vital"], ["Promotions", "offer"], ["Receipts", "bought"], ["Sent", "sent"], ["Drafts", "draft"]] as const) {
       goToMail(name);
       expectMailPlace(name);
       oneRowOfTabs();
       expect(await screen.findByText(`${first} subject 1`)).toBeVisible();
       expect(screen.queryByText("work subject 1")).toBeNull();
     }
-    expect(asked()).toEqual(["inbox", "important", "promotions", "sent", "all in:drafts"]);
+    expect(asked()).toEqual(["inbox", "important", "promotions", "receipts", "sent", "all in:drafts"]);
   });
 
   it("changes nothing in Gmail when places and filters are opened", async () => {
@@ -187,6 +188,136 @@ describe("Places in Mail", () => {
     expect(draft).toHaveTextContent("Draft");
   });
 
+  describe("the month's receipts", () => {
+    const total = () => screen.queryByText(/ spending$/, { selector: "p" })?.parentElement;
+    const month = new Date().toLocaleDateString(undefined, { month: "long" });
+
+    it("adds up this month once, when Receipts is opened, and says what it left out", async () => {
+      render(<Sections />);
+      await screen.findByText("work subject 1");
+      expect(mail.receiptsSince).not.toHaveBeenCalled();
+      goToMail("Receipts");
+      await waitFor(() => expect(total()).toHaveTextContent(`${month} spending$412.60From 14 receipts. 3 unclear, not counted.`));
+      const [box, since] = mail.receiptsSince.mock.calls[0]!;
+      expect([box, since.getDate(), since.getHours()]).toEqual([work, 1, 0]);
+      goToMail("Inbox");
+      expect(total()).toBeUndefined();
+      goToMail("Receipts");
+      expect(total()).toHaveTextContent("$412.60");
+      expect(mail.receiptsSince).toHaveBeenCalledTimes(1);
+    });
+
+    it("adds mailboxes together by currency, and a refund is taken off", async () => {
+      mail.receiptsSince.mockImplementation(async (box) => box === work
+        ? { net: [{ currency: "USD", amount: "10.10" }, { currency: "EUR", amount: "-3.50" }], counted: 2, not_counted: 0, partial: true, rows: [] }
+        : { net: [{ currency: "$", amount: "0.20" }], counted: 1, not_counted: 0, partial: false, rows: [] });
+      render(<Sections boxes={[work, home]} start="receipts" />);
+      await waitFor(() => expect(total()).toHaveTextContent("$10.30, −€3.50From 3 receipts, 2 mailboxes added together. Some receipts weren’t read."));
+    });
+
+    it("shows the math, sorts the emails, and opens an email inside the window", async () => {
+      const row = (shop: string, amount: string | null, day: number, more = {}) => ({
+        source: `${shop}-source-reference`, thread_ref: shop, shop, sender: shop, subject: `Mail from ${shop}`, received_at: new Date(2026, 11, day, 12).toISOString(), unread: false, starred: false,
+        refund: Boolean(amount?.startsWith("-")), amount, currency: amount && "USD", emails: 1, not_counted: null, ...more,
+      });
+      mail.receiptsSince.mockResolvedValue({ net: [{ currency: "USD", amount: "45.00" }], counted: 3, not_counted: 2, partial: false, rows: [
+        row("Cafe", "5.00", 9), row("Books", "50.00", 3, { emails: 2 }), row("Lamp", "-10.00", 6), row("Studio", null, 7, { not_counted: "amount" }), row("Hotel", "80.00", 8, { not_counted: "cancelled" })] });
+      render(<Sections start="receipts" />);
+      fireEvent.click(await screen.findByRole("button", { name: "See the math" }));
+      const math = await screen.findByRole("dialog", { name: `${month} spending` });
+      expect(within(math).getByLabelText("How it adds up")).toHaveTextContent("2 purchases$551 refund−$10Total$45");
+      const shops = (name: string) => within(within(math).getByRole("list", { name })).getAllByRole("button").map((button) => button.querySelector("b")!.textContent);
+      expect(shops("Counted")).toEqual(["Books", "Cafe", "Lamp"]);
+      expect(shops("Unclear, not counted")).toEqual(["Hotel", "Studio"]);
+      expect(math).toHaveTextContent("2 emails, counted once");
+      expect(math).toHaveTextContent("Amount unclear");
+      for (const [label, order] of [["Least expensive", ["Lamp", "Cafe", "Books"]], ["Newest", ["Cafe", "Lamp", "Books"]], ["Oldest", ["Books", "Lamp", "Cafe"]]] as const) {
+        fireEvent.keyDown(within(math).getByRole("button", { name: /^Sort: / }), { key: "Enter" });
+        fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+        await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+        expect(shops("Counted")).toEqual(order);
+      }
+      fireEvent.click(within(math).getByRole("button", { name: /Lamp/ }));
+      // The email opens in the same window, and going back finds the same order.
+      expect(within(math).getByRole("heading", { name: "Mail from Lamp" })).toBeVisible();
+      expect(within(math).getByLabelText("How it adds up")).not.toBeVisible();
+      fireEvent.click(within(math).getByRole("button", { name: "Back to the math" }));
+      expect(within(math).getByRole("button", { name: "Sort: Oldest. Change" })).toBeVisible();
+      await waitFor(() => expect(within(math).getByRole("button", { name: /Lamp/ })).toHaveFocus());
+    });
+
+    it("counts an unclear receipt when the owner says they paid it, and can take that back", async () => {
+      const row = (shop: string, amount: string | null) => ({
+        source: `${shop}-source-reference`, thread_ref: shop, shop, sender: shop, subject: `Mail from ${shop}`, received_at: new Date().toISOString(), unread: false, starred: false,
+        refund: false, amount, currency: amount && "USD", emails: 1, not_counted: "amount" as const,
+      });
+      mail.receiptsSince.mockResolvedValue({ net: [{ currency: "$", amount: "10.00" }], counted: 1, not_counted: 3, partial: false, rows: [
+        { ...row("Cafe", "10.00"), currency: "$", not_counted: null }, row("Cloud", "11.50"), row("Studio", null), row("Hotel", "80.00")] });
+      const answers = { read: vi.fn(async () => ({ "Hotel-source-reference": { paid: false, money: null, at: new Date().toISOString() } })), save: vi.fn(async () => undefined) };
+      render(<Sections start="receipts" answers={answers} />);
+      await waitFor(() => expect(total()).toHaveTextContent("$10From 1 receipt. 2 unclear, not counted."));
+      fireEvent.click(screen.getByRole("button", { name: "See the math" }));
+      const math = await screen.findByRole("dialog");
+      const ask = (shop: string) => within(within(math).getByRole("group", { name: `${shop}, Mail from ${shop}` }));
+      const sum = () => within(math).getByLabelText("How it adds up");
+      expect(within(math).getByRole("list", { name: "Left out by you" })).toHaveTextContent("Hotel");
+      fireEvent.click(ask("Cloud").getByRole("button", { name: "I paid this" }));
+      expect(sum()).toHaveTextContent("2 purchases$21.50Total$21.50");
+      expect(answers.save).toHaveBeenLastCalledWith(work, "Cloud-source-reference", expect.objectContaining({ paid: true, money: { currency: "USD", minor: 1150 } }));
+      expect(math).toHaveTextContent("Added by you");
+      await waitFor(() => expect(ask("Studio").getByRole("button", { name: "I paid this" })).toHaveFocus());
+      // No amount in the email, so the owner gives it.
+      fireEvent.click(ask("Studio").getByRole("button", { name: "I paid this" }));
+      const amount = within(math).getByRole("textbox", { name: /^How much did you pay\?/ });
+      fireEvent.change(amount, { target: { value: "0" } });
+      fireEvent.submit(amount.closest("form")!);
+      expect(within(math).getByRole("alert")).toHaveTextContent("Enter an amount");
+      fireEvent.change(amount, { target: { value: "1,000.25" } });
+      fireEvent.submit(amount.closest("form")!);
+      expect(sum()).toHaveTextContent("Total$1,021.75");
+      fireEvent.click(within(math).getByRole("button", { name: "Undo, Studio" }));
+      expect(sum()).toHaveTextContent("Total$21.50");
+      // Cancel gives the keyboard back.
+      fireEvent.click(ask("Studio").getByRole("button", { name: "I paid this" }));
+      fireEvent.click(within(math).getByRole("button", { name: "Cancel" }));
+      expect(ask("Studio").getByRole("button", { name: "I paid this" })).toHaveFocus();
+      // Two answers that both fail leave what was saved before them: nothing.
+      const failures: (() => void)[] = [];
+      const fails = () => new Promise<undefined>((_, reject) => { failures.push(() => reject(new Error("offline"))); });
+      answers.save.mockImplementationOnce(fails).mockImplementationOnce(fails);
+      fireEvent.click(ask("Studio").getByRole("button", { name: "I paid this" }));
+      const again = within(math).getByRole("textbox", { name: /^How much did you pay\?/ });
+      fireEvent.change(again, { target: { value: "5" } });
+      fireEvent.submit(again.closest("form")!);
+      fireEvent.click(within(math).getByRole("button", { name: "Undo, Studio" }));
+      failures.forEach((fail) => fail());
+      expect(await within(math).findByRole("alert")).toHaveTextContent("That didn’t save");
+      expect(sum()).toHaveTextContent("Total$21.50");
+      // An answer that could not be saved is not shown as if it were.
+      answers.save.mockRejectedValueOnce(new Error("offline"));
+      fireEvent.click(within(math).getByRole("button", { name: "Undo, Hotel" }));
+      expect(await within(math).findByRole("alert")).toHaveTextContent("That didn’t save");
+      expect(within(math).getByRole("list", { name: "Left out by you" })).toHaveTextContent("Hotel");
+    });
+
+    it("never shows a part of the mailboxes as the whole, and can be asked again", async () => {
+      mail.receiptsSince.mockImplementation(async (box) => { if (box === home) throw new Error("x"); return { net: [{ currency: "USD", amount: "9.00" }], counted: 1, not_counted: 0, partial: false, rows: [] }; });
+      render(<Sections boxes={[work, home]} start="receipts" />);
+      const alert = await screen.findByText(`Couldn’t add up ${month}.`);
+      expect(screen.queryByText(/\$9/)).toBeNull();
+      mail.receiptsSince.mockResolvedValue({ net: [], counted: 0, not_counted: 0, partial: false, rows: [] });
+      fireEvent.click(within(alert.parentElement!).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(total()).toHaveTextContent("Nothing yet"));
+    });
+
+    it("says nothing about a total an older agent cannot give", async () => {
+      mail.receiptsSince.mockRejectedValue(new MailInboxNotAvailableError());
+      render(<Sections start="receipts" />);
+      await waitFor(() => expect(total()).toBeUndefined());
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
   it("keeps each section's list and page, and shows it again without reading", async () => {
     render(<Sections />);
     await screen.findByText("1 to 50 of 60");
@@ -211,8 +342,8 @@ describe("Places in Mail", () => {
     expect(await screen.findByText("work subject 1")).toBeVisible();
   });
 
-  it.each([["important", "Nothing important in your inbox."], ["promotions", "No promotions in your inbox."], ["sent", "No sent emails."], ["drafts", "No drafts."]] as const)("says so when %s is empty", async (start, copy) => {
-    folders({ important: 0, promotions: 0, sent: 0, all: 0 });
+  it.each([["important", "Nothing important in your inbox."], ["promotions", "No promotions in your inbox."], ["receipts", "No receipts in your mail."], ["sent", "No sent emails."], ["drafts", "No drafts."]] as const)("says so when %s is empty", async (start, copy) => {
+    folders({ important: 0, promotions: 0, receipts: 0, sent: 0, all: 0 });
     render(<Sections start={start} />);
     expect(await screen.findByText(copy)).toBeVisible();
   });

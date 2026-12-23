@@ -4,7 +4,7 @@ import { useRef, type ComponentProps, type ReactNode } from "react";
 
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { AlertCircle, ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Percent, RefreshCw, Search, Send } from "@/components/icons";
+import { AlertCircle, ArrowsInLineVertical, CheckCircle2, ChevronDown, Clock, FileText, Inbox, Percent, Receipt, RefreshCw, Search, Send } from "@/components/icons";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -15,7 +15,7 @@ import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
 import workspace from "./mail-workspace.module.css";
 
-const ICONS = { inbox: Inbox, important: AlertCircle, promotions: Percent, sent: Send, drafts: FileText } satisfies Record<MailSection, typeof Inbox>;
+const ICONS = { inbox: Inbox, important: AlertCircle, promotions: Percent, receipts: Receipt, sent: Send, drafts: FileText } satisfies Record<MailSection, typeof Inbox>;
 const ROW = `${brief.accountRow} min-h-12 rounded-[var(--mail-radius-inner)] px-3.5 text-sm`;
 /** What a number beside a name counts, for someone who only hears it. */
 const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
