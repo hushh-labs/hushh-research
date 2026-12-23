@@ -22,6 +22,7 @@ export function MailReceiptTotal({ state, mailboxes, onRetry, onShowMath }: { st
         <strong>{copy?.total ?? "Adding up…"}</strong>
         <small>{copy ? copy.detail : "Reading this month’s receipts."}</small>
       </div>
+      {state.status === "ready" && state.month.pending ? <button type="button" className={styles.link} onClick={onRetry}>Read the rest</button> : null}
       {math ? <button type="button" className={styles.link} onClick={onShowMath}>See the math</button> : null}
     </div>
   );

@@ -495,92 +495,268 @@ def test_an_unclear_receipt_is_said_and_never_added():
     assert _sum(bill)[1] == {"net": [], "counted": 0, "not_counted": 0}
 
 
-async def test_the_mailbox_is_read_in_bounded_batches(monkeypatch):
-    asked = []
+class _Session:
+    """Gmail with these emails, newest first, and what it was asked."""
 
-    class Session:
-        async def list_ids(self, query, limit):
-            asked.append((query, limit))
-            return [str(n) for n in range(count)]
+    def __init__(self, *mail, more=False, fail_after=None):
+        self.mail = {message["id"]: message for message in mail}
+        self.more, self.fail_after = more, fail_after
+        self.queries, self.opened = [], []
 
-        async def fetch(self, ids, *, fresh_budget):
-            assert fresh_budget
-            asked.append(len(ids))
-            return []
+    async def list_all(self, query, limit):
+        self.queries.append((query, limit))
+        return list(self.mail)[:limit], self.more
 
-    count = 90
-    assert await month._read(Session(), 1_700_000_000) == ([], False)
-    assert asked == [(f"{month.RECEIPTS_QUERY} after:1699999999", 200), 40, 40, 10]
-    count = 200
-    assert (await month._read(Session(), 0))[1] is True
+    async def fetch(self, ids, *, fresh_budget):
+        assert fresh_budget
+        if self.fail_after is not None and len(self.opened) >= self.fail_after:
+            raise live.GmailApiError("slow down", status_code=503, code="GMAIL_PROVIDER_UNAVAILABLE")  # fmt: skip
+        self.opened += ids
+        return [self.mail[key] for key in ids]
 
 
-async def test_history_includes_start_and_excludes_next_month():
-    class Session:
-        async def list_ids(self, query, limit):
-            assert query == f"{month.RECEIPTS_QUERY} after:1699999999 before:1700000010"
-            return ["before", "first", "last", "next"]
+def _many(count):
+    return [{**_mail(*AWKWARD[0][1:], at=n), "id": f"m{n}"} for n in range(count)]
 
-        async def fetch(self, ids, *, fresh_budget):
-            return [
-                {**_mail(*AWKWARD[0][1:]), "internalDate": str(at * 1000)}
-                for at in (1699999999, 1700000000, 1700000009, 1700000010)
-            ]
 
-    readings, partial = await month._read(Session(), 1700000000, 1700000010)
-    assert not partial
-    assert [r.at for r in readings] == [1700000000, 1700000009]
+async def test_one_question_opens_only_what_gmail_allows_and_the_next_goes_on():
+    session = _Session(*_many(200))
+    held, sizes = {}, []
+    for _ in range(4):
+        read, partial, pending = await month._read(session, held, 0)
+        sizes.append((len(read), partial, pending))
+        held |= read
+    assert sizes == [(90, False, 110), (180, False, 20), (200, False, 0), (200, False, 0)]
+    assert len(session.opened) == len(set(session.opened)) == 200
+    assert session.queries[0] == (f"{month.RECEIPTS_QUERY} after:0", month._MAX_EMAILS)
+    # More than can be listed is said.
+    assert (await month._read(_Session(*_many(2), more=True), {}, 0))[1:] == (True, 0)
+    # An email deleted since it was read is not counted from the cache.
+    assert set((await month._read(_Session(*_many(1)), held, 0))[0]) == {"m0"}
+
+
+async def test_when_gmail_asks_to_slow_down_what_was_read_is_kept():
+    session = _Session(*_many(80), fail_after=60)
+    read, partial, pending = await month._read(session, {}, 0)
+    assert (len(read), partial, pending) == (60, False, 20)
+    with pytest.raises(live.GmailApiError):  # Nothing read is not "nothing spent".
+        await month._read(_Session(*_many(80), fail_after=0), {}, 0)
+
+
+async def test_history_includes_start_and_excludes_the_end():
+    mail = _many(4)
+    for message, at in zip(mail, (1699999999, 1700000000, 1700000009, 1700000010), strict=True):
+        message["internalDate"] = str(at * 1000)
+    session = _Session(*mail)
+    read, partial, _ = await month._read(session, {}, 1700000000, 1700000010)
+    assert session.queries[0][0] == f"{month.RECEIPTS_QUERY} after:1699999999 before:1700000010"
+    assert not partial and list(read) == ["m1", "m2"]
 
 
 async def test_a_slow_or_broken_mailbox_still_says_what_was_read(monkeypatch):
     import asyncio
 
-    good = _mail(*AWKWARD[0][1:])
-    broken = _mail(*AWKWARD[0][1:])
+    good, broken = _many(2)
     broken["payload"] = {"mimeType": "text/plain", "headers": [], "body": {"data": "!!!notbase64"}}
+    read, partial, pending = await month._read(_Session(good, broken), {}, 0)
+    assert (read["m0"][1]["amount"], partial, pending) == ("24.60", True, 0)
+    # It is not opened again, and still said.
+    again = _Session(good, broken)
+    assert (await month._read(again, read, 0))[1] is True and again.opened == []
 
-    class Session:
-        slow = False
-
-        async def list_ids(self, query, limit):
-            return [str(n) for n in range(80)]
-
+    class Slow(_Session):
         async def fetch(self, ids, *, fresh_budget):
-            if ids[0] != "0":
-                await asyncio.sleep(60 if self.slow else 0)
-                return []
-            return [broken, good]
+            if self.opened:
+                await asyncio.sleep(60)
+            return await super().fetch(ids, fresh_budget=fresh_budget)
 
-    readings, partial = await month._read(Session(), 0)
-    assert ([r.amount for r in readings], partial) == ([Decimal("24.60")], True)
-    monkeypatch.setattr(month, "_READ_SECONDS", 0.2)
-    Session.slow = True
-    readings, partial = await month._read(Session(), 0)
-    assert ([r.amount for r in readings], partial) == ([Decimal("24.60")], True)
+    monkeypatch.setattr(month, "_READ_SECONDS", 0.5)
+    read, partial, pending = await month._read(Slow(*_many(80)), {}, 0)
+    assert (len(read), partial, pending) == (10, False, 70)
 
 
-async def test_the_whole_read_answers_with_sums_only():
-    from datetime import datetime, timezone
+async def test_a_pdf_that_could_not_be_read_is_tried_again_and_then_said():
+    message = {**_many(1)[0], "_receipt_document_unread": True}
+    session, held, seen = _Session(message), {}, []
+    for _ in range(4):
+        read, partial, pending = await month._read(session, held, 0)
+        seen.append((partial, pending, len(session.opened)))
+        held |= read
+    assert seen == [(True, 1, 1), (True, 1, 2), (True, 0, 3), (True, 0, 3)]
+    # Once it can be read, nothing is left to say.
+    good = _Session(*_many(1))
+    first = {"m0": [0.0, None, 1]}
+    read, partial, pending = await month._read(good, first, 0)
+    assert (read["m0"][2], partial, pending, good.opened) == (0, False, 0, ["m0"])
+
+
+async def test_a_throttled_attachment_is_marked_unread():
+    import httpx
+
+    from tests.services.test_gmail_receipt_live_service import _response
+
+    message = _mail(
+        "Your receipt from Oak Lane", "Oak Lane", "Thank you. Your receipt is attached."
+    )
+    text = {"mimeType": "text/plain", "body": message["payload"].pop("body")}
+    pdf = {"mimeType": "application/pdf", "filename": "invoice.pdf", "body": {"attachmentId": "a1", "size": 900}}  # fmt: skip
+    message["payload"].update(mimeType="multipart/mixed", parts=[text, pdf])
+
+    def handler(request):
+        if "/attachments/" in request.url.path:
+            return httpx.Response(429, stream=httpx.ByteStream(b"{}"))
+        listing = request.url.path.endswith("/messages")
+        body = {"messages": [{"id": message["id"]}]} if listing else message
+        return _response(body)
+
+    service = _service([message])
+    service._transport = httpx.MockTransport(handler)
 
     async def allowed():
         return None
 
-    service = _service([_mail(*AWKWARD[0][1:])])
-    result = await month.receipts_since(
+    async with service.read_session(user_id="owner", require_access=allowed) as session:
+        assert (await month._read(session, {}, 0))[1:] == (True, 1)
+
+
+@pytest.mark.parametrize("name", MONTHS)
+def test_a_kept_reading_adds_up_like_a_fresh_one(name):
+    import json
+
+    mail = [
+        _mail(subject, "" if "<" in shop else shop, body, at=at, sender=shop if "<" in shop else None)
+        for subject, shop, body, at in MONTHS[name][3]
+    ]  # fmt: skip
+    fresh = [reading for reading in map(month.read_receipt, mail) if reading]
+    kept = json.loads(json.dumps([month._look(message) for message in mail]))
+    again = [month._kept(seen[1]) for seen in kept if seen[1]]
+    assert again == fresh and month.add_up(again) == month.add_up(fresh)
+
+
+@pytest.fixture
+def log(monkeypatch):
+    from hushh_mcp.services import mail_receipt_readings, pod_mail_sync_state
+    from tests.test_private_mail_sync import Log
+
+    log = Log()
+    store = pod_mail_sync_state.SealedStore(log, owner="owner", hushh_id="hid")
+    monkeypatch.setattr(mail_receipt_readings, "resolve_store", lambda owner: store)
+    monkeypatch.setattr(pod_mail_sync_state, "resolve_store", lambda owner: store)
+    return log
+
+
+async def _ask(service, since, before=None):
+    async def allowed():
+        return None
+
+    return await month.receipts_since(
         service,
         user_id="owner",
         account_id="synthetic-account",
-        since=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        mailbox="grant",
+        since=since,
+        before=before,
         require_access=allowed,
     )
-    [row] = result.pop("rows")
+
+
+async def test_the_whole_read_answers_with_sums_and_opens_each_email_once(log):
+    import json
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services.pod_mail_sync_state import READINGS_KEY, forget_mailbox
+
+    calls = []
+    message = _mail(*AWKWARD[0][1:])
+    service = _service([message], calls)
+    since = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    result = await _ask(service, since)
+    [row] = result["rows"]
     assert (row["shop"], row["amount"], row["emails"]) == ("Blue Fern Cafe", "24.60", 1)
-    assert result == {
+    assert {k: v for k, v in result.items() if k != "rows"} == {
         "net": [{"currency": "$", "amount": "24.60"}],
         "counted": 1,
         "not_counted": 0,
         "partial": False,
+        "pending": 0,
     }
+    opened = [str(c.url) for c in calls if f"/messages/{message['id']}" in str(c.url)]
+    assert await _ask(service, since) == result
+    assert opened == [str(c.url) for c in calls if f"/messages/{message['id']}" in str(c.url)]
+
+    saved = log._store.data[READINGS_KEY].decode()
+    assert "Blue Fern Cafe" in saved and AWKWARD[0][3] not in saved
+    # Rules that changed read the email again.
+    old = json.loads(saved)
+    old["mailboxes"]["grant"]["rules"] = "older"
+    log._store.data[READINGS_KEY] = json.dumps(old).encode()
+    before = len(calls)
+    assert await _ask(service, since) == result and len(calls) == before + 2
+    # A disconnect takes it all away.
+    await forget_mailbox("owner", "grant")
+    assert json.loads(log._store.data[READINGS_KEY])["mailboxes"] == {}
+
+
+async def test_what_was_kept_while_disconnecting_does_not_stay(log):
+    import json
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services import mail_receipt_readings
+    from hushh_mcp.services.pod_mail_sync_state import READINGS_KEY
+
+    gone = False
+    keep = mail_receipt_readings.add
+
+    async def add(*args):
+        nonlocal gone
+        await keep(*args)
+        gone = True
+
+    async def allowed():
+        if gone:
+            raise live.GmailApiError("gone", status_code=409, code="GMAIL_RECEIPT_ACCOUNT_CHANGED")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mail_receipt_readings, "add", add)
+        with pytest.raises(live.GmailApiError):
+            await month.receipts_since(
+                _service([_mail(*AWKWARD[0][1:])]),
+                user_id="owner",
+                account_id="synthetic-account",
+                mailbox="grant",
+                since=datetime(2026, 10, 1, tzinfo=timezone.utc),
+                require_access=allowed,
+            )
+    assert gone and json.loads(log._store.data[READINGS_KEY])["mailboxes"] == {}
+
+
+async def test_every_page_of_the_list_is_read():
+    asked = []
+
+    class Service:
+        async def _get(self, *, params, **_):
+            asked.append(params.get("pageToken"))
+            page = len(asked)
+            # The second page is empty, which is not the end.
+            return {
+                "messages": [{"id": f"19a0b1c2d3e4f5a{page}"}] if page != 2 else [],
+                **({"nextPageToken": f"p{page}"} if page < 3 else {}),
+            }
+
+    session = live.ReceiptReadSession(Service(), None, None, [0])
+    ids = ["19a0b1c2d3e4f5a1", "19a0b1c2d3e4f5a3"]
+    assert await session.list_all("q", 10) == (ids, False)
+    assert asked == [None, "p1", "p2"]
+    asked.clear()
+    assert await session.list_all("q", 1) == (ids[:1], True)
+
+
+def test_a_purchase_told_across_a_month_end_is_one():
+    ordered = _mail("Order confirmed", "Oak Lane", "Thank you for your order! Order #OL-20817\nOrder total $58.20 USD")  # fmt: skip
+    receipt = _mail("Your receipt from Oak Lane", "Oak Lane", "Order #OL-20817\nTotal $58.20 USD\nPaid with Visa 1111", at=DAY)  # fmt: skip
+    cancelled = _mail("Your order was cancelled", "Oak Lane", "Order #OL-20817 was cancelled. You were not charged.", at=DAY)  # fmt: skip
+    assert _sum(ordered, receipt)[0] == {"USD": "58.20"}
+    assert _sum(ordered, cancelled)[0] == {}
 
 
 def test_an_order_a_shop_also_writes_as_hidden_data_is_counted_once():

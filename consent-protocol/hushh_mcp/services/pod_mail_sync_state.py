@@ -36,6 +36,8 @@ from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
 from hushh_mcp.services.pod_mail_accounts import MAX_ACCOUNTS
 
 LEDGER_KEY = "projections/mail-sync-v1.bin"
+# What the rules read in each receipt email, see mail_receipt_readings.
+READINGS_KEY = "projections/mail-receipts-v1.bin"
 SCHEMA = 1
 # The whole object, all of an owner's mailboxes together.
 MAX_OBJECT_BYTES = 24 * 1024 * 1024
@@ -1039,6 +1041,8 @@ class VolatileStore:
 class SealedStore:
     """The ledger in the pod's own object store, sealed with the pod's log key."""
 
+    key = LEDGER_KEY
+
     def __init__(self, log: Any, *, owner: str, hushh_id: str) -> None:
         if not owner or not hushh_id or getattr(log, "_owner_id", None) != hushh_id:
             raise ValueError("Mail sync storage needs the owner's own log")
@@ -1048,7 +1052,7 @@ class SealedStore:
         await self._log.require_open()
         try:
             blob, generation = await self._log._store.get_bounded_with_generation(
-                LEDGER_KEY, max_bytes=MAX_OBJECT_BYTES + 1024 * 1024
+                self.key, max_bytes=MAX_OBJECT_BYTES + 1024 * 1024
             )
         except ObjectReadTooLarge:
             # Never written by this code, so it is not ours to read or replace.
@@ -1061,7 +1065,7 @@ class SealedStore:
             raise RuntimeError("MAIL_SYNC_UNREADABLE") from None
         mailboxes = record.get("mailboxes")
         if (
-            record.get("kind") != LEDGER_KEY
+            record.get("kind") != self.key
             or record.get("schema") != SCHEMA
             or record.get("owner") != self._owner
             or record.get("hushhId") != self._hushh_id
@@ -1152,7 +1156,7 @@ class SealedStore:
     def _seal(self, mailboxes: dict[str, Any]) -> bytes:
         return self._log._seal(
             {
-                "kind": LEDGER_KEY,
+                "kind": self.key,
                 "schema": SCHEMA,
                 "owner": self._owner,
                 "hushhId": self._hushh_id,
@@ -1168,7 +1172,7 @@ class SealedStore:
                 return
             del mailboxes[credential]
             written = await self._log._store.put_if_generation(
-                LEDGER_KEY, self._seal(mailboxes), generation
+                self.key, self._seal(mailboxes), generation
             )
             if written is not None:
                 return
@@ -1215,11 +1219,17 @@ def resolve_store(owner: str, *, require_durable: bool = False) -> VolatileStore
 
 async def forget_mailbox(owner: str, credential: str) -> None:
     """Drop one mailbox's state. Never raises: a disconnect must not fail on a cache."""
-    try:
-        await resolve_store(owner).forget(credential)
-        await _volatile.forget(credential)
-    except Exception:
-        _logger.warning("pod.mail_sync_forget_failed")
+    from hushh_mcp.services import mail_receipt_readings
+
+    for forget in (
+        lambda: resolve_store(owner).forget(credential),
+        lambda: _volatile.forget(credential),
+        lambda: mail_receipt_readings.forget(owner, credential),
+    ):
+        try:
+            await forget()
+        except Exception:
+            _logger.warning("pod.mail_sync_forget_failed")
 
 
 _volatile = VolatileStore()

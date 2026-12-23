@@ -31,6 +31,7 @@ RESULT = {
     },
     "status": "ok",
     "partial": False,
+    "still_reading": False,
     "through": "2026-12-23",
     "counted": 3,
     "unclear": 1,
@@ -63,6 +64,7 @@ def test_refund_totals_and_ambiguous_dollars_are_admitted():
             ]
         },
         {"truncated": True},
+        {"still_reading": True},
         {"requested_range": {**RESULT["requested_range"], "from": "2026-11-01"}},
     ],
 )

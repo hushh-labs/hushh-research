@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from hushh_mcp.operons.mail.currency import currency_exponent, is_valid_receipt_currency
 
-MAX_ROWS = 20 * 200 * 13  # Mailboxes, emails per month, months touched by a rolling year.
+MAX_ROWS = 20 * 2500  # Mailboxes, and emails the agent lists in one.
 SCHEMA = "inbox_receipt_analysis.v1"
 _FORBIDDEN = re.compile(
     r"https?:|www\.|@|[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", re.I
@@ -88,11 +88,15 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
         )
         return value
     _shape(
-        value, base + " partial through counted unclear excluded currency_totals truncated results"
+        value,
+        base
+        + " partial still_reading through counted unclear excluded currency_totals truncated results",
     )
     _require(
         value["status"] == "ok"
         and type(value["partial"]) is bool
+        and type(value["still_reading"]) is bool
+        and value["partial"] >= value["still_reading"]
         and type(value["truncated"]) is bool
     )
     _require(name in ("list_recent_receipts", "receipt_spending", "highest_receipt_spend"))
@@ -132,8 +136,8 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
     else:
         remaining = dict(by_currency)
         seen = set()
-        last_paid = {}
-        lengths = {}
+        last_paid: dict[str, Decimal] = {}
+        lengths: dict[str, int] = {}
         for entry in results:
             currency, paid, refund, count = _total(entry, " merchant")
             _merchant(entry["merchant"])
