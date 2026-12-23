@@ -99,12 +99,43 @@ describe("route transition History compatibility observer & commit-synced spring
       view.rerender(<RouteTransitionHarness />);
       expect(document.documentElement.dataset.routeTransition).toBe("entering");
 
-      vi.advanceTimersByTime(340);
+      const finish = (target: Element, animationName: string) => {
+        const event = new Event("animationend", { bubbles: true });
+        Object.assign(event, { animationName });
+        fireEvent(target, event);
+      };
+      const shell = view.getByRole("main");
+      // Neither a child's animation nor a retained tab's own glide ends it.
+      finish(shell, "badge-pulse");
+      const retained = document.createElement("div");
+      retained.dataset.appShellContent = "true";
+      retained.dataset.retainedTabGlide = "forward";
+      shell.append(retained);
+      finish(retained, "app-route-push-in");
+      expect(document.documentElement.dataset.routeTransition).toBe("entering");
+
+      finish(shell, "app-route-push-in");
       expect(document.documentElement.dataset.routeTransition).toBe("idle");
     } finally {
       view.unmount();
       if (original) Object.defineProperty(document, "startViewTransition", original);
       else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
+  it("still settles, from the authored duration, when no animation end arrives", () => {
+    document.documentElement.style.setProperty("--motion-route-push-duration", "200ms");
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/pkm", () => window.history.pushState({}, "", "/one/pkm"), "tap");
+      view.rerender(<RouteTransitionHarness />);
+      vi.advanceTimersByTime(200);
+      expect(document.documentElement.dataset.routeTransition).toBe("entering");
+      vi.advanceTimersByTime(80);
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+    } finally {
+      view.unmount();
+      document.documentElement.style.removeProperty("--motion-route-push-duration");
     }
   });
 
