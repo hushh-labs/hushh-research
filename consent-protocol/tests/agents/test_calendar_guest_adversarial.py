@@ -14,8 +14,12 @@ import pytest
 
 from hushh_mcp.agents.calendar import guest_review, tools
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
-from hushh_mcp.one_adk import contacts_tool, person_lookup
-from hushh_mcp.one_adk.chat_task_state import STATE_REVIEW_WITHDRAWN, chat_task_instruction
+from hushh_mcp.one_adk import contacts_tool, person_lookup, request_secrets
+from hushh_mcp.one_adk.chat_task_state import (
+    STATE_REVIEW_WITHDRAWN,
+    chat_task_instruction,
+    record_chat_task_facts,
+)
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
 from tests.agents.calendar_participants import use_contacts_grant
@@ -532,6 +536,8 @@ async def test_a_list_saved_by_an_older_build_still_loads(team):
 async def test_the_draft_time_and_title_outlive_a_model_switch(team):
     await team.say(team.first, title="Project Mango", attendee_names=["giri", "jhumma", "ankit"])
     await team.say("make it 6", hour=18, title="Project Mango")
+    assert "title" not in facts(team)["draft_not_booked"]  # One's own title is not saved.
+    await team.say("call it Project Mango", hour=18, title="Project Mango")
     draft = facts(team)["draft_not_booked"]
     assert draft["title"] == "Project Mango" and draft["start_at"] == "2099-11-06T18:00:00Z"
 
@@ -564,6 +570,52 @@ def history(chat, monkeypatch):
 
 def _jhumma(result):
     return next(p for p in result["people"] if p["name"].casefold() == "jhumma")
+
+
+@pytest.fixture
+def grant(monkeypatch):
+    """The Google Contacts grant in force, which a test can change."""
+    held = SimpleNamespace(binding=BINDING)
+    use_contacts_grant(monkeypatch, lambda *_: held.binding)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_connector_tools.pod_tool_owner", AsyncMock(return_value="owner")
+    )
+    return held
+
+
+@pytest.mark.parametrize("source", ["past_meeting", "past_email", "google_contacts"])
+async def test_an_address_the_owner_has_not_taken_is_never_saved(history, grant, source):
+    history.history = [{**history.history[0], "source": source}]
+    context = history.context("meet ari and jhumma at 5")
+    asked = await history.call(context, attendee_names=["Ari", "Jhumma"])
+    record_chat_task_facts(SimpleNamespace(name="propose_calendar_event"), context, asked)
+    assert OLD not in json.dumps(history.state)
+    # A Google contact's address is only hinted at, as in every other Contacts answer.
+    assert (OLD in json.dumps(asked)) == (source != "google_contacts")
+    if source == "google_contacts":
+        assert OLD not in json.dumps(facts(history))
+    taken = await history.say("use that", attendee_names=["Ari", "Jhumma"])
+    assert taken["status"] == "confirmation_required"
+    if source == "google_contacts":  # Sent only with the grant it was read under.
+        assert sent(history) == ([OLD], BINDING)
+        assert OLD not in json.dumps(history.state["hussh:email_memory_pending"])
+    else:
+        assert OLD in history.invited()
+
+
+@pytest.mark.parametrize("lost", ["restart", "another account"])
+async def test_a_suggestion_no_longer_held_is_asked_about_again(history, grant, lost):
+    history.history = [{**history.history[0], "source": "google_contacts"}]
+    await history.say("meet ari and jhumma at 5", attendee_names=["Ari", "Jhumma"])
+    if lost == "restart":
+        for reference, (_, value) in list(request_secrets._values.items()):
+            if OLD in value:
+                del request_secrets._values[reference]
+    else:
+        grant.binding = ("other", *BINDING[1:])
+    again = await history.say("use that", attendee_names=["Ari", "Jhumma"])
+    assert again["status"] == "input_required"
+    assert "Jhumma" in again["message"]
 
 
 async def test_an_old_address_passed_with_no_name_is_a_question_too(history):

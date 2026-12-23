@@ -637,6 +637,8 @@ async def test_no_model_drafts_to_an_old_address_before_the_owner_takes_it(real_
     assert asked["status"] in {"recipient_not_found", "recipient_choice_needed"}
     [person] = asked["people"]
     assert person["status"] == "address_from_history"
+    # The saved chat holds a reference, never an address the owner has not taken.
+    assert OLD not in json.dumps(real_mail.state)
     [offered] = person["past_addresses"]
     assert offered["number"] == 1 and offered["mailbox_hint"] == "j… (past.example)"
     # A second call in the same turn is the model answering itself.

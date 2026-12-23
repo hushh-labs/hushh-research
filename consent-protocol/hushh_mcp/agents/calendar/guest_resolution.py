@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from hushh_mcp.one_adk.person_history import shown_rows
 from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PLAIN_REPLY, PersonLookup
 
 _NEXT_STEP = (
@@ -56,7 +57,11 @@ def guest_question(people: list[PersonLookup]) -> dict[str, Any] | None:
     result: dict[str, Any] = {
         "status": "input_required",
         "reason_code": _reason(open_people),
-        "people": [person.public() for person in people],
+        "people": [
+            {**view, "past_addresses": shown_rows(person.history)} if person.history else view
+            for person in people
+            for view in [person.public()]
+        ],
     }
     if all(person.status == "search_unavailable_or_timeout" for person in open_people):
         failed = {source for person in open_people for source in person.unavailable}

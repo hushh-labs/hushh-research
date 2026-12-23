@@ -18,12 +18,13 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from hushh_mcp.agents.calendar.guest_review import stored_rosters
+from hushh_mcp.agents.calendar.guest_review import stored_rosters, with_past_addresses
 from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_TOOL,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
 from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
+from hushh_mcp.one_adk.person_history import opened_rows, shown_rows
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
@@ -59,6 +60,13 @@ _PERSON_FIELDS = (
 
 
 _NAMES = ("name", "matched_name")
+
+
+def _fact(key: str, value: Any) -> Any:
+    """One fact as saved. A suggested address nobody has taken stays out of the saved chat."""
+    if key != "past_addresses":
+        return value
+    return [{k: v for k, v in row.items() if k != "email"} for row in value]
 
 
 def _binding(state_getter: Callable[[str], Any]) -> list[str]:
@@ -123,7 +131,7 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
         source = _SOURCE_TOOLS.get(name)
         found = response.get("people") if isinstance(response, dict) else None
         rows = [
-            {key: row[key] for key in _PERSON_FIELDS if row.get(key)}
+            {key: _fact(key, row[key]) for key in _PERSON_FIELDS if row.get(key)}
             for row in (found if isinstance(found, list) else [])
             if isinstance(row, dict) and row.get("name") and row.get("status")
         ]
@@ -197,6 +205,7 @@ def _guest_view(guest: dict[str, Any]) -> dict[str, Any]:
             return {**view, "status": "settled"}
         # The choice lives in this process for minutes, so a restart or a pause loses it.
         return {**view, "status": "choose_this_contact_again", "still_open": True}
+    guest = with_past_addresses(guest, lambda rows: shown_rows(opened_rows(rows)))
     return {**(guest.get("lookup") or {}), "name": guest["name"], "still_open": True}
 
 
