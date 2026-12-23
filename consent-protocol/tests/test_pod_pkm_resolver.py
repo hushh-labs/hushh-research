@@ -37,10 +37,14 @@ from hushh_mcp.services.pod_pkm_resolver import (
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    from hushh_mcp.services.pod_memory_document import clear_deletion_fence_cache
+
     reset_for_tests()
+    clear_deletion_fence_cache()
     monkeypatch.setenv("POD_LOCAL_PKM_ENABLED", "1")
     yield
     reset_for_tests()
+    clear_deletion_fence_cache()
 
 
 def _commit(user_id: str, domain: str = "travel") -> tuple[str, dict]:
@@ -520,6 +524,40 @@ async def test_local_grounding_projects_the_index_into_context(tmp_path, monkeyp
         "kyc_workflow",
     ):
         assert model_blind not in text
+
+
+async def test_background_grounding_leaves_out_what_the_owner_deleted(tmp_path, monkeypatch):
+    """A saved summary can be older than the deletion, and nothing rewrites it."""
+    from hushh_mcp.services import pod_memory_document as memory
+    from hushh_mcp.services.pod_pkm_resolver import local_grounding
+
+    monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), b"K" * 32, owner_id="hid-1")
+    for domain, summary in (("food", "Has a peanut allergy"), ("travel", "Window seats")):
+        kind, payload = _commit("owner-a", domain)
+        payload["p_patch"]["readable_summary"] = summary
+        await log.append(kind, payload)
+    page = "<!-- PAGE: memory -->\n{}\n<!-- PAGE: identity -->\n<!-- PAGE: soul -->\n"
+    for hour, facts in ((10, "- Allergic to peanuts\n- Likes tea"), (11, "- Likes tea")):
+        assert await memory.write_memory_document(
+            log,
+            hushh_id="hid-1",
+            owner_user_id="owner-a",
+            markdown=page.format(facts),
+            updated_at=f"2026-01-19T{hour}:00:00Z",
+        )
+    memory.clear_deletion_fence_cache()
+    assert await local_grounding("owner-a", log=log) == "travel: Window seats"
+
+    # Not knowing what was deleted is not the same as nothing deleted.
+    async def unreadable(*_args, **_kwargs):
+        raise OSError("storage is briefly unavailable")
+
+    memory.clear_deletion_fence_cache()
+    with monkeypatch.context() as broken:
+        broken.setattr(memory, "load_memory_deletion_fence", unreadable)
+        assert await local_grounding("owner-a", log=log) is None
+    assert await local_grounding("owner-a", log=log) == "travel: Window seats"
 
 
 async def test_local_grounding_is_empty_when_there_is_nothing_to_say(tmp_path, monkeypatch):

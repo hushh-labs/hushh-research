@@ -25,33 +25,20 @@ _ACTIVE_OWNER_REVIEW_TASKS: dict[str, asyncio.Task[Any]] = {}
 _CAUGHT_UP_INCARNATIONS: set[tuple[str, Any]] = set()
 
 
+def _memory_store(context: Any) -> dict[str, Any]:
+    """Whose memory this turn uses and the log that keeps it."""
+    return {
+        "owner_user_id": str(getattr(context, "owner", "") or "").strip(),
+        "hushh_id": str(getattr(context, "hushh_id", "") or "").strip(),
+        "log": getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None),
+    }
+
+
 async def _hydrate_memory_deletion_fence(context: Any) -> Any:
-    """Warm the owner's durable encrypted deletion fence on a cold pod incarnation."""
-    from hushh_mcp.services.pod_memory_document import (
-        get_cached_deletion_fence,
-        load_memory_deletion_fence,
-    )
+    """Load the owner's deletions before anything older can reach the turn."""
+    from hushh_mcp.services.pod_memory_document import current_deletion_fence
 
-    owner = str(getattr(context, "owner", "") or "").strip()
-    hushh_id = str(getattr(context, "hushh_id", "") or "").strip()
-    if not owner:
-        return None
-    cached = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id or None)
-    if cached is not None:
-        return cached
-    if not hushh_id:
-        return None
-    try:
-        from hushh_mcp.services.pod_memory_service import _resolve_log
-
-        log = getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None)
-        if log is None:
-            log = await asyncio.to_thread(_resolve_log)
-        if log is None:
-            return None
-        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner)
-    except Exception:  # noqa: BLE001 - cold-pod fence lookup must never fail a turn
-        return None
+    return await current_deletion_fence(**_memory_store(context))
 
 
 def _shared_goals_read(log: Any, *, hushh_id: str, owner: str) -> asyncio.Task[Any]:
@@ -526,7 +513,11 @@ class PodSingleMemoryChat(PodChatMemory):
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
         from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
         from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING, STATE_SINGLE_MEMORY
-        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+        from hushh_mcp.one_adk.wiki_recall_tools import (
+            STATE_WIKI_CLIENT_READY,
+            STATE_WIKI_HOT_DIGEST,
+            STATE_WIKI_RESULT,
+        )
 
         await self.context.require_access()
         fence, goals_grounding = await asyncio.gather(
@@ -540,6 +531,8 @@ class PodSingleMemoryChat(PodChatMemory):
             STATE_MEMORY_AVAILABLE: False,
             STATE_MEMORY_DIGEST: "",
             STATE_WIKI_HOT_DIGEST: "",
+            STATE_WIKI_CLIENT_READY: False,
+            STATE_WIKI_RESULT: "",
             STATE_GOALS_GROUNDING: goals_grounding,
         }
         if fence is not None and fence.epoch > 0:
