@@ -1,4 +1,4 @@
-/* Keep the secondary Profile panes on Your account's 10/13/12 type scale.
+/* Keep the secondary Profile panes on the single-source 16 / 14 / 12 --one-type-* scale.
    Embedded legal documents use the same scale in globals.css; public legal
    pages retain their article typography. */
 @layer base {
@@ -11,65 +11,65 @@
   }
 
   :global(.profile-pane-scroll-root) .paneDevices .status {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneReferrals .field {
-    font-size: 13px !important;
-    line-height: 1.3 !important;
+    font-size: var(--type-input-value-size, var(--one-type-body-size)) !important;
+    line-height: var(--one-type-body-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneReferrals .field::placeholder {
-    font-size: 13px !important;
+    font-size: var(--one-type-body-size) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneReferrals .action {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneReferrals .progressCount {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneReferrals
     :global([data-testid="settings-group"] > div:first-child .ui-text-row-description) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneAccess :global(.text-sm),
   :global(.profile-pane-scroll-root) .paneGmail :global(.text-sm),
   :global(.profile-pane-scroll-root) .paneVaultMethods :global(.text-sm) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneAccess :global(button.group p.text-sm),
   :global(.profile-pane-scroll-root) .paneAccess :global(p.text-sm.font-medium.text-foreground),
   :global(.profile-pane-scroll-root) .paneAccess :global([data-slot="card-title"]) {
-    font-size: 13px !important;
-    font-weight: 400 !important;
-    line-height: 1.22 !important;
+    font-size: var(--one-type-label-size) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    line-height: var(--one-type-label-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneAccess :global([data-slot="card-description"]),
   :global(.profile-pane-scroll-root) .paneAccess :global(.ui-text-row-description) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneAccess :global([data-slot="badge"]),
   :global(.profile-pane-scroll-root) .paneGmail :global([data-slot="badge"]),
   :global(.profile-pane-scroll-root) .paneReferrals :global([data-slot="badge"]) {
-    font-size: 10px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
   }
 
   :global(.profile-pane-scroll-root) .paneAccess :global([data-slot="card-content"] button) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
   }
 }

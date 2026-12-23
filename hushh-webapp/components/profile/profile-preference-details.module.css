@@ -1,5 +1,5 @@
-/* Gemini and Voice are reused beyond Profile. Apply the Your account pane
-   type scale only when these details appear inside the Profile glass pane. */
+/* Gemini and Voice are reused beyond Profile. Delegate to the single-source
+   16 / 14 / 12 --one-type-* scale when mounted inside the Profile pane. */
 @layer base {
   :global(.profile-pane-scroll-root) .voiceHero {
     display: none !important;
@@ -9,10 +9,10 @@
     :is(.voiceRoot, .geminiRoot) :global([data-slot="settings-group-heading"]) {
     color: var(--ios-account-secondary-label) !important;
     font-family: var(--font-app-body) !important;
-    font-size: 10px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.02em !important;
-    line-height: 14px !important;
+    font-size: var(--one-type-heading-size) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
+    line-height: var(--one-type-heading-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
@@ -25,10 +25,10 @@
     .geminiRoot :global(.ui-text-helper-text) {
     color: var(--ios-account-secondary-label) !important;
     font-family: var(--font-app-body) !important;
-    font-size: 12px !important;
-    font-weight: 400 !important;
-    letter-spacing: 0 !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
@@ -39,25 +39,25 @@
     .geminiRoot :global(.ui-text-card-title) {
     color: var(--ios-account-label) !important;
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    font-weight: 400 !important;
-    letter-spacing: 0 !important;
-    line-height: 1.22 !important;
+    font-size: var(--one-type-label-size) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
+    line-height: var(--one-type-label-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     .voiceRoot :global([data-testid="one-voice-microphone-check"] .ui-text-row-label-emphasized) {
-    font-weight: 600 !important;
+    font-weight: var(--one-type-heading-weight) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     .geminiRoot :global(.ui-text-form-label) {
     color: var(--ios-account-secondary-label) !important;
     font-family: var(--font-app-body) !important;
-    font-size: 10px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.02em !important;
-    line-height: 14px !important;
+    font-size: var(--one-type-label-size) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
+    line-height: var(--one-type-label-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
@@ -66,38 +66,38 @@
     .voiceRoot :global([data-slot="select-trigger"]) {
     color: var(--ios-account-label) !important;
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    font-weight: 400 !important;
-    line-height: 1.3 !important;
+    font-size: var(--type-input-value-size, var(--one-type-body-size)) !important;
+    font-weight: var(--one-type-body-weight) !important;
+    line-height: var(--one-type-body-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     :is(.voiceRoot, .geminiRoot) :global([data-slot="badge"]) {
-    font-size: 10px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     :is(.voiceRoot, .geminiRoot) :global(button:not([data-slot="select-trigger"])) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     .voiceRoot :global([data-testid="one-voice-microphone-report"] p) {
-    font-size: 13px !important;
-    line-height: 1.22 !important;
+    font-size: var(--one-type-body-size) !important;
+    line-height: var(--one-type-body-line) !important;
   }
 
   :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
     .voiceRoot :global([data-testid="one-voice-microphone-report"] dl) {
-    font-size: 12px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
   }
 
   :global(body:has(.profile-pane-scroll-root)) .voiceOption {
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 1.3 !important;
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
   }
 }
