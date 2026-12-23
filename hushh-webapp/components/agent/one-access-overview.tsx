@@ -30,12 +30,12 @@ export function OneAccessOverview({ onNavigate, children, expanded = true }: { o
       {expanded ? <div className="space-y-2">
         <h3 className="font-semibold">Sharing with others</h3>
         <p className="text-muted-foreground">
-          Sharing permissions are separate from connected apps. Review who can
-          access your information and stop sharing in Consent.
+          Sharing permissions are separate from connected apps. In Access, you can
+          see who can view your information and stop sharing.
         </p>
         <Link href={ROUTES.CONSENTS} onClick={onNavigate}
           className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-4">
-          Review sharing permissions
+          Open Access
         </Link>
       </div> : null}
       {expanded ? <div className="space-y-2">

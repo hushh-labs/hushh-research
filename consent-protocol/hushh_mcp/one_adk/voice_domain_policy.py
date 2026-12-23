@@ -52,7 +52,7 @@ VOICE_DOMAIN_LABELS: dict[str, str] = {
     "location": "Location",
     "email": "Email",
     "connected_systems": "Connected Systems",
-    "consent": "Consent Center",
+    "consent": "Access",
     "connections": "Connections",
     "kyc": "identity verification",
 }

@@ -1,13 +1,12 @@
 "use client";
 
 /**
- * Don't allow, with a short Undo window.
+ * Decline, with a short Undo window.
  *
- * A decline is decided on the row itself, with one tap and no confirming
- * second tap. What makes one tap safe is that nothing is sent yet: the row
- * leaves at once, an Undo toast stays up for five seconds, and the real deny
- * call goes out only when that window closes. Undo puts the row back and sends
- * nothing.
+ * A decline is decided with one tap and no confirming second tap. What makes
+ * one tap safe is that nothing is sent yet: the item leaves at once, an Undo
+ * toast stays up for five seconds, and the real deny call goes out only when
+ * that window closes. Undo puts the item back and sends nothing.
  *
  * A decision is never silently lost. Leaving the screen before the window
  * closes sends the deny at once (the hook flushes on unmount and on `pagehide`)
@@ -15,16 +14,20 @@
  * request lands, the request simply stays waiting: a lost decline can only ever
  * leave information unshared, never share it.
  *
- * Every surface that declines inline (the Consent Center row, the Feed row)
- * goes through this one helper, so the window, the copy and the flush rule are
- * the same wherever the person taps.
+ * Every surface that declines an information request (the Consent request
+ * sheet, the Consent request row, the Feed row, and the Chat card) goes
+ * through this one helper, so the window, the copy and the flush rule are the
+ * same wherever the person taps.
  */
 
 import { useCallback, useEffect, useRef } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import {
+  CONSENT_DECISION_LABELS,
+  CONSENT_DECLINE_UNDO_MS,
+} from "@/lib/consent/consent-decision-contract";
 
-/** How long the Undo toast holds a decline before it is sent. */
-export const CONSENT_DECLINE_UNDO_MS = 5000;
+export { CONSENT_DECLINE_UNDO_MS };
 
 export interface DeferredConsentDecline {
   key: string;
@@ -51,7 +54,15 @@ export interface ScheduleConsentDeclineOptions {
 export function scheduleConsentDecline(
   options: ScheduleConsentDeclineOptions,
 ): DeferredConsentDecline {
-  const toastId = `consent-decline:${options.key}`;
+  return scheduleDeferredConsentDecision(options, "consent-decline:" + options.key);
+}
+
+// Declines and stops share a deadline and an idempotent Undo action. Only
+// declines flush on unmount. Closing a detail sheet must never shorten Undo.
+export function scheduleDeferredConsentDecision(
+  options: ScheduleConsentDeclineOptions,
+  toastId: string,
+): DeferredConsentDecline {
   let state: "waiting" | "sent" | "undone" = "waiting";
 
   const close = () => {
@@ -79,7 +90,7 @@ export function scheduleConsentDecline(
   toast(options.message, {
     id: toastId,
     duration: delayMs,
-    action: { label: "Undo", onClick: undo },
+    action: { label: CONSENT_DECISION_LABELS.undo, onClick: undo },
   });
   return { key: options.key, flush, undo };
 }

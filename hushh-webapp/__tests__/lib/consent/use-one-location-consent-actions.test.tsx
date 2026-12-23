@@ -128,6 +128,20 @@ describe("useOneLocationConsentActions fulfilment telemetry", () => {
     consoleError.mockRestore();
   });
 
+  it("leaves feedback to the group and rejects a missing location grant in quiet mode", async () => {
+    const { result } = renderHook(() => useOneLocationConsentActions({ userId: "owner-1" }));
+    await act(async () => {
+      await expect(result.current.handleRevoke({
+        id: "",
+        scope: "one.location.live",
+        metadata: { request_source: "one_location_share_grant" },
+      }, { quiet: true })).rejects.toThrow("This location grant");
+    });
+    expect(mocks.toastPromise).not.toHaveBeenCalled();
+    expect(mocks.revokeGrant).not.toHaveBeenCalled();
+    expect(mocks.dispatchConsentStateChanged).not.toHaveBeenCalled();
+  });
+
   it("names the stopped share, so another person's live share stays listed", async () => {
     mocks.revokeGrant.mockResolvedValue(undefined);
     const { result } = renderHook(() =>

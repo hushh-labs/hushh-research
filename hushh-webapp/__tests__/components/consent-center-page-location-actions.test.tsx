@@ -1,3 +1,4 @@
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -311,6 +312,7 @@ function activeDeveloperGrantList() {
 
 describe("ConsentCenterPage One Location action routing", () => {
   beforeEach(() => {
+    publishValidatedAuthSessionOwner("user-1");
     vi.clearAllMocks();
     mocks.getVaultOwnerToken.mockImplementation(() => "vault-token");
     mocks.isVaultUnlocked = true;
@@ -320,6 +322,19 @@ describe("ConsentCenterPage One Location action routing", () => {
     mocks.handleRevoke.mockResolvedValue(undefined);
     installDesktopMediaQuery();
   });
+
+  async function confirmAfterUndoWindow(confirmation: HTMLElement) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.click(within(confirmation).getByRole("button", { name: "Stop sharing" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+      expect(mocks.handleRevoke).not.toHaveBeenCalled();
+      expect(mocks.handleLocationRevoke).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
 
   it("revokes an active location grant through the One Location hook, not the generic flow", async () => {
     mocks.search = "tab=active&requestId=one_location_grant:grant-1";
@@ -344,13 +359,14 @@ describe("ConsentCenterPage One Location action routing", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Stop sharing with hushh Social?",
     });
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Stop sharing" }));
+    await confirmAfterUndoWindow(confirmation);
 
     await waitFor(() => {
       expect(mocks.handleLocationRevoke).toHaveBeenCalledTimes(1);
     });
     expect(mocks.handleLocationRevoke).toHaveBeenCalledWith(
       expect.objectContaining({ id: "one_location_grant:grant-1" }),
+      { quiet: true },
     );
     expect(mocks.handleRevoke).not.toHaveBeenCalled();
   });
@@ -479,7 +495,7 @@ describe("ConsentCenterPage One Location action routing", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Stop sharing with Macy's CRM?",
     });
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Stop sharing" }));
+    await confirmAfterUndoWindow(confirmation);
 
     await waitFor(() => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
@@ -514,6 +530,7 @@ describe("ConsentCenterPage One Location action routing", () => {
 // after more than 120s. There is no push on the web.
 describe("ConsentCenterPage Requests live refresh", () => {
   beforeEach(() => {
+    publishValidatedAuthSessionOwner("user-1");
     vi.clearAllMocks();
     mocks.getVaultOwnerToken.mockImplementation(() => "vault-token");
     mocks.isVaultUnlocked = true;

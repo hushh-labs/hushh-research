@@ -137,7 +137,7 @@ const BOTTOM_NAV_OPTION_META: Record<
   },
   guardian: {
     value: "guardian",
-    label: "Consent",
+    label: "Access",
     icon: ShieldCheck,
     dataTourId: "nav-one-consent",
   },
