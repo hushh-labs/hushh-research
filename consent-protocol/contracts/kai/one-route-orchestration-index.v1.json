@@ -6580,9 +6580,9 @@
         "playbook_id": "route.one.setup",
         "purpose": "Help the person choose, resume, skip, or finish one setup capability.",
         "screen": "one_setup_hub",
-        "entry_cue": "Choose your setup options, then Continue to the optional memory import.",
+        "entry_cue": "Name your agent, connect what helps today, pick a style, then finish setup.",
         "proactivity": "on_entry",
-        "primary_action_id": "setup.open_cloud",
+        "primary_action_id": "setup.hub_continue",
         "happy_path_action_ids": [
           "setup.open_cloud",
           "setup.open_gmail",
