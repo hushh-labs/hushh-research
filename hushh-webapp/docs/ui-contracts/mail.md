@@ -19,22 +19,67 @@ says how many wait on someone else. It has
 three slots: a title, one action and an optional chip. A title wraps to two lines
 and then shortens. Places do not restyle it; `mail-hero.layout.spec.ts` measures it.
 An X in its corner hides the banner on every tab, remembered on the device. The Overview then keeps
-**Review emails** and the history control on one line, and
+**Review emails** and the history control on one line, the Inbox menu gains **Check for new mail**, and
 **Show banner** at the end of the page brings it back.
-The page starts 12px below the tabs, so the banner is never cut off; `mail-overview.layout.spec.ts` checks that.
+The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox.layout.spec.ts` checks that.
 
 - Overview starts at seven days for new connections. The history control sits on
   the right of the banner. A green dot confirms the mailbox sync. Pending analysis
   has its own status. The shared service offers 7, 30 and 90 days. Private Mail
   also offers 180 days, 365 days and a custom start date. Shortening the window
   preserves existing findings.
-- Two tabs in the top bar hold Mail: **Overview** and **Follow-ups**. There is no
-  sidebar. Mail opens on the Overview, and the banner comes first in both tabs.
+- Three tabs in the top bar hold Mail: **Overview**, **Inbox** and **Follow-ups**. There
+  is no sidebar. Mail opens on the Overview.
+- The banner comes first in every tab. Only the Inbox has a row of controls, 12px under
+  its banner: the list menu, search, **Select** and **Compose**.
+  The menu and Select are icons with a name for a screen reader and a tooltip.
+  All are 44px tall. On a phone Compose floats above the bottom bar.
+- The list menu shows the open list's icon and offers **Main**, **Important**,
+  **Promotions**, **Sent** and **Drafts**, each with an icon and its name. **Main** is
+  everything in the Inbox, and the Inbox tab opens it. The banner names any other list.
+- The menu counts unread mail and saved drafts. The open list
+  has a check, so color is not the only sign, and a screen reader says each count in full.
+  Under the lists it has **Compact view** and, with several mailboxes, the mailboxes.
 - With several mailboxes, Overview and Follow-ups name the one on screen in a small line under
   their heading (**All mailboxes** or its address). It opens the same menu of mailboxes.
-- Each place keeps its scroll. Back returns to the Overview, and then leaves Mail. An
-  older `receipts` link opens the Overview.
-- **Reply** opens one mail window in One: a compact window
+- A tab never has a second row of tabs under it. The list menu offers **Snoozed**
+  with its count while something is. Sent has
+  **Any time**, **Has attachment** and **To**. Drafts has the first two. Results have
+  **Any time**, **Has attachment**, **From** and **Unread**. Overview has none.
+- A filter is a real search in Gmail, built and checked on the server from named
+  values. Time and attachment stay in the address. A name typed into **To** or **From**
+  does not. An empty list says which filters are on, and one press clears them.
+- Each place keeps its page, scroll and filters. Opening a place, a list or a filter
+  changes nothing in Gmail. Back leaves the email, the search, then the place for the
+  Overview, and then Mail.
+  Older links (`overview`, `receipts`, `followups`, `important`, `promotions`, `sent`,
+  `drafts`) still work. `receipts` opens the Overview.
+- The Inbox banner shows Gmail's own unread count and when it was read. It shows no
+  number when Gmail has not given one. Important and Promotions follow Gmail's
+  labels. An agent without them says it needs an update in that section only.
+- The star is always at the left of a row. In choosing mode the check box takes the
+  unread dot's place, so no name or star moves.
+- The Inbox lists conversations 50 at a time, newest first. **Next** is read ahead
+  and pages already seen stay in memory. All mailboxes merges by date and names each
+  row's mailbox. A mailbox that fails is named and the others still show. Expanded
+  and Compact are remembered on the device.
+- An Inbox row shows the newest message that is in the Inbox, so the owner's own
+  later reply never moves it out of order. Search shows the newest message of the
+  conversation. The count and every action cover the whole conversation in both.
+- An opened email says its subject once, then who sent it, when, and **To me**. A
+  message in a thread names its subject only when it changed. The mailbox address
+  shows only in All mailboxes.
+- Reply, archive, mark read or unread, delete and star act on a row at once, with
+  Undo for the ones that move it. A refused change puts the row back. A lost
+  answer says **Check Gmail**, reads the page again and is never repeated. Every
+  swipe and hover action is also a button in the opened email.
+- Snooze hides a conversation in One until **Later today**, **Tomorrow**, **Next
+  week** or a chosen time. It is one private Task, so it follows the owner to
+  other devices and reminds them when it ends. Gmail is not changed and the first
+  snooze on a device says so. A new message brings the conversation back early.
+  **Snoozed** lists them with **Bring back**. A search still finds them. On
+  touch, swipe left snoozes, or deletes where a snooze cannot be saved.
+- **Reply** and **Compose** in the Inbox open one mail window in One: a compact window
   on desktop, the full screen on a phone. It has From when several mailboxes are
   connected, To, Cc, Bcc, Subject and the message. A reply starts with To and
   **Re: subject** filled in and an empty message, and stays in its thread. No model is
@@ -61,7 +106,7 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-overv
 - To and Subject of a reply stay on one line, so nothing moves when they arrive. The
   whole text is still there to read.
 - **Reply** on an email opens the same window, empty, wherever its conversation is
-  shown: **Why this?**, Follow-ups and **Track a conversation**. The
+  shown: the Inbox, **Why this?**, Follow-ups and **Track a conversation**. The
   conversation stays open under it.
 - **Draft reply** and **Draft follow-up** on a card are a request for a draft, so the
   window starts writing at once, in that email's own mailbox. A draft kept on the card
@@ -81,9 +126,17 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-overv
   text once at the chosen time through the private agent. It is absent where the
   agent cannot schedule. A scheduled send cannot carry files and says so. A
   tracked follow-up is scheduled with its card, and stops if the reply arrives.
-- The Overview has no bar for Sent, Drafts, search or Compose. Those belong to the Inbox
-  tab, which follows. Repeated quotes from the same sender and day share one row with
-  links to the individual messages.
+- **Compose** opens the mail window. It opens Gmail only for an owner without a mailbox
+  on their private agent.
+- The Inbox has one search box over all mail. Clearing it returns to the place that
+  was open. After a short pause it suggests people from mail already loaded, up to 5 emails, and **All
+  results**. Has attachment, Last 7 days, From me and Unread narrow it. Results
+  use the same rows, actions and pages. The people are kept in memory only and
+  dropped when the vault locks. What is typed never enters a URL or a log.
+- Finding and writing mail are in the Inbox: the Overview has no bar for Sent,
+  Drafts, search or Compose. All mailboxes keeps each result tied to its original grant. Unread and
+  draft counts appear only when the label reads succeeded. Repeated quotes from
+  the same sender and day share one row with links to the individual messages.
 - Private Mail offers two thread-based writing suggestions per style when the
   evidence supports them. Owners can also give their own instruction. A proposed
   reply opens for review. Only an explicit send action can deliver it.
@@ -101,8 +154,8 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-overv
   their existing owner-scoped snapshots. Empty banner shells preserve layout
   during a cold read. Never infer a completed check from an empty snapshot.
 
-The Chromium layout specs for mail-overview, mail-overview-next, mail-followups
-and mail-review exercise this contract with synthetic mail.
+The Chromium layout specs for mail-overview, mail-overview-next, mail-followups,
+mail-inbox and mail-review exercise this contract with synthetic mail.
 
 ## Visual Context
 
@@ -197,7 +250,7 @@ destination mounts and performs its own read.
 | Disconnected setup | Status card gives source-owned title/detail/helper and **Connect Gmail** or **Reconnect Gmail**; optional **Retry Mail status** rechecks status. Footer **Skip Mail setup** and its explanatory copy are separate from a verified connection. | Status GET/reconcile as selected by caller; Connect starts consent, Retry only rechecks, Skip settles setup without claiming a grant. |
 | Connected setup | Status/header **Sync receipts**, **Syncing receipts…** or **Sync unavailable**, shared **Disconnect** confirmation, footer **Finish Mail setup**. Busy/disabled states retain caller guards. | Existing receipt resource and connector service; Finish verifies readiness then writes setup completion, Disconnect alone calls connector disconnect. |
 | Google popup/native/callback | Waiting, cancellation, blocked popup, timeout, verified/unverified success and failed return keep their exact [OAuth outcome table](#oauth-each-affirmative-negative-and-uncertain-outcome). The return route owns its genuine full-page title and loader; provider/OS captions belong to Google/OS. | Attempt/source/origin/owner correlation, native server code and status verification. Opening a provider window is not completion. |
-| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and the two Mail tabs. A hidden H1 preserves document semantics. Places stay mounted and hidden while another is open. | Place selection local; connection status comes from shared connector store. |
+| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and the three Mail tabs. A hidden H1 preserves document semantics. Places stay mounted and hidden while another is open. | Place selection local; connection status comes from shared connector store. |
 | Manage menu | **Reconnect** opens a deliberate new authorization. **Disconnect** opens **Disconnect Gmail?**; **Keep connected** cancels; confirm disconnect closes reads, aborts scan and calls the service. Escape/outside restores Manage focus; nested confirmation takes focus when selected. | Reconnect OAuth or connector disconnect only after the explicit action. Existing success/failure copy and retained encrypted snapshot distinctions are in [Overview](#overview-and-connection-management). |
 | Overview | **Needs your attention**, **Follow-ups**, **Reminders** and **Recent updates**, in that order, and on a shared connection one **Compose** action. The **Recent mail** list, the **Search mail** field with **Search**, **View more**, and the **Updated {time}** and **Refresh** line were removed from the Overview on purpose (see [Overview simplification](#overview-simplification)). See [Overview and connection management](#overview-and-connection-management). | The brief and its saved findings. Compose/Reply open One's reviewed draft card. Nothing is sent or changed by reading or opening. |
 | KYC intake check/vault | **KYC requests / Getting your KYC workspace ready.** skeleton; locked state **Set up KYC**, vault explanation and **Open private vault**. | Existing intake display read and vault unlock; no disclosed profile in skeleton. |
@@ -289,7 +342,7 @@ are not finite app-owned English copy.
 | Product boundary | Current truth |
 | --- | --- |
 | Mail capability | `gmail`, title **Mail**, specialist `agent_email`, description **Receipt sync and purchase-memory review.**, preview **Receipt & purchase memory**. It requires the private vault. |
-| Places in Mail | Tabs **Overview** and **Follow-ups**; values `overview`, `followups`. The phone app's own bar shows the same two tabs. KYC is not a place in Mail: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
+| Places in Mail | Tabs **Overview**, **Inbox** and **Follow-ups**; under Inbox a menu with **Main**, **Important**, **Promotions**, **Sent** and **Drafts**; values `overview`, `inbox`, `followups`, `important`, `promotions`, `sent`, `drafts`. The phone app's own bar shows the same three tabs. KYC is not a place in Mail: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
 | Personal Gmail | Current connection and provider approval are owned by `GmailReceiptsService`; the stored connection is `kai_gmail_connections`. Personal Gmail KYC requests use the person's inbox. |
 | One | The private agent owns conversation. Overview **Compose** and **Reply** hand an explicit Mail intent to One and open its existing reviewed draft card directly. Entering it starts no model turn and sends nothing. |
 | KYC screen | `/one/kyc` (`ROUTES.ONE_KYC`) is the KYC request-and-review screen: the setup tile, the Feed, To-dos, Memory and chat open it. It runs on the one Mail connection and shows the same connect, reconnect and vault states, but none of Mail's tabs, brief or receipts. It has no native presentation of its own; the web screen shows. |
@@ -311,7 +364,7 @@ Sources: [capability registry](../../lib/onboarding/one-capabilities.ts),
 | `/one/setup/gmail` | Setup-scoped introduction and the same connector workspace; finish/skip return through setup authority. This route has no tab rail. |
 | `?workspace=kyc` / `?workspace=followups` / `?workspace=receipts` | Explicit deep link takes precedence over remembered view. Only the place, time and attachment belong in the URL. Sensitive prefills travel in memory. `kyc` is not a Mail tab: the Mail page forwards it, replacing its own history entry, to the KYC screen (`/one/kyc`), so every existing link still lands on the KYC requests and Back does not return to the forwarding link. Memory's older offer link uses it. |
 | Default/invalid query | `gmailDeepLinkWorkspace` accepts only `kyc`, `followups` or `receipts`; otherwise the page uses remembered owner/path workspace, then `overview`. A literal `workspace=overview` is not an explicit force override. |
-| Choosing a place | A tab sets the place and the owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. The address is replaced, with no new history entry. Arrow keys move between tabs and through the menu. |
+| Choosing a place | A tab, or the menu under Inbox, sets the place and the owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. The address is replaced, with no new history entry. Arrow keys move between tabs and through the menu. |
 | Inactive pane | Retained pager pane is inert and `aria-hidden`; it cannot publish active voice controls. The KYC requests are not part of any Mail pane; their owner mounts only on the KYC screen. |
 | `/one/email` | **Mail Agent**; skeleton while connection resolves; disconnected **Connect Gmail** routes to `/one/gmail`; connected **Ask One about Mail** opens One. |
 | Compatibility redirects | `/gmail`, `/one/profile/gmail`, `/one/profile/gmail/connection`, `/one/profile/gmail/actions`, and old receipt entries resolve through existing route owners to canonical Mail. Profile connector details remain the connection/recovery owner described in [Connectors](./profile-connectors.md). |
@@ -381,7 +434,7 @@ The Overview shows only **Needs your attention**, **Follow-ups**, **Reminders** 
 
 | Rendered control/content | Effect and every branch |
 | --- | --- |
-| Mail header | **Mail** and the owner's initial. One connected mailbox is not named: its address would repeat what the owner knows. With several, a line under the heading of Overview and Follow-ups says **All mailboxes** or the chosen address and opens the menu. Without an active connection but with stored records: **Saved receipts are still available here.** |
+| Mail header | **Mail** and the owner's initial. One connected mailbox is not named: its address would repeat what the owner knows. With several, a line under the heading of Overview and Follow-ups says **All mailboxes** or the chosen address and opens the menu; the Inbox has the same mailboxes in its list menu. Without an active connection but with stored records: **Saved receipts are still available here.** |
 | Mailbox menu (**{google_email}**) | Opens end-aligned dropdown with **Reconnect** and **Disconnect**; busy status/action disables trigger and items. Opening/closing/outside/Escape makes no API call and returns focus to the trigger. |
 | **Reconnect** | Starts deliberate Google authorization; no confirmation dialog before opening provider. It preserves existing modify permission where applicable. Provider cancellation does not equal disconnect. |
 | **Disconnect** menu item | Opens **Disconnect Gmail?** confirmation. Focus restoration from menu is suppressed so confirmation owns focus. No disconnect call yet. |
@@ -1427,7 +1480,7 @@ root and each actual portal; it does not opt the whole app into this scale.
 | Meaning/placement | Source-derived size / line height / weight and use |
 | --- | --- |
 | Shared top bar | Visible Mail breadcrumb 17 / 22 / 600; the accessible workspace PageHeader H1 remains visually hidden. Back/avatar keep the shared shell owner. |
-| Agent-top tabs | Overview/Follow-ups 15 / 20 / 550. |
+| Agent-top tabs | Overview/Inbox/Follow-ups 15 / 20 / 550. |
 | Full flow title | Setup/callback genuine full-page title 28 / 36 / 600 where the owning route uses that role; no giant Overview hero. |
 | In-page section | Recent mail, KYC profile/requests, Receipts/Overview/Categories/history/recent headings 14 / 22 / 600. Semantic heading variables win the base-layer locks. |
 | Source group | Gmail/status eyebrow and receipt month/evidence labels 12 / 18 / 600 with normal tracking; month `h3` has a narrowly scoped global base rule. |
@@ -1689,7 +1742,7 @@ route/action/schema/font registry.
 
 ## Receipts are shelved
 
-Mail has two tabs: **Overview** and **Follow-ups**. There is no
+Mail has three tabs: **Overview**, **Inbox** and **Follow-ups**. There is no
 Receipts tab, and opening Mail reads no receipts, because scanning them was most
 of what Mail spent on AI. An old `?workspace=receipts` link opens the Overview.
 The next two sections, and every Receipts line in this file, describe

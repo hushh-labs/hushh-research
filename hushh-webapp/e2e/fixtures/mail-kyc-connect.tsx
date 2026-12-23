@@ -4,8 +4,8 @@ import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "../../c
 import { PageHeader } from "../../components/app-ui/page-sections";
 import { SurfaceStack } from "../../components/app-ui/surfaces";
 import { MailPlaces } from "../../components/gmail/gmail-workspace-navigation";
-import { MailTabs } from "../../components/gmail/mail-sections";
-import type { MailPlace } from "../../lib/mail/mail-inbox-sections";
+import { MailFrame } from "../../components/gmail/mail-inbox-frame";
+import { mailList, type MailPlace } from "../../lib/mail/mail-inbox-sections";
 import { MailConnectionStatus } from "../../components/gmail/mail-kyc-connect-entry";
 import { resolveGmailStatusSummary } from "../../lib/profile/mail-flow";
 
@@ -47,7 +47,7 @@ function Fixture() {
         <SurfaceStack compact>
           <MailPlaces
             value={workspace}
-            mail={<MailTabs value={workspace} onChange={setWorkspace} />}
+            mail={<MailFrame place={workspace} onPlace={setWorkspace}>{mailList(workspace) ? statusPanel : null}</MailFrame>}
           >
             {statusPanel}
             <div data-testid="wide-rail" className="overflow-x-auto">

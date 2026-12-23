@@ -1,8 +1,41 @@
-/** Everywhere Mail can be, in the order of its tabs. */
+import type { MailFolder } from "./mail-inbox-model";
+
+/**
+ * The lists of email. The Inbox lists everything in it; Important and Promotions are parts
+ * of it. Drafts are found the way a search finds them, so any agent can list them.
+ */
+export const mailSections = [
+  { value: "inbox", label: "Inbox", list: { folder: "inbox" }, gmail: "inbox" },
+  { value: "important", label: "Important", list: { folder: "important" }, gmail: "imp" },
+  { value: "promotions", label: "Promotions", list: { folder: "promotions" }, gmail: "category/promotions" },
+  { value: "sent", label: "Sent", list: { folder: "sent" }, gmail: "sent" },
+  { value: "drafts", label: "Drafts", list: { folder: "all", query: "in:drafts" }, gmail: "drafts" },
+] as const satisfies readonly {
+  value: string; label: string; list: { folder: MailFolder; query?: string };
+  /** Where Gmail itself keeps the same mail. */
+  gmail: string;
+}[];
+
+export type MailSection = (typeof mailSections)[number]["value"];
+/** Everywhere Mail can be: a section, the Overview, or Follow-ups. */
+export type MailPlace = MailSection | "overview" | "followups";
+
+export const mailSection = (value: string) => mailSections.find((section) => section.value === value);
+export const mailList = (place: MailPlace): MailSection | null => mailSection(place)?.value ?? null;
+/** The Inbox and its parts: where archiving removes a conversation and a snooze hides one. */
+export const inInbox = (place: MailPlace) => place === "inbox" || place === "important" || place === "promotions";
+
+/** The top tabs. */
 export const mailTabs = [
-  { value: "overview", label: "Overview" }, { value: "followups", label: "Follow-ups" },
-] as const;
+  { value: "overview", label: "Overview" }, { value: "inbox", label: "Inbox" }, { value: "followups", label: "Follow-ups" },
+] as const satisfies readonly { value: MailPlace; label: string }[];
 export type MailTab = (typeof mailTabs)[number]["value"];
-export type MailPlace = MailTab;
-export const mailTab = (place: MailPlace): MailTab => place;
-export const placeLabel = (place: MailPlace) => mailTabs.find(({ value }) => value === place)!.label;
+/** The tab a place belongs to: every list of email is under the Inbox. */
+export const mailTab = (place: MailPlace): MailTab => (place === "overview" || place === "followups" ? place : "inbox");
+
+/** What the menu beside search offers under the Inbox tab. Main is everything in the Inbox. */
+export const inboxMenu = [
+  { value: "inbox", label: "Main" }, { value: "important", label: "Important" }, { value: "promotions", label: "Promotions" },
+  { value: "sent", label: "Sent" }, { value: "drafts", label: "Drafts" },
+] as const satisfies readonly { value: MailSection; label: string }[];
+export const placeLabel = (place: MailPlace) => mailSection(place)?.label ?? mailTabs.find(({ value }) => value === place)!.label;

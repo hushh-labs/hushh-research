@@ -854,7 +854,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-    for (const name of ["Follow-ups", "Overview"]) {
+    for (const name of ["Follow-ups", "Inbox", "Overview"]) {
       goTo(name);
       expect(mailTab(name)).toHaveAttribute("aria-selected", "true");
       const panel = within(screen.getByRole("region", { name, exact: true }));
@@ -1176,8 +1176,8 @@ describe("ProfileReceiptsPage", () => {
       await screen.findByRole("button", { name: /connect gmail/i }),
     ).toBeVisible();
 
-    // The Overview uses the same connection recovery.
-    goTo("Overview");
+    // The Inbox uses the same connection recovery as the other Mail tabs.
+    goTo("Inbox");
     expect(
       screen.getByRole("button", { name: /^connect gmail$/i }),
     ).toBeVisible();
@@ -1317,22 +1317,22 @@ describe("ProfileReceiptsPage", () => {
 
   it("returns to the tab Mail was left on after a draft in Chat", async () => {
     const firstMount = render(<ProfileReceiptsPage />);
-    goTo("Follow-ups");
-    expectMailPlace("Follow-ups");
+    goTo("Sent");
+    expectMailPlace("Sent");
 
     // Back to Mail from the draft mounts the page again.
     firstMount.unmount();
     render(<ProfileReceiptsPage />);
 
-    expectMailPlace("Follow-ups");
+    expectMailPlace("Sent");
     // The profile picture says whose Mail this is, so its one address is not repeated.
     expect(screen.queryByTestId("mail-account-chip")).toBeNull();
   });
 
   it("opens a Feed-requested workspace over the saved session tab", async () => {
     const firstMount = render(<ProfileReceiptsPage />);
-    goTo("Follow-ups");
-    goTo("Overview");
+    goTo("Sent");
+    expectMailPlace("Sent");
     firstMount.unmount();
 
     const feedMount = render(<ProfileReceiptsPage forceWorkspace="followups" />);
@@ -1340,7 +1340,7 @@ describe("ProfileReceiptsPage", () => {
     feedMount.unmount();
 
     render(<ProfileReceiptsPage />);
-    expectMailPlace("Overview");
+    expectMailPlace("Sent");
   });
 
   it("opens an old link to Receipts on the Overview, and starts no scan", () => {
@@ -1691,6 +1691,23 @@ describe("ProfileReceiptsPage", () => {
     expect(
       screen.queryByRole("button", { name: /skip mail setup/i }),
     ).toBeNull();
+  });
+
+  it("hands One an explicit Compose intent for the reviewed draft card, not a prompt", () => {
+    useOneConversationSession.getState().clearSession();
+    render(<ProfileReceiptsPage />);
+    goTo("Inbox");
+    fireEvent.click(screen.getByRole("button", { name: "Compose" }));
+
+    expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce();
+    const handoff = useOneConversationSession.getState().pendingHandoff;
+    expect(handoff).toMatchObject({
+      reason: "user_requested",
+      mailCompose: { ownerId: "user-123", intent: "compose" },
+    });
+    // No demonstration prompt and no transcript: nothing is drafted for them.
+    expect(handoff?.emailDraftInstruction ?? null).toBeNull();
+    expect(handoff?.transcript ?? null).toBeNull();
   });
 
   it("shows every item that needs the owner in place, with the real count", async () => {

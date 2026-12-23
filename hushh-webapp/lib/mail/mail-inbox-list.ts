@@ -1,0 +1,292 @@
+import type { MailFilters } from "./mail-filters";
+import type { FollowupMailbox } from "./mail-followup-model";
+import { MAIL_PAGE_SIZE, type MailFolder, type MailInboxRow } from "./mail-inbox-model";
+import {
+  MailInboxNotAvailableError,
+  MailInboxService,
+  MailPageExpiredError,
+} from "@/lib/services/mail-inbox-service";
+
+/** A conversation and the mailbox it is in. `source` names it alone: it is sealed to one mailbox. */
+export type InboxItem = MailInboxRow & { box: FollowupMailbox };
+
+export type InboxListState = {
+  status: "loading" | "ready" | "failed" | "offline" | "outdated";
+  /** Every page read so far, the current one and maybe the one after it. */
+  pages: readonly (readonly InboxItem[])[];
+  page: number;
+  hasNext: boolean;
+  /** Exact, or null when a mailbox gave none (a search) or could not be read. */
+  total: number | null;
+  /** Unread conversations in the whole Inbox when it was read, or null when that is not known. */
+  unreadTotal: number | null;
+  /** When the read behind this list began. Null until there is one. */
+  checkedAt: number | null;
+  /** The first screenful is shown and the rest of its page is still on its way. */
+  filling: boolean;
+  /** Next was asked for and is still on its way, or did not come. */
+  turning: boolean;
+  turnFailed: boolean;
+  /** Mailboxes that could not be read. The others are shown without them. */
+  unread: readonly FollowupMailbox[];
+  /** Conversations that arrived after this list was read. They wait until the owner asks for them. */
+  waiting: number;
+};
+
+type Stream = { box: FollowupMailbox; rows: InboxItem[]; cursor: string | null; started: boolean; total: number | null; unread: number | null; failed: boolean };
+type Reading = { streams: Stream[]; pages: InboxItem[][]; seen: Set<string>; startedAt: number };
+
+/** What fills a screen. The agent reads this many conversations at once, so they arrive together. */
+const FIRST_ROWS = 12;
+
+const newestFirst = (a: InboxItem, b: InboxItem) => (Date.parse(b.received_at ?? "") || 0) - (Date.parse(a.received_at ?? "") || 0);
+
+/**
+ * One list of conversations, 50 to a page: a folder or a search, from one mailbox or several merged by
+ * date. It lives in memory only. Pages already read stay, so Previous is instant, and the next page is
+ * read quietly once the current one is on screen.
+ */
+export class MailInboxList {
+  private reading: Reading;
+  private newer: Reading | null = null;
+  private ahead: Promise<boolean> | null = null;
+  private checking = false;
+  private controller = new AbortController();
+  private listeners = new Set<() => void>();
+  private state: InboxListState = {
+    status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0,
+  };
+
+  constructor(
+    private readonly boxes: readonly FollowupMailbox[],
+    private readonly input: { folder: MailFolder; query?: string; filters?: MailFilters },
+    /** Told about the conversations each time some are put in the list, and when their read began. */
+    private readonly onRead?: (items: readonly InboxItem[], startedAt: number) => void,
+  ) {
+    this.reading = this.fresh();
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  readonly snapshot = () => this.state;
+
+  /** Reads the first page again and shows it from the top. */
+  readonly load = async () => {
+    this.stop();
+    const { signal } = this.controller;
+    this.reading = this.fresh();
+    this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
+    const { reading } = this;
+    const current = () => !signal.aborted && reading === this.reading;
+    try {
+      await this.pull(reading, signal, () => {
+        if (current()) this.publish({ status: "ready", checkedAt: reading.startedAt, filling: this.more() });
+      });
+      if (!current()) return;
+      this.publish({ status: "ready", filling: false });
+      this.readAhead();
+    } catch (error) {
+      if (!current()) return;
+      // What is shown stays, and Next goes on from where it ends.
+      if (reading.pages.length) return this.publish({ filling: false });
+      this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : navigator.onLine === false ? "offline" : "failed" });
+    }
+  };
+
+  readonly next = async () => {
+    const { page, filling, turning, hasNext } = this.state;
+    if (filling || turning || !hasNext) return;
+    if (!this.reading.pages[page + 1]) {
+      const { signal } = this.controller;
+      const { reading } = this;
+      this.set({ turning: true, turnFailed: false });
+      const arrived = await (this.ahead ?? this.readAhead(true));
+      if (signal.aborted || reading !== this.reading) return;
+      this.set({ turning: false });
+      if (!arrived) {
+        // Nothing more to show is the end of the list; a read that did not come can be asked for again.
+        this.publish({ turnFailed: this.more() });
+        return;
+      }
+    }
+    this.publish({ page: page + 1, turnFailed: false });
+    this.readAhead();
+  };
+
+  readonly previous = () => {
+    if (this.state.page > 0) this.publish({ page: this.state.page - 1, turnFailed: false });
+  };
+
+  /** Looks for newer mail without touching what is on screen. */
+  readonly check = async () => {
+    if (this.state.status !== "ready" || this.state.page > 0 || this.state.filling || this.checking) return;
+    const { signal } = this.controller;
+    const current = this.reading;
+    const candidate = this.fresh();
+    this.checking = true;
+    try {
+      await this.pull(candidate, signal);
+    } catch {
+      return; // The list on screen is still good. The next check tries again.
+    } finally {
+      this.checking = false;
+    }
+    if (signal.aborted || current !== this.reading || this.state.page > 0) return;
+    this.set({ checkedAt: candidate.startedAt });
+    const waiting = (candidate.pages[0] ?? []).filter((item) => !current.seen.has(item.source)).length;
+    if (waiting) {
+      this.newer = candidate;
+      this.set({ waiting });
+      return;
+    }
+    // The same conversations in the same places: only what was read or starred elsewhere can differ.
+    const places = (rows: readonly InboxItem[] = []) => rows.map((item) => item.source).join();
+    if (places(candidate.pages[0]) !== places(current.pages[0])) return;
+    current.pages[0] = candidate.pages[0] ?? [];
+    current.streams.forEach((stream, index) => { stream.unread = candidate.streams[index]!.unread; });
+    this.onRead?.(current.pages[0], candidate.startedAt);
+    this.publish({});
+  };
+
+  /** Shows the mail that was waiting, from the top. */
+  readonly showWaiting = () => {
+    if (this.newer) this.adopt(this.newer, 0);
+  };
+
+  /** Reads the list again up to this page, and leaves what is on screen until that has arrived. */
+  readonly reload = async (page = this.state.page): Promise<boolean> => {
+    const { signal } = this.controller;
+    const current = this.reading;
+    const candidate = this.fresh();
+    try {
+      while (candidate.pages.length <= page && await this.pull(candidate, signal));
+    } catch {
+      return false;
+    }
+    if (signal.aborted || current !== this.reading) return true;
+    this.adopt(candidate, Math.min(page, candidate.pages.length - 1));
+    return true;
+  };
+
+  readonly stop = () => {
+    this.controller.abort();
+    this.controller = new AbortController();
+    this.ahead = null;
+    this.newer = null;
+  };
+
+  private adopt(reading: Reading, page: number) {
+    this.reading = reading;
+    this.newer = null;
+    this.ahead = null;
+    this.onRead?.(reading.pages.flat(), reading.startedAt);
+    this.publish({ status: "ready", checkedAt: reading.startedAt, page, waiting: 0, filling: false, turning: false, turnFailed: false });
+    this.readAhead();
+  }
+
+  private fresh(): Reading {
+    return {
+      streams: this.boxes.map((box) => ({ box, rows: [], cursor: null, started: false, total: null, unread: null, failed: false })),
+      pages: [], seen: new Set(), startedAt: Date.now(),
+    };
+  }
+
+  private more() {
+    return this.reading.streams.some((stream) => !stream.failed && (stream.rows.length > 0 || stream.cursor !== null));
+  }
+
+  private set(change: Partial<InboxListState>) {
+    this.state = { ...this.state, ...change };
+    for (const listener of this.listeners) listener();
+  }
+
+  private publish(change: Partial<InboxListState>) {
+    const { streams, pages } = this.reading;
+    const page = change.page ?? this.state.page;
+    // One mailbox that gave no number leaves the sum unknown.
+    const sum = (counts: (number | null)[]) => (counts.some((count) => count === null) ? null : counts.reduce<number>((all, count) => all + count!, 0));
+    this.set({
+      ...change,
+      pages: [...pages],
+      hasNext: Boolean(pages[page + 1]) || this.more(),
+      total: sum(streams.map((stream) => (stream.failed ? null : stream.total))),
+      unreadTotal: sum(streams.map((stream) => (stream.failed ? null : stream.unread))),
+      unread: streams.filter((stream) => stream.failed).map((stream) => stream.box),
+    });
+  }
+
+  /** Reads the page after the current one, once. Resolves to whether there is one. */
+  private readAhead(asked = false): Promise<boolean> {
+    if (this.reading.pages[this.state.page + 1] || !this.more()) return Promise.resolve(Boolean(this.reading.pages[this.state.page + 1]));
+    const { signal } = this.controller;
+    const { reading } = this;
+    const run = this.pull(reading, signal).then(
+      (found) => found,
+      async (error: unknown) => {
+        // The place in the mailbox lapsed: only the first page can be read again.
+        if (asked && error instanceof MailPageExpiredError && !signal.aborted) await this.reload(0);
+        return false;
+      },
+    ).then((found) => {
+      if (this.ahead === run) this.ahead = null;
+      if (!signal.aborted && reading === this.reading && !this.state.turning) this.publish({});
+      return found;
+    });
+    this.ahead = run;
+    return run;
+  }
+
+  /** Adds one page to a reading, the first one in two parts. False when the mailboxes hold nothing more. */
+  private async pull(reading: Reading, signal: AbortSignal, shown?: () => void): Promise<boolean> {
+    if (reading.pages.length) return this.take(reading, MAIL_PAGE_SIZE, signal);
+    await this.take(reading, FIRST_ROWS, signal);
+    shown?.();
+    await this.take(reading, MAIL_PAGE_SIZE - reading.pages[0]!.length, signal, true);
+    return true;
+  }
+
+  /** Puts up to `size` conversations on a new page, or under those of the last one. */
+  private async take(reading: Reading, size: number, signal: AbortSignal, under = false): Promise<boolean> {
+    const merged = reading.streams.length > 1;
+    // A merged page is right only when every mailbox has enough waiting to fill it, or has no more.
+    const enough = merged ? size : 1;
+    const behind = reading.streams.filter((stream) => !stream.failed && stream.rows.length < enough && (!stream.started || stream.cursor !== null));
+    const results = await Promise.allSettled(behind.map((stream) => this.fill(reading, stream, enough, size, signal)));
+    signal.throwIfAborted();
+    const errors = results.flatMap((result, index) => {
+      if (result.status === "fulfilled") return [];
+      behind[index]!.failed = true;
+      return [result.reason as unknown];
+    });
+    const whole = errors.find((error) => error instanceof MailInboxNotAvailableError || error instanceof MailPageExpiredError);
+    const rows = reading.streams.flatMap((stream) => stream.rows);
+    if (whole || (!rows.length && errors.length && errors.length === behind.length)) {
+      // Nothing was shown from this read, so the same read can be asked for again.
+      for (const stream of behind) stream.failed = false;
+      throw whole ?? errors[0];
+    }
+    const page = (merged ? rows.sort(newestFirst) : rows).slice(0, size);
+    const used = new Set(page);
+    for (const stream of reading.streams) stream.rows = stream.rows.filter((item) => !used.has(item));
+    if (!page.length && reading.pages.length) return false;
+    if (under) reading.pages.push([...reading.pages.pop()!, ...page]);
+    else reading.pages.push(page);
+    if (reading === this.reading) this.onRead?.(page, reading.startedAt);
+    return true;
+  }
+
+  private async fill(reading: Reading, stream: Stream, enough: number, size: number, signal: AbortSignal) {
+    do {
+      const page = await MailInboxService.page(stream.box, { ...this.input, cursor: stream.cursor, ...(size < MAIL_PAGE_SIZE && { limit: size }) }, signal);
+      signal.throwIfAborted();
+      const items = page.items.filter((row) => !reading.seen.has(row.source)).map((row) => ({ ...row, box: stream.box }));
+      for (const item of items) reading.seen.add(item.source);
+      stream.rows.push(...items);
+      stream.cursor = page.next_cursor;
+      if (!stream.started) { stream.total = page.total; stream.unread = page.unread ?? null; }
+      stream.started = true;
+    } while (stream.rows.length < enough && stream.cursor !== null);
+  }
+}

@@ -1,0 +1,743 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expectMailPlace, goToMail, mailMenu, openMailMenu } from "@/__tests__/utils/mail-places";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useState } from "react";
+
+import { MailInbox, type MailInboxProps } from "@/components/gmail/mail-inbox";
+import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
+import type { MailInboxAction, MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
+import { MailChangePermissionError, MailInboxNotAvailableError, MailOutcomeUnknownError, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
+import { unwindBackLayer } from "@/lib/navigation/back-layers";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
+const mail = vi.hoisted(() => ({ page: vi.fn(), act: vi.fn(), conversation: vi.fn(), conversationAhead: vi.fn(), folderCounts: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }) }));
+vi.mock("@/lib/services/mail-inbox-service", async (original) => ({
+  ...await original<typeof import("@/lib/services/mail-inbox-service")>(), MailInboxService: { page: mail.page, act: mail.act },
+}));
+vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: { conversation: mail.conversation, conversationAhead: mail.conversationAhead, folderCounts: mail.folderCounts } }));
+vi.mock("@/lib/capacitor/native-feedback", () => ({ nativeFeedbackToast: mail.toast }));
+
+const work = { account: "account-work", connection: "grant-work", address: "work@example.test" };
+const home = { account: "account-home", connection: "grant-home", address: "home@example.test" };
+const newest = Date.parse("2026-12-20T12:00:00Z");
+
+/** Made-up mail, newest first: row `n` of a mailbox is `n` minutes old, offset so two mailboxes interleave. */
+function rowsOf(name: string, count: number, offset = 0): MailInboxRow[] {
+  return Array.from({ length: count }, (_, index) => ({
+    source: `ms1.${name}-${String(index).padStart(20, "0")}`, thread_ref: `${name}-${index}`, subject: `${name} subject ${index + 1}`,
+    sender: `Sender ${index + 1}`, preview: `Preview ${index + 1}`, received_at: new Date(newest - (index * 60 + offset) * 1000).toISOString(),
+    unread: index === 0, starred: false, has_attachment: index === 1, message_count: index === 2 ? 4 : 1,
+  }));
+}
+function serve(mailboxes: Record<string, MailInboxRow[]>) {
+  mail.page.mockImplementation(async (box: typeof work, { cursor }: { cursor?: string | null }): Promise<MailInboxPage> => {
+    const rows = mailboxes[box.account]!;
+    const from = Number(cursor ?? 0);
+    return { items: rows.slice(from, from + 50), next_cursor: from + 50 < rows.length ? String(from + 50) : null, total: rows.length };
+  });
+}
+const confirmAll = async (_box: unknown, action: MailInboxAction, sources: readonly string[]) => ({ action, done: [...sources], failed: [] });
+const onReply = vi.fn();
+const onCompose = vi.fn();
+const onAllowChanges = vi.fn();
+const show = (boxes = [work]) => render(<MailInbox boxes={boxes} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />);
+const row = (name: RegExp) => screen.getByRole("button", { name });
+const subjects = () => within(screen.getByRole("list", { name: "Conversations" })).getAllByRole("listitem").map((item) => /[a-z]+ subject \d+/.exec(item.textContent!)![0]);
+const tool = (subject: string, name: string) => within(screen.getByRole("group", { name: `Actions for ${subject}` })).getByRole("button", { name });
+const undo = () => (mail.toast.mock.lastCall![1] as { action: { onClick: () => void } }).action.onClick();
+
+beforeEach(() => {
+  serve({ [work.account]: rowsOf("work", 120), [home.account]: rowsOf("home", 60, 30) });
+  mail.act.mockImplementation(confirmAll);
+  mail.folderCounts.mockResolvedValue({ inbox: null, drafts: 2 });
+  mail.conversation.mockImplementation(async (_box: unknown, source: string) => ({ truncated: false, items: [
+    { source, subject: "work subject 1", sender: "Sender 1", body: "The whole letter.", body_truncated: false, files: [], received_at: "2026-12-20T12:00:00Z" },
+  ] }));
+});
+afterEach(() => { cleanup(); for (const mock of [mail.page, mail.act, mail.conversation, mail.folderCounts]) mock.mockReset(); vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
+
+it("reads an email ahead when the owner reaches for its row", async () => {
+  show();
+  const first = await screen.findByRole("button", { name: /work subject 1,/ });
+  expect(mail.conversationAhead).not.toHaveBeenCalled();
+  fireEvent.pointerDown(first);
+  expect(mail.conversationAhead).toHaveBeenCalledExactlyOnceWith(work, expect.stringContaining("ms1.work-"));
+});
+
+describe("Compose from the Inbox", () => {
+  it.each([["one mailbox", [work]], ["All Mail", [work, home]]])("asks for a new email in One with %s, and never opens Gmail", async (_, boxes) => {
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    show(boxes);
+    fireEvent.click(await screen.findByRole("button", { name: "Compose" }));
+    expect(onCompose).toHaveBeenCalledTimes(1);
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Places in Mail", () => {
+  function Sections(props: Partial<MailInboxProps> & { start?: MailPlace }) {
+    const [section, setSection] = useState<MailPlace>(props.start ?? "inbox");
+    return <MailInbox boxes={[work]} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} {...props} />;
+  }
+  const names: Record<string, string> = { inbox: "work", important: "vital", promotions: "offer", sent: "sent", all: "draft" };
+  /** Each folder holds its own made-up mail, and says which one was asked for. */
+  const folders = (counts: Record<string, number> = {}) => mail.page.mockImplementation(async (_box, { folder, cursor }) => {
+    const rows = rowsOf(names[folder]!, counts[folder] ?? 60);
+    const from = Number(cursor ?? 0);
+    return { items: rows.slice(from, from + 50), next_cursor: from + 50 < rows.length ? String(from + 50) : null, total: folder === "inbox" ? rows.length : null, unread: folder === "inbox" ? 12 : null };
+  });
+  const filter = (name: string | RegExp) => within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name });
+  const asked = () => mail.page.mock.calls.filter(([, input]) => !input.cursor).map(([, input]) => input.query ? `${input.folder} ${input.query}` : input.folder);
+  beforeEach(() => { folders(); window.history.replaceState(null, "", "/one/gmail"); });
+
+  it("opens every list from the menu, Main being the whole Inbox, reads only what is opened, and never has two rows of tabs", async () => {
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    expect(asked()).toEqual(["inbox"]);
+    expect(mailMenu()).toHaveAccessibleName("Main. Choose a list");
+    const oneRowOfTabs = () => expect(screen.getAllByRole("tablist").map((list) => list.getAttribute("aria-label"))).toEqual(["Mail"]);
+    oneRowOfTabs();
+    expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+    for (const [name, first] of [["Important", "vital"], ["Promotions", "offer"], ["Sent", "sent"], ["Drafts", "draft"]] as const) {
+      goToMail(name);
+      expectMailPlace(name);
+      oneRowOfTabs();
+      expect(await screen.findByText(`${first} subject 1`)).toBeVisible();
+      expect(screen.queryByText("work subject 1")).toBeNull();
+    }
+    expect(asked()).toEqual(["inbox", "important", "promotions", "sent", "all in:drafts"]);
+  });
+
+  it("changes nothing in Gmail when places and filters are opened", async () => {
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    for (const name of ["Important", "Promotions", "Sent", "Drafts", "Overview", "Follow-ups", "Inbox"]) { goToMail(name); await act(async () => undefined); }
+    goToMail("Sent");
+    fireEvent.click(filter("Has attachment"));
+    await act(async () => undefined);
+    expect(mail.act).not.toHaveBeenCalled();
+  });
+
+  it("shows no list, filters, search or Compose over Overview and Follow-ups", async () => {
+    render(<Sections start="overview" />);
+    for (const name of ["Overview", "Follow-ups"]) {
+      goToMail(name);
+      expect(screen.queryByRole("list", { name: "Conversations" })).toBeNull();
+      expect(screen.getAllByRole("tablist")).toHaveLength(1);
+      expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Search mail" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Compose" })).toBeNull();
+    }
+    await act(async () => undefined);
+  });
+
+  it("narrows Sent on the server, keeps the filters while elsewhere, and clears them with one press", async () => {
+    render(<Sections start="sent" />);
+    await screen.findByText("sent subject 1");
+    fireEvent.click(filter("Has attachment"));
+    await waitFor(() => expect(mail.page.mock.lastCall![1]).toMatchObject({ folder: "sent", filters: { attachment: true } }));
+    fireEvent.click(filter("To"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name or email address" }), { target: { value: '"Maya" \\Rao' } });
+    fireEvent.submit(screen.getByRole("textbox", { name: "Name or email address" }).closest("form")!);
+    await waitFor(() => expect(mail.page.mock.lastCall![1].filters).toEqual({ attachment: true, to: { name: "Maya Rao", address: "Maya Rao" } }));
+    // Who someone writes to is private, so only the attachment is in the address.
+    expect(window.location.search).toBe("?attachment=1");
+    await screen.findByText("sent subject 1");
+    const reads = mail.page.mock.calls.length;
+    goToMail("Inbox");
+    expect(window.location.search).toBe("");
+    goToMail("Sent");
+    expect(filter("To Maya Rao. Change")).toBeVisible();
+    expect(screen.getByText("sent subject 1")).toBeVisible();
+    fireEvent.click(filter("Clear"));
+    expect(filter("Has attachment")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(window.location.search).toBe("");
+    await act(async () => undefined);
+    // The whole list was kept, so nothing was read again.
+    expect(mail.page.mock.calls.length).toBe(reads);
+  });
+
+  it("chooses a time, and Back clears the filters before it leaves", async () => {
+    render(<Sections start="drafts" />);
+    await screen.findByText("draft subject 1");
+    fireEvent.keyDown(filter("Any time. Change"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Last 30 days" }));
+    await waitFor(() => expect(mail.page.mock.lastCall![1]).toMatchObject({ query: "in:drafts", filters: { days: 30 } }));
+    expect(window.location.search).toBe("?days=30");
+    act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+    expect(filter("Any time. Change")).toBeVisible();
+  });
+
+  it("opens filters from the address, and says which are on when nothing matches", async () => {
+    window.history.replaceState(null, "", "/one/gmail?workspace=sent&days=7&attachment=1");
+    folders({ sent: 0 });
+    render(<Sections start="sent" />);
+    expect(await screen.findByText("No sent emails. Filters on: Last 7 days, Has attachment.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByText("No sent emails.")).toBeVisible();
+  });
+
+  it("marks a draft as one, and says when it has no subject", async () => {
+    mail.page.mockImplementation(async () => ({ items: [{ ...rowsOf("draft", 1)[0]!, subject: "", to: "Maya Rao" }], next_cursor: null, total: null }));
+    render(<Sections start="drafts" onDraft={vi.fn()} />);
+    const draft = await screen.findByRole("button", { name: /Draft, To: Maya Rao, No subject/ });
+    expect(draft).toHaveTextContent("Draft");
+  });
+
+  it("keeps each section's list and page, and shows it again without reading", async () => {
+    render(<Sections />);
+    await screen.findByText("1 to 50 of 60");
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    await screen.findByText("51 to 60 of 60");
+    goToMail("Important");
+    await screen.findByText("vital subject 1");
+    const reads = asked().length;
+    goToMail("Inbox");
+    expect(screen.getByText("51 to 60 of 60")).toBeVisible();
+    goToMail("Important");
+    expect(screen.getByText("vital subject 1")).toBeVisible();
+    expect(asked()).toHaveLength(reads);
+  });
+
+  it("says a section needs an update without breaking the Inbox", async () => {
+    const answer = mail.page.getMockImplementation()!;
+    mail.page.mockImplementation(async (box, input, signal) => { if (input.folder === "promotions") throw new MailInboxNotAvailableError(); return answer(box, input, signal); });
+    render(<Sections start="promotions" />);
+    expect(await screen.findByText("Your agent needs an update to show Promotions.")).toBeVisible();
+    goToMail("Inbox");
+    expect(await screen.findByText("work subject 1")).toBeVisible();
+  });
+
+  it.each([["important", "Nothing important in your inbox."], ["promotions", "No promotions in your inbox."], ["sent", "No sent emails."], ["drafts", "No drafts."]] as const)("says so when %s is empty", async (start, copy) => {
+    folders({ important: 0, promotions: 0, sent: 0, all: 0 });
+    render(<Sections start={start} />);
+    expect(await screen.findByText(copy)).toBeVisible();
+  });
+
+  it("searches all mail and returns to the section it was asked from", async () => {
+    render(<Sections start="sent" />);
+    await screen.findByText("sent subject 1");
+    const box = screen.getByRole("combobox", { name: "Search mail" });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "lunch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "Search results" })).toBeVisible();
+    // Results come from all mail, so no section is the one shown.
+    expect(mailMenu()).toHaveAccessibleName("Results. Choose a list");
+    expect(asked().at(-1)).toMatch(/^all .*lunch/);
+    act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+    expectMailPlace("Sent");
+    expect(screen.getByText("sent subject 1")).toBeVisible();
+  });
+
+  it("leaves an open email with Back, and starts another section from its list", async () => {
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    fireEvent.click(row(/work subject 1,/));
+    expect(await screen.findByRole("article", { name: "Opened email" })).toBeVisible();
+    // The banner and its controls belong to the list, not to the email read from it.
+    expect(screen.queryByRole("combobox", { name: "Search mail" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Inbox" }));
+    expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
+    fireEvent.click(row(/work subject 1,/));
+    goToMail("Overview");
+    goToMail("Sent");
+    expect(await screen.findByText("sent subject 1")).toBeVisible();
+    expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
+  });
+
+  it("keeps an archived conversation in Sent, and drops it from the parts of the Inbox", async () => {
+    mail.page.mockImplementation(async () => ({ items: rowsOf("work", 3), next_cursor: null, total: 3, unread: 1 }));
+    render(<Sections />);
+    await screen.findByText("work subject 2");
+    fireEvent.click(tool("work subject 2", "Archive"));
+    goToMail("Important");
+    await screen.findByText("work subject 1");
+    expect(screen.queryByText("work subject 2")).toBeNull();
+    goToMail("Sent");
+    expect(await screen.findByText("work subject 2")).toBeVisible();
+  });
+
+  it("offers only what fits mail the owner wrote", async () => {
+    render(<Sections start="sent" />);
+    await screen.findByText("sent subject 1");
+    const names = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(names("Actions for sent subject 1")).toEqual(["Reply", "Delete"]);
+    goToMail("Drafts");
+    await screen.findByText("draft subject 1");
+    expect(names("Actions for draft subject 1")).toEqual(["Delete"]);
+    expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Star draft subject 1" })).toBeVisible();
+  });
+
+  it("opens a draft in One, and reads Drafts again once it was saved or sent", async () => {
+    const onDraft = vi.fn();
+    const view = render(<Sections start="drafts" onDraft={onDraft} />);
+    await screen.findByText("draft subject 1");
+    fireEvent.click(row(/draft subject 1,/));
+    expect(onDraft).toHaveBeenCalledWith(expect.objectContaining({ subject: "draft subject 1", box: work }), false, expect.any(Function));
+    expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
+    const [lists, counts] = [mail.page.mock.calls.length, mail.folderCounts.mock.calls.length];
+    view.rerender(<Sections start="drafts" onDraft={onDraft} draftsChanged={1} />);
+    await waitFor(() => expect(mail.page.mock.calls.length).toBe(lists + 1));
+    expect(mail.folderCounts.mock.calls.length).toBe(counts + 1);
+  });
+
+  it("asks for one draft to be deleted, and never moves it to Trash by itself", async () => {
+    const onDraft = vi.fn();
+    render(<Sections start="drafts" onDraft={onDraft} />);
+    await screen.findByText("draft subject 1");
+    fireEvent.click(tool("draft subject 2", "Delete"));
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ subject: "draft subject 2", box: work }), true, expect.any(Function));
+    expect(mail.act).not.toHaveBeenCalled();
+    expect(screen.getByText("draft subject 2")).toBeVisible();
+  });
+
+  it.each([
+    ["the next row", 3, 2, "draft subject 3"], ["the row before it when it was the last", 2, 2, "draft subject 1"], ["the heading when none is left", 1, 1, "Drafts"],
+  ] as const)("gives the focus to %s after a draft is deleted", async (_name, count, gone, next) => {
+    const left = rowsOf("draft", count).filter((_row, index) => index !== gone - 1);
+    let deleted = false;
+    mail.page.mockImplementation(async () => ({ items: deleted ? left : rowsOf("draft", count), next_cursor: null, total: null }));
+    const onDraft = vi.fn();
+    const view = render(<Sections start="drafts" onDraft={onDraft} />);
+    await screen.findByText(`draft subject ${gone}`);
+    const button = tool(`draft subject ${gone}`, "Delete");
+    button.focus();
+    fireEvent.click(button);
+    // The window closed first: the focus went back to the row, and then the row left the list.
+    const back = onDraft.mock.calls[0]![2] as () => HTMLElement | null;
+    expect(back()).toBe(button);
+    deleted = true;
+    view.rerender(<Sections start="drafts" onDraft={onDraft} draftsChanged={1} />);
+    await waitFor(() => expect(screen.queryByText(`draft subject ${gone}`)).toBeNull());
+    const landing = next === "Drafts" ? screen.getByRole("heading", { name: "Drafts" }) : screen.getByRole("button", { name: new RegExp(`${next},`) });
+    expect(landing).toHaveFocus();
+    // The row left first: the window is given the same place.
+    expect(back()).toBe(landing);
+  });
+
+  it("opens a draft found by a search in One, like in Drafts, and searches again once it changed", async () => {
+    const onDraft = vi.fn();
+    mail.page.mockImplementation(async (_box, { folder }) => ({ items: rowsOf(names[folder]!, 2).map((item, index) => ({ ...item, draft: folder === "all" && index === 0 })), next_cursor: null, total: null }));
+    const view = render(<Sections onDraft={onDraft} />);
+    await screen.findByText("work subject 1");
+    const box = screen.getByRole("combobox", { name: "Search mail" });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "hall" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const found = await screen.findByRole("button", { name: /^(Unread, )?Draft, .*draft subject 1,/ });
+    expect(found).toHaveTextContent(/^Draft/);
+    expect(screen.getByRole("button", { name: /draft subject 2,/ })).not.toHaveAccessibleName(/Draft, /);
+    fireEvent.click(found);
+    expect(onDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ subject: "draft subject 1" }), false, expect.any(Function));
+    expect(screen.queryByRole("article", { name: "Opened email" })).toBeNull();
+    const searches = () => mail.page.mock.calls.filter(([, { folder }]) => folder === "all").length;
+    const before = searches();
+    view.rerender(<Sections onDraft={onDraft} draftsChanged={1} />);
+    await waitFor(() => expect(searches()).toBe(before + 1));
+    fireEvent.click(screen.getByRole("button", { name: /draft subject 2,/ }));
+    expect(await screen.findByRole("article", { name: "Opened email" })).toBeVisible();
+  });
+
+  it("keeps drafts found by a search out of every group action", async () => {
+    mail.page.mockImplementation(async (_box, { folder }) => ({ items: rowsOf(names[folder]!, 3).map((item, index) => ({ ...item, draft: folder === "all" && index === 0 })), next_cursor: null, total: null }));
+    render(<Sections onDraft={vi.fn()} />);
+    await screen.findByText("work subject 1");
+    const box = screen.getByRole("combobox", { name: "Search mail" });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "hall" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const draft = await screen.findByRole("button", { name: /Draft, .*draft subject 1,/ });
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    expect(draft).toHaveAttribute("aria-disabled", "true");
+    expect(draft).not.toHaveAttribute("aria-pressed");
+    fireEvent.click(draft);
+    expect(screen.getByText("0 selected")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(screen.getByText("2 selected")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
+    fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mail.act).toHaveBeenCalledOnce());
+    expect(mail.act.mock.calls[0]![1]).toBe("trash");
+    expect(mail.act.mock.calls[0]![2]).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /Draft, .*draft subject 1,/ })).not.toHaveAttribute("aria-disabled");
+    // Only the draft is left: there is nothing to choose.
+    expect(screen.getByRole("button", { name: "Select" })).toBeDisabled();
+  });
+
+  it("says how many are unread and when it last looked, and counts what is read here", async () => {
+    render(<Sections />);
+    expect(await screen.findByRole("heading", { name: "12 unread in your inbox" })).toBeVisible();
+    expect(screen.getByText(/^Checked \d/)).toBeVisible();
+    fireEvent.click(tool("work subject 1", "Mark read"));
+    expect(screen.getByRole("heading", { name: "11 unread in your inbox" })).toBeVisible();
+    const reads = mail.page.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Check for new mail" }));
+    await waitFor(() => expect(mail.page.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it("makes up no number when an older agent gives none", async () => {
+    serve({ [work.account]: rowsOf("work", 3) });
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    expect(screen.getByRole("heading", { name: "Your inbox" })).toBeVisible();
+  });
+
+  it("counts drafts, and says nothing when the count did not come", async () => {
+    const view = render(<Sections />);
+    await screen.findByText("work subject 1");
+    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts, 2");
+    view.unmount();
+    mail.folderCounts.mockRejectedValue(new Error("synthetic"));
+    render(<Sections />);
+    await screen.findByText("work subject 1");
+    expect(openMailMenu().at(-1)).toHaveAccessibleName("Drafts");
+  });
+
+  it("writes in One when it can", async () => {
+    const onCompose = vi.fn();
+    render(<Sections onCompose={onCompose} boxes={[work, home]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Compose" }));
+    expect(onCompose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Inbox pages", () => {
+  it("shows 50 at a time, has the next page ready, and keeps the pages it has seen", async () => {
+    show();
+    expect(await screen.findByText("1 to 50 of 120")).toBeVisible();
+    expect(subjects()).toHaveLength(50);
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Go to previous page" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect(await screen.findByText("51 to 100 of 120")).toBeVisible();
+    expect(subjects()[0]).toBe("work subject 51");
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(3));
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect(await screen.findByText("101 to 120 of 120")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Go to next page" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Go to previous page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Go to previous page" }));
+    expect(await screen.findByText("1 to 50 of 120")).toBeVisible();
+    expect(mail.page).toHaveBeenCalledTimes(3);
+  });
+
+  it("stays on the page and offers another try when the next one does not come", async () => {
+    show();
+    await screen.findByText("1 to 50 of 120");
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    await screen.findByText("51 to 100 of 120");
+    cleanup();
+    serve({ [work.account]: rowsOf("work", 120) });
+    const answer = mail.page.getMockImplementation()!;
+    let broken = true;
+    mail.page.mockImplementation(async (box, input, signal) => {
+      if (input.cursor && broken) throw new Error("synthetic");
+      return answer(box, input, signal);
+    });
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect(await screen.findByText("Couldn’t load the next page.")).toBeVisible();
+    expect(subjects()[0]).toBe("work subject 1");
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("51 to 100 of 120")).toBeVisible();
+  });
+
+  it("starts again from the first page, quietly, when its place in the mailbox lapsed", async () => {
+    const answer = mail.page.getMockImplementation()!;
+    let lapsed = true;
+    mail.page.mockImplementation(async (box, input, signal) => {
+      if (input.cursor && lapsed) throw new MailPageExpiredError();
+      return answer(box, input, signal);
+    });
+    show();
+    await screen.findByText("1 to 50 of 120");
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    await waitFor(() => expect(mail.page.mock.calls.length).toBeGreaterThanOrEqual(5));
+    expect(screen.getByText("1 to 50 of 120")).toBeVisible();
+    expect(screen.queryByText("Couldn’t load the next page.")).toBeNull();
+    lapsed = false;
+    fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+    expect(await screen.findByText("51 to 100 of 120")).toBeVisible();
+  });
+
+  it("calls the owner Me on mail they sent", async () => {
+    serve({ [work.account]: rowsOf("work", 1).map((item) => ({ ...item, sender: "Neha", sender_address: "Work@example.test" })) });
+    show();
+    expect(await screen.findByRole("button", { name: /^Unread, Me, work subject 1/ })).toBeVisible();
+  });
+
+  it("names who the owner wrote to when the agent says so", async () => {
+    serve({ [work.account]: rowsOf("work", 1).map((item) => ({ ...item, sender_address: "Work@example.test", to: "Bo" })) });
+    show();
+    expect(await screen.findByRole("button", { name: /^Unread, To: Bo, work subject 1/ })).toBeVisible();
+  });
+
+  it("merges mailboxes by date, names each row's mailbox, and leaves nothing out between pages", async () => {
+    show([work, home]);
+    expect(await screen.findByText("1 to 50 of 180")).toBeVisible();
+    expect(subjects().slice(0, 4)).toEqual(["work subject 1", "home subject 1", "work subject 2", "home subject 2"]);
+    expect(row(/Sender 1, home subject 1.*home@example\.test/)).toBeVisible();
+    const seen = subjects();
+    for (const range of ["51 to 100 of 180", "101 to 150 of 180", "151 to 180 of 180"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
+      await screen.findByText(range);
+      seen.push(...subjects());
+    }
+    expect(new Set(seen).size).toBe(180);
+  });
+
+  it("names a mailbox that fails and still shows the others", async () => {
+    const answer = mail.page.getMockImplementation()!;
+    mail.page.mockImplementation(async (box, input, signal) => { if (box === home) throw new Error("synthetic"); return answer(box, input, signal); });
+    show([work, home]);
+    expect(await screen.findByText("Couldn’t load home@example.test.")).toBeVisible();
+    expect(subjects()[1]).toBe("work subject 2");
+    // The length of a list with a mailbox missing is not known.
+    expect(screen.getByText("1 to 50")).toBeVisible();
+  });
+
+  it.each([
+    ["an empty inbox", async () => ({ items: [], next_cursor: null, total: 0 }), "Your inbox is empty."],
+    ["a failed read", async () => { throw new Error("synthetic secret"); }, "Couldn’t load your inbox."],
+    ["an older private agent", async () => { throw new MailInboxNotAvailableError(); }, "Your agent needs an update to show your inbox."],
+  ])("says what happened for %s", async (_name, answer, copy) => {
+    mail.page.mockImplementation(answer);
+    show();
+    expect(await screen.findByText(copy)).toBeVisible();
+    expect(document.body.textContent).not.toContain("synthetic secret");
+  });
+
+  it("says when the device is offline and loads once it is back", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const answer = mail.page.getMockImplementation()!;
+    mail.page.mockRejectedValue(new Error("offline"));
+    show();
+    expect(await screen.findByText(/You’re offline/)).toBeVisible();
+    online.mockReturnValue(true);
+    mail.page.mockImplementation(answer);
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(await screen.findByText("1 to 50 of 120")).toBeVisible();
+  });
+
+  it("holds newer mail back until it is asked for", async () => {
+    show();
+    await screen.findByText("1 to 50 of 120");
+    const fresh = { ...rowsOf("fresh", 1)[0]!, received_at: "2026-12-20T13:00:00Z" };
+    serve({ [work.account]: [fresh, ...rowsOf("work", 120)] });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    const waiting = await screen.findByRole("button", { name: "1 new email" });
+    expect(subjects()[0]).toBe("work subject 1");
+    fireEvent.click(waiting);
+    expect(subjects()[0]).toBe("fresh subject 1");
+    expect(screen.queryByRole("button", { name: "1 new email" })).toBeNull();
+  });
+
+  it("drops every email when the vault session changes", async () => {
+    show();
+    await screen.findByText("work subject 1");
+    mail.page.mockImplementation(() => new Promise(() => undefined));
+    act(advanceVaultSessionEpoch);
+    expect(screen.queryByText("work subject 1")).toBeNull();
+  });
+});
+
+describe("Inbox actions", () => {
+  it("archives at once, leaves the other rows where they were, and puts the row back with Undo", async () => {
+    let finish!: () => void;
+    mail.act.mockImplementationOnce((_box, action, sources) => new Promise((resolve) => { finish = () => resolve({ action, done: [...sources], failed: [] }); }));
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(tool("work subject 3", "Archive"));
+    expect(subjects().slice(0, 4)).toEqual(["work subject 1", "work subject 2", "work subject 4", "work subject 5"]);
+    expect(subjects()).toHaveLength(49);
+    expect(screen.getByText("1 to 49 of 119")).toBeVisible();
+    expect(mail.toast).toHaveBeenLastCalledWith("Archived", expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }));
+    act(undo);
+    expect(subjects()[2]).toBe("work subject 3");
+    // Undo waits for Gmail's answer to the first change, so the two can never cross.
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(1));
+    await act(async () => finish());
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(2));
+    expect(mail.act.mock.calls[1]!.slice(0, 3)).toEqual([work, "unarchive", [rowsOf("work", 3)[2]!.source]]);
+  });
+
+  it.each([
+    ["a refusal", async () => { throw new Error("synthetic"); }, "Couldn’t delete this email. Back in the list."],
+    ["a lost answer", async () => { throw new MailOutcomeUnknownError(); }, "Couldn’t confirm this change. Check Gmail."],
+  ])("puts the row back and says so after %s", async (_name, answer, copy) => {
+    mail.act.mockImplementationOnce(answer);
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(tool("work subject 2", "Delete"));
+    expect(subjects()[1]).toBe("work subject 3");
+    await waitFor(() => expect(mail.toast.error).toHaveBeenCalledWith(copy, expect.objectContaining({ action: undefined })));
+    expect(subjects()[1]).toBe("work subject 2");
+  });
+
+  it("reads the page again after a lost answer and never repeats the change", async () => {
+    mail.act.mockImplementationOnce(async () => { throw new MailOutcomeUnknownError(); });
+    show();
+    await screen.findByText("1 to 50 of 120");
+    await waitFor(() => expect(mail.page).toHaveBeenCalledTimes(2));
+    // Gmail did archive it, and only its list can say so.
+    serve({ [work.account]: rowsOf("work", 120).filter((_, index) => index !== 1) });
+    fireEvent.click(tool("work subject 2", "Archive"));
+    expect(await screen.findByText("1 to 50 of 119")).toBeVisible();
+    expect(subjects()[1]).toBe("work subject 3");
+    expect(mail.act).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once for permission to change mail, for the mailbox that lacks it", async () => {
+    mail.act.mockRejectedValue(new MailChangePermissionError());
+    show([work, home]);
+    await screen.findByText("1 to 50 of 180");
+    fireEvent.click(tool("home subject 1", "Archive"));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow changes" }));
+    expect(onAllowChanges).toHaveBeenCalledWith(home);
+    expect(subjects()[1]).toBe("home subject 1");
+  });
+
+  it("stars and marks read in place", async () => {
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(screen.getByRole("button", { name: "Star work subject 2" }));
+    expect(screen.getByRole("button", { name: "Star work subject 2" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(tool("work subject 1", "Mark read"));
+    expect(tool("work subject 1", "Mark unread")).toBeInTheDocument();
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["star", "mark_read"]));
+  });
+
+  it("changes several at once in one request per mailbox, and undoes exactly those", async () => {
+    show([work, home]);
+    await screen.findByText("1 to 50 of 180");
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    for (const name of [/work subject 1,/, /home subject 1,/, /work subject 2,/]) fireEvent.click(row(name));
+    expect(screen.getByText("3 selected")).toBeVisible();
+    fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Archive" }));
+    expect(subjects()[0]).toBe("home subject 2");
+    expect(mail.toast).toHaveBeenLastCalledWith("3 archived", expect.anything());
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(2));
+    expect(mail.act.mock.calls.map((call) => [call[0], call[2].length])).toEqual([[work, 2], [home, 1]]);
+    act(undo);
+    await waitFor(() => expect(mail.act).toHaveBeenCalledTimes(4));
+    expect(subjects().slice(0, 3)).toEqual(["work subject 1", "home subject 1", "work subject 2"]);
+  });
+
+  it("keeps every star while choosing", async () => {
+    show();
+    await screen.findByText("1 to 50 of 120");
+    expect(screen.getAllByRole("button", { name: /^Star / })).toHaveLength(50);
+    fireEvent.click(screen.getByRole("button", { name: "Star work subject 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    expect(screen.getAllByRole("button", { name: /^Star / })).toHaveLength(50);
+    expect(screen.getByRole("button", { name: "Star work subject 2" })).toHaveAttribute("aria-pressed", "true");
+    // A star is a star while choosing too: it never picks the row.
+    fireEvent.click(screen.getByRole("button", { name: "Star work subject 3" }));
+    expect(screen.getByText("0 selected")).toBeVisible();
+  });
+
+  it("keeps the ones Gmail refused out of a partial success", async () => {
+    mail.act.mockImplementationOnce(async (_box, action, sources) => ({ action, done: sources.slice(1), failed: sources.slice(0, 1) }));
+    show();
+    await screen.findByText("1 to 50 of 120");
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Selected emails" })).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(subjects()).toEqual(["work subject 1"]));
+    expect(mail.toast.error).toHaveBeenCalledWith("Couldn’t delete this email. Back in the list.", expect.anything());
+  });
+
+  it("swipes right to archive and left to delete, where it cannot snooze, with a finger, and lets the page scroll", async () => {
+    show();
+    await screen.findByText("1 to 50 of 120");
+    // jsdom has no PointerEvent: keep the coordinates and add the fields the handler reads.
+    const pointer = (target: Element, type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "touch" }, isPrimary: { value: true } });
+      fireEvent(target, event);
+    };
+    const swipe = (name: RegExp, dx: number, dy = 0) => {
+      const target = row(name);
+      pointer(target, "pointerdown", 200, 200);
+      pointer(target, "pointermove", 200 + dx / 2, 200 + dy / 2);
+      pointer(target, "pointermove", 200 + dx, 200 + dy);
+      pointer(target, "pointerup", 200 + dx, 200 + dy);
+      if (!dy) fireEvent.click(target);
+    };
+    swipe(/work subject 2,/, 100);
+    swipe(/work subject 3,/, -100);
+    swipe(/work subject 4,/, 50);
+    await waitFor(() => expect(mail.act.mock.calls.map((call) => call[1])).toEqual(["archive", "trash"]));
+    // A short slide is neither an action nor a tap.
+    expect(screen.queryByRole("article")).toBeNull();
+    swipe(/work subject 5,/, 20, 120);
+    expect(mail.act).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Reading and the view", () => {
+  it("opens the conversation, marks it read, offers every action, and comes back to the row", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /work subject 1,/ }));
+    expect(await screen.findByText("The whole letter.")).toBeVisible();
+    expect(mail.act.mock.calls[0]!.slice(1, 3)).toEqual(["mark_read", [rowsOf("work", 1)[0]!.source]]);
+    const actions = within(screen.getByRole("group", { name: "Email actions" }));
+    expect(actions.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Star", "Archive", "Mark unread", "Delete", "Reply"]);
+    fireEvent.click(actions.getByRole("button", { name: "Reply" }));
+    expect(onReply).toHaveBeenCalledWith(expect.objectContaining({ source: rowsOf("work", 1)[0]!.source, box: work }));
+    act(() => { expect(unwindBackLayer("/one/gmail")).toBe(true); });
+    expect(row(/^Sender 1, work subject 1,/)).toHaveFocus();
+    expect(mail.toast).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the list when the open email is archived", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /work subject 2,/ }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Email actions" })).getByRole("button", { name: "Archive" }));
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(subjects()[1]).toBe("work subject 3");
+    await act(async () => undefined);
+  });
+
+  it("remembers Compact on this device and starts Expanded", async () => {
+    const first = show();
+    await screen.findByText("1 to 50 of 120");
+    const compact = async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: /Choose a list$/ }), { key: "Enter" });
+      return screen.findByRole("menuitemcheckbox", { name: "Compact view" });
+    };
+    expect(await compact()).not.toBeChecked();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Compact view" }));
+    first.unmount();
+    show();
+    await screen.findByText("1 to 50 of 120");
+    expect(await compact()).toBeChecked();
+  });
+
+  it("keeps the place of earlier emails while the conversation loads", async () => {
+    mail.conversation.mockReturnValue(new Promise(() => undefined));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /work subject 3,/ }));
+    expect(await screen.findByText("4 emails")).toBeVisible();
+  });
+
+  it("moves between conversations with the arrow keys", async () => {
+    show();
+    const first = await screen.findByRole("button", { name: /work subject 1,/ });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(row(/work subject 2,/)).toHaveFocus();
+    fireEvent.keyDown(row(/work subject 2,/), { key: "ArrowUp" });
+    expect(first).toHaveFocus();
+  });
+});

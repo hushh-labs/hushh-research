@@ -1,0 +1,125 @@
+/* The Inbox's search box, and what it suggests. */
+.search { position: relative; z-index: 4; min-width: 0; }
+.field {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline-start: 14px;
+  gap: 10px;
+  border-radius: var(--mail-radius-button);
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-label);
+}
+.field > svg { flex: none; width: 17px; height: 17px; color: var(--app-secondary-label); }
+.field:focus-within { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+.field input, .opener {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 450;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.field input::placeholder, .opener span { color: var(--app-secondary-label); opacity: 1; }
+.field button:not(.opener), .top > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--app-secondary-label);
+  cursor: pointer;
+}
+/* The box around it shows the focus. */
+.search .field .opener:focus-visible { outline: none; }
+.field button svg { width: 15px; height: 15px; }
+
+.panel {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  max-height: min(520px, 70dvh);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius);
+  background: var(--app-card-surface-default-solid);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.16);
+}
+/* One line: a phone slides it sideways when the names do not fit. */
+.filters { display: flex; gap: 6px; margin-inline-start: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+.filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 32px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: var(--mail-radius-button);
+  background: var(--app-neutral-fill);
+  color: var(--app-label);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.filters button:is([aria-pressed="true"], [data-on]) { background: var(--app-accent-tint); color: var(--app-accent-deep); }
+:global(.dark) .filters button:is([aria-pressed="true"], [data-on], .clear) { color: var(--app-accent-bright); }
+.filters svg { flex: none; width: 14px; height: 14px; }
+.filters span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filters .time { display: grid; }
+.filters .time > * { grid-area: 1 / 1; text-align: start; }
+.filters .time > [aria-hidden] { visibility: hidden; }
+.filters .clear { background: transparent; color: var(--app-accent-deep); }
+/* What a filter opens. */
+.choose[data-slot="popover-content"] { width: min(300px, calc(100vw - 32px)); padding: 8px; border-radius: var(--mail-radius); background: var(--app-card-surface-default-solid); }
+.choose input { width: 100%; min-height: 44px; padding-inline: 14px; border: 0; border-radius: var(--mail-radius-button); background: var(--app-neutral-fill); color: var(--app-label); font: inherit; font-size: var(--mail-input-size); }
+.choose input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+.choose .option { width: 100%; margin-top: 4px; border: 0; background: transparent; color: var(--app-label); font: inherit; font-size: 14px; text-align: start; overflow-wrap: anywhere; }
+.choose .option:focus-visible { outline: 2px solid var(--app-accent); outline-offset: -2px; }
+.times[data-slot="dropdown-menu-content"] { min-width: 176px; border-radius: var(--mail-radius); }
+.times [role="menuitem"] { min-height: 44px; font-size: 14px; }
+.filters button:focus-visible, .top > button:focus-visible, .field button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: var(--mail-radius-button); }
+.group > p { margin: 0; padding: 10px 10px 4px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; font-weight: 600; }
+.option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 5px 10px; border-radius: var(--mail-radius-inner); cursor: pointer; }
+.option > svg { flex: none; width: 17px; height: 17px; color: var(--app-secondary-label); }
+.option[aria-selected="true"] { background: var(--app-accent-tint); }
+.main { display: grid; flex: 1; min-width: 0; }
+.main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main b { font-size: 14px; line-height: 20px; font-weight: 550; }
+.main small { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+.when { display: flex; align-items: center; gap: 6px; color: var(--app-secondary-label); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.when svg { width: 14px; height: 14px; }
+.status { margin: 0; padding: 8px 10px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
+
+.sheet { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.top { display: flex; align-items: center; padding: 8px 12px 8px 4px; }
+.top .field { flex: 1; min-width: 0; background: var(--app-neutral-fill); }
+/* 16px keeps a phone from zooming into the box. */
+.top input { font-size: 16px; }
+.top > button svg { width: 20px; height: 20px; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px calc(var(--app-safe-area-bottom-effective, 0px) + 24px + var(--kb-height, 0px)); overscroll-behavior: contain; }
+
+@media (hover: hover) {
+  .option:hover { background: var(--app-neutral-fill); }
+}
+@media (max-width: 767px) {
+  /* The whole of "Search mail" fits beside the other controls on the narrowest phone. */
+  .search .resting { padding-inline-start: 12px; gap: 6px; }
+  .filters button { padding-inline: 10px; }
+}
+@media (pointer: coarse) {
+  .filters button { min-height: 44px; }
+}
