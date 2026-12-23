@@ -589,6 +589,48 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected");
   });
 
+  it("closes history on Escape while waiting for the first words and finishes the same turn", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    let channel!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { channel = controller; } });
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(
+      new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
+    );
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Summarize my week." } });
+    fireEvent.click(screen.getByLabelText("Send message"));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+    const signal = fetchStream.mock.calls[0][1]?.signal;
+    const stop = await screen.findByLabelText("Stop One");
+    fireEvent.click(screen.getByLabelText("Open chat history"));
+    const history = await screen.findByRole("dialog", { name: "Agent chat history" });
+
+    // Focus can remain on a workspace control until the drawer finishes entering.
+    stop.focus();
+    expect(stop).toHaveFocus();
+    fireEvent.keyDown(stop, { key: "Escape" });
+    await waitFor(() => expect(history).toHaveAttribute("data-state", "closed"));
+    expect(signal?.aborted).toBe(false);
+    expect(screen.getByLabelText("Stop One")).toBeVisible();
+
+    const run = { threadId: "same-conversation", runId: "history-escape" };
+    const events = [
+      { type: "RUN_STARTED", ...run },
+      { type: "TEXT_MESSAGE_START", messageId: "answer", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "answer", delta: "Your week is clear." },
+      { type: "TEXT_MESSAGE_END", messageId: "answer" },
+      { type: "RUN_FINISHED", ...run },
+    ];
+    act(() => {
+      channel.enqueue(new TextEncoder().encode(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")));
+      channel.close();
+    });
+    expect(await screen.findByText("Your week is clear.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByLabelText("Stop One")).toBeNull());
+    expect(fetchStream).toHaveBeenCalledOnce();
+  });
+
   it("keeps Stop One visible after dispatch while waiting for RUN_STARTED and aborts cleanly", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     let capturedSignal: AbortSignal | undefined;
@@ -1733,7 +1775,7 @@ it("does not read primary invitations when the selected account disappears from 
   const view = workspace();
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Show selected invitations" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   expect(reads).not.toHaveBeenCalled();
   expect(connect).toHaveBeenCalledWith(expect.objectContaining({ accountId: "account-b" }));
   view.unmount();
@@ -1758,13 +1800,13 @@ it("starts a fresh reconnect after capability renewal and invalidates the old at
   const connect = vi.spyOn(connections, "connectCalendarInPlace").mockReturnValue({ surface: "native", result: new Promise(() => {}) });
   const props = { owner: fixture.auth.user, ownerId: "owner", payload: { accountId: "account-b" }, onResult: vi.fn(), onClose: vi.fn() };
   const view = render(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-first-capability" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Calendar" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Google Calendar" }));
   const first = connect.mock.calls[0][0];
   expect(first.isCurrent?.()).toBe(true);
   view.rerender(<CalendarInvitationChat {...props} vaultOwnerCapability="synthetic-next-capability" />);
   expect(first.isCurrent?.()).toBe(false);
   expect(first.signal?.aborted).toBe(true);
-  const reconnect = await screen.findByRole("button", { name: "Reconnect Calendar" });
+  const reconnect = await screen.findByRole("button", { name: "Reconnect Google Calendar" });
   expect(reconnect).toBeEnabled();
   fireEvent.click(reconnect);
   expect(connect).toHaveBeenCalledTimes(2);

@@ -299,13 +299,38 @@ async function putStoredRecord(
   );
 }
 
+/** Resolves when the page is idle, or at once when it is being hidden or closed. */
+function whenIdle(): Promise<void> {
+  if (typeof window === "undefined" || document.visibilityState === "hidden") return Promise.resolve();
+  return new Promise((resolve) => {
+    // Aborting removes the listeners without touching the page, which can
+    // already be gone when the wait ends.
+    const waiting = new AbortController();
+    const done = () => {
+      waiting.abort();
+      resolve();
+    };
+    window.addEventListener("pagehide", done, { signal: waiting.signal });
+    document.addEventListener("visibilitychange", done, { signal: waiting.signal });
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(done, { timeout: 1_000 });
+    } else {
+      window.setTimeout(done, 100);
+    }
+  });
+}
+
+/**
+ * `buildValue` instead of `value` waits for an idle page before it builds,
+ * serializes and copies the record, so a large save never delays what the
+ * person is opening. A newer write, a delete, or a null value cancels it.
+ */
 export async function writeEncryptedOwnerUiRecord<T>(input: {
   ownerId: string;
   vaultKey: string | null | undefined;
   namespace: string;
-  value: T;
   updatedAt?: number;
-}): Promise<void> {
+} & ({ value: T; buildValue?: undefined } | { buildValue: () => T | null; value?: undefined })): Promise<void> {
   const ownerId = String(input.ownerId || "").trim();
   const namespace = String(input.namespace || "").trim();
   const vaultKey = String(input.vaultKey || "").trim();
@@ -315,17 +340,28 @@ export async function writeEncryptedOwnerUiRecord<T>(input: {
   const seq = (writeSeqByKey.get(recordKey) ?? 0) + 1;
   writeSeqByKey.set(recordKey, seq);
 
-  let encodedPlaintext: Uint8Array<ArrayBuffer>;
-  try {
-    const raw = new TextEncoder().encode(JSON.stringify(input.value));
-    if (raw.byteLength > MAX_PLAINTEXT_BYTES) return;
-    encodedPlaintext = new Uint8Array(new ArrayBuffer(raw.byteLength));
-    encodedPlaintext.set(raw);
-  } catch {
-    return;
-  }
+  const { buildValue } = input;
+  const encode = (value: T | null): Uint8Array<ArrayBuffer> | null => {
+    if (buildValue && value === null) return null;
+    try {
+      const raw = new TextEncoder().encode(JSON.stringify(value));
+      if (raw.byteLength > MAX_PLAINTEXT_BYTES) return null;
+      const encoded = new Uint8Array(new ArrayBuffer(raw.byteLength));
+      encoded.set(raw);
+      return encoded;
+    } catch {
+      return null;
+    }
+  };
+  // A plain value is captured now, so a caller may change its object afterwards.
+  const captured = buildValue ? null : encode(input.value as T);
+  if (!buildValue && !captured) return;
 
   const work = (async () => {
+    if (buildValue) await whenIdle();
+    if (writeSeqByKey.get(recordKey) !== seq) return;
+    const encodedPlaintext = captured ?? encode(buildValue!());
+    if (!encodedPlaintext) return;
     try {
       const plaintextDigest = await sha256Hex(encodedPlaintext);
       if (writeSeqByKey.get(recordKey) !== seq) return;

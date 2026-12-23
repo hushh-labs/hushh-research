@@ -835,6 +835,7 @@ import {
   IDLE_AGENT_SUBTITLE,
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
+import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
 import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
@@ -2212,8 +2213,15 @@ export function AgentChatWorkspace({
     observedLock: boolean;
   } | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(() => initialSelectedConversationId);
+  // The chat a person tapped, until its messages arrive. `conversationId` and
+  // `messages` keep describing the loaded chat, so nothing is written to the
+  // wrong thread; only what is shown and typed moves at once. Starting any
+  // other session retires it.
+  const [openingChat, setOpeningChat] = useState<{ id: string; ownerId: string; chatEpoch: number } | null>(null);
+  const openingConversationId = openingChat && isVaultUnlocked && openingChat.ownerId === applicationOwnerId &&
+    openingChat.id !== conversationId && chatSessionRef.current.isCurrent(openingChat.chatEpoch) ? openingChat.id : null;
   const composerDraft = useOneComposerDraft(
-    isCanonicalChatRoute, isVaultUnlocked ? applicationOwnerId ?? null : null, conversationId,
+    isCanonicalChatRoute, isVaultUnlocked ? applicationOwnerId ?? null : null, openingConversationId ?? conversationId,
   );
   const { input, setInput: writeInput, attachment: longPromptAttachment, setAttachment: writeAttachment,
     expanded: composerExpanded, setExpanded: setComposerExpandedState } = composerDraft;
@@ -3855,6 +3863,7 @@ export function AgentChatWorkspace({
           directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID)),
   );
   const canSend =
+    !openingConversationId &&
     !recoveryInspectionPending &&
     !isVoiceConnecting &&
     !voiceActive &&
@@ -3867,7 +3876,7 @@ export function AgentChatWorkspace({
   const composerVoiceStatus =
     applicationOwnerId && agentVoiceEnabled ? voiceUnavailableNotice : null;
   const canToggleVoice =
-    agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+    agentVoiceEnabled && !openingConversationId && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
   const createNewChatDisabled =
     isChatLoading ||
     isStreaming ||
@@ -7421,8 +7430,16 @@ export function AgentChatWorkspace({
 
   const handleSelectConversation = useCallback(
     async (nextConversationId: string) => {
-      if (nextConversationId === conversationId || historyInteractionDisabled)
+      if (nextConversationId === openingConversationId || historyInteractionDisabled) return;
+      if (nextConversationId === conversationId) {
+        // Back to the chat that never left: drop the one that was opening.
+        if (!openingConversationId) return;
+        chatSessionRef.current.start();
+        liveTurnQueueRef.current = new LiveTurnQueue(createQueuedInputPorts(() => vaultOwnerTokenGetterRef.current()));
+        setOpeningChat(null);
+        setIsLoadingHistory(false);
         return;
+      }
       const token = getVaultOwnerToken();
       if (!token) {
         toast.error("Vault access expired. Unlock again to continue.");
@@ -7436,12 +7453,16 @@ export function AgentChatWorkspace({
       clearActiveAgentTurnSession(applicationOwnerId ?? undefined, { abort: true });
       abortAgentTurnWork();
       setIsLoadingHistory(true);
+      if (applicationOwnerId) setOpeningChat({ id: nextConversationId, ownerId: applicationOwnerId, chatEpoch });
       try {
         await restoreConversationMessages(nextConversationId, token, () => true, false, "switch");
       } catch {
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
-        if (chatSessionRef.current.isCurrent(chatEpoch)) setIsLoadingHistory(false);
+        if (chatSessionRef.current.isCurrent(chatEpoch)) {
+          setOpeningChat(null);
+          setIsLoadingHistory(false);
+        }
       }
     },
     [
@@ -7451,6 +7472,7 @@ export function AgentChatWorkspace({
       abortAgentTurnWork,
       getVaultOwnerToken,
       historyInteractionDisabled,
+      openingConversationId,
       restoreConversationMessages,
     ],
   );
@@ -7600,6 +7622,8 @@ export function AgentChatWorkspace({
     (conversationId !== null
       ? conversationId === pinnedOneConversationId
       : isOneStreamDraft);
+  const shownOneStreamActive = openingConversationId
+    ? openingConversationId === pinnedOneConversationId : isOneStreamActive;
 
   const pendingOneActionCount = useMemo(() => {
     let count = 0;
@@ -7666,7 +7690,7 @@ export function AgentChatWorkspace({
     isOneStreamDraftRef.current = true;
     setIsOneStreamDraft(true);
     if (pinnedOneConversationId) {
-      if (conversationId !== pinnedOneConversationId) {
+      if (conversationId !== pinnedOneConversationId || openingConversationId) {
         void handleSelectConversation(pinnedOneConversationId);
       } else {
         reconcileOneStreamRef.current?.();
@@ -7682,6 +7706,7 @@ export function AgentChatWorkspace({
     handleCreateNewChat,
     handleHistoryDrawerOpenChange,
     handleSelectConversation,
+    openingConversationId,
     pinnedOneConversationId,
   ]);
 
@@ -14614,8 +14639,9 @@ export function AgentChatWorkspace({
   };
 
   const queueWhileReplying = appSettings?.queueWhileReplying === true;
-  const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) =>
-    composerSendRoute({ replyRunning: canInterruptAndSend, queueWhileReplying }) === "send-now"
+  // The draft on screen belongs to the opening chat, whose thread is not live yet.
+  const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) => openingConversationId
+    ? Promise.resolve(undefined) : composerSendRoute({ replyRunning: canInterruptAndSend, queueWhileReplying }) === "send-now"
       ? sendImmediately(nativeText, trustedComposer)
       : submitComposerText(nativeText, { trustedComposer });
 
@@ -14756,6 +14782,10 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
+  // After unlock the welcome waits for history; the space must not stay blank.
+  const waitingForHistory = hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed;
+  const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
+    !chatOnboarding.turns.length;
   const calendarConnectDirective =
     pendingSpecialistDirective?.delegateAgentId === "agent_calendar" &&
     pendingSpecialistDirective.directive.payload.type === "calendar.connect"
@@ -15240,7 +15270,7 @@ export function AgentChatWorkspace({
       !chatOnboarding.turns.length &&
       hasChatAccess &&
       isVaultUnlocked &&
-      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
+      !waitingForHistory,
   );
   const {
     requests: openEndedTimelineRequests,
@@ -16622,7 +16652,7 @@ export function AgentChatWorkspace({
       totalFocusedCount={isPuppySurface ? null : totalFocusedConversationsCount}
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
-      activeConversationId={isPuppySurface ? puppyConversationId : conversationId}
+      activeConversationId={isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId}
       loading={isPuppySurface ? false : (isLoadingHistory && conversations.length === 0)}
       disabled={isPuppySurface ? false : (!hasChatAccess || historyInteractionDisabled)}
       createNewDisabled={isPuppySurface ? false : createNewChatDisabled}
@@ -16646,7 +16676,7 @@ export function AgentChatWorkspace({
       driveActivity={!isPuppySurface && !customNativePresentationEnabled()
         ? <DriveRecentSharing presentation="sidebar" active={isHistoryDrawerOpen && drawerMode === "chats"} onNeedsReviewChange={onDriveNeedsReviewChange} /> : null}
       pinnedOneConversationId={!isPuppySurface ? pinnedOneConversationId : null}
-      oneStreamActive={!isPuppySurface && isOneStreamActive}
+      oneStreamActive={!isPuppySurface && shownOneStreamActive}
       pendingOneActionCount={!isPuppySurface ? pendingOneActionCount : 0}
       onSelectOneStream={!isPuppySurface ? handleSidebarSelectOneStream : undefined}
       onClearMainChat={!isPuppySurface ? handleClearMainChat : undefined}
@@ -16667,7 +16697,7 @@ export function AgentChatWorkspace({
     conversations: isPuppySurface ? puppyConversations : historyListOwner.current &&
       isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) && isVaultSessionEpochCurrent(historyListOwner.current.epoch)
       ? conversations : [],
-    selected: isPuppySurface ? puppyConversationId : conversationId,
+    selected: isPuppySurface ? puppyConversationId : openingConversationId ?? conversationId,
     selectSearchResult: (result) => { void selectHistorySearchResult(result); },
     pending: historyActionPendingId,
     loading: !isPuppySurface && isLoadingHistory && conversations.length === 0,
@@ -16677,7 +16707,7 @@ export function AgentChatWorkspace({
     setOpen: handleHistoryDrawerOpenChange,
     openDriveReview: () => { setDriveActivityPage({ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch, open: true }); },
     pinnedOne: isPuppySurface ? undefined : {
-      id: pinnedOneConversationId, selected: isOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
+      id: pinnedOneConversationId, selected: shownOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
     },
     categorize: isPuppySurface ? undefined : handleCategorizeConversation,
   };
@@ -16792,7 +16822,7 @@ export function AgentChatWorkspace({
     nativeEditor.current.text = input; nativeEditor.current.purpose = editorPurpose; nativeEditor.current.echo = null;
   }
   const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
-    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
+    chatTasksAvailable() && !openingConversationId && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
     ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
   const openChatTasks = taskChat ? () => {
     setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
@@ -17989,7 +18019,12 @@ export function AgentChatWorkspace({
               )}
               inert={isHistoryDrawerOpen || isPuppySurface}
             >
+            {openingConversationId || restoringFirstChat ? <ChatOpeningPlaceholder title={
+              conversations.find(item => item.id === openingConversationId)?.title || "conversation"} /> : null}
             <div
+              // Kept laid out while covered, so a failed read returns the reader to their place.
+              inert={!!openingConversationId}
+              style={openingConversationId ? { visibility: "hidden" } : undefined}
               ref={transcriptRef}
               onScroll={(event) => {
                 // A display:none element fires no scroll events, so this only
@@ -18168,7 +18203,7 @@ export function AgentChatWorkspace({
                   {renderChatOnboarding({ kind: "top" })}
                 </ChatAuxiliarySectionErrorBoundary>
               ) : !hasStartedConversation && !voiceActive ? (
-                !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed) ? (
+                !waitingForHistory ? (
                   <>
                     {isPuppySurface ? renderChatWelcome(null) : (
                       <ChatAuxiliarySectionErrorBoundary section="mail-attention" resetKey={applicationOwnerId}>
@@ -19976,7 +20011,7 @@ export function AgentChatWorkspace({
               isPuppySurface && "hidden",
             )}
           >
-            {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
+            {!isCanonicalChatRoute && !openingConversationId && (messagesBelow > 0 || isAwayFromBottom) ? (
               <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                 <button
                   type="button"
@@ -20028,7 +20063,7 @@ export function AgentChatWorkspace({
                 routeActive={isCanonicalChatActive}
                 visible={!showVoiceBar}
               >
-                {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
+                {isCanonicalChatRoute && !openingConversationId && (messagesBelow > 0 || isAwayFromBottom) ? (
                   <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                     <button
                       type="button"
@@ -20158,7 +20193,7 @@ export function AgentChatWorkspace({
                     onCollapse={collapseComposer}
                   />
                 ) : null}
-                {replyTarget ? (
+                {replyTarget && !openingConversationId ? (
                   <div
                     data-testid="agent-composer-reply-banner"
                     role="status"

@@ -1237,7 +1237,7 @@ describe("EmailDraftCard", () => {
     );
     const connect = await screen.findByTestId("one-email-draft-connect-gmail");
     expect(connect).toHaveTextContent("Connect Gmail");
-    expect(screen.queryByText("Reconnect Mail")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reconnect Gmail")).not.toBeInTheDocument();
     fireEvent.click(connect);
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", connect);
     unmount();
@@ -1258,7 +1258,7 @@ describe("EmailDraftCard", () => {
       />,
     );
     const reconnect = await screen.findByTestId("one-email-draft-reconnect-gmail");
-    expect(reconnect).toHaveTextContent("Reconnect Mail");
+    expect(reconnect).toHaveTextContent("Reconnect Gmail");
     expect(screen.queryByTestId("one-email-draft-connect-gmail")).not.toBeInTheDocument();
     fireEvent.click(reconnect);
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", reconnect);
