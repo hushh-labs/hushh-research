@@ -46,6 +46,8 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["/one/profile/access", "/one/consent", null],
+    ["/profile/access/?tab=active", "/one/consent/", "active"],
     ["/one/profile/receipts", "/one/gmail", null],
     ["/profile/receipts", "/one/gmail", null],
     ["/one/profile/pkm", "/one/pkm", null],
@@ -83,6 +85,7 @@ describe("Next proxy root-entry contract", () => {
   });
 
   it.each([
+    ["access/connection?id=demo", "my-data", "connection:demo"],
     ["preferences/kai", "preferences", "kai-preferences"],
     ["preferences/voice/changelog", "preferences", "voice"],
     ["preferences/voice/examples", "preferences", "voice"],

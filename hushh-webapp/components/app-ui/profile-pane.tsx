@@ -55,7 +55,7 @@ const PROFILE_DETAIL_TITLES: Record<string, string> = {
   phone: "Phone number",
   "hosting-details": "Hosting details",
   "update-details": "Version details",
-  sharing: "Access & sharing",
+  sharing: "Memory sharing",
   "kai-preferences": "Finance preferences",
   gemini: "Gemini",
   voice: "Voice",
