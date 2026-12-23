@@ -248,6 +248,18 @@ describe("Feed history interactions", () => {
     };
   });
 
+  it("keeps the history row feedback callback stable across page renders", async () => {
+    const view = render(<FeedPage />);
+    await screen.findByText("row-5");
+    const keep = mocks.feedRowRender.mock.lastCall?.[1];
+    expect(keep).toBeTypeOf("function");
+    mocks.feedRowRender.mockClear();
+    view.rerender(<FeedPage />);
+    expect(mocks.feedRowRender).toHaveBeenCalledWith("5", keep);
+    keep();
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Kept in Feed");
+  });
+
   describe("automatic history pagination", () => {
     const observers: Array<{
       notify: (visible: boolean) => void;
