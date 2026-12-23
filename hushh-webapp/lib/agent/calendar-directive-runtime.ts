@@ -20,8 +20,8 @@ function gmailReplyDetail(status?: string): string {
 }
 
 const WRITE_FAILURE_BY_REASON: Readonly<Record<string, string>> = {
-  calendar_reauthorization_required: "Google Calendar needs to be reconnected, so nothing was added. Reconnect Calendar, then try again.",
-  calendar_not_connected: "Google Calendar isn’t connected, so nothing was added. Connect Calendar, then try again.",
+  calendar_reauthorization_required: "Google Calendar needs to be reconnected, so nothing was added. Reconnect Google Calendar, then try again.",
+  calendar_not_connected: "Google Calendar isn’t connected, so nothing was added. Connect Google Calendar, then try again.",
   calendar_permission_required: "One doesn’t have permission to add events to this Google Calendar. Allow Calendar scheduling, then try again.",
   calendar_destination_read_only: "This calendar is read-only, so nothing was added. Ask One to use a calendar you can edit.",
   calendar_rate_limited: "Google Calendar is busy right now, so nothing was added. Try again in a minute.",

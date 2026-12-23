@@ -19,7 +19,7 @@ import type { ConnectorsPanelPresentation, ConnectorDetailPresentation } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
-import { connectorAccessPurpose, googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
+import { connectorAccessPurpose, googleAccountAccessLabel, RECONNECT_NEEDED } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
@@ -60,7 +60,7 @@ export function PrivateOwnerConnectorsPanel(props: {
     const showGoogleRefresh = Boolean(
       entry &&
         (entry.connected ||
-          entry.status === "Sign in again" ||
+          entry.status === RECONNECT_NEEDED ||
           entry.status === "Your agent could not verify this connection" ||
           google.handoff),
     );
@@ -193,7 +193,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               disabled={disabled}
               onClick={() => void google.run(entry.connector, false)}
             >
-              {google.busy === entry.connector ? "Working…" : "Connect"}
+              {google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect"}
             </Button>
           ) : null}
           {showGoogleAccounts ? null : googleRefresh}
@@ -345,7 +345,7 @@ export function PrivateOwnerConnectorsPanel(props: {
         ...(google.retrySignIn ? [{ label: "Try again", disabled, run: google.retrySignIn }] : []),
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working…" : "Connect", disabled,
+        ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect", disabled,
           run: () => { void google.run(entry.connector, false); } }] : []),
         { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation

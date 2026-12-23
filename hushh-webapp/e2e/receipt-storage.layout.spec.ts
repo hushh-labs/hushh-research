@@ -190,7 +190,7 @@ for (const width of [390, 1000]) {
     await page.getByRole("navigation", { name: "Receipt pagination" }).getByRole("button", { name: "Next", exact: true }).click();
     await expect(list).toContainText("2 / 2");
     await list.getByRole("button", { name: /Apple|Amazon/ }).first().click();
-    await expect(page.getByRole("status").filter({ hasText: "Reconnect Mail or sync again to load the original email and source evidence." })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Reconnect Gmail or sync again to load the original email and source evidence." })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Start delayed synthetic scan" }).click();
     await expect(page.getByTestId("storage-feedback")).toHaveText("scan-pending");

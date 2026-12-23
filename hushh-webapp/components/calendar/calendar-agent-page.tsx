@@ -574,7 +574,7 @@ export function CalendarAgentPage({
         rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
-          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
+          toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Google Calendar.", { className: presentationStyles.toast });
         }
         return;
       }
@@ -587,7 +587,7 @@ export function CalendarAgentPage({
       popup?.close();
       setPopupWaiting(false);
       toast.error(
-        error instanceof Error ? error.message : "Unable to connect Calendar.",
+        error instanceof Error ? error.message : "Unable to connect Google Calendar.",
         { className: presentationStyles.toast },
       );
       setBusy(false);
@@ -741,7 +741,7 @@ export function CalendarAgentPage({
     { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
     ...(!status && statusError ? [{ key: "retry", label: "Try again", run: refresh }] : []),
     ...(connected ? [{ key: "chat", label: "Try Calendar Agent with One", enabled: !busy, run: () => openCalendarChat("Summarize my calendar events and help me plan meetings") },
-      { key: "disconnect", label: "Disconnect Calendar", enabled: !busy, destructive: true, run: () => reviewDisconnect("default") }] : []),
+      { key: "disconnect", label: "Disconnect Google Calendar", enabled: !busy, destructive: true, run: () => reviewDisconnect("default") }] : []),
   ] }];
   if (journeyVariant === "onboarding" && onFinishSetup && onSkipSetup) nativeRoot.push({ key: "setup", rows: [{
     key: "complete", label: connected ? "Finish Calendar setup" : "Skip Calendar setup", enabled: !busy && !(connected ? finishingSetup : skippingSetup),
@@ -750,7 +750,7 @@ export function CalendarAgentPage({
   // The illustrated connection hero owns both the permission disclosure and its Google action.
   const nativeModel = { owner: userId, onboarding: journeyVariant === "onboarding", rootOnly: !hasWorkspace && !showConnectHero, root: nativeRoot,
     webChild: popupWaiting || transitionPending || Boolean(unlockDialog), confirmation: disconnectConfirmOpen ? {
-      title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Mail connection and other Calendar accounts stay available.`,
+      title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Gmail connection and other Calendar accounts stay available.`,
       confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
     } : undefined };
@@ -921,7 +921,7 @@ export function CalendarAgentPage({
                           disabled={busy}
                           onClick={() => reviewDisconnect("default")}
                         >
-                          Disconnect Calendar
+                          Disconnect Google Calendar
                         </button>
                       </>
                     ) : (
@@ -937,10 +937,10 @@ export function CalendarAgentPage({
                             ? "setup.connect_calendar"
                             : undefined
                         }
-                        data-voice-label="Connect Calendar"
+                        data-voice-label="Connect Google Calendar"
                         data-voice-purpose="starts Google Calendar authorization from this Calendar agent."
                       >
-                        {needsReauth ? "Reconnect Calendar" : "Connect Calendar"}
+                        {needsReauth ? "Reconnect Google Calendar" : "Connect Google Calendar"}
                       </Button>
                     )}
                   </div>
@@ -974,7 +974,7 @@ export function CalendarAgentPage({
             supportingText={
               connected
                 ? undefined
-                : "You can connect Calendar from setup whenever you are ready."
+                : "You can connect Google Calendar from setup whenever you are ready."
             }
           />
         ) : null}

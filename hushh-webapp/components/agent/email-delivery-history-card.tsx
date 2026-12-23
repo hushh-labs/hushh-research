@@ -74,7 +74,7 @@ export function EmailDeliveryHistoryCard({
     item.errorCode === "GMAIL_SEND_DISABLED" ||
     item.errorCode === "GMAIL_SEND_PERMISSION_REQUIRED" ||
     item.errorCode === "GMAIL_REAUTH_REQUIRED";
-  const gmailAction = needsGmailConnect ? "Connect Gmail" : "Reconnect Mail";
+  const gmailAction = needsGmailConnect ? "Connect Gmail" : "Reconnect Gmail";
 
   return (
     <details
