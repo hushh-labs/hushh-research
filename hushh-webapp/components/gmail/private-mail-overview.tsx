@@ -36,7 +36,7 @@ import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-d
 import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { MailTrackDialog } from "./mail-track-dialog";
 import type { DraftRequest } from "./mail-brief";
-import { MailBriefPanel } from "./mail-brief-panel";
+import { MailBriefSections } from "./mail-brief";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
 import { MailMailboxStatus } from "./mail-mailbox-status";
 import type { CardActions } from "./mail-card-menu";
@@ -124,14 +124,12 @@ export function PrivateMailOverview({
   mailbox,
   onDraft,
   onOpenFollowups,
-  onOpenReceipt,
   onReconnect,
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
-  onOpenReceipt: (findingId: string) => void;
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
@@ -598,7 +596,7 @@ export function PrivateMailOverview({
           onRetry={() => retry?.()}
         />
       ) : null}
-      <MailBriefPanel
+      <MailBriefSections
         inlineSuggestions
         banner={{
           name: user?.displayName,
@@ -668,7 +666,6 @@ export function PrivateMailOverview({
             ...(info?.known ? { known: info.known } : {}),
           });
         }}
-        onOpenReceipt={onOpenReceipt}
         onOpenFollowups={onOpenFollowups}
         onRetry={() => {
           retry?.();
