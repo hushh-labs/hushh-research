@@ -53,17 +53,9 @@ def cancel_pending_summaries_for_owner(owner_id: str) -> int:
 
 
 def _active_deletion_fence(session: Any, state: Any = None) -> tuple[int, Any]:
-    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+    from hushh_mcp.one_adk.rolling_horizon import _active_memory_deletion_fence
 
-    owner_id = str(getattr(session, "user_id", "") or "")
-    fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
-    epoch = fence.epoch if fence is not None else 0
-    for container in (state, getattr(session, "state", None)):
-        if container is not None and hasattr(container, "get"):
-            raw = container.get(MEMORY_DELETION_EPOCH_KEY)
-            if isinstance(raw, int) and not isinstance(raw, bool) and raw > epoch:
-                epoch = raw
-    return epoch, fence
+    return _active_memory_deletion_fence(session.state if state is None else state, session=session)
 
 
 # Typed chat for owners on the one memory.md. The hub route sets this flag on

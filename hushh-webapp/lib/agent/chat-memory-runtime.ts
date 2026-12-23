@@ -8,6 +8,7 @@ import { loadMarkdownMemory, replaceChatMarkdownMemory, type ChatMemoryCheckpoin
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
 import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
+import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
 
 export type ChatMemoryMessage = {
@@ -57,11 +58,8 @@ const PURE_EPHEMERAL_ACK_RE =
 const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
   /^(?:what(?:'s|\s+is)\s+on\s+my\s+calendar|check\s+my\s+(?:calendar|mail|email|gmail|drive|schedule|inbox)|show\s+(?:me\s+)?my\s+(?:calendar|schedule|emails?|inbox)|is\s+(?:my\s+|our\s+)?(?:gmail|calendar|drive|plaid|stripe)\s+connected|can\s+i\s+add\s+(?:one\s+more|another)\s+account|(?:let'?s\s+)?connect\s+(?:to\s+)?(?:gmail|calendar|drive|plaid|stripe)|(?:let'?s\s+)?(?:open|go\s+to)\s+[a-z0-9.-]+\.[a-z]{2,})[?.!\s]*$/i;
 
-export const EXPLICIT_MEMORY_DELETE_CUE_RE =
-  /\b(?:forget|(?:delete|remove|erase)(?: [\w'-]+){0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))|(?:delete|remove|erase) (?:that|this|it|my (?:saved |stored )?[\w'-]+)|clear(?: [\w'-]+){0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes)))\b/i;
-
 export const MULTILINGUAL_MEMORY_MUTATION_CUE_RE =
-  /\b(?:yaad\s+rakh(?:na|o|le|lena)?|bhool\s+ja(?:o|na)?|hata\s+do|mita\s+do)\b/i;
+  /\byaad\s+rakh(?:na|o|le|lena)?\b/i;
 
 const CORRECTION_OR_REPLACEMENT_CUE_RE =
   /\b(?:not\s+[\w'’-]+|instead\s+of|changed\s+to|moved\s+to|updated\s+to|actually\b|no\s+longer|correction\b)\b/i;
@@ -76,8 +74,21 @@ const QUESTION_LEAD_RE =
   /^(?:what|who|when|where|why|how|which|is|are|do|does|did|can|could|would|should)\b/i;
 
 export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
-  return hasExplicitMemoryAsk(text) || EXPLICIT_MEMORY_DELETE_CUE_RE.test(text);
+  return hasExplicitMemoryAsk(text) || forgetRequest(text) !== null;
 }
+
+/** What became of an owner's request to forget something. Null markdown: it was not saved. */
+export type MemoryRemovalResult = {
+  clear: boolean;
+  /** The owner's words that asked for it, and the pages the rewrite says they were about. */
+  request: string; removalPages: readonly string[];
+  previousMarkdown: string; markdown: string | null;
+};
+
+const asksToForget = (message: ChatMemoryMessage) =>
+  message.role === "user" && forgetRequest(message.content) !== null;
+const clearlyAsksToForget = (message: ChatMemoryMessage) =>
+  message.role === "user" && forgetRequest(message.content) === "clear";
 
 /**
  * Whether the owner's words hold something to keep even when the request around them was
@@ -163,6 +174,8 @@ export function createChatMemoryRuntime(deps: {
   onV2Dropped?: (reason: string) => void;
   /** After a validated v2 document is saved (style sync, cache refresh). */
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[] }) => Promise<void>;
+  /** v2: the owner asked One to forget something, and this is what became of it. */
+  onV2Removal?: (result: MemoryRemovalResult) => Promise<void>;
   tokenThreshold?: number; idleMs?: number; maxTokens?: number;
 }) {
   let pending = emptyPending();
@@ -181,8 +194,13 @@ export function createChatMemoryRuntime(deps: {
   let retryAt = 0;
   let rejectedRuns = 0;
   let backsOff = false;
+  // Removals not to report as failed: saved already, or reported once and still being retried.
+  const settledRemovals = new Set<string>();
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
+  let runningReason: ChatMemoryTrigger = "idle";
+  /** What the current run has picked up. Null until it has, so it will still see everything waiting. */
+  let pickedUp: Set<string> | null = null;
   const withdrawnConversations = new Set<string>();
 
   const mergeReason = (currentReason: ChatMemoryTrigger, incoming: ChatMemoryTrigger): ChatMemoryTrigger =>
@@ -301,7 +319,7 @@ export function createChatMemoryRuntime(deps: {
     if (!input.conversationId || withdrawnConversations.has(input.conversationId)) return;
     const added = await enqueue(async () => {
       await initialize();
-      if (withdrawnConversations.has(input.conversationId)) return false;
+      if (withdrawnConversations.has(input.conversationId)) return [];
       const memory = await loadMemory();
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
       const reconciled = reconcile(checkpoint);
@@ -324,14 +342,12 @@ export function createChatMemoryRuntime(deps: {
         throw new Error("Pending memory is full. Let the current update finish.");
       pending.messages = messages;
       if (messages.length > previousCount || reconciled) await writePending();
-      return messages.length > previousCount;
+      return messages.slice(previousCount);
     });
-    if (added) {
-      const immediateMutation = input.messages.some(
-        (message) =>
-          message.role === "user" &&
-          !message.consentDerived &&
-          hasImmediateMemoryMutationCue(message.content),
+    if (added.length) {
+      // Only what is new: an earlier request must not pay for a rewrite at every later message.
+      const immediateMutation = added.some(
+        (message) => message.role === "user" && hasImmediateMemoryMutationCue(message.content),
       );
       if (immediateMutation) {
         if (timer) {
@@ -457,6 +473,14 @@ export function createChatMemoryRuntime(deps: {
     return { ok: false, reason: "conflict" };
   }
 
+  /** A clear request to forget that did not reach the saved memory. */
+  function reportFailedRemoval(messages: readonly ChatMemoryMessage[]): void {
+    const untold = messages.filter(message => clearlyAsksToForget(message) && !settledRemovals.has(key(message)));
+    if (!untold.length || !backsOff || !current()) return;
+    for (const message of untold) settledRemovals.add(key(message));
+    void deps.onV2Removal?.({ clear: true, request: "", removalPages: [], previousMarkdown: "", markdown: null }).catch(() => undefined);
+  }
+
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
     const format = deps.memoryFormat ? await deps.memoryFormat().catch(() => null) : "v1";
     backsOff = format !== "v1";
@@ -475,6 +499,7 @@ export function createChatMemoryRuntime(deps: {
           if (messages.length >= MAX_BATCH_MESSAGES || chars + message.content.length > MAX_BATCH_CHARS) break;
           messages.push({ ...message }); chars += message.content.length;
         }
+        pickedUp = new Set(messages.map(key));
         return { memory, checkpoint: structuredClone(checkpoint), messages,
           requests: structuredClone(pending.requests), coversWindow: messages.length === pending.messages.length };
       });
@@ -552,6 +577,7 @@ export function createChatMemoryRuntime(deps: {
         throw new Error("Memory preparation returned no document.");
       let nextMarkdown = proposed.markdown;
       let changedPages: readonly string[] = [];
+      let removalPages: readonly string[] = [];
       let dropped: string | null = null;
       if (format === "v2") {
         const verdict = validateMemoryV2Rewrite({ previous: currentMarkdown, proposed: proposed.markdown, mode: "chat",
@@ -570,6 +596,7 @@ export function createChatMemoryRuntime(deps: {
         } else {
           nextMarkdown = verdict.markdown;
           changedPages = verdict.changedPages;
+          removalPages = verdict.removalPages;
         }
       }
       const checkpoint = structuredClone(snapshot.checkpoint);
@@ -589,15 +616,25 @@ export function createChatMemoryRuntime(deps: {
         beforeEffect: assertCurrent });
       await assertCurrent();
       if (result.conflict) continue;
-      if (!result.success) return false;
+      if (!result.success) { reportFailedRemoval(pending.messages); return false; }
       rejectedRuns = 0;
-      if (dropped) deps.onV2Dropped?.(dropped);
+      if (dropped) {
+        reportFailedRemoval(snapshot.messages);
+        deps.onV2Dropped?.(dropped);
+      } else {
+        for (const message of snapshot.messages.filter(asksToForget)) settledRemovals.add(key(message));
+      }
       const markdownChanged = nextMarkdown.trim() !== snapshot.memory.markdown.trim();
       if (format === "v2") {
         if (markdownChanged && deps.onV2Saved) {
           await deps.onV2Saved({ previousMarkdown: currentMarkdown, markdown: nextMarkdown, changedPages })
             .catch(() => undefined);
         }
+        // Not awaited: the next message must not wait for the private agent to answer.
+        const asks = snapshot.messages.filter(asksToForget);
+        if (!dropped && asks.length)
+          void deps.onV2Removal?.({ clear: asks.some(clearlyAsksToForget),
+            request: asks.map(message => message.content).join("\n"), removalPages, previousMarkdown: currentMarkdown, markdown: nextMarkdown }).catch(() => undefined);
       } else if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
           await deps.onConsolidated({
@@ -619,6 +656,7 @@ export function createChatMemoryRuntime(deps: {
       rerun ||= !snapshot.coversWindow;
       return true;
     }
+    reportFailedRemoval(pending.messages);
     return false;
   }
 
@@ -627,13 +665,23 @@ export function createChatMemoryRuntime(deps: {
     timer = undefined;
     // "Remember this" always tries now; automatic saves wait out a failure.
     if (!running && reason !== "remember" && Date.now() < retryAt) { scheduleIdle(retryAt - Date.now()); return Promise.resolve(false); }
-    pendingReason = running ? mergeReason(pendingReason, reason) : reason;
-    if (running) { rerun = true; return running; }
+    if (running) {
+      // The chat screen asks twice for one message. Without anything new, a second
+      // run would only pay to rewrite One's reply to it.
+      const covered = pickedUp === null || pending.messages.every(message => pickedUp?.has(key(message)));
+      if (covered && (reason !== "remember" || runningReason === "remember")) return running;
+      pendingReason = mergeReason(pendingReason, reason);
+      rerun = true;
+      return running;
+    }
+    pendingReason = reason;
     running = (async () => {
       let wrote = false;
       do {
         rerun = false;
         const activeReason = pendingReason;
+        runningReason = activeReason;
+        pickedUp = null;
         pendingReason = "idle";
         try {
           const cycleWrote = await consolidate(activeReason);
@@ -654,6 +702,7 @@ export function createChatMemoryRuntime(deps: {
         retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
+      reportFailedRemoval(pending.messages);
       throw error;
     }).finally(() => {
       running = null;
@@ -723,6 +772,7 @@ export function createChatMemoryRuntime(deps: {
         (message) =>
           message.role === "user" &&
           !message.consentDerived &&
+          !(running && pickedUp?.has(key(message))) &&
           hasImmediateMemoryMutationCue(message.content),
       );
       if (pendingReason === "remember" || hasImmediateMutation) {
