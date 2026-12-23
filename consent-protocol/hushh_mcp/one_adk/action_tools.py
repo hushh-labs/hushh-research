@@ -6782,23 +6782,30 @@ async def _continue_settled_journey(
     if source_revision and source_revision == current_revision:
         return {"status": "settling", "message": "Waiting for fresh destination context."}
     available = _available_action_ids(tool_context) or set()
+    # Offer only the authored choices this screen shows. Surfaces differ: the
+    # phone app has no Microsoft sign-in, and that must not end the journey.
     allowed_choices = {
         str(value).strip()
         for value in (run.get("choice_action_ids") or [])
         if isinstance(value, str) and str(value).strip()
-    }
-    if not allowed_choices or not allowed_choices.issubset(available):
+    } & available
+    if not allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "journey_interrupted",
             "message": "The destination does not expose this journey's authorized choices.",
         }
     deferred_action_id = str(run.get("deferred_action_id") or "").strip()
-    if not deferred_action_id:
+    if deferred_action_id not in allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "choice_needed",
-            "message": "The destination is ready. Ask the person to choose one available option.",
+            "message": (
+                "The option the person asked for is not available here. Say so, then ask them "
+                "to choose one available option."
+                if deferred_action_id
+                else "The destination is ready. Ask the person to choose one available option."
+            ),
             "action_ids": sorted(allowed_choices),
         }
     # Clear before issuing the confirmation directive. The action itself still

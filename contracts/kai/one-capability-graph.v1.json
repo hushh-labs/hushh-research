@@ -858,6 +858,145 @@
     },
     {
       "aliases": [
+        "Continue with Microsoft",
+        "sign in with microsoft",
+        "continue with microsoft",
+        "microsoft sign in"
+      ],
+      "authorization": {
+        "guard_ids": [],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "auth.sign_in_microsoft",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": true,
+        "surface": null
+      },
+      "description": "Uses the mounted Microsoft provider popup handler, which only the web app offers. A spoken request presents this exact provider action in the Agent Bar so the confirming tap supplies browser activation; Firebase settles only after it returns a verified user session.",
+      "execution": {
+        "binding_ref": "semantic_action:auth.sign_in_microsoft",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "auth.sign_in_microsoft"
+        }
+      },
+      "goal_id": "goal.auth.sign_in_microsoft",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Continue with Microsoft",
+      "navigation": {
+        "fallback": "auth.sign_in_microsoft",
+        "routes": [
+          "/login"
+        ],
+        "screens": [
+          "login"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [],
+        "mounted_surface_required": true,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "microsoft",
+        "sign in",
+        "login",
+        "authenticate"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Terms",
         "open terms",
         "show terms",
@@ -59599,7 +59738,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "b541eec0856023bb6e1821a3c4349515833bdff2cdd6500a37bb759df1181210",
+      "projection_digest": "806e7fd995e136f5567c0e512531a09c6b40b3112eab879b6e72242ba4da6f07",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59618,7 +59757,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "a86ad32deded024d",
+      "source_revision": "deee96ba7e62b93e",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61136,7 +61275,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "a86ad32deded024d",
+    "source_revision": "deee96ba7e62b93e",
     "web": {
       "actions": [
         {
@@ -61179,7 +61318,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "b70ab8fd45fcc566c0013859a8f747331bf86380e33a87ec3119d12de815c98b",
+      "projection_digest": "270d5e6ac01d3e3e3d0d42cd54e255317870d58558a162b7d90f9db6e8b13f84",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61198,7 +61337,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "a86ad32deded024d",
+      "source_revision": "deee96ba7e62b93e",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62755,7 +62894,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "a86ad32deded024d",
+  "revision": "deee96ba7e62b93e",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63030,6 +63169,7 @@
         "auth.open_terms",
         "auth.sign_in_apple",
         "auth.sign_in_google",
+        "auth.sign_in_microsoft",
         "onboarding.back_to_intro"
       ],
       "capability_id": "screen:/login",
@@ -64991,12 +65131,16 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:auth.sign_in_microsoft"
+    ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "screens:screen:/login"
+    ],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "a86ad32deded024d",
     "migrated": [],
     "removed": []
   },
@@ -67380,18 +67524,18 @@
     "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "9fdff5e474533974c9dcff52e82545eadfac34f59df09681c149a466ecd5d9f9",
+    "kai_action_gateway": "d611c568a5d72ce53c5b8487895a194e8c296c409a5ad6591b62dc00551bb4eb",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "91aafb558d869163b6a9cc9ff753158b2b92405aaee0106ba9ffa26321b5c09c",
-    "route_orchestration_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
+    "route_orchestration_index": "a5398a13c1827642b2a5a8787a182bdac3974c92f79ce2668328e7f8a81665fc",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "a86ad32deded024d",
+  "source_revision": "deee96ba7e62b93e",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "a86ad32deded024d",
+    "current_graph_revision": "deee96ba7e62b93e",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67896,6 +68040,7 @@
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -68510,6 +68655,7 @@
           "a6f024675114ad63",
           "a70ab77c9974866f",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -68927,6 +69073,7 @@
           "a5eedaff2a0c0722",
           "a6a56849b0a87960",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -69886,6 +70033,7 @@
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -70420,6 +70568,7 @@
           "a5eedaff2a0c0722",
           "a6a56849b0a87960",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a91b14169f891e80",
@@ -71481,6 +71630,7 @@
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -72258,6 +72408,7 @@
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
@@ -73033,6 +73184,7 @@
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
           "a8505f34df1fde72",
+          "a86ad32deded024d",
           "a8a79111f768f1c0",
           "a8b1fb6146418189",
           "a8d7ac308f0ffb1a",
