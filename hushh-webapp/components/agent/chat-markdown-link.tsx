@@ -129,6 +129,12 @@ export function ChatMarkdownLink({
       if (revealAnchor(url)) event.preventDefault();
       return;
     }
+    if (kind === "internal") {
+      // A page load would lock the vault again.
+      event.preventDefault();
+      router.push(url);
+      return;
+    }
     if (!external) return;
     const destination = new URL(url, window.location.href);
     event.preventDefault();
