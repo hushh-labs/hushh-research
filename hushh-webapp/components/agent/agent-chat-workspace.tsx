@@ -81,9 +81,15 @@ import {
 import {
   connectCardContinuation,
   connectCardSentText,
+  connectCardProgress,
+  connectCardStatus,
   connectPersonCard,
+  moveConnectCard,
   sendConnectCardRequest,
+  type ConnectCardId,
   type ConnectCardPerson,
+  type ConnectCardStatus,
+  type ConnectCardStatuses,
 } from "@/lib/agent/connect-person-card";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
@@ -2861,7 +2867,13 @@ export function AgentChatWorkspace({
     details?: { label: string; value: string }[];
     cancel?: () => Promise<void>;
     execute: () => Promise<AgentActionRuntimeResult>;
+    /** A connection card kept only until its request in flight finishes. */
+    finishing?: boolean;
   } | null>(null);
+  // The one record of where each person on a connection card stands. The ref answers a second
+  // tap or a typed "no" before React renders; both always change together.
+  const [connectStatuses, setConnectStatuses] = useState<ConnectCardStatuses>({});
+  const connectStatusesRef = useRef(connectStatuses);
   const [appActionBusy, setAppActionBusy] = useState(false);
   const [pendingMcpReviews, setPendingMcpReviews] = useState<McpChatReview[]>([]);
   const [browserTasksRefresh, setBrowserTasksRefresh] = useState(0);
@@ -8780,52 +8792,114 @@ export function AgentChatWorkspace({
     }
   };
 
-  const sendFromConnectCard = async (person: ConnectCardPerson) => {
-    const outcome = await sendConnectCardRequest(person, {
-      idToken: await ApiService.getFirebaseIdToken().catch(() => null),
-      conversationId: conversationIdRef.current,
-    });
-    if (outcome.kind === "sent" && applicationOwnerId) {
-      CacheSyncService.onConnectionCapabilityMutated(applicationOwnerId);
-    }
-    if (outcome.kind === "failed" && outcome.final) {
-      // The card is about to close, so the reason has to outlive it.
-      appendMessage({
-        id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
-        role: "assistant",
-        text: outcome.message,
-        ...stampNow(),
-        status: "done",
-        renderAsPlainAssistantMessage: true,
-      });
-    }
-    return outcome;
+  const connectCardId = (pending: NonNullable<typeof pendingAppAction>): ConnectCardId => ({
+    conversationId: conversationIdRef.current,
+    proposalId: pending.event.callId,
+  });
+
+  /** The connection card on screen, when it is still this one. */
+  const openConnectCard = (id: ConnectCardId) => {
+    const pending = pendingAppActionRef.current;
+    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
+    return pending && card && pending.event.callId === id.proposalId &&
+      conversationIdRef.current === id.conversationId ? { pending, card } : null;
   };
 
-  /** Every person on a connection card is answered: say what was sent, then pick the task back up. */
-  const settleConnectCard = (
-    pending: NonNullable<typeof pendingAppAction>,
-    sent: ConnectCardPerson[],
-    declined: ConnectCardPerson[],
-  ) => {
-    if (pendingAppActionRef.current !== pending) return;
+  const closeConnectCard = (pending: NonNullable<typeof pendingAppAction>) => {
+    if (pendingAppActionRef.current === pending) pendingAppActionRef.current = null;
     setPendingAppAction(current => current === pending ? null : current);
-    if (sent.length) {
-      appendMessage({
-        id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
-        role: "assistant",
-        text: connectCardSentText(sent),
-        ...stampNow(),
-        status: "done",
-        renderAsPlainAssistantMessage: true,
-        actionReceipt: "completed",
-      });
-    }
-    if (connectPersonCard(pending.event.actionId, pending.event.slots)?.resume) {
+  };
+
+  const showConnectReceipt = (sent: ConnectCardPerson[]) => {
+    if (!sent.length) return;
+    appendMessage({
+      id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+      role: "assistant",
+      text: connectCardSentText(sent),
+      ...stampNow(),
+      status: "done",
+      renderAsPlainAssistantMessage: true,
+      actionReceipt: "completed",
+    });
+  };
+
+  /** Every answer goes through here. Returns false when nobody could take it. */
+  const answerConnectCard = (id: ConnectCardId, people: ConnectCardPerson[], status: ConnectCardStatus) => {
+    const next = moveConnectCard(connectStatusesRef.current, id, people, status);
+    if (next === connectStatusesRef.current) return false;
+    connectStatusesRef.current = next;
+    setConnectStatuses(next);
+    settleConnectCard(id);
+    return true;
+  };
+
+  /** Once every person on a card is answered: say what was sent, then pick the task back up. */
+  const settleConnectCard = (id: ConnectCardId) => {
+    const open = openConnectCard(id);
+    if (!open) return;
+    const { settled, sent, declined } = connectCardProgress(connectStatusesRef.current, id, open.card.people);
+    if (!settled) return;
+    closeConnectCard(open.pending);
+    showConnectReceipt(sent);
+    if (open.card.resume && !open.pending.finishing) {
       enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
         connectorContinuation: connectCardContinuation(declined),
       });
     }
+  };
+
+  const sendFromConnectCard = async (id: ConnectCardId, person: ConnectCardPerson) => {
+    if (!answerConnectCard(id, [person], { kind: "sending" })) return;
+    let outcome = await sendConnectCardRequest(person, {
+      idToken: await ApiService.getFirebaseIdToken().catch(() => null),
+      conversationId: id.conversationId,
+    });
+    if (outcome.kind === "sent" && applicationOwnerId) {
+      CacheSyncService.onConnectionCapabilityMutated(applicationOwnerId);
+    }
+    const open = openConnectCard(id);
+    // Nothing is left to try again from once the owner has moved on.
+    if (outcome.kind === "failed" && (!open || open.pending.finishing)) outcome = { ...outcome, final: true };
+    if (conversationIdRef.current === id.conversationId) {
+      if (outcome.kind === "failed" && outcome.final) {
+        // The card is about to close, so the reason has to outlive it.
+        appendMessage({
+          id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+          role: "assistant",
+          text: outcome.message,
+          ...stampNow(),
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+        });
+      }
+      // A newer card took this one's place. What was sent is still said.
+      if (outcome.kind === "sent" && !open) showConnectReceipt([person]);
+    }
+    answerConnectCard(id, [person], outcome);
+  };
+
+  /**
+   * A new turn takes a connection card off screen: One shows it again if it still applies, and
+   * a button left behind could reach someone the owner has just left out. A request in flight
+   * keeps its row until it finishes, and one already sent keeps its receipt.
+   */
+  const retireConnectCard = () => {
+    const pending = pendingAppActionRef.current;
+    const card = pending && connectPersonCard(pending.event.actionId, pending.event.slots);
+    if (!pending || !card) return;
+    const { sending, sent } = connectCardProgress(connectStatusesRef.current, connectCardId(pending), card.people);
+    if (!sending.length) {
+      closeConnectCard(pending);
+      showConnectReceipt(sent);
+      return;
+    }
+    const kept = {
+      ...pending,
+      finishing: true,
+      event: { ...pending.event, slots: { ...pending.event.slots, people: [...sent, ...sending] } },
+    };
+    pendingAppActionRef.current = kept;
+    setPendingAppAction(current => current === pending ? kept : current);
   };
 
   // The latest card answered by a typed yes, so a second yes repeats its result.
@@ -8906,14 +8980,21 @@ export function AgentChatWorkspace({
     if (appAction && personCard && !directive && otherCards === 0) {
       const waiting = personCard.people.filter((person) => person.relationship === "none");
       // With nothing to tap, or another question open, the words are for One.
-      if (!waiting.length || personCard.otherQuestion) return false;
+      if (!waiting.length || personCard.otherQuestion || appAction.finishing) return false;
+      const id = connectCardId(appAction);
+      const { unanswered } = connectCardProgress(connectStatusesRef.current, id, waiting);
       if (affirmative) {
-        pulseActiveReviewCard("Tap Send request on the card to send it.");
+        pulseActiveReviewCard(unanswered.length
+          ? "Tap Send request on the card to send it."
+          : "That request is already on its way.");
         return true;
       }
       if (!isBareNegativeReviewReply(text)) return false;
       echoTypedReply(text, "connect-card-no-thanks");
-      settleConnectCard(appAction, [], waiting);
+      // Only people nobody has answered for. A request already on its way finishes and says so.
+      if (!answerConnectCard(id, unanswered, { kind: "declined" })) {
+        pulseActiveReviewCard("That request is already on its way.");
+      }
       return true;
     }
 
@@ -9216,10 +9297,8 @@ export function AgentChatWorkspace({
     // Keep pendingAppAction and pendingSpecialistDirective alive on screen while
     // conversational follow-ups run so edits ("make it 3:30pm", "add Raj")
     // replace the card in place instead of wiping it mid-turn.
-    // A connection card is the exception: One shows it again if it still applies, and a
-    // button left behind could reach someone the owner has just left out.
-    setPendingAppAction(current =>
-      current && connectPersonCard(current.event.actionId, current.event.slots) ? null : current);
+    // A connection card is the exception; see retireConnectCard.
+    retireConnectCard();
     pendingMcpReviewsRef.current = [];
     setPendingMcpReviews([]);
     setBrowserTaskAnchors({});
@@ -19198,8 +19277,9 @@ export function AgentChatWorkspace({
                   pendingConnectCard ? <ConnectPersonCard
                     key={pendingAppAction.event.callId}
                     people={pendingConnectCard.people}
-                    onSend={sendFromConnectCard}
-                    onAnswered={(sent, declined) => settleConnectCard(pendingAppAction, sent, declined)}
+                    statusOf={(person) => connectCardStatus(connectStatuses, connectCardId(pendingAppAction), person)}
+                    onSend={(person) => void sendFromConnectCard(connectCardId(pendingAppAction), person)}
+                    onDecline={(person) => { answerConnectCard(connectCardId(pendingAppAction), [person], { kind: "declined" }); }}
                     onOpenConnect={() => router.push(ROUTES.CONNECT)}
                     reviewPulse={reviewPulseState.active}
                     reviewNudge={reviewPulseState.nudge}

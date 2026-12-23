@@ -510,6 +510,87 @@ describe("a connection card in the middle of planning", { timeout: 15000 }, () =
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
   });
 
+  const other = { ...person, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
+  const row = (name: string) =>
+    screen.getAllByTestId("connect-person-card-row").find((one) => within(one).queryByText(name))!;
+
+  /** Each person's request waits until the test lets it finish. */
+  function hold() {
+    const finish: Record<string, (outcome?: Response) => Promise<void>> = {};
+    vi.mocked(ApiService.apiFetch).mockImplementation((path, init) => {
+      if (!String(path).endsWith("/connections/requests")) return Promise.resolve(Response.json({}));
+      return new Promise<Response>((resolve) => {
+        finish[JSON.parse(String(init?.body)).person_ref] = async (outcome) => act(async () => {
+          resolve(outcome ?? Response.json({ request: { id: "r1" } }));
+        });
+      });
+    });
+    return finish;
+  }
+
+  const tapSend = (name: string) => act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: `Send request to ${name}` }));
+  });
+
+  it("finishes a request in flight when the owner types no, and says it was sent", async () => {
+    const { turns, sent, send } = await plan({});
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    await send("no");
+    await screen.findByText("That request is already on its way.");
+    expect(row("Menasri Vale").dataset.status).toBe("sending");
+    expect(turns).toHaveLength(1);
+    await finish[ref]!();
+    expect(await screen.findAllByText("Connection request sent to Menasri Vale.")).toHaveLength(1);
+    await screen.findByText("Planning turn 2");
+    expect(sent()).toHaveLength(1);
+    expect(JSON.stringify(turns[1])).not.toContain('"declined"');
+  });
+
+  it("turns down only the person not answered yet, and keeps the other's receipt", async () => {
+    const { turns, sent, send } = await plan({ people: [person, other] });
+    await tapSend("Menasri Vale");
+    await waitFor(() => expect(row("Menasri Vale").dataset.status).toBe("sent"));
+    await send("no");
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await screen.findByText("Planning turn 2");
+    expect(sent()).toHaveLength(1);
+    expect(JSON.stringify(turns[1])).toContain(`"declined":["${other.personRef}"]`);
+  });
+
+  it("keeps the card for the one in flight after a no to the rest", async () => {
+    const { turns, send } = await plan({ people: [person, other] });
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    await send("no");
+    await waitFor(() => expect(row("Pema Holt").dataset.status).toBe("declined"));
+    expect(row("Menasri Vale").dataset.status).toBe("sending");
+    expect(turns).toHaveLength(1);
+    // A second no has nobody left to answer for.
+    await send("cancel");
+    expect(row("Menasri Vale").dataset.status).toBe("sending");
+    await finish[ref]!();
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await screen.findByText("Planning turn 2");
+    expect(JSON.stringify(turns[1])).toContain(`"declined":["${other.personRef}"]`);
+  });
+
+  it("still says what was sent when a new message arrives first", async () => {
+    const { turns, sent, send } = await plan({ people: [person, other] });
+    const finish = hold();
+    await tapSend("Menasri Vale");
+    await send("make it 6 instead");
+    await screen.findByText("Planning turn 2");
+    // Only the request on its way stays. The other person's button is gone.
+    expect(screen.getAllByTestId("connect-person-card-row")).toHaveLength(1);
+    expect(row("Menasri Vale").dataset.status).toBe("sending");
+    await finish[ref]!();
+    await screen.findByText("Connection request sent to Menasri Vale.");
+    await waitFor(() => expect(screen.queryByTestId("connect-person-card")).toBeNull());
+    expect(sent()).toHaveLength(1);
+    expect(turns).toHaveLength(2);
+  });
+
   it("closes an expired card with its reason and no receipt", async () => {
     await plan({}, "That card has expired. Ask me again.");
     await act(async () => { fireEvent.click(screen.getByTestId("connect-person-send")); });

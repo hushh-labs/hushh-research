@@ -1,15 +1,21 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ConnectPersonCard } from "@/components/agent/connect-person-card";
 import { nativeActionReview } from "@/lib/agent/action-directive-summary";
 import {
   connectCardContinuation,
+  connectCardProgress,
   connectCardSentText,
+  connectCardStatus,
   connectPersonCard,
+  moveConnectCard,
   sendConnectCardRequest,
   type ConnectCardOutcome,
   type ConnectCardPerson,
+  type ConnectCardStatus,
+  type ConnectCardStatuses,
 } from "@/lib/agent/connect-person-card";
 import { typedYesAllowed } from "@/lib/agent/typed-confirmation";
 import { ApiService } from "@/lib/services/api-service";
@@ -30,14 +36,35 @@ function slots(people: unknown[], more = {}) {
   return { person: "x", people, resume: true, otherQuestion: false, ...more };
 }
 
+const CARD = { conversationId: "chat-1", proposalId: "card-1" };
+
+/** The card with the one status map a chat keeps for it. */
 function show(people: ConnectCardPerson[], outcome: ConnectCardOutcome = { kind: "sent" }) {
   const onSend = vi.fn(async () => outcome);
-  const onAnswered = vi.fn();
   const onOpenConnect = vi.fn();
-  render(
-    <ConnectPersonCard people={people} onSend={onSend} onAnswered={onAnswered} onOpenConnect={onOpenConnect} />,
-  );
-  return { onSend, onAnswered, onOpenConnect };
+  const held: { statuses: ConnectCardStatuses } = { statuses: {} };
+  const progress = () => connectCardProgress(held.statuses, CARD, people);
+  function Chat() {
+    const [statuses, setStatuses] = useState<ConnectCardStatuses>({});
+    const move = (person: ConnectCardPerson, next: ConnectCardStatus) => {
+      const after = moveConnectCard(held.statuses, CARD, [person], next);
+      const changed = after !== held.statuses;
+      held.statuses = after;
+      setStatuses(after);
+      return changed;
+    };
+    return (
+      <ConnectPersonCard
+        people={people}
+        statusOf={(person) => connectCardStatus(statuses, CARD, person)}
+        onSend={async (person) => { if (move(person, { kind: "sending" })) move(person, await onSend()); }}
+        onDecline={(person) => { move(person, { kind: "declined" }); }}
+        onOpenConnect={onOpenConnect}
+      />
+    );
+  }
+  render(<Chat />);
+  return { onSend, onOpenConnect, progress };
 }
 
 const tap = async (element: HTMLElement) => act(async () => { fireEvent.click(element); });
@@ -74,7 +101,7 @@ describe("connection card slots", () => {
 
 describe("ConnectPersonCard", () => {
   it("shows a safe profile and sends only on a tap, once", async () => {
-    const { onSend, onAnswered } = show([menasri]);
+    const { onSend, progress } = show([menasri]);
     expect(screen.getByText("Menasri Vale")).toBeTruthy();
     expect(screen.getByText("Product designer · 2 mutual connections")).toBeTruthy();
     expect(screen.getByText("On Hussh · Not connected yet")).toBeTruthy();
@@ -83,15 +110,15 @@ describe("ConnectPersonCard", () => {
     const button = screen.getByRole("button", { name: "Send request to Menasri Vale" });
     await act(async () => { fireEvent.click(button); fireEvent.click(button); });
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onAnswered).toHaveBeenCalledExactlyOnceWith([menasri], []);
+    expect(progress()).toMatchObject({ sent: [menasri], declined: [], settled: true });
     expect(screen.queryByTestId("connect-person-send")).toBeNull();
   });
 
   it("takes No thanks without sending", async () => {
-    const { onSend, onAnswered } = show([menasri]);
+    const { onSend, progress } = show([menasri]);
     await tap(screen.getByTestId("connect-person-decline"));
     expect(onSend).not.toHaveBeenCalled();
-    expect(onAnswered).toHaveBeenCalledExactlyOnceWith([], [menasri]);
+    expect(progress()).toMatchObject({ sent: [], declined: [menasri], settled: true });
   });
 
   it("shows a waiting request with nothing to send again", () => {
@@ -108,21 +135,53 @@ describe("ConnectPersonCard", () => {
   });
 
   it("answers two people separately and settles after both", async () => {
-    const { onAnswered } = show([menasri, pema]);
+    const { progress } = show([menasri, pema]);
     const [first, second] = screen.getAllByTestId("connect-person-card-row");
     await tap(within(first!).getByTestId("connect-person-send"));
-    expect(onAnswered).not.toHaveBeenCalled();
+    expect(progress().settled).toBe(false);
     await tap(within(second!).getByTestId("connect-person-decline"));
-    expect(onAnswered).toHaveBeenCalledExactlyOnceWith([menasri], [pema]);
+    expect(progress()).toMatchObject({ sent: [menasri], declined: [pema], settled: true });
   });
 
   it.each([[false, 1], [true, 0]])("keeps a retry only where one can work (final=%s)", async (final, buttons) => {
-    const { onAnswered } = show([menasri], { kind: "failed", message: "That did not go through.", final });
+    const { progress } = show([menasri], { kind: "failed", message: "That did not go through.", final });
     await tap(screen.getByTestId("connect-person-send"));
     expect(screen.getByRole("alert").textContent).toBe("That did not go through.");
     expect(screen.queryAllByTestId("connect-person-send")).toHaveLength(buttons);
     // A card that can no longer work settles, so nothing is left waiting for a tap.
-    expect(onAnswered.mock.calls).toEqual(final ? [[[], []]] : []);
+    expect(progress()).toMatchObject({ sent: [], declined: [], settled: final });
+  });
+});
+
+describe("where each person on a card stands", () => {
+  const kinds = (statuses: ConnectCardStatuses) =>
+    [menasri, pema].map((person) => connectCardStatus(statuses, CARD, person).kind);
+
+  it("lets a no answer only for people nobody has answered for", () => {
+    let statuses = moveConnectCard({}, CARD, [menasri], { kind: "sending" });
+    statuses = moveConnectCard(statuses, CARD, [menasri, pema], { kind: "declined" });
+    expect(kinds(statuses)).toEqual(["sending", "declined"]);
+    statuses = moveConnectCard(statuses, CARD, [menasri], { kind: "sent" });
+    expect(kinds(statuses)).toEqual(["sent", "declined"]);
+    // Everything after that changes nothing, including a second send.
+    for (const kind of ["declined", "sending", "idle", "sent"] as const) {
+      expect(moveConnectCard(statuses, CARD, [menasri, pema], { kind })).toBe(statuses);
+    }
+  });
+
+  it("keeps the same person on another card or in another chat separate", () => {
+    const statuses = moveConnectCard({}, CARD, [menasri], { kind: "declined" });
+    for (const other of [{ ...CARD, proposalId: "card-2" }, { ...CARD, conversationId: "chat-2" }]) {
+      expect(connectCardStatus(statuses, other, menasri).kind).toBe("idle");
+    }
+  });
+
+  it("allows another try only after a failure that can work", () => {
+    const sending = moveConnectCard({}, CARD, [menasri], { kind: "sending" });
+    for (const [final, kind] of [[false, "sending"], [true, "failed"]] as const) {
+      const failed = moveConnectCard(sending, CARD, [menasri], { kind: "failed", message: "No.", final });
+      expect(kinds(moveConnectCard(failed, CARD, [menasri], { kind: "sending" }))[0]).toBe(kind);
+    }
   });
 });
 
