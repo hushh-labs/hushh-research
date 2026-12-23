@@ -28,6 +28,7 @@ describe("One Voice Login onboarding contracts", () => {
     expect([...actions.keys()]).toEqual([
       "auth.sign_in_google",
       "auth.sign_in_apple",
+      "auth.sign_in_microsoft",
       "auth.open_terms",
       "auth.open_privacy",
       "onboarding.back_to_intro",
@@ -46,6 +47,12 @@ describe("One Voice Login onboarding contracts", () => {
       activation_policy: "trusted_activation_required",
       execution_target: { path: "local_handler", target: "auth.sign_in_apple" },
       reachability: { screens: ["login"] },
+    });
+    expect(actions.get("auth.sign_in_microsoft")).toMatchObject({
+      activation_policy: "trusted_activation_required",
+      execution_target: { path: "local_handler", target: "auth.sign_in_microsoft" },
+      reachability: { screens: ["login"] },
+      control_ids: ["auth_microsoft"],
     });
     expect(actions.get("auth.open_terms")).toMatchObject({
       execution_target: { path: "local_handler", target: "auth.open_terms" },
@@ -110,7 +117,7 @@ describe("One Voice Login onboarding contracts", () => {
           }),
           expect.objectContaining({
             type: "choice",
-            action_ids: ["auth.sign_in_google", "auth.sign_in_apple"],
+            action_ids: ["auth.sign_in_google", "auth.sign_in_apple", "auth.sign_in_microsoft"],
             carry_explicit_choice: true,
           }),
         ],
