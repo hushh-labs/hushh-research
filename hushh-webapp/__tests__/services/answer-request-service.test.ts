@@ -29,6 +29,23 @@ beforeEach(() => {
 // Google Drive document request for the recipient. Cloud Run logs showed this
 // endpoint returning 200 and no Drive request existing at all, so the lane
 // boundary is pinned here at the transport the CTA actually calls.
+describe("a request past its expiry", () => {
+  const refused = (code?: string) =>
+    ({ ok: false, status: 409, json: async () => ({ detail: code ? { code } : "Busy" }) }) as unknown as Response;
+  const actions: Array<[string, () => Promise<unknown>, string]> = [
+    ["engage", () => AnswerRequestService.engage("id-token", REQUEST), "Could not start fulfillment review. Please retry."],
+    ["accept", () => AnswerRequestService.acceptOffer("id-token", REQUEST), "Could not accept this offer right now."],
+    ["approve", () => AnswerRequestService.approve("id-token", REQUEST, ["attr.travel.trips"], 500, true), "This request could not be approved"],
+  ];
+
+  it.each(actions)("says so instead of asking to retry (%s)", async (_name, act, fallback) => {
+    mocks.apiFetch.mockResolvedValue(refused("ANSWER_REQUEST_EXPIRED"));
+    await expect(act()).rejects.toThrow("This request has expired. A new request is needed.");
+    mocks.apiFetch.mockResolvedValue(refused());
+    await expect(act()).rejects.toThrow(fallback);
+  });
+});
+
 describe("Request scope submits to its own lane", () => {
   it.each([undefined, false, true])("sends pending-duplicate protection only for explicit opt-in (%s)", async (preventPendingDuplicate) => {
     await AnswerRequestService.create("id-token", "person-ref", { question: "Please share the signed agreement." }, {

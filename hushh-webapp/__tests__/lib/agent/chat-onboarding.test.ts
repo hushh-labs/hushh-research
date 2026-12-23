@@ -60,7 +60,7 @@ describe("2-beat chat onboarding sequence", () => {
     const welcome = started.state.turns[0]!;
     expect(welcome.role).toBe("assistant");
     expect(welcome.text).toBe(
-      "Hi Kushal, I'm One. I do your daily work for you, with a team of agents: mail, meetings, money, files.",
+      "Hi Kushal, I'm One. I help with your daily work: mail, meetings, money, and files.",
     );
     expect(welcome.text).not.toMatch(/[—–]/);
     expect(welcome.text.toLowerCase()).not.toContain("sandbox");

@@ -27,7 +27,7 @@ describe("agentic To-do review", () => {
   it("shows all nine catalog capabilities and never infers or saves on mount", async () => {
     render(<TodoAgentSuggestions {...props()} />);
     fireEvent.click(screen.getByText("Task sources"));
-    for (const title of ["Messages", "Finance", "Wallet", "Location", "Advisor", "Mail", "Calendar", "Memory", "Consent"]) expect(screen.getByText(title)).toBeVisible();
+    for (const title of ["Messages", "Finance", "Wallet", "Location", "Advisor", "Mail", "Calendar", "Memory", "Access"]) expect(screen.getByText(title)).toBeVisible();
     expect(screen.getByRole("button", { name: "Suggest tasks" })).toBeDisabled();
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(screen.getByText("Up to 100 loaded summaries; no message content, card details or Memory content. Review before adding.")).toBeVisible();

@@ -82,6 +82,8 @@ class GmailProposalRequest(BaseModel):
     reply: GmailReplySelection | None = None
     mailbox: MailSender | None = None
     source_mail_ref: str | None = Field(default=None, pattern=r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
+    # The chat draft this card shows, so a typed confirmation of it cannot send a second copy.
+    draft_key: str | None = Field(default=None, pattern=r"^gmod_[A-Za-z0-9_-]{16,64}$")
     message: GmailMessageSelection | None = None
 
 
@@ -299,6 +301,7 @@ class _GmailProposalPort(Protocol):
         action: str,
         draft_payload: dict[str, Any],
         require_access: Callable[[], Awaitable[dict[str, Any]]],
+        draft_key: str | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -366,6 +369,7 @@ async def run_gmail_proposal(
                     require_access=require_access,
                     mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
                     source_mail_ref=payload.source_mail_ref,
+                    draft_key=payload.draft_key,
                 )
                 return email_proposal
         if payload.action == "trash":
@@ -433,6 +437,7 @@ async def run_gmail_proposal(
             action=payload.action,
             draft_payload=payload.draft,
             require_access=require_access,
+            **({"draft_key": payload.draft_key} if payload.draft_key else {}),
         )
     except HTTPException:
         raise
@@ -942,7 +947,6 @@ async def run_email_send_status(
             store is None
             and result
             and result.get("state") == "outcome_unknown"
-            and result.get("review_hash")
             and proposal_id.startswith("gmod_")
         ):
             from hushh_mcp.services.pod_mail_delivery import sent_copy

@@ -154,7 +154,7 @@ public class HushhConsentPlugin: CAPPlugin, CAPBridgedPlugin {
             authToken: vaultOwnerToken
         ) { result, error in
             if let error = error {
-                call.reject("Backend rejected revoke: \(error)")
+                self.rejectConsentAction(call, "Backend rejected revoke", result, error)
             } else {
                 // Extract lockVault flag from backend response
                 let lockVault = (result as? [String: Any])?["lockVault"] as? Bool ?? false
@@ -492,7 +492,7 @@ public class HushhConsentPlugin: CAPPlugin, CAPBridgedPlugin {
         
         performRequest(url: "\(backendUrl)/api/consent/pending/approve", body: body, authToken: vaultOwnerToken) { result, error in
             if let error = error {
-                call.reject(error)
+                self.rejectConsentAction(call, "Backend rejected approval", result, error)
             } else {
                 call.resolve(["success": true])
             }
@@ -508,6 +508,14 @@ public class HushhConsentPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     
     // MARK: - Helpers
+    /// Rejects with the HTTP status in the message and the server's own code. The app reads
+    /// both to tell a refusal from a lost answer. The response body itself is never included.
+    private func rejectConsentAction(_ call: CAPPluginCall, _ message: String, _ result: Any?, _ error: String) {
+        let payload = result as? [String: Any]
+        let detail = payload?["detail"] as? [String: Any]
+        call.reject("\(message): \(error)", detail?["code"] as? String ?? payload?["code"] as? String)
+    }
+
     private func performActionRequest(call: CAPPluginCall, endpoint: String) {
         guard let requestId = call.getString("requestId") else {
             call.reject("Missing required parameter: requestId")
@@ -529,7 +537,11 @@ public class HushhConsentPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let url = "\(backendUrl)/api/consent/pending/deny?userId=\(uid)&requestId=\(requestId)"
             performRequest(url: url, body: [:], authToken: vaultOwnerToken) { result, error in
-                call.resolve(["success": error == nil])
+                if let error = error {
+                    self.rejectConsentAction(call, "Backend rejected deny", result, error)
+                } else {
+                    call.resolve(["success": true])
+                }
             }
         } else {
             // cancel uses body
@@ -538,7 +550,11 @@ public class HushhConsentPlugin: CAPPlugin, CAPBridgedPlugin {
             if let uid = userId { body["userId"] = uid }
             
             performRequest(url: "\(backendUrl)\(path)", body: body, authToken: vaultOwnerToken) { result, error in
-                call.resolve(["success": error == nil])
+                if let error = error {
+                    self.rejectConsentAction(call, "Backend rejected cancel", result, error)
+                } else {
+                    call.resolve(["success": true])
+                }
             }
         }
     }

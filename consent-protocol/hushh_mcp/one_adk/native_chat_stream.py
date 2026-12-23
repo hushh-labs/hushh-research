@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any
+from uuid import uuid4
 
 from ag_ui.core import RunErrorEvent
 from google.adk.events import Event
@@ -247,7 +248,11 @@ async def native_chat_frames(
                 if announce_start and not started:
                     # The producer has entered the owner-bound run by its first event.
                     started = True
-                    start = json.dumps({"sessionId": conversation_id}, separators=(",", ":"))
+                    # A reader that rejoins a running turn checks this id is its own.
+                    start = json.dumps(
+                        {"sessionId": conversation_id, "turnId": uuid4().hex},
+                        separators=(",", ":"),
+                    )
                     yield f"event: start\ndata: {start}\n\n".encode()
                 if event.long_running_tool_ids:
                     unfinished_work = True
