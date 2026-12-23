@@ -2124,7 +2124,7 @@ final class NativeSupportTests: XCTestCase {
             "connector-calendar", "connector-contacts", "connector-stripe", "connector-hubspot",
             "connector-instagram", "connector-linkedin", "connector-slack"]
         let accentedArtwork: Set<String> = ["hosting", "software-updates", "account", "payouts", "request-pricing", "my-data", "world-model",
-            "preferences", "security", "devices", "connectors", "invite", "support", "privacy", "terms", "sign-out",
+            "preferences", "security", "consent", "devices", "connectors", "invite", "support", "privacy", "terms", "sign-out",
             "account-name", "account-mail", "account-phone", "account-wallet", "account-reset", "vault-methods", "vault-password", "appearance", "accent", "voice",
             "payout-receipt", "payout-warning", "payout-progress", "payout-review",
             "style-name", "style-tone", "style-length", "style-language", "style-punctuation",

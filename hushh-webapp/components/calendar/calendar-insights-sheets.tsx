@@ -151,7 +151,7 @@ export function LibrarySheet({ kind, rows, checking, wide, today, zone, missingD
       <Sorter value={sort} onChange={setSort} />
     </div>
     <CalendarDateDialog open={picking} onOpenChange={setPicking} value={day || today} today={today} onSelect={value => { setDay(value); setPicking(false); }} />
-    {missingDrive.length ? <button type="button" className={styles.emailRow} onClick={onConnect}>Connect Drive for {missingDrive.join(", ")}</button> : null}
+    {missingDrive.length ? <button type="button" className={styles.emailRow} onClick={onConnect}>Connect Google Drive for {missingDrive.join(", ")}</button> : null}
     {shown.length ? <ul className={styles.library}>
       {shown.map(row => {
         const interval = eventInterval(row.event);

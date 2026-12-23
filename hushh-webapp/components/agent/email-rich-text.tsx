@@ -17,6 +17,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EMAIL_BLOCK_STYLES, emailHtmlToText } from "@/lib/mail/email-html";
 import { cn } from "@/lib/utils";
 
 type RichEmailComposerProps = {
@@ -80,18 +81,6 @@ const LINK_RE = /^\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s]+)\)$/i;
 const INLINE_TOKEN_RE =
   /(\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)|\*\*.+?\*\*|\+\+.+?\+\+|\b_[^_]+_\b|(?<!\*)\*(?!\*).+?(?<!\*)\*(?!\*))/g;
 
-// Inline styles are intentional: the delivery HTML is rendered by Gmail and
-// cannot rely on the application's Tailwind classes.
-const EMAIL_BLOCK_STYLES = {
-  h1: "margin:0 0 18px;font-size:24px;line-height:1.25",
-  h2: "margin:0 0 14px;font-size:20px;line-height:1.3",
-  h3: "margin:0 0 12px;font-size:16px;line-height:1.4",
-  list: "margin:0 0 16px;padding-left:24px",
-  listItem: "margin:0 0 8px",
-  paragraph: "margin:0 0 16px;line-height:1.6",
-  quote: "margin:0 0 16px;padding-left:16px;color:#5f6368",
-} as const;
-
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -118,19 +107,10 @@ export function normalizeRichEmailText(value: string): string {
  * uses the same, user-visible content rather than inventing a second parser.
  */
 export function richEmailPlainText(value: string): string {
-  const normalized = normalizeRichEmailText(value).trim();
-  if (!normalized.startsWith("<") || !normalized.includes(">")) {
-    return normalized;
-  }
-  if (typeof document === "undefined") {
-    return normalized.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-  }
-  const container = document.createElement("div");
-  container.innerHTML = sanitizePastedHtml(normalized);
-  return (container.innerText || container.textContent || "")
-    .replace(/\u00a0/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const trimmed = value.trim();
+  return trimmed.startsWith("<") && trimmed.includes(">") && typeof document !== "undefined"
+    ? emailHtmlToText(trimmed)
+    : normalizeRichEmailText(value).trim();
 }
 
 function parseBlocks(value: string): EmailBlock[] {
@@ -520,7 +500,8 @@ export function EmailRichTextComposer({
 
     lastHtmlRef.current = currentHtml;
     isInternalChangeRef.current = true;
-    onChange(currentHtml);
+    // Text typed into an emptied editor has no tag around it, and would be read back as Markdown.
+    onChange(!currentHtml || currentHtml.startsWith("<") ? currentHtml : `<div>${currentHtml}</div>`);
   };
 
   const handleInput = () => {

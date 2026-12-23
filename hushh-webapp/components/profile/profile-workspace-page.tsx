@@ -2150,11 +2150,11 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Mail disconnected. Receipts deleted.");
+      morphyToast.success("Gmail disconnected. Receipts deleted.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:
-          "We couldn't disconnect Mail right now. Please try again in a moment.",
+          "We couldn't disconnect Gmail right now. Please try again in a moment.",
       });
       console.error("[ProfilePage] Failed to disconnect Gmail:", error);
       morphyToast.error(message);
@@ -2177,7 +2177,7 @@ function ProfilePageContent({
       const message = sanitizeGmailUserMessage(error, {
         fallback:
           "We couldn't sync your receipts. Please try again in a moment.",
-        authFallback: "Reconnect Mail to continue syncing your receipts.",
+        authFallback: "Reconnect Gmail to continue syncing your receipts.",
       });
       console.error("[ProfilePage] Failed to start Gmail sync:", error);
       morphyToast.error(message);
@@ -2560,10 +2560,10 @@ function ProfilePageContent({
               gmailPresentation.isConnected
                 ? "Sync Mail receipts"
                 : gmailPresentation.state === "needs_reauthentication"
-                  ? "Reconnect Mail"
-                  : "Connect Mail",
+                  ? "Reconnect Gmail"
+                  : "Connect Gmail",
               "Open receipts",
-              ...(gmailPresentation.isConnected ? ["Disconnect Mail"] : []),
+              ...(gmailPresentation.isConnected ? ["Disconnect Gmail"] : []),
             ]
           : activePanel === "support"
             ? [
