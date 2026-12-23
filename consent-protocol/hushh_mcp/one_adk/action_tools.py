@@ -560,6 +560,7 @@ _STATE_LAST_INFORMATION_REQUEST = "hussh:last_information_request"
 # a cancel needs a bundle id, and neither is something the model may hold or
 # say out loud.
 _STATE_ACTIVE_GRANT_HANDLES = "hussh:active_grant_handles"
+_GRANTS_SHOWN = 20
 _STATE_SENT_REQUEST_HANDLES = "hussh:sent_request_handles"
 _INFORMATION_REQUEST_DEFAULT_HOURS = 168
 _INFORMATION_REQUEST_MAX_HOURS = 720
@@ -2593,17 +2594,12 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
     }
 
 
-async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
-    """List who the person is currently sharing their live location with."""
-    user_id, blocked = await _information_read_user_id(tool_context)
-    if blocked is not None:
-        return blocked
-    if user_id is None:
-        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+async def _active_location_shares(user_id: str) -> dict[str, Any]:
+    """Live location shares that have not run out, without publishing a card."""
     try:
         pod_loc = await _pod_location_state(user_id)
     except Exception:  # noqa: BLE001
-        logger.exception("list_my_location_shares pod_feed_failed")
+        logger.exception("active_location_shares pod_feed_failed")
         return {
             "status": "failed",
             "message": "Could not check your location shares right now. Try again in a moment.",
@@ -2617,6 +2613,26 @@ async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
             "shares",
             lambda: OneLocationAgentService().list_active_owner_grants(owner_user_id=user_id),
         )
+    if result.get("status") == "ok":
+        # A share keeps its active status for a while after its time is up.
+        now = datetime.now(timezone.utc)
+        live = [
+            share
+            for share in result.get("shares") or []
+            if (ends := _parse_iso_utc(share.get("expiresAt"))) is None or ends > now
+        ]
+        result = {**result, "shares": live, "count": len(live)}
+    return result
+
+
+async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
+    """List who the person is currently sharing their live location with."""
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    result = await _active_location_shares(user_id)
     if result.get("status") == "ok":
         items = _trace_list_rows(
             result.get("shares") or [],
@@ -4002,9 +4018,10 @@ async def list_pending_information_requests(
 async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
     """List what this person is currently sharing and with whom, ready to end.
 
-    The other end of the lifecycle from list_pending_information_requests.
-    Names each thing in plain words and hands back an opaque grant id; pass
-    that id to consent.revoke to end one. Never says a scope or a token.
+    Covers information grants and live location shares. The other end of the
+    lifecycle from list_pending_information_requests. Names each thing in plain
+    words and hands back an opaque grant id; pass that id to consent.revoke to
+    end one. Never says a scope or a token.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -4016,9 +4033,11 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
 
         discovery = private_information_discovery(user_id)
         if discovery is not None:
-            grants = await asyncio.to_thread(discovery.list_active_grants, limit=20)
+            grants = await asyncio.to_thread(discovery.list_active_grants, limit=_GRANTS_SHOWN + 1)
         else:
-            grants = await ConsentLifecycleService().list_active_grants(user_id)
+            grants = await ConsentLifecycleService().list_active_grants(
+                user_id, limit=_GRANTS_SHOWN + 1
+            )
     except Exception:  # noqa: BLE001 - consumer-safe boundary
         logger.exception("list_active_grants failed")
         return {
@@ -4031,7 +4050,9 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
     # handle and return only the words.
     handles: dict[str, dict[str, Any]] = {}
     spoken: list[dict[str, Any]] = []
-    for grant in grants:
+    # One extra row tells a complete list from the newest page.
+    has_more = len(grants) > _GRANTS_SHOWN
+    for grant in grants[:_GRANTS_SHOWN]:
         scope = str(grant.get("scope") or "").strip()
         request_id = str(grant.get("requestId") or "").strip()
         if not scope:
@@ -4054,17 +4075,54 @@ async def list_active_grants(tool_context: ToolContext) -> dict[str, Any]:
             }
         )
     tool_context.state[_STATE_ACTIVE_GRANT_HANDLES] = handles
+
+    # Live location is held by its own service, so "nothing is shared" is only
+    # true once that has answered too.
+    location, links = await asyncio.gather(
+        _active_location_shares(user_id), list_my_public_location_links(tool_context)
+    )
+    location_known = location.get("status") == "ok" and links.get("status") == "ok"
+    public_links = int(links.get("activeCount") or 0)
+    location_shares = [
+        {
+            "sharedWith": share.get("recipientDisplayName") or "someone",
+            "expiresAt": share.get("expiresAt"),
+        }
+        for share in location.get("shares") or []
+    ]
+    steps: list[str] = []
+    if spoken:
+        steps.append(
+            "Say what is shared and with whom. To end one, run "
+            'run_app_action("consent.revoke") with its grantId; the app shows the '
+            "confirmation."
+        )
+    if has_more:
+        steps.append(
+            f"These are only the newest {_GRANTS_SHOWN}. Say there are more, and that Consent "
+            "shows the full list."
+        )
+    if location_shares:
+        steps.append(
+            "Say who can see their live location. Those have no grantId and are stopped in Location."
+        )
+    if public_links:
+        steps.append(
+            f"Say {public_links} public location link(s) are live, so anyone with a link can see "
+            "their location. Those are stopped in Location."
+        )
+    if not location_known:
+        steps.append(
+            "Say their location sharing could not be fully checked. Never say there is none."
+        )
     return {
         "status": "ok",
         "grants": spoken,
         "count": len(spoken),
-        "nextStep": (
-            "Say what is shared and with whom. To end one, run "
-            'run_app_action("consent.revoke") with its grantId; the app shows the '
-            "confirmation."
-            if spoken
-            else "They are not sharing anything right now."
-        ),
+        "hasMore": has_more,
+        "locationShares": location_shares if location.get("status") == "ok" else None,
+        "publicLocationLinks": public_links if links.get("status") == "ok" else None,
+        "nextStep": " ".join(steps) or "They are not sharing anything right now.",
     }
 
 
@@ -6782,23 +6840,30 @@ async def _continue_settled_journey(
     if source_revision and source_revision == current_revision:
         return {"status": "settling", "message": "Waiting for fresh destination context."}
     available = _available_action_ids(tool_context) or set()
+    # Offer only the authored choices this screen shows. Surfaces differ: the
+    # phone app has no Microsoft sign-in, and that must not end the journey.
     allowed_choices = {
         str(value).strip()
         for value in (run.get("choice_action_ids") or [])
         if isinstance(value, str) and str(value).strip()
-    }
-    if not allowed_choices or not allowed_choices.issubset(available):
+    } & available
+    if not allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "journey_interrupted",
             "message": "The destination does not expose this journey's authorized choices.",
         }
     deferred_action_id = str(run.get("deferred_action_id") or "").strip()
-    if not deferred_action_id:
+    if deferred_action_id not in allowed_choices:
         tool_context.state[_STATE_GOAL_RUN] = None
         return {
             "status": "choice_needed",
-            "message": "The destination is ready. Ask the person to choose one available option.",
+            "message": (
+                "The option the person asked for is not available here. Say so, then ask them "
+                "to choose one available option."
+                if deferred_action_id
+                else "The destination is ready. Ask the person to choose one available option."
+            ),
             "action_ids": sorted(allowed_choices),
         }
     # Clear before issuing the confirmation directive. The action itself still

@@ -208,6 +208,14 @@
   transition: color 150ms ease;
 }
 
+/* "Approvals" needs the full third of the rail on a 320px phone. */
+@media (max-width: 359px) {
+  .tabTrigger {
+    gap: 4px;
+    padding: 0 2px;
+  }
+}
+
 .tabTrigger:hover,
 .tabTrigger[data-state="active"] {
   --app-side-pane-row-color: var(--app-label);
