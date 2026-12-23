@@ -48,7 +48,7 @@ def chat(monkeypatch):
 def directory(monkeypatch):
     searched: list[str] = []
 
-    async def read(_owner, name):
+    async def read(_owner, name, _chat=""):
         searched.append(name)
         return person_lookup._Directory("observed")
 

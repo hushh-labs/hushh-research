@@ -70,9 +70,9 @@ _RELATIONSHIPS = frozenset({"connected", "pending_incoming", "pending_outgoing",
 class PersonLookup:
     """What one spoken name resolved to. ``address`` is for the server, not the model.
 
-    A directory match or suggestion also keeps the directory's own ``person_ref`` so a
-    governed action can address that exact person. ``public()`` always leaves it out, so
-    it never reaches the model, the chat state or a log.
+    A directory match or suggestion also keeps the directory's own ``person_ref`` and the
+    ``card`` a connection request is sent from (``people_offers``). ``public()`` always leaves
+    both out, so they never reach the model or a log.
     """
 
     name: str
@@ -123,7 +123,7 @@ class _Directory:
 
 
 def _without_ref(item: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in item.items() if key != "person_ref"}
+    return {key: value for key, value in item.items() if key not in {"person_ref", "card"}}
 
 
 def _choice(row: dict[str, Any]) -> dict[str, str]:
@@ -186,15 +186,20 @@ def match_connection(rows: list[dict[str, Any]], name: str) -> PersonLookup:
     return PersonLookup(name, "not_found")
 
 
-def _read_directory(owner: str, name: str) -> _Directory:
-    """One owner-signed, name-only directory page. No address is kept, and nothing public names the account."""
+def _read_directory(owner: str, name: str, chat: str = "") -> _Directory:
+    """One owner-signed, name-only directory page. No address is kept, and nothing public names the account.
+
+    With ``chat`` the hub also returns what a profile card needs for that chat.
+    """
     from hushh_mcp.services.pod_command_reads import MetadataCommandReadOptions
     from hushh_mcp.services.pod_information_discovery import private_information_discovery
 
     discovery = private_information_discovery(owner)
     if discovery is None:
         return _Directory("not_checked")
-    options = MetadataCommandReadOptions(kind="directory", query=name, limit=_DIRECTORY_PAGE)
+    options = MetadataCommandReadOptions(
+        kind="directory", query=name, reference=chat, limit=_DIRECTORY_PAGE
+    )
     result = discovery.client.read("command", owner, command=options.model_dump(mode="json"))
     page = result["projection"]
     if page["status"] != "observed":
@@ -216,6 +221,7 @@ def _read_directory(owner: str, name: str) -> _Directory:
                 "relationship": relationship if relationship in _RELATIONSHIPS else "unknown",
                 **_mutuals(item.get("mutualConnections")),
                 **({"person_ref": ref} if (ref := accounts.get(item.get("reference"))) else {}),
+                **({"card": card} if isinstance(card := item.get("connect"), dict) else {}),
             }
         )
     return _Directory("observed", tuple(people))
@@ -274,10 +280,10 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
     )
 
 
-async def _directory(owner: str, name: str) -> _Directory:
+async def _directory(owner: str, name: str, chat: str = "") -> _Directory:
     try:
         async with asyncio.timeout(_DIRECTORY_TIMEOUT_SECONDS):
-            return await asyncio.to_thread(_read_directory, owner, name)
+            return await asyncio.to_thread(_read_directory, owner, name, chat)
     except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
         logger.info("one.person_lookup.directory outcome=unavailable error=%s", type(exc).__name__)
         return _Directory("unavailable")
@@ -289,6 +295,7 @@ async def search_directory_for(
     owner: str,
     directory_names: Collection[str],
     mutuals_only: bool = False,
+    chat: str = "",
 ) -> list[PersonLookup]:
     """Check the directory for the permitted names the roster did not settle."""
     allowed = {normalize_spoken_name(name) for name in directory_names}
@@ -305,7 +312,9 @@ async def search_directory_for(
         and item.name.isprintable()
         and any(char.isalpha() for char in item.name)
     ][:_MAX_DIRECTORY_NAMES]
-    found = await asyncio.gather(*(_directory(owner, results[index].name) for index in pending))
+    found = await asyncio.gather(
+        *(_directory(owner, results[index].name, chat) for index in pending)
+    )
     merged = list(results)
     for index in set(unsettled) - set(pending):
         merged[index] = replace(merged[index], unchecked=(DIRECTORY,))
@@ -356,6 +365,7 @@ async def lookup_people(
     mutuals_only: bool = False,
     history: History | None = None,
     settled: dict[str, dict[str, Any]] | None = None,
+    chat: str = "",
 ) -> list[PersonLookup]:
     """One result per distinct name, in the order said, from one roster read.
 
@@ -363,7 +373,8 @@ async def lookup_people(
     connections; callers pass only names the owner said (``owner_said``). Pass
     ``rows`` when the roster was already read (None means it could not be).
     ``settled`` are the people this chat already settled and ``history`` reads the owner's
-    own accounts; ``people_context.reach`` gives every surface the same three.
+    own accounts. ``chat`` is the chat a profile card would be shown in.
+    ``people_context.reach`` gives every surface the same of each.
     """
     distinct = {normalize_spoken_name(name): name.strip() for name in reversed(names)}
     distinct.pop("", None)
@@ -413,6 +424,7 @@ async def lookup_people(
                 owner=owner,
                 directory_names=directory_names,
                 mutuals_only=mutuals_only,
+                chat=chat,
             ),
             past(open_names),
         )

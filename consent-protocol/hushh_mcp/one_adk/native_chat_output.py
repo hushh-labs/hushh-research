@@ -112,6 +112,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        # Only this one connection action: a profile card the owner taps (people_offers).
+        "connect.send_request",
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -122,6 +124,7 @@ _CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
 }
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
+        "connect.send_request",
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",
     }
@@ -260,9 +263,9 @@ def _validate_client_directive(
         action_key = _extract_directive_action_key(payload)
         if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
-        # Finance statement review and commit directives must originate strictly
-        # from server-authored session state_delta keys, never from inline MCP
-        # or tool function_response payloads.
+        # Finance statement review and commit directives, and connection requests, must
+        # originate strictly from server-authored session state_delta keys, never from
+        # inline MCP or tool function_response payloads.
         if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
             expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
             if state_key != expected_state_key or kind != "action":

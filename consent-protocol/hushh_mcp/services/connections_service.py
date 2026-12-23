@@ -1359,6 +1359,59 @@ class ConnectionsService:
         }
 
     # ---- Writes ----
+    def request_from_ref(
+        self, requester_user_id: str, *, person_ref: str, conversation_id: str
+    ) -> dict[str, Any]:
+        """Send the request behind a chat profile card, checking everything again.
+
+        The reference only names a person. Whether they can still be found, the relationship
+        and earlier requests are read now. A second tap returns the request already waiting,
+        and a card whose request has been answered or withdrawn cannot send another.
+        """
+        from hushh_mcp.services.connect_person_ref import (
+            ConnectRefError,
+            chat_digest,
+            open_connect_person,
+        )
+
+        try:
+            person = open_connect_person(
+                person_ref, owner=requester_user_id, chat=chat_digest(conversation_id)
+            )
+        except ConnectRefError:
+            raise ConnectionsError(
+                "CONNECTION_CARD_EXPIRED",
+                "This card has expired. Ask One to find them again.",
+                status_code=410,
+            ) from None
+        self._assert_directory_visible(requester_user_id, person.target)
+        latest = self._execute_one(
+            """
+            SELECT id, requester_user_id, addressee_user_id, status, message,
+                   created_at >= to_timestamp(:issued_at) AS after_card
+            FROM connection_requests
+            WHERE (requester_user_id = :a AND addressee_user_id = :b)
+               OR (requester_user_id = :b AND addressee_user_id = :a)
+            ORDER BY (status = 'pending') DESC, created_at DESC, id DESC
+            LIMIT 1
+            """,
+            {"a": requester_user_id, "b": person.target, "issued_at": person.issued_at},
+        )
+        mine = latest and str(latest.get("requester_user_id") or "") == requester_user_id
+        if latest and latest.get("status") == "pending" and not mine:
+            raise ConnectionsError(
+                "CONNECTION_REQUEST_INCOMING",
+                "They already sent you a request. You can accept it in Connect.",
+                status_code=409,
+            )
+        if latest and latest.get("status") != "pending" and mine and latest.get("after_card"):
+            raise ConnectionsError(
+                "CONNECTION_CARD_USED",
+                "This card was already used. Ask One to find them again.",
+                status_code=409,
+            )
+        return self.create_request(requester_user_id, addressee_user_id=person.target)
+
     def create_request(
         self,
         requester_user_id: str,

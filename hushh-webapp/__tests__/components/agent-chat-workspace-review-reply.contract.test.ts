@@ -196,3 +196,27 @@ describe("the repeat window for a typed yes", () => {
     expect(source).toContain('forgetTypedConfirmationOn({ kind: "card" })');
   });
 });
+
+describe("the connection card for someone on Hussh", () => {
+  const between = (from: string, to: string) =>
+    source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+
+  it("answers a typed no as No thanks and only points a typed yes at the button", () => {
+    const reply = between("const personCard = appAction", "if (specialistBusyRef.current");
+    expect(reply).toContain("Tap Send request on the card to send it.");
+    expect(reply).toContain("settleConnectCard(appAction, [], waiting)");
+    expect(reply).toContain("personCard.otherQuestion) return false");
+    expect(reply).not.toMatch(/sendFromConnectCard|sendConnectCardRequest|execute\(/);
+  });
+
+  it("is dropped when a new turn starts, so no old button stays", () => {
+    const start = between("const runAgentTurn = async (", "setPendingMcpReviews([]);");
+    expect(start).toMatch(/connectPersonCard\(current\.event\.actionId, current\.event\.slots\) \? null : current/);
+  });
+
+  it("records a receipt only for a sent request and resumes only a waiting task", () => {
+    const settle = between("const settleConnectCard = (", "const lastTypedConfirmationRef");
+    expect(settle.indexOf("if (sent.length)")).toBeLessThan(settle.indexOf('actionReceipt: "completed"'));
+    expect(settle.indexOf("?.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
+  });
+});

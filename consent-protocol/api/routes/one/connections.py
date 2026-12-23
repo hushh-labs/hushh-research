@@ -59,6 +59,9 @@ def _handle(exc: Exception) -> HTTPException:
 
 class CreateRequestBody(BaseModel):
     addressee_user_id: str | None = None
+    # A chat profile card names the person by a sealed reference made for this owner and chat.
+    person_ref: str | None = Field(None, max_length=1024)
+    conversation_id: str | None = Field(None, max_length=256)
     query: str | None = None
     message: str | None = Field(None, max_length=1000)
     requested_scope_handles: list[str] = Field(default_factory=list, max_length=25)
@@ -475,6 +478,14 @@ def create_connection_request(
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     try:
+        if body.person_ref is not None:
+            return {
+                "request": _service().request_from_ref(
+                    firebase_uid,
+                    person_ref=body.person_ref,
+                    conversation_id=body.conversation_id or "",
+                )
+            }
         return {
             "request": _service().create_request(
                 firebase_uid,

@@ -78,6 +78,13 @@ import {
   type ConfirmedAnswer,
   type PendingCardAnswer,
 } from "@/lib/agent/typed-confirmation";
+import {
+  connectCardContinuation,
+  connectCardSentText,
+  connectPersonCard,
+  sendConnectCardRequest,
+  type ConnectCardPerson,
+} from "@/lib/agent/connect-person-card";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
   coreFileReplacement,
@@ -359,6 +366,7 @@ import {
   type PendingConsentCardStatus,
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
+import { ConnectPersonCard } from "@/components/agent/connect-person-card";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
 import { SelectionChip } from "@/components/agent/selection-chip";
 import { AgentFollowUpSuggestions, visibleFollowUps } from "@/components/agent/agent-follow-up-suggestions";
@@ -4921,6 +4929,8 @@ export function AgentChatWorkspace({
 
   const updateMessage = updateWorkspaceMessage;
   const appendWorkspaceMessage = (message: AgentMessage) => {
+    // A turn started in this same tick copies its rows from the ref, before React renders.
+    messagesRef.current = [...messagesRef.current, message];
     setMessages((current) => [...current, message]);
   };
 
@@ -8702,7 +8712,7 @@ export function AgentChatWorkspace({
       }
       window.requestAnimationFrame(() => {
         const confirmButton = transcriptRef.current?.querySelector<HTMLButtonElement>(
-          '[data-testid="agent-calendar-proposal-confirm"]:not(:disabled), [data-testid="specialist-directive-confirm"]:not(:disabled)',
+          '[data-testid="agent-calendar-proposal-confirm"]:not(:disabled), [data-testid="specialist-directive-confirm"]:not(:disabled), [data-testid="connect-person-send"]:not(:disabled)',
         );
         confirmButton?.focus({ preventScroll: true });
       });
@@ -8734,6 +8744,54 @@ export function AgentChatWorkspace({
     } finally {
       setPendingAppAction(current => current === pending ? null : current);
       setAppActionBusy(false);
+    }
+  };
+
+  const sendFromConnectCard = async (person: ConnectCardPerson) => {
+    const outcome = await sendConnectCardRequest(person, {
+      idToken: await ApiService.getFirebaseIdToken().catch(() => null),
+      conversationId: conversationIdRef.current,
+    });
+    if (outcome.kind === "sent" && applicationOwnerId) {
+      CacheSyncService.onConnectionCapabilityMutated(applicationOwnerId);
+    }
+    if (outcome.kind === "failed" && outcome.final) {
+      // The card is about to close, so the reason has to outlive it.
+      appendMessage({
+        id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+        role: "assistant",
+        text: outcome.message,
+        ...stampNow(),
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      });
+    }
+    return outcome;
+  };
+
+  /** Every person on a connection card is answered: say what was sent, then pick the task back up. */
+  const settleConnectCard = (
+    pending: NonNullable<typeof pendingAppAction>,
+    sent: ConnectCardPerson[],
+    declined: ConnectCardPerson[],
+  ) => {
+    if (pendingAppActionRef.current !== pending) return;
+    setPendingAppAction(current => current === pending ? null : current);
+    if (sent.length) {
+      appendMessage({
+        id: `msg-${Date.now()}-connect-request-${crypto.randomUUID()}`,
+        role: "assistant",
+        text: connectCardSentText(sent),
+        ...stampNow(),
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+        actionReceipt: "completed",
+      });
+    }
+    if (connectPersonCard(pending.event.actionId, pending.event.slots)?.resume) {
+      enqueuePromptRef.current(getConnectorAdapter("connections").buildContinuation().prompt, undefined, {
+        connectorContinuation: connectCardContinuation(declined),
+      });
     }
   };
 
@@ -8806,6 +8864,23 @@ export function AgentChatWorkspace({
     if (!directive && !appAction && otherCards === 0) {
       if (!repeat) return false;
       repeatTypedConfirmation(text, repeat, conversation);
+      return true;
+    }
+
+    const personCard = appAction
+      ? connectPersonCard(appAction.event.actionId, appAction.event.slots)
+      : null;
+    if (appAction && personCard && !directive && otherCards === 0) {
+      const waiting = personCard.people.filter((person) => person.relationship === "none");
+      // With nothing to tap, or another question open, the words are for One.
+      if (!waiting.length || personCard.otherQuestion) return false;
+      if (affirmative) {
+        pulseActiveReviewCard("Tap Send request on the card to send it.");
+        return true;
+      }
+      if (!isBareNegativeReviewReply(text)) return false;
+      echoTypedReply(text, "connect-card-no-thanks");
+      settleConnectCard(appAction, [], waiting);
       return true;
     }
 
@@ -9108,6 +9183,10 @@ export function AgentChatWorkspace({
     // Keep pendingAppAction and pendingSpecialistDirective alive on screen while
     // conversational follow-ups run so edits ("make it 3:30pm", "add Raj")
     // replace the card in place instead of wiping it mid-turn.
+    // A connection card is the exception: One shows it again if it still applies, and a
+    // button left behind could reach someone the owner has just left out.
+    setPendingAppAction(current =>
+      current && connectPersonCard(current.event.actionId, current.event.slots) ? null : current);
     pendingMcpReviewsRef.current = [];
     setPendingMcpReviews([]);
     setBrowserTaskAnchors({});
@@ -9944,7 +10023,10 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "connect.send_request") {
-        const proposal = resolveConnectSendRequestProposal(toolEvent.slots ?? {});
+        // A person card sends only from its own button (sendFromConnectCard).
+        const proposal = Array.isArray(toolEvent.slots?.people)
+          ? null
+          : resolveConnectSendRequestProposal(toolEvent.slots ?? {});
         const idToken = await ApiService.getFirebaseIdToken();
         if (!proposal || !idToken || !reviewIsCurrent()) {
           return {
@@ -11596,6 +11678,12 @@ export function AgentChatWorkspace({
             if (toolEvent.raw.protocol === "native-adk-v1") {
               // Native directives have no interrupt to resume. An incomplete
               // or failed stream must never leave an actionable proposal.
+              if (connectPersonCard(toolEvent.actionId, toolEvent.slots)) {
+                // Each people lookup in a turn returns its own card. The last one is current.
+                const earlier = nativeReviews.findIndex((review) =>
+                  connectPersonCard(review.actionId, review.slots));
+                if (earlier >= 0) nativeReviews.splice(earlier, 1);
+              }
               nativeReviews.push(toolEvent);
               return;
             }
@@ -17273,6 +17361,9 @@ export function AgentChatWorkspace({
     </div>
   );
 
+  const pendingConnectCard = pendingAppAction
+    ? connectPersonCard(pendingAppAction.event.actionId, pendingAppAction.event.slots)
+    : null;
   const canRenderPendingAppAction = Boolean(
     pendingReview === "app" && pendingAppAction,
   );
@@ -19013,7 +19104,15 @@ export function AgentChatWorkspace({
                 portalIfAnchored(
                   pendingAppActionAnchored,
                   appActionAnchorHost,
-                  <SpecialistDirectiveCard
+                  pendingConnectCard ? <ConnectPersonCard
+                    key={pendingAppAction.event.callId}
+                    people={pendingConnectCard.people}
+                    onSend={sendFromConnectCard}
+                    onAnswered={(sent, declined) => settleConnectCard(pendingAppAction, sent, declined)}
+                    onOpenConnect={() => router.push(ROUTES.CONNECT)}
+                    reviewPulse={reviewPulseState.active}
+                    reviewNudge={reviewPulseState.nudge}
+                  /> : <SpecialistDirectiveCard
                     summary={
                       pendingAppAction.event.message ||
                       `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`

@@ -14,9 +14,11 @@ import time
 from typing import Any
 
 from hushh_mcp.one_adk.email_draft_recipients import _usable_address
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.person_history import past_addresses
 from hushh_mcp.one_adk.person_lookup import owner_named, owner_said, search_scope
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
+from hushh_mcp.services.connect_person_ref import chat_digest
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 _SETTLED = "people_settled"
@@ -70,6 +72,8 @@ def reach(context: Any, owner: str, names: list[str]) -> dict[str, Any]:
     """The owner's limits and own sources, as the arguments ``lookup_people`` takes."""
     scope = search_scope(context)
     named = set(owner_named(context, names))
+    typed = context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    conversation = str(context.state.get("hussh:conversation_id") or "")
 
     async def history(wanted: list[str]) -> dict[str, list[dict[str, str]]]:
         return await past_addresses(context, owner, [name for name in wanted if name in named])
@@ -80,6 +84,7 @@ def reach(context: Any, owner: str, names: list[str]) -> dict[str, Any]:
         # Someone who asked to keep to their connections did not ask for old meetings either.
         "history": history if named and scope in {"anywhere", "no_directory"} else None,
         "settled": settled_people(context, owner),
+        "chat": chat_digest(conversation) if typed and conversation else "",
     }
 
 

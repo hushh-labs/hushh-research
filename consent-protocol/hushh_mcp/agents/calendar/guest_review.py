@@ -61,6 +61,7 @@ from hushh_mcp.one_adk.contacts_tool import (
 )
 from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _usable_address
 from hushh_mcp.one_adk.people_context import reach, remember_person
+from hushh_mcp.one_adk.people_offers import note_people, offer_cards
 from hushh_mcp.one_adk.person_history import from_named_source
 from hushh_mcp.one_adk.person_lookup import (
     THIS_CHAT,
@@ -1051,6 +1052,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             **look,
         )
         lookups |= {normalize_spoken_name(person.name): person for person in found}
+    note_people(context, user_id, list(lookups.values()))
 
     roster = load_roster(context, action, target) or GuestRoster(
         owner_id=user_id,
@@ -1584,7 +1586,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     )
     done(None)
     if question is not None:
-        return Review([], question)
+        return Review([], offer_cards(context, user_id, question, resume=True))
     mailboxes = [email for g in guests if (email := opened.get(g.contact_ref))]
     emails = [g.email for g in guests if g.email and g.email.casefold() not in picked_from_session]
     return Review(

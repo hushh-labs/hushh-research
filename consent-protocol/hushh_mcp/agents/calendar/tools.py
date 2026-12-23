@@ -2027,14 +2027,16 @@ async def _resolve_calendar_connection_attendees(
         }
     from hushh_mcp.agents.calendar.guest_resolution import guest_question
     from hushh_mcp.one_adk.people_context import reach
+    from hushh_mcp.one_adk.people_offers import note_people, offer_cards
     from hushh_mcp.one_adk.person_lookup import lookup_people
     from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
     names = [part for name in spoken_names for part in split_spoken_names(name)]
     people = await lookup_people(user_id, names, **reach(tool_context, user_id, names))
+    note_people(tool_context, user_id, people)
     question = guest_question(people)
     if question is not None:
-        return [], question
+        return [], offer_cards(tool_context, user_id, question, resume=True)
     resolved_to = [person.address for person in people if person.address is not None]
     merged = list(dict.fromkeys([*literal_emails, *resolved_to]))
     return merged, None
