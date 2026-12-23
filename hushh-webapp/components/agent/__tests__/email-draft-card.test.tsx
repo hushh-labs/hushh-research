@@ -1237,7 +1237,7 @@ describe("EmailDraftCard", () => {
     );
     const connect = await screen.findByTestId("one-email-draft-connect-gmail");
     expect(connect).toHaveTextContent("Connect Gmail");
-    expect(screen.queryByText("Reconnect Mail")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reconnect Gmail")).not.toBeInTheDocument();
     fireEvent.click(connect);
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", connect);
     unmount();
@@ -1258,7 +1258,7 @@ describe("EmailDraftCard", () => {
       />,
     );
     const reconnect = await screen.findByTestId("one-email-draft-reconnect-gmail");
-    expect(reconnect).toHaveTextContent("Reconnect Mail");
+    expect(reconnect).toHaveTextContent("Reconnect Gmail");
     expect(screen.queryByTestId("one-email-draft-connect-gmail")).not.toBeInTheDocument();
     fireEvent.click(reconnect);
     expect(onOpenConnections).toHaveBeenCalledWith("gmail", reconnect);
@@ -1372,6 +1372,11 @@ describe("EmailDraftCard", () => {
       expect(screen.queryByTestId("one-email-draft-schedule-confirm")).not.toBeInTheDocument();
       expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+      // The time cannot be kept, so the card says so and Send says what it really does.
+      expect(screen.getByTestId("one-email-draft-schedule-unavailable")).toHaveTextContent(
+        "Your private agent can't schedule email yet. Send now sends it right away, not at the time you asked for (5 Dec, 9:00 AM IST).",
+      );
+      expect(screen.getByTestId("one-email-draft-send")).toHaveTextContent("Send now");
       expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
     } finally {
       resetConnectorCustodyForTests();

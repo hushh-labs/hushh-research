@@ -52,7 +52,7 @@ import {
   type AppBottomNavKey,
 } from "@/lib/navigation/app-bottom-nav";
 import { resolveAgentNavigationContextForPath } from "@/lib/navigation/agent-sections";
-import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
+import { usePendingNavigationTarget } from "@/lib/interaction/interaction-intent-coordinator";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { useNativeNavigation, NATIVE_NAVIGATION_TABS, type NativeNavigationTab } from "@/lib/capacitor/native-navigation";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
@@ -137,7 +137,7 @@ const BOTTOM_NAV_OPTION_META: Record<
   },
   guardian: {
     value: "guardian",
-    label: "Consent",
+    label: "Access",
     icon: ShieldCheck,
     dataTourId: "nav-one-consent",
   },
@@ -207,7 +207,7 @@ export const Navbar = ({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const interactionIntents = useInteractionIntents();
+  const pendingTarget = usePendingNavigationTarget();
   const { isAuthenticated } = useAuth();
   const { isVaultUnlocked } = useVault();
   const surface = useVoiceSurfaceMetadata();
@@ -408,14 +408,6 @@ export const Navbar = ({
     searchParams,
   );
   const optimisticNav = useMemo(() => {
-    const pendingTarget = [...interactionIntents]
-      .reverse()
-      .find(
-        (intent) =>
-          intent.kind === "navigation" &&
-          (intent.status === "accepted" || intent.status === "committing") &&
-          intent.target,
-      )?.target;
     if (!pendingTarget) return null;
     const target = new URL(pendingTarget, "https://app.invalid");
     const pendingKey = resolveBottomNavActiveKey(
@@ -426,8 +418,22 @@ export const Navbar = ({
     return navOptions.some((option) => option.value === pendingKey)
       ? pendingKey
       : null;
-  }, [bottomNavScope, interactionIntents, navOptions]);
+  }, [bottomNavScope, pendingTarget, navOptions]);
   const activeNav = (optimisticNav ?? routeActiveNav) as AppBottomNavKey;
+
+  // Tabs that are already mounted swap on touch-down. Anything that loads a
+  // route or may ask a question first waits for the completed tap.
+  const swapsOnPress = (value: string) => {
+    if (
+      !onRetainedPrimaryTab ||
+      busyOperations["portfolio_save"] ||
+      busyOperations["portfolio_review_active"]
+    ) {
+      return false;
+    }
+    const action = resolveBottomNavAction(value as AppBottomNavKey, "one");
+    return action.type === "route" && retainedTabRouteSet.has(action.href);
+  };
 
   const navigateTo = (value: string) => {
     if (busyOperations["portfolio_save"]) {
@@ -545,7 +551,7 @@ export const Navbar = ({
           )}
           ref={pillRef}
         >
-          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} />
+          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} selectOnPress={swapsOnPress} />
         </div>
       </div>
     </nav>

@@ -24,7 +24,10 @@ async function sharedReadingGutter(page: Page): Promise<number> {
   );
 }
 
-for (const width of [360, 393, 430, 768, 1024, 1440]) {
+for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
+  // Phones and tablets are touched; desktops are pointed at.
+  const touch = width < 1024;
+  test.use({ hasTouch: touch });
   for (const theme of ["light", "dark"] as const) {
     for (const workspace of ["overview", "followups", "receipts"] as const) {
       test(`Mail ${workspace} ${theme} at ${width}px uses the Mail agent column`, async ({ page }, testInfo) => {
@@ -82,14 +85,15 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
           await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
-          // Every control in the brief is a touch target that sits fully inside the frame.
+          // Every control in the brief sits fully inside the frame, at the full 44px
+          // touch size on phones and tablets and at least the compact 32px for a mouse.
           const frameBox = (await frame.boundingBox())!;
           const controls = await overviewPanel.getByRole("button").evaluateAll((elements, mobile) =>
             elements.filter(element => (element as HTMLElement).offsetParent !== null && (!mobile || !element.closest('[data-testid="attention-list"]'))).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, height: box.height }; }), width < 768);
           for (const control of controls) {
             expect(control.right, control.name).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
-            expect(control.height, control.name).toBeGreaterThanOrEqual(44);
+            expect(control.height, control.name).toBeGreaterThanOrEqual(touch ? 44 : 32);
           }
           for (const name of ["Inbox","Sent","Drafts","Search","Compose","Review emails"]) await expect(overviewPanel.getByRole("button",{name,exact:true})).toBeVisible();
           await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
@@ -141,7 +145,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       });
     }
   }
-}
+});
 
 // KYC is its own screen, not a Mail tab: no tabs, no brief, the same requests and paste flow.
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
@@ -700,7 +704,7 @@ for (const width of [393, 1024, 1440]) {
       return [style.fontSize, style.lineHeight, style.fontWeight];
     });
     expect(headingType).toEqual(["16px", "22px", "600"]);
-    const connect = status.getByRole("button", { name: "Connect Mail" });
+    const connect = status.getByRole("button", { name: "Connect Gmail" });
     const geometry = await connect.evaluate(element => {
       const pill = element.querySelector<HTMLElement>("[data-slot=mail-action-pill]")!;
       const style = getComputedStyle(pill);
@@ -798,7 +802,7 @@ for (const width of [393, 1024, 1440]) {
     });
     expect(titleType).toEqual(["16px", "22px", "600"]);
     await expect(page.getByTestId("receipt-detail")).toBeVisible();
-    await expect(page.getByText("Saved receipt details are available. Reconnect Mail or sync again to load the original email and source evidence.")).toBeVisible();
+    await expect(page.getByText("Saved receipt details are available. Reconnect Gmail or sync again to load the original email and source evidence.")).toBeVisible();
     const detail = page.getByTestId("receipt-detail");
     const valueType = await detail.locator("dd").first().evaluate(element => {
       const style = getComputedStyle(element);
@@ -847,7 +851,7 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
   }));
   await page.goto("http://localhost/mail-workspace");
   await expect(page.getByRole("button", { name: "Skip Mail setup" })).toBeVisible();
-  await expect(page.getByText("You can connect Mail from setup whenever you are ready.")).toBeVisible();
+  await expect(page.getByText("You can connect Gmail from setup whenever you are ready.")).toBeVisible();
   await page.route("http://localhost/mail-skeleton", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
     body: `<!doctype html><html class="light" data-workspace="skeleton"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
@@ -1140,12 +1144,14 @@ test("Shared Mail renders a cartoon face before its mailbox portrait, then keeps
 
 test("Mail avatar touch hold exposes identity after release without opening the card", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Touch input uses Chromium DevTools");
+  // Touch is on before anything is measured: it also gives the toolbar above
+  // its full touch height, which moves the card down.
+  const input = await page.context().newCDPSession(page);
+  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   await openOverview(page, { width: 393, height: 852 });
   const card = page.getByTestId("attention-card").first();
   const avatar = card.getByRole("button", { name: /neha@hushh\.ai/ });
   const box = (await avatar.boundingBox())!;
-  const input = await page.context().newCDPSession(page);
-  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 0 };
   await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
   const label = card.getByText("neha · neha@hushh.ai", { exact: true });

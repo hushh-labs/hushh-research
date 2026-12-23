@@ -18,14 +18,14 @@ import { connectGoogleConnector, connectRefusalMessage, type PhoneHandoff } from
 import { GoogleConnectorPhoneHandoff } from './google-connector-phone-handoff';
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from './google-connector-transition-review';
-import { connectorAccessPurpose } from '@/lib/agent/connector-access-copy';
+import { connectorAccessPurpose, RECONNECT_NEEDED } from '@/lib/agent/connector-access-copy';
 import {
   GOOGLE_APPS_CLEARANCE_NOTE,
   isProductionVisitorPostureEnabled,
 } from '@/lib/agent/production-visitor-posture';
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from '@/lib/auth/session-owner';
 import { calendarPermissionRows } from '@/lib/calendar/calendar-permissions';
-import { MAX_CALENDAR_ACCOUNTS } from '@/lib/calendar/calendar-account-status';
+import { MAX_CALENDAR_ACCOUNTS, lapsedAccountsNote } from '@/lib/calendar/calendar-account-status';
 import {
   DEFAULT_POD_BACKGROUND_CONFIG,
   readPodBackgroundConfig,
@@ -154,10 +154,9 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       setStatuses(prev => ({ ...prev, [connector]: status }));
       setManaged(prev => ({ ...prev, [connector]: snapshot.managed[connector] }));
       setReadable(prev => ({ ...prev, [connector]: snapshot.readable[connector] }));
-      if (status === 'unavailable' || status === 'absent') return;
-      // A cached connector summary cannot identify the current Calendar primary.
-      const verifyCalendar = overview && connector === "calendar" && status === "connected" &&
-        snapshot.managed.calendar && snapshot.readable.calendar;
+      if (status === 'unavailable' || (status === 'absent' && connector !== 'calendar')) return;
+      // The summary covers the primary only. Another account may still work, or need reconnecting.
+      const verifyCalendar = overview && connector === "calendar";
       if (!verifyCalendar && connector !== activeDetailConnector && connector !== options?.connector &&
           !(options?.includeAccounts && status === 'connected')) return;
       const accounts = await loadConnectorAccounts(connector);
@@ -215,7 +214,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   useEffect(() => {
     if (!enabled || !userId) return;
     const warm = peekPrivateGoogleConnectorStatuses(userId, vaultEpoch);
-    if (warm?.isFresh && !activeDetailConnector && !warm.data.managed.calendar) {
+    if (warm?.isFresh && !activeDetailConnector && warm.data.statuses.calendar === 'unavailable') {
       setStatuses(warm.data.statuses);
       setManaged(warm.data.managed);
       setReadable(warm.data.readable);
@@ -389,37 +388,52 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     cancel: () => { if (activeReview.current === review) clearReview(); },
   } : null;
   const entries = GOOGLE_CONNECTORS.map(connector => {
-    const providerAccounts = statuses[connector] === 'connected' || statuses[connector] === 'needs_reauth'
+    const isCalendar = connector === 'calendar';
+    const providerAccounts = statuses[connector] === 'connected' || statuses[connector] === 'needs_reauth' ||
+      (isCalendar && statuses[connector] === 'absent')
       ? accountsByConnector[connector] ?? [] : [];
     const check = accountChecks[connector];
     const defaults = providerAccounts.filter(account => account.isDefault);
     const primary = defaults.length === 1 ? defaults[0] : undefined;
     const hosted = primary?.custody === 'hub';
-    const connected = statuses[connector] === 'connected';
+    const primaryConnected = statuses[connector] === 'connected';
     const detail = activeDetailConnector === connector;
     const calendarDetail = connector === 'calendar' && detail;
     const calendarRead = !!readable[connector] && primary?.capabilities.read === true;
-    const calendarAccess = connector === 'calendar' && connected && primary?.status === 'connected'
+    const calendarAccess = isCalendar && primaryConnected && primary?.status === 'connected'
       ? { read: calendarRead, manage: calendarRead && !!managed[connector] && primary.capabilities.manage }
       : null;
-    const missingCheck = (detail || connector === "calendar") && connected && !primary;
+    const missingCheck = (detail || isCalendar) && primaryConnected && !primary;
+    // Calendar works while any account can be read; the rest are named beside that.
+    const working = isCalendar ? providerAccounts.filter(account => account.status === 'connected' &&
+      (account === primary ? calendarRead : account.capabilities.read)) : [];
+    const lapsed = isCalendar ? providerAccounts.filter(account => !working.includes(account)) : [];
+    const connected = !isCalendar ? primaryConnected
+      : providerAccounts.length ? working.length > 0 : primaryConnected && !!readable.calendar;
     const accountLead = primary?.email ?? (providerAccounts.length === 1 ? providerAccounts[0]?.email : null);
     const lead = accountLead || (providerAccounts.length > 1 ? `${providerAccounts.length} accounts` : 'Connected');
     const status = (() => {
       if (statuses[connector] === 'unavailable') return 'Your agent could not verify this connection';
-      if (statuses[connector] === 'needs_reauth') return 'Sign in again';
-      if (statuses[connector] !== 'connected') return statuses[connector] ? 'Not connected' : 'Checking connection…';
+      if (isCalendar && check === undefined && (detail || !activeDetailConnector) &&
+          (statuses.calendar === 'needs_reauth' || (primaryConnected && !readable.calendar))) return 'Checking accounts…';
+      if (lapsed.length && !missingCheck) return working.length
+        ? `Connected · ${lapsedAccountsNote(lapsed.map(account => account.email))}` : RECONNECT_NEEDED;
+      if (statuses[connector] === 'needs_reauth' && !working.length) return RECONNECT_NEEDED;
+      if (!primaryConnected && !working.length) return statuses[connector] ? 'Not connected' : 'Checking connection…';
       if (detail && check === undefined) return 'Checking accounts…';
-      if (check === null || (missingCheck && providerAccounts.length)) return 'Could not verify accounts. Refresh to try again.';
+      // A failed list only blocks a claim about changes; the summary still proves read-only access.
+      const summaryIsEnough = isCalendar && !detail && !managed.calendar;
+      if ((check === null && !summaryIsEnough) || (missingCheck && providerAccounts.length)) return 'Could not verify accounts. Refresh to try again.';
       if (check && !providerAccounts.length) return 'No accounts found. Refresh to check access.';
-      if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
-      if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
+      if (providerAccounts.some(account => account.status === 'needs_reauth')) return RECONNECT_NEEDED;
+      if (!working.length && (!readable[connector] || (primary && !primary.capabilities.read)))
+        return isCalendar ? RECONNECT_NEEDED : 'Read access not granted';
       if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
       if (connector === "calendar" && managed.calendar && !calendarAccess) {
         // Another connector's detail keeps the catalog but defers Calendar inventory.
         return activeDetailConnector ? "Connected" : "Checking accounts…";
       }
-      const changesAllowed = connector === "calendar" ? calendarAccess?.manage
+      const changesAllowed = isCalendar ? calendarAccess?.manage ?? working.some(account => account.capabilities.manage)
         : managed[connector] && (!primary || primary.capabilities.manage);
       return changesAllowed
         ? `${lead} · can make changes you approve`
@@ -427,18 +441,18 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     })();
     const lockedDown = backgroundConfig.sessionOnlyLockdown;
     const bgEnabled = !lockedDown && backgroundConfig.backgroundPrepEnabled && backgroundConfig.connectors[connector];
-    return { connector, label: LABELS[connector], status, purpose: connectorAccessPurpose(connector), connected: statuses[connector] === 'connected',
+    return { connector, label: LABELS[connector], status, purpose: connectorAccessPurpose(connector), connected,
       accounts: calendarAccess ? providerAccounts.map(account => account === primary
         ? { ...account, capabilities: { ...account.capabilities, ...calendarAccess } }
         : account) : providerAccounts,
       accountsCheckedAt: check?.checkedAt,
-      canConnect: enabled && checkingDetail !== connector && (statuses[connector] === 'absent' || statuses[connector] === 'needs_reauth'),
-      canUpgrade: connected && hosted && enabled && checkingDetail !== connector,
-      canDisconnect: connected && !hosted && providerAccounts.length === 1 && primary?.status === 'connected',
+      canConnect: enabled && checkingDetail !== connector && (statuses[connector] === 'absent' || statuses[connector] === 'needs_reauth' || (isCalendar && primaryConnected && !connected)),
+      canUpgrade: primaryConnected && hosted && enabled && checkingDetail !== connector,
+      canDisconnect: primaryConnected && !hosted && providerAccounts.length === 1 && primary?.status === 'connected',
       canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < (connector === 'calendar' ? MAX_CALENDAR_ACCOUNTS : MAX_PRIVATE_MAIL_ACCOUNTS),
       permissions: calendarAccess ? calendarPermissionRows(calendarAccess) : [],
-      allowChanges: calendarDetail ? !!calendarAccess && !calendarAccess.manage
-        : connected && !missingCheck && (connector === 'gmail' || connector === 'calendar') && !managed[connector],
+      allowChanges: calendarDetail ? connected && !!calendarAccess && !calendarAccess.manage
+        : primaryConnected && connected && !missingCheck && (connector === 'gmail' || connector === 'calendar') && !managed[connector],
       backgroundPrep: {
         enabled: lockedDown ? null : bgEnabled,
         busy: backgroundBusy === connector,
@@ -513,7 +527,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
                 )}
                 {((!connected && canConnect) || canDisconnect) && <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
                   onClick={() => void run(connector, connected)}>
-                  {busy === connector ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
+                  {busy === connector ? 'Working…' : connected ? 'Disconnect' : status === RECONNECT_NEEDED ? 'Reconnect' : 'Connect'}
                 </Button>}
               </div>
             }

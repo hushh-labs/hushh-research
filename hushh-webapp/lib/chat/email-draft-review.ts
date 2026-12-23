@@ -14,6 +14,8 @@ import {
 import { parseGmailReviewDirective } from "./email-agent-contract";
 
 type EmailReviewPorts = {
+  /** The draft card on screen, when one is open. */
+  openDraft?: EmailDraft | null;
   hasChatAccess: boolean;
   requireAccess: () => void;
   resetKyc: () => void;
@@ -36,7 +38,13 @@ export function openPreparedEmailReview(directive: SpecialistDirectiveEvent, mes
   }
   ports.resetKyc();
   ports.setInstruction(review.operation === "reply_to_thread" ? "Review your reply." : "Review your Mail draft.");
-  ports.setDraft(review.draft);
+  // A prepared reply never carries a Cc. A revision of the open reply-all keeps the Cc that
+  // the original email set, or the card would hide people the reply still goes to.
+  const open = ports.openDraft;
+  const revisesOpenReply = Boolean(review.draft.sourceMailRef && open?.sourceMailRef) &&
+    open?.to.trim().toLowerCase() === review.draft.to.trim().toLowerCase() &&
+    open.subject === review.draft.subject;
+  ports.setDraft(revisesOpenReply ? { ...review.draft, cc: open!.cc } : review.draft);
   ports.setAutoDraft(false);
   ports.setGmailSend(null);
   ports.setAnchor(messageId);
@@ -118,7 +126,7 @@ export function createSourceBoundEmailReply(input: {
       if (sourceMailRef && !envelope) throw new Error("Review the original reply again before sending it.");
       const sourceBoundDraft: EmailDraft = {
         ...draft,
-        ...(sourceMailRef ? { to: envelope!.to, cc: "", bcc: "", subject: envelope!.subject,
+        ...(sourceMailRef ? { to: envelope!.to, cc: envelope!.cc, bcc: "", subject: envelope!.subject,
           sourceMailRef, sourceWorkflowId: undefined } : { sourceWorkflowId: workflowId!, sourceMailRef: undefined }),
         body, htmlBody: draft.htmlBody ?? draft.body,
       };

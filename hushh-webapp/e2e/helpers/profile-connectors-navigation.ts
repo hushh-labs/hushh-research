@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { expectProfilePaneClosed } from "./profile-pane-state";
+
 type Mount = (page: Page, options: { at: string; width?: number }) => Promise<string[]>;
 const pane = (page: Page) => page.getByTestId("profile-pane");
 const title = (page: Page) => pane(page).locator("h2").first();
@@ -28,7 +30,10 @@ export function registerProfileConnectorNavigation(mount: Mount) {
       await act(page);
       await expect(pane(page)).toBeVisible();
       await expect(title(page)).toHaveText(detail ? "Google Drive" : "Connectors");
-      await expect(pane(page).locator("[data-surface='profile']")).toBeVisible();
+      // The connector list or the named connector is inside Profile, with
+      // Profile's own header and none of the drawer's.
+      await expect(pane(page).getByTestId(detail ? "private-connector-detail-drive" : "private-connector-row-drive")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Close connectors" })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "One access", exact: true })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "What One knows", exact: true })).toHaveCount(0);
       expect(new URL(page.url()).pathname).toBe("/");
@@ -55,7 +60,7 @@ export function registerProfileConnectorNavigation(mount: Mount) {
         await expect(page.getByRole("dialog", { name: "Agent chat history", exact: true })).not.toBeVisible();
         if (dismiss === "Escape") await page.keyboard.press("Escape");
         else await pane(page).getByRole("button", { name: dismiss === "Back" ? "Back in Profile" : "Close Profile" }).click();
-        await expect(pane(page)).toHaveCount(0);
+        await expectProfilePaneClosed(page);
         await expect(draft).toHaveValue("Keep my unsent conversation");
         expect(await original!.evaluate(element => element.isConnected)).toBe(true);
         await expect(page.getByTestId("stream")).toHaveText("Streaming turn 1");

@@ -7,6 +7,7 @@ import {
   requestInternalAppNavigation,
 } from "@/lib/utils/browser-navigation";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
+import { siblingRouteIndex } from "@/lib/navigation/sibling-route-order";
 import {
   appInteractionCoordinator,
   type InteractionIntentSource,
@@ -20,7 +21,7 @@ import {
  * WKWebView, and Android WebView:
  *
  *   Class 1 — `tab-swap`: Peer bottom tabs (`One` <-> `Dashboard` <-> `Connect`
- *     <-> `Feed`) swap on Frame 0 with an ultra-crisp 140ms directional
+ *     <-> `Feed`) and side-by-side apps (`Mail` <-> `Calendar`) swap on Frame 0 with an ultra-crisp 140ms directional
  *     compositor glide (`10px -> 0`, `opacity: 0.94 -> 1`) on
  *     `--morphy-spring-route-pop`. Link clicks targeting a retained primary tab
  *     route through `requestInternalAppNavigation` so `<Link>` and `Navbar`
@@ -42,15 +43,29 @@ import {
  * frame React commits the incoming screen.
  */
 
-const ENTER_DURATION_MS = {
-  "tab-forward": 150,
-  "tab-back": 150,
-  push: 320,
-  pop: 280,
-  "modal-present": 320,
-  "modal-dismiss": 280,
-  crossfade: 200,
-} as const;
+/**
+ * The enter animation each direction plays in app/globals.css and the token
+ * that times it. The animation's own end clears `entering`; the token only
+ * sizes the fallback, so retuning a spring never needs a second edit here.
+ */
+export const ROUTE_ENTER_MOTION = {
+  "tab-forward": { animation: "app-route-tab-forward-in", duration: "--motion-route-tab-duration" },
+  "tab-back": { animation: "app-route-tab-back-in", duration: "--motion-route-tab-duration" },
+  push: { animation: "app-route-push-in", duration: "--motion-route-push-duration" },
+  pop: { animation: "app-route-pop-in", duration: "--motion-route-pop-duration" },
+  "modal-present": { animation: "app-route-modal-present-in", duration: "--motion-route-modal-duration" },
+  "modal-dismiss": { animation: "app-route-modal-dismiss-in", duration: "--motion-route-pop-duration" },
+  crossfade: { animation: "app-route-enter", duration: "--motion-route-enter-duration" },
+} as const satisfies Record<
+  RouteTransitionDirection,
+  { animation: string; duration: string }
+>;
+
+/** Used only when the token cannot be read, longer than any route spring. */
+const UNREADABLE_ENTER_MS = 400;
+/** Lets a late frame finish before the fallback would cut the animation. */
+const ENTER_FALLBACK_SLACK_MS = 60;
+const enterDurations = new Map<string, number>();
 
 const MAX_PENDING_MS = 9_000;
 const CONTEXTUAL_SETTLE_TIMEOUT_MS = 2_500;
@@ -104,9 +119,11 @@ const PEER_TAB_INDICES: Readonly<Record<string, number>> = {
 // interceptor and programmatic navigations (router.push from buttons, the
 // bottom nav, internal-navigation events).
 let clearTimer: number | null = null;
+let stopEnterListener: (() => void) | null = null;
 let maxPendingTimer: number | null = null;
 let contextualSettleTimer: number | null = null;
 let activeRouteIntentId: string | null = null;
+let retainedSwapIntentId: string | null = null;
 let lastCommittedRouteKey: string | null = null;
 
 // True while an explicitly coordinated navigation is committing. The History
@@ -154,8 +171,9 @@ function isExplicitBackSource(
  *   back sources (`back`, `native_back`, `popstate`) or returns to a shallower
  *   screen play the exact inverse `pop`, even on equal-depth or deeper-origin
  *   returns.
+ *   Side-by-side apps at the same depth glide in app switcher order.
  * - Class 3 (`contextual-glide`): Same-pathname query/sub-tab updates commit in
- *   place at 0ms.
+ *   place at 0ms. Same-depth pages inside one app only soften in.
  * - Class 4 (`modal-present` / `modal-dismiss`): Fullscreen setup/auth/map
  *   routes rise vertically on entry and dismiss cleanly on exit.
  */
@@ -220,7 +238,17 @@ export function resolveRouteTransitionPlan(
   if (toDepth < fromDepth) {
     return { routeClass: "stack-pop", direction: "pop" };
   }
-  return { routeClass: "stack-push", direction: "crossfade" };
+  // Same depth is a move sideways, never a drill-in: a different app glides in
+  // from its side of the app switcher, anything else changes in place.
+  const fromApp = siblingRouteIndex(from);
+  const toApp = siblingRouteIndex(to);
+  if (fromApp !== -1 && toApp !== -1 && fromApp !== toApp) {
+    return {
+      routeClass: "tab-swap",
+      direction: toApp > fromApp ? "tab-forward" : "tab-back",
+    };
+  }
+  return { routeClass: "contextual-glide", direction: "crossfade" };
 }
 
 export function resolveRouteTransitionDirection(
@@ -279,21 +307,60 @@ function clearRouteTimers() {
   clearTimer = null;
   maxPendingTimer = null;
   contextualSettleTimer = null;
+  stopEnterListener?.();
+}
+
+/** The authored duration in ms, read once per token. */
+function enterDurationMs(token: string): number {
+  const known = enterDurations.get(token);
+  if (known !== undefined) return known;
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(token)
+    .trim();
+  const ms = Number.parseFloat(value) * (value.endsWith("ms") ? 1 : 1000);
+  if (!Number.isFinite(ms) || ms <= 0) return UNREADABLE_ENTER_MS;
+  enterDurations.set(token, ms);
+  return ms;
 }
 
 function playEnter(direction?: RouteTransitionDirection) {
   if (maxPendingTimer) window.clearTimeout(maxPendingTimer);
   if (clearTimer) window.clearTimeout(clearTimer);
   maxPendingTimer = null;
+  stopEnterListener?.();
   const resolvedDirection =
     direction ??
     (document.documentElement.dataset.routeDirection as
       | RouteTransitionDirection
       | undefined) ??
     "crossfade";
-  const durationMs = ENTER_DURATION_MS[resolvedDirection] ?? 220;
+  const motion = ROUTE_ENTER_MOTION[resolvedDirection];
+  const finish = () => {
+    if (clearTimer) window.clearTimeout(clearTimer);
+    clearTimer = null;
+    stopEnterListener?.();
+    setRouteState("idle");
+  };
+  const onAnimationEnd = (event: AnimationEvent) => {
+    // A retained tab glides with the same keyframes on its own clock.
+    if (
+      event.animationName === motion.animation &&
+      event.target instanceof Element &&
+      event.target.matches(
+        '[data-app-shell-content="true"]:not([data-retained-tab-glide])',
+      )
+    ) {
+      finish();
+    }
+  };
+  document.addEventListener("animationend", onAnimationEnd, true);
+  stopEnterListener = () => {
+    document.removeEventListener("animationend", onAnimationEnd, true);
+    stopEnterListener = null;
+  };
+  const fallbackMs = enterDurationMs(motion.duration) + ENTER_FALLBACK_SLACK_MS;
   setRouteState("entering");
-  clearTimer = window.setTimeout(() => setRouteState("idle"), durationMs);
+  clearTimer = window.setTimeout(finish, fallbackMs);
 }
 
 /**
@@ -305,13 +372,13 @@ function playEnter(direction?: RouteTransitionDirection) {
  */
 export function beginRouteTransition(
   targetHref: string,
-  navigate: () => void,
+  navigate: (markRetainedSwap: () => () => void) => void,
   source: InteractionIntentSource = "programmatic",
   transitionMode: NavigationTransitionMode = "full",
   feedback?: "selection" | "light",
 ): void {
   if (typeof window === "undefined") {
-    navigate();
+    navigate(() => () => {});
     return;
   }
   appInteractionCoordinator.requestNavigation({
@@ -319,6 +386,17 @@ export function beginRouteTransition(
     source,
     transitionMode,
     start: (intent) => {
+      // Only the provider knows whether it actually admitted a deferred
+      // History write. Keep ownership until the route key commits, or until
+      // the provider cancels that frame (popstate, deck disabled, unmount).
+      const markRetainedSwap = () => {
+        if (transitionMode === "contextual") retainedSwapIntentId = intent.id;
+        return () => {
+          if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+            appInteractionCoordinator.cancelNavigation(intent.id, "retained_history_cancelled");
+          }
+        };
+      };
       const commit = () => {
         if (
           feedback &&
@@ -330,7 +408,7 @@ export function beginRouteTransition(
         ) {
           appHaptic(feedback, intent.id);
         }
-        navigate();
+        navigate(markRetainedSwap);
       };
       activeRouteIntentId = intent.id;
       clearRouteTimers();
@@ -369,7 +447,7 @@ export function beginRouteTransition(
               "contextual_already_committed",
             );
             activeRouteIntentId = null;
-          } else {
+          } else if (retainedSwapIntentId !== intent.id) {
             contextualSettleTimer = window.setTimeout(() => {
               if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
                 appInteractionCoordinator.settleNavigation(
@@ -725,18 +803,27 @@ export function useRouteTransition() {
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.routeClass;
       document.documentElement.removeAttribute("aria-busy");
+      retainedSwapIntentId = null;
       lastCommittedRouteKey = null;
     };
   }, [router]);
 
-  // Warm visible same-origin links on idle after each route settles so tapping
-  // capabilities on /one (Memory, Files, Location, Finance, etc.) commits
-  // synchronously from the client router cache without cold chunk waterfalls.
+  // Retained peers share one mounted link inventory. Check admission at
+  // idle, not on the tap frame. Non-retained routes still warm independently.
+  const warmedRetainedFamily = useRef(false);
   useEffect(() => {
     if (typeof window === "undefined" || typeof router.prefetch !== "function") {
       return;
     }
+    // A provider-confirmed swap has no new route family to warm, even
+    // when a rapid tap cancelled the initial idle callback.
+    if (activeRouteIntentId && activeRouteIntentId === retainedSwapIntentId) return;
+    if (!isPeerTabPathname(pathname)) warmedRetainedFamily.current = false;
     const warmVisibleLinks = () => {
+      const retained = isPeerTabPathname(pathname) &&
+        document.querySelector("[data-retained-tab-pane]:not([hidden])") !== null;
+      if (retained && warmedRetainedFamily.current) return;
+      warmedRetainedFamily.current = retained;
       const anchors = document.querySelectorAll<HTMLAnchorElement>("a[href]");
       let warmed = 0;
       for (const anchor of anchors) {
