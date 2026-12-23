@@ -1067,7 +1067,7 @@ export function AgentHistorySidebar({
 
           {!railMode && surface === "one" ? driveActivity : null}
 
-          {loading ? (
+          {loading && !searchingMessages && chatConversations.length === 0 ? (
             <div className="space-y-2 py-2" aria-label="Loading chats" role="status">
               <div className="h-10 w-full animate-pulse rounded-[12px] bg-[color:var(--one-chat-field)] motion-reduce:animate-none" />
               <div className="h-10 w-full animate-pulse rounded-[12px] bg-[color:var(--one-chat-field)] motion-reduce:animate-none" />

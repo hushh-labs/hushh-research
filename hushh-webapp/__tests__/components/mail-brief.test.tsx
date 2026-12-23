@@ -120,12 +120,10 @@ const briefOf = (items: AttentionItem[] = [], updates: UpdateItem[] = [], messag
 function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsProps {
   return {
     brief: part(briefOf([attention("a")])),
-    receiptUpdates: [],
     draftBusy: null,
     draftFailure: null,
     onWhy: vi.fn(),
     onDraft: vi.fn(),
-    onOpenReceipt: vi.fn(),
     onOpenFollowups: vi.fn(),
     onRetry: vi.fn(),
     onReconnect: vi.fn(),
@@ -467,30 +465,6 @@ describe("Recent updates", () => {
     expect(screen.queryByTestId("update-action")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "View email" }));
     expect(onWhy).toHaveBeenCalledWith({ title: "Proposal approved", reason: quiet.line, evidence: [quiet.evidence[0]], openFirst: true });
-  });
-
-  it("shows a saved price rise and opens its exact Receipts finding", () => {
-    const onOpenReceipt = vi.fn();
-    render(
-      <MailBriefSections
-        {...props({
-          brief: part(briefOf()),
-          receiptUpdates: [
-            {
-              findingId: "f_price_1",
-              title: "Netflix renewal increases by ₹600",
-              line: "You paid ₹1,200. The 26 Nov renewal is ₹1,800.",
-            },
-          ],
-          onOpenReceipt,
-        })}
-      />,
-    );
-
-    expect(screen.queryByText("No changes to report.")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Netflix renewal increases by ₹600" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /Open in Receipts/ }));
-    expect(onOpenReceipt).toHaveBeenCalledWith("f_price_1");
   });
 });
 
