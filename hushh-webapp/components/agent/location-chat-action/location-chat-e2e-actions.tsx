@@ -265,6 +265,7 @@ function LocationControlReview({
     });
   }, [ownerId, receipt]);
   const authority = useRef<{ token: string } | null>(null);
+  const changeRef = useRef<(resume: boolean) => Promise<void>>(async () => undefined);
   // Consume the reviewed action before dispatch. Only a verified pause can
   // offer a separate Resume, even while React is still rendering the receipt.
   const available = useRef<"confirm" | "resume" | null>("confirm");
@@ -324,6 +325,12 @@ function LocationControlReview({
     onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
   }, [allowReview, invalidPause, onFinished, receipt, uncertain]);
 
+  // Pausing hides the owner's updates, so asking for it is enough. Resuming still needs a tap.
+  const pausesOnRequest = pause && proposal.autoExecute === true && allowReview && !invalidPause;
+  useEffect(() => {
+    if (pausesOnRequest && available.current === "confirm") void changeRef.current(false);
+  }, [pausesOnRequest]);
+
   if (!allowReview) return null;
   if (uncertain) return <LocationChatActionCard model={{
     phase: "recovery", title: "Change unconfirmed",
@@ -339,8 +346,12 @@ function LocationControlReview({
   }
 
   async function apply(event: MouseEvent<HTMLButtonElement>, resume = false) {
+    if (canReview(event)) await change(resume);
+  }
+
+  async function change(resume: boolean) {
     const review = authority.current;
-    if (!review || !canReview(event)) return;
+    if (!review) return;
     if (available.current !== (resume ? "resume" : "confirm")) return;
     available.current = null;
     setBusy(true);
@@ -438,6 +449,8 @@ function LocationControlReview({
       if (authority.current !== review) setUncertain(true);
     }
   }
+
+  changeRef.current = change;
 
   if (receipt) return <LocationChatActionCard
     model={{
@@ -586,6 +599,28 @@ export function LocationChatE2eActions({
     dispatchFeedStateChanged("arrived");
   }, [ownerId]);
 
+  async function withdrawRequest(request: { id: string; ownerDisplayName?: string | null }) {
+    await OneLocationService.withdrawRequest({ vaultOwnerToken: token, requestId: request.id });
+    announce();
+    const msg = `Cancelled your location request to ${request.ownerDisplayName || proposal.people?.[0] || "this contact"}.`;
+    setResultTitle("Location request cancelled");
+    setStatus(msg);
+    setSettled(true);
+    onConversationText?.(msg);
+  }
+  const withdrawRequestRef = useRef(withdrawRequest);
+  withdrawRequestRef.current = withdrawRequest;
+
+  // Sharing less runs on the owner's own request. A running SMS alert still brings the card back.
+  const saveSettingsRef = useRef<() => Promise<void>>(async () => undefined);
+  const savedOnRequest = useRef(false);
+  const savesOnRequest = proposal.action === "manage_settings" && proposal.autoExecute === true && allowReview && !settled;
+  useEffect(() => {
+    if (!savesOnRequest || savedOnRequest.current) return;
+    savedOnRequest.current = true;
+    void saveSettingsRef.current();
+  }, [savesOnRequest]);
+
   const proposalRef = useRef(proposal);
   proposalRef.current = proposal;
   const onConversationTextRef = useRef(onConversationText);
@@ -701,12 +736,13 @@ export function LocationChatE2eActions({
           if (active) setCheckingStopAll(false);
         }
         if (active && hasActiveShares) {
-          if (currentProposal.autoExecute === true) {
+          // Ending an SMS alert tells people you are safe, so a running one always needs a tap.
+          if (currentProposal.autoExecute === true && activeSmsCount === 0) {
             setBusy(true);
             try {
               const result = await OneLocationService.revokeAllOwnerGrants({
                 vaultOwnerToken: token,
-                includeSos: true,
+                includeSos: false,
                 includePublicLinks: true,
                 includeNearbyCheckIn: true,
               });
@@ -875,6 +911,11 @@ export function LocationChatE2eActions({
               })
             : outgoingPending;
           setPendingOutgoingRequests(matched);
+          const [only] = matched;
+          if (only && matched.length === 1 && currentProposal.autoExecute === true) {
+            await withdrawRequestRef.current(only);
+            return;
+          }
           if (matched.length === 0) {
             const targetHint = currentProposal.people?.[0];
             const msg = targetHint
@@ -2068,17 +2109,7 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
-            await OneLocationService.withdrawRequest({
-              vaultOwnerToken: token,
-              requestId: chosen.id,
-            });
-            announce();
-            const who = chosen.ownerDisplayName || targetName;
-            const msg = `Cancelled your location request to ${who}.`;
-            setResultTitle("Location request cancelled");
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
+            await withdrawRequest(chosen);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not cancel location request.");
           } finally {
@@ -3054,6 +3085,48 @@ export function LocationChatE2eActions({
         : targetPrecision === "approximate"
           ? "Sets your default Location sharing precision to Approximate only. Exact GPS will require an explicit override."
           : "Sets your default Location sharing precision to Exact.";
+    const saveSettings = async () => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        const { settings, transition } = await updateLocationAccountSettings(token, {
+          ...(turningOff ? { sharingState: "off" as const, includeSos: turnOffNeedsSosConfirm } : {}),
+          ...(targetPrecision ? { precision: targetPrecision } : {}),
+          ...(blockHistory ? { neverShareLocationHistory: true } : {}),
+        });
+        LocationAccountSettingsResource.write(ownerId, settings);
+        announce();
+        const ended =
+          (transition?.revoked_grant_ids.length ?? 0) +
+          (transition?.revoked_link_ids.length ?? 0);
+        const msg = turningOff
+          ? ended
+            ? `Location sharing is now off for your account (${ended} active ${ended === 1 ? "share or link" : "shares and links"} ended).`
+            : "Location sharing is now off for your account."
+          : blockHistory
+            ? "Location history sharing is locked off."
+            : targetPrecision === "approximate"
+              ? "Default location sharing is now set to approximate only."
+              : "Default location sharing is now set to exact.";
+        setStatus(msg);
+        setSettled(true);
+        onConversationText?.(msg);
+      } catch (err) {
+        if (
+          turningOff &&
+          !turnOffNeedsSosConfirm &&
+          locationSettingsErrorCode(err) === "LOCATION_SOS_ACTIVE"
+        ) {
+          setTurnOffNeedsSosConfirm(true);
+          setError("SMS alert is currently active. Confirm again to turn off Location sharing and stop the emergency alert.");
+        } else {
+          setError(err instanceof Error ? err.message : "Could not save Location setting.");
+        }
+      } finally {
+        setBusy(false);
+      }
+    };
+    saveSettingsRef.current = saveSettings;
     if (settled) {
       return (
         <LocationChatActionCard
@@ -3081,47 +3154,8 @@ export function LocationChatE2eActions({
         }}
         busy={busy}
         onDismiss={dismiss}
-        onConfirm={async (_, event) => {
-          if (!event.nativeEvent.isTrusted) return;
-          setBusy(true);
-          setError(undefined);
-          try {
-            const { settings, transition } = await updateLocationAccountSettings(token, {
-              ...(turningOff ? { sharingState: "off" as const, includeSos: turnOffNeedsSosConfirm } : {}),
-              ...(targetPrecision ? { precision: targetPrecision } : {}),
-              ...(blockHistory ? { neverShareLocationHistory: true } : {}),
-            });
-            LocationAccountSettingsResource.write(ownerId, settings);
-            announce();
-            const ended =
-              (transition?.revoked_grant_ids.length ?? 0) +
-              (transition?.revoked_link_ids.length ?? 0);
-            const msg = turningOff
-              ? ended
-                ? `Location sharing is now off for your account (${ended} active ${ended === 1 ? "share or link" : "shares and links"} ended).`
-                : "Location sharing is now off for your account."
-              : blockHistory
-                ? "Location history sharing is locked off."
-                : targetPrecision === "approximate"
-                  ? "Default location sharing is now set to approximate only."
-                  : "Default location sharing is now set to exact.";
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
-          } catch (err) {
-            if (
-              turningOff &&
-              !turnOffNeedsSosConfirm &&
-              locationSettingsErrorCode(err) === "LOCATION_SOS_ACTIVE"
-            ) {
-              setTurnOffNeedsSosConfirm(true);
-              setError("SMS alert is currently active. Confirm again to turn off Location sharing and stop the emergency alert.");
-            } else {
-              setError(err instanceof Error ? err.message : "Could not save Location setting.");
-            }
-          } finally {
-            setBusy(false);
-          }
+        onConfirm={(_, event) => {
+          if (event.nativeEvent.isTrusted) void saveSettings();
         }}
       />
     );

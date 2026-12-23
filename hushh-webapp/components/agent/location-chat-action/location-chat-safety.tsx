@@ -24,7 +24,8 @@ import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-l
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "./location-chat-permission";
-import { locationReviewDecision, locationTextPage, nextLocationTextPage } from "@/lib/agent/main-chat-location-conversation";
+import { locationReviewDecision, locationTextPage, nextLocationTextPage, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
 function personName(person: OneLocationRecipient) {
@@ -368,11 +369,14 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const contactText = !directory || !review ? "Checking your emergency contacts…" : contactEdit
     ? `${contactEdit.remove ? "Remove" : "Add"} ${contactEdit.name} ${contactEdit.remove ? "from" : "to"} your emergency contacts? Tap ${contactEditLabel} to confirm, or Cancel.`
     : contactPrompt || `${rosterSummary} Reply “add” or “remove” followed by a name.`;
-  function reviewContactReply(reply: string): boolean {
+  function reviewContactReply(reply: string): ReturnType<LocationConversationReply> {
     if (!directory || !review) return false;
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { setClosed(true); return true; }
     if (contactEdit && decision === "confirm") {
+      if (locationYesNeedsTap(ownerId, { action: "sms_contacts", smsContactOp: contactEdit.remove ? "remove" : "add" })) {
+        return { tap: contactEditLabel };
+      }
       const edit = contactEdit;
       setContactEdit(undefined);
       if (edit.members) void addCircleMembers(edit.id, edit.members, true);
@@ -535,19 +539,10 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       if (alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) return false;
     }
     if (decision !== "confirm") return false;
-    setError(undefined);
-    if (action === "sos_stop") void stop();
-    else if (paused) {
-      void run("device", async () => {
-        await enableChatDeviceLocation(isCurrent);
-        if (!isCurrent()) return;
-        updateOneLocationControlState(ownerId, (control) => ({ ...control, paused: false }));
-        setDeviceReady(true);
-      });
-    } else {
-      void send(alertNote || null, true);
-    }
-    return true;
+    // Sending, stopping and resuming all need a tap: a typed yes never touches an alert.
+    if (action === "sos_review" && paused) return { tap: "Resume updates" };
+    if (error) return { tap: "Try again" };
+    return { tap: action === "sos_stop" ? "Stop Save My Soul alert" : "Send Save My Soul alert" };
   });
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
