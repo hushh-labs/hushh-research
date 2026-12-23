@@ -271,7 +271,7 @@ class PodChatMemory(BaseMemoryService):
             PRIVATE_ACCOUNT_ANSWER,
             account_private_invocations,
         )
-        from hushh_mcp.one_adk.action_lifecycle import lasting_events
+        from hushh_mcp.one_adk.action_lifecycle import lasting_events, with_app_receipts
         from hushh_mcp.one_adk.consent_redaction import tagged_bundles
         from hushh_mcp.one_adk.portfolio_context_contract import (
             PRIVATE_PORTFOLIO_ANSWER,
@@ -281,7 +281,7 @@ class PodChatMemory(BaseMemoryService):
         await self.context.require_access()
         # A draft or an open question is not something that happened to the owner. Read before
         # anything is left out below, so no earlier step of the action is missing here.
-        lasting = lasting_events(session.events)
+        lasting = lasting_events(await with_app_receipts(session.events, owner=self.context.owner))
         # Consent-derived turns remain in grant-aware conversation recovery;
         # ordinary durable memory loses that lineage and must not ingest them.
         tagged = {

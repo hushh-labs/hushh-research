@@ -23,7 +23,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     PRIVATE_ACCOUNT_ANSWER,
     account_private_invocations,
 )
-from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages
+from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages, with_app_receipts
 from hushh_mcp.one_adk.consent_redaction import tagged_bundles
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PRIVATE_PORTFOLIO_ANSWER,
@@ -496,7 +496,7 @@ async def persist_rolling_horizon_post_turn(
         session.state, session=session, user_id=user_id
     )
     digest, older_count = compile_rolling_thread_digest(
-        session.events, session.state, user_id=user_id
+        await with_app_receipts(session.events, owner=user_id), session.state, user_id=user_id
     )
     prev_count = int(session.state.get(ROLLING_DIGEST_TURN_COUNT_KEY) or 0)
     prev_digest = str(session.state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")

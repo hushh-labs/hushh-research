@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from google.adk.sessions import Session
@@ -179,6 +180,13 @@ def _sanitized_calendar_proposal_response(response: Any) -> dict[str, Any]:
         if isinstance(val, str) and 0 < len(val) <= 128:
             safe[key] = val
     return safe
+
+
+def _redacted_draft(response: Any) -> dict[str, Any]:
+    """Nothing of the draft but its random id, which its send receipt is filed under."""
+    proposal_id = response.get("proposal_id") if isinstance(response, dict) else None
+    known = isinstance(proposal_id, str) and re.fullmatch(r"gmod_[\w-]{1,64}", proposal_id)
+    return {"content_redacted": True, **({"proposal_id": proposal_id} if known else {})}
 
 
 def redacted_read_receipt(response: Any) -> dict[str, Any]:
@@ -552,5 +560,7 @@ def durable_external_read_projection(session: Session) -> Session:
                             part.function_response.response
                         )
                     else:
-                        part.function_response.response = {"content_redacted": True}
+                        part.function_response.response = _redacted_draft(
+                            part.function_response.response
+                        )
     return projected
