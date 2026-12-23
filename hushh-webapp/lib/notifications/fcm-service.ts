@@ -287,12 +287,6 @@ export function omnichannelSubagentTapTarget(
   ) {
     return ROUTES.HOME;
   }
-  if (type === "connection_request") {
-    const reqId = String(data?.request_id || "").trim();
-    return VALID_UUID_RE.test(reqId)
-      ? `/one/consent?tab=pending&requestId=${encodeURIComponent(reqId)}`
-      : "/one/connect";
-  }
   if (type === "location_access_request") {
     const reqId = String(data?.request_id || "").trim();
     return VALID_UUID_RE.test(reqId)

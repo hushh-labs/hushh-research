@@ -418,8 +418,8 @@ def _deliver(db, event: dict) -> str:
                 # Only the fixed registry query is composed; identity is bound.
                 # Deliver scheduled run notices across web, iOS, and Android parity.
                 text(
-                    f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user"""
-                ),  # nosec B608
+                    f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user"""  # nosec B608
+                ),
                 {"user": user},
             )
             .mappings()
