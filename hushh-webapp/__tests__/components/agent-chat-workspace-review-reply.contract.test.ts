@@ -166,19 +166,19 @@ describe("completion signals", () => {
 
 describe("typed yes on a waiting card", () => {
   const handler = source.slice(
-    source.indexOf("const handleSpecialistOrAppActionBareReply ="),
+    source.indexOf("const answerWaitingCards ="),
     source.indexOf("const interceptBareReviewReply ="),
   );
 
   it("confirms through the same path as the tap", () => {
-    expect(handler).toContain("confirmAppActionCard(appAction)");
+    expect(handler).toContain("confirmAppActionCard(appCard)");
     expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
     const tap = source.slice(source.indexOf('{pendingReview === "app" && pendingAppAction ? ('));
     expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
   });
 
   it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {
-    expect(handler).toContain("typedYesDecision(cards)");
+    expect(handler).toContain("typedYesDecision(cards, {");
     expect(handler).toContain('decision.kind === "ask_which"');
     expect(handler).toContain("typedYesAllowed(");
     expect(handler).toContain("readVoicePreferences(applicationOwnerId).requireTapConfirmation");
@@ -207,13 +207,17 @@ describe("the connection card for someone on Hussh", () => {
   const between = (from: string, to: string) =>
     source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
 
-  it("answers a typed no as No thanks and only points a typed yes at the button", () => {
-    const reply = between("const personCard = appAction", "if (specialistBusyRef.current");
-    expect(reply).toContain("Tap Send request on the card to send it.");
-    // A typed no answers only for people still waiting, never for a request already sent.
-    expect(reply).toContain('answerConnectCard(appAction, unanswered, { kind: "declined" })');
-    expect(reply).toContain("personCard.otherQuestion || appAction.finishing) return false");
-    expect(reply).not.toMatch(/sendFromConnectCard|sendConnectCardRequest|execute\(/);
+  it("answers only for people still waiting, through the same function as the tap", () => {
+    const reply = between("const answerWaitingCards =", "const interceptBareReviewReply =");
+    expect(reply).toContain('answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })');
+    expect(reply).toContain("sendAllFromConnectCard(connectCard.pending, connectCard.unanswered)");
+    expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}");
+  });
+
+  it("has one route for a typed answer, with no second listener on a card", () => {
+    expect(source).not.toContain("confirm-active-ask-proposal");
+    const askCard = readFileSync(join(process.cwd(), "components/agent/consent/ask-proposal-card.tsx"), "utf8");
+    expect(askCard).not.toMatch(/window\.addEventListener|CustomEvent/);
   });
 
   it("is dropped when a new turn starts, so no old button stays", () => {
@@ -225,7 +229,7 @@ describe("the connection card for someone on Hussh", () => {
     const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
     expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
     const settle = between("const settleConnectCard = (", "const sendFromConnectCard");
-    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent)"));
+    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent, id.proposalId)"));
     expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
   });
 });
