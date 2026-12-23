@@ -2,7 +2,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { deriveGoalTruth, type Goal } from "@/lib/goals/goal-model";
+import {
+  GoalContractError,
+  deriveGoalTruth,
+  goalInput,
+  localTodayIso,
+  type Goal,
+  type GoalZoneId,
+} from "@/lib/goals/goal-model";
 import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { BUYING_GOAL_STAGES, GOAL_ZONES } from "@/lib/goals/goal-playbooks";
 import { ChatGoalDraft } from "@/components/goals/chat-goal-plan-card";
@@ -53,9 +60,10 @@ const TASKS: TodoItem[] = [
 describe("Goals conversational engine, staged cards, editor, and intake sheet", () => {
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
   });
 
-  it("derives honest progress and flags overdue steps without calling active goals completed", () => {
+  it("derives honest progress and flags overdue steps using local calendar date", () => {
     const map = new Map(TASKS.map((t) => [t.id, t]));
     const truth = deriveGoalTruth(BASE_GOAL, map, "2026-12-23");
     expect(truth.doneCount).toBe(1);
@@ -64,6 +72,64 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(truth.nextStep?.id).toBe("t2");
     expect(truth.overdueSteps.map((t) => t.id)).toEqual(["t2"]);
     expect(truth.isOverdue).toBe(true);
+
+    // When todayIso is omitted, deriveGoalTruth uses local calendar date (not UTC).
+    vi.useFakeTimers();
+    const localDate = new Date(2026, 11, 24, 0, 30, 0);
+    vi.setSystemTime(localDate);
+    const localIso = localTodayIso(localDate);
+    expect(localIso).toBe("2026-12-24");
+
+    const dueTodayTask: TodoItem = {
+      ...TASKS[1]!,
+      id: "t_today",
+      date: localIso,
+      status: "pending",
+    };
+    const goalDueToday: Goal = { ...BASE_GOAL, taskIds: ["t_today"], targetDate: localIso };
+    const defaultTruth = deriveGoalTruth(goalDueToday, new Map([["t_today", dueTodayTask]]));
+    expect(defaultTruth.overdueSteps).toHaveLength(0);
+    expect(defaultTruth.isOverdue).toBe(false);
+  });
+
+  it("validates zoneId, stages, and checkin in goalInput()", () => {
+    expect(() =>
+      goalInput({
+        title: "Test",
+        outcome: "Test",
+        zoneId: "not_a_zone" as GoalZoneId,
+      }),
+    ).toThrow(GoalContractError);
+
+    expect(() =>
+      goalInput({
+        title: "Test",
+        outcome: "Test",
+        stages: [],
+      }),
+    ).toThrow(GoalContractError);
+
+    expect(() =>
+      goalInput({
+        title: "Test",
+        outcome: "Test",
+        stages: [
+          {
+            name: "Bad owner",
+            steps: [{ title: "Step", owner: "robot" as "user" }],
+          },
+        ],
+      }),
+    ).toThrow(GoalContractError);
+
+    const valid = goalInput({
+      title: "Valid",
+      outcome: "Valid",
+      zoneId: "health",
+      stages: [{ name: "Week 1", steps: [{ title: "Walk", owner: "user" }] }],
+      checkin: { enabled: true, channel: "feed", cadence: "weekly" },
+    });
+    expect(valid.zoneId).toBe("health");
   });
 
   it("reads staged buying goal proposals from backend tool results", () => {
@@ -144,7 +210,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     const onSave = vi.fn();
     render(
       <GoalEditor
-        initial={{ title: "Fremont", outcome: "", category: null, taskIds: [], steps: ["Pick dates"] }}
+        initial={{ title: "Trip planning", outcome: "", category: null, taskIds: [], steps: ["Pick dates"] }}
         matchReview={null}
         tasks={[]}
         owner={{ userId: "u1", vaultOwnerToken: "tok" }}
@@ -162,14 +228,14 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({
-      title: "Fremont",
-      outcome: "Fremont",
+      title: "Trip planning",
+      outcome: "Trip planning",
       category: null,
       steps: ["Pick dates"],
     });
   });
 
-  it("walks through 10-zone GoalsIntakeSheet one question at a time to Review preview before saving", () => {
+  it("walks through 10-zone GoalsIntakeSheet with explicit purchase toggle and clean human outcome labels", () => {
     const onSave = vi.fn();
     render(
       <GoalsIntakeSheet
@@ -181,40 +247,69 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
       />,
     );
 
-    // All 10 zones rendered
     expect(GOAL_ZONES).toHaveLength(10);
     expect(screen.getByText("Health & Fitness")).toBeInTheDocument();
     expect(screen.getByText("Mind & Wellbeing")).toBeInTheDocument();
 
-    // Duplicate warning when matching active goal title
     fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
       target: { value: "Buy an iPhone 16 Pro" },
     });
     expect(screen.getByText(/already have an active goal/i)).toBeInTheDocument();
 
-    // Continue to question 1
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByRole("button", { name: "Skip - you decide" })).toBeInTheDocument();
+    // Explicitly pick Money & Finance and toggle Planning a purchase
+    fireEvent.click(screen.getByRole("button", { name: /Money & Finance/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Planning a purchase/i }));
+    fireEvent.click(screen.getByRole("button", { name: "$1,000 to $1,500" }));
+    fireEvent.click(screen.getByRole("button", { name: "Best value" }));
+    fireEvent.click(screen.getByRole("button", { name: "This month" }));
 
-    // Tap Save now escape hatch -> Review preview card before creating goal
-    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
     expect(screen.getByText("Review your goal")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByText(/Pick the right model/i)).toBeInTheDocument();
 
-    // Opt into Feed check-in and Save goal
     fireEvent.click(screen.getByRole("button", { name: "Feed (Sundays 9 AM)" }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
 
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved).toMatchObject({
       title: "Buy an iPhone 16 Pro",
       zoneId: "money",
       goalKind: "buying",
       checkin: expect.objectContaining({ enabled: true, channel: "feed", cadence: "weekly" }),
     });
+    expect(saved.outcome).toContain("Budget: $1,000 to $1,500");
+    expect(saved.outcome).toContain("Priority: Best value");
+    expect(saved.outcome).toContain("Timeline: This month");
+    expect(saved.outcome).not.toMatch(/place_intent|weekly_time|monthly_comfort/);
   });
 
-  it("preserves explicit Mind & Wellbeing zone for 'watch less TV' instead of buying heuristics", () => {
+  it("saves clean human-readable outcome labels with zero snake_case keys for Travel", () => {
+    const onSave = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Visit Kyoto" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Travel/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan a trip" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 to 3 months" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+
+    const saved = onSave.mock.calls[0]?.[0];
+    expect(saved.outcome).toContain("Plan type: Plan a trip");
+    expect(saved.outcome).toContain("Timeline: 1 to 3 months");
+    expect(saved.outcome).not.toContain("place_intent");
+  });
+
+  it("preserves explicit Mind & Wellbeing zone for 'watch less TV' instead of buying stages", () => {
     const onSave = vi.fn();
     render(
       <GoalsIntakeSheet

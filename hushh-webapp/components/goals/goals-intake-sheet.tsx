@@ -11,11 +11,10 @@ import { HelperText } from "@/components/app-ui/typography";
 import type { Goal, GoalCheckinConfig, GoalStage, GoalZoneId } from "@/lib/goals/goal-model";
 import {
   BUYING_GOAL_STAGES,
+  BUYING_QUESTIONS,
   GOAL_ZONES,
-  classifyGoalText,
   detectDuplicateActiveGoal,
   getGoalZone,
-  trackGoalAnalyticsEvent,
 } from "@/lib/goals/goal-playbooks";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import { cn } from "@/lib/utils";
@@ -38,6 +37,7 @@ export function GoalsIntakeSheet({
   const [phase, setPhase] = useState<IntakePhase>("start");
   const [goalTitle, setGoalTitle] = useState("");
   const [zoneId, setZoneId] = useState<GoalZoneId | null>(null);
+  const [isPurchase, setIsPurchase] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [freeText, setFreeText] = useState("");
@@ -45,15 +45,14 @@ export function GoalsIntakeSheet({
   const [checkinMode, setCheckinMode] = useState<"off" | "feed" | "feed_push">("off");
   const [checkinCadence, setCheckinCadence] = useState<"weekly" | "biweekly">("weekly");
 
-  const classification = useMemo(() => classifyGoalText(goalTitle), [goalTitle]);
-  const activeZoneId: GoalZoneId = zoneId ?? classification.zoneId;
+  const activeZoneId: GoalZoneId = zoneId ?? "career";
   const activeZone = getGoalZone(activeZoneId) ?? GOAL_ZONES[0]!;
-  const isBuying = (zoneId === null || zoneId === "money") && classification.goalKind === "buying";
+  const isBuying = activeZoneId === "money" && isPurchase;
   const duplicateGoal = useMemo(
     () => detectDuplicateActiveGoal(goalTitle, existingGoals),
     [goalTitle, existingGoals],
   );
-  const questions = activeZone.questions;
+  const questions = isBuying ? BUYING_QUESTIONS : activeZone.questions;
   const currentQuestion = questions[questionIndex] ?? null;
 
   const previewStages: readonly GoalStage[] = isBuying ? BUYING_GOAL_STAGES : activeZone.stages;
@@ -63,39 +62,25 @@ export function GoalsIntakeSheet({
 
   function handleClose() {
     if (saving) return;
-    if (phase !== "preview") {
-      trackGoalAnalyticsEvent("intake_abandoned", { phase, zoneId: activeZoneId });
-    }
     onClose();
   }
 
   function startQuestions(selectedZone: GoalZoneId) {
     setZoneId(selectedZone);
+    if (selectedZone !== "money") setIsPurchase(false);
     setQuestionIndex(0);
+    setAnswers({});
     setPhase("questions");
-    trackGoalAnalyticsEvent("intake_started", { zoneId: selectedZone });
-    const firstQ = getGoalZone(selectedZone)?.questions[0];
-    if (firstQ) {
-      trackGoalAnalyticsEvent("question_asked", { zoneId: selectedZone, slot: firstQ.slot });
-    }
   }
 
-  function advanceWithAnswer(slot: string, value: string, source: "chip" | "text") {
+  function advanceWithAnswer(slot: string, value: string) {
     const clean = value.trim();
     if (!clean) return;
     setAnswers((prev) => ({ ...prev, [slot]: clean }));
     setFreeText("");
-    trackGoalAnalyticsEvent(source === "chip" ? "chip_tapped" : "free_text_answer", {
-      zoneId: activeZoneId,
-      slot,
-    });
     const nextIdx = questionIndex + 1;
     if (nextIdx < questions.length) {
       setQuestionIndex(nextIdx);
-      trackGoalAnalyticsEvent("question_asked", {
-        zoneId: activeZoneId,
-        slot: questions[nextIdx]!.slot,
-      });
     } else {
       setPhase("preview");
     }
@@ -103,9 +88,10 @@ export function GoalsIntakeSheet({
 
   function buildFinalPlan(): GoalPlanInput {
     const cleanTitle = goalTitle.trim() || `${activeZone.label} goal`;
+    const labelBySlot = new Map(questions.map((q) => [q.slot, q.label]));
     const summaryBits = Object.entries(answers)
       .filter(([, val]) => val && val !== "Skip - you decide")
-      .map(([slot, val]) => `${slot}: ${val}`);
+      .map(([slot, val]) => `${labelBySlot.get(slot) ?? "Preference"}: ${val}`);
     const outcome = summaryBits.length
       ? `${cleanTitle} (${summaryBits.join(" · ")})`
       : cleanTitle;
@@ -142,13 +128,7 @@ export function GoalsIntakeSheet({
 
   function handleSaveGoal() {
     if (saving) return;
-    const plan = buildFinalPlan();
-    trackGoalAnalyticsEvent("goal_created", {
-      zoneId: activeZone.id,
-      goalKind: plan.goalKind ?? "general",
-      checkinEnabled: Boolean(plan.checkin?.enabled),
-    });
-    onSave(plan);
+    onSave(buildFinalPlan());
   }
 
   return (
@@ -256,17 +236,34 @@ export function GoalsIntakeSheet({
                     type="button"
                     variant="plain"
                     className="h-auto min-h-10 rounded-full border border-border px-3.5 py-1.5 text-sm"
-                    onClick={() => advanceWithAnswer(currentQuestion.slot, chip, "chip")}
+                    onClick={() => advanceWithAnswer(currentQuestion.slot, chip)}
                   >
                     {chip}
                   </Button>
                 ))}
               </div>
+              {activeZoneId === "money" && questionIndex === 0 ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant={isPurchase ? undefined : "plain"}
+                    aria-pressed={isPurchase}
+                    onClick={() => {
+                      setIsPurchase((prev) => !prev);
+                      setQuestionIndex(0);
+                      setAnswers({});
+                    }}
+                  >
+                    {isPurchase ? "Planning a purchase ✓" : "Planning a purchase?"}
+                  </Button>
+                </div>
+              ) : null}
               <form
                 className="flex items-center gap-2 pt-1"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (freeText.trim()) advanceWithAnswer(currentQuestion.slot, freeText, "text");
+                  if (freeText.trim()) advanceWithAnswer(currentQuestion.slot, freeText);
                 }}
               >
                 <Input

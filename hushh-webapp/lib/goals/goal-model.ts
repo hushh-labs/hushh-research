@@ -146,6 +146,100 @@ function requireGoalTargetDate(value: unknown): string | null {
   return date;
 }
 
+const GOAL_ZONE_ID_SET = new Set<string>([
+  "health",
+  "career",
+  "money",
+  "learning",
+  "relationships",
+  "family",
+  "travel",
+  "home",
+  "creativity",
+  "mind",
+]);
+const GOAL_MODE_SET = new Set<string>(["achieve", "track", "habit", "project"]);
+const GOAL_KIND_SET = new Set<string>(["general", "buying", "place", "project"]);
+const CHECKIN_CHANNEL_SET = new Set<string>(["feed", "feed_push"]);
+const CHECKIN_CADENCE_SET = new Set<string>(["weekly", "biweekly", "monthly"]);
+
+function validateGoalZoneId(value: unknown): GoalZoneId | null {
+  if (value === null) return null;
+  if (typeof value !== "string" || !GOAL_ZONE_ID_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as GoalZoneId;
+}
+
+function validateGoalMode(value: unknown): GoalMode {
+  if (typeof value !== "string" || !GOAL_MODE_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as GoalMode;
+}
+
+function validateGoalKind(value: unknown): GoalKind {
+  if (typeof value !== "string" || !GOAL_KIND_SET.has(value)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as GoalKind;
+}
+
+function validateGoalStages(value: unknown): GoalStage[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_GOAL_STAGES) {
+    throw new GoalContractError("invalid_goal");
+  }
+  let totalSteps = 0;
+  return value.map((rawStage) => {
+    if (!isGoalRecord(rawStage)) throw new GoalContractError("invalid_goal");
+    const name = requiredText(rawStage.name, 120).trim();
+    const timing = rawStage.timing === undefined ? undefined : String(rawStage.timing).trim();
+    if (timing !== undefined && timing.length > 80) throw new GoalContractError("invalid_goal");
+    if (!Array.isArray(rawStage.steps) || rawStage.steps.length < 1 || rawStage.steps.length > 6) {
+      throw new GoalContractError("invalid_goal");
+    }
+    const steps: GoalStageStep[] = rawStage.steps.map((rawStep) => {
+      if (!isGoalRecord(rawStep)) throw new GoalContractError("invalid_goal");
+      const title = requiredText(rawStep.title, 240).trim();
+      const owner = rawStep.owner;
+      if (owner !== "user" && owner !== "one") throw new GoalContractError("invalid_goal");
+      totalSteps += 1;
+      if (totalSteps > MAX_GOAL_STAGE_STEPS) throw new GoalContractError("invalid_goal");
+      return {
+        ...rawStep,
+        title,
+        owner,
+      } as GoalStageStep;
+    });
+    return {
+      name,
+      ...(timing ? { timing } : {}),
+      steps,
+    };
+  });
+}
+
+function validateGoalCheckin(value: unknown): GoalCheckinConfig | null {
+  if (value === null) return null;
+  if (!isGoalRecord(value) || typeof value.enabled !== "boolean") {
+    throw new GoalContractError("invalid_goal");
+  }
+  if (typeof value.channel !== "string" || !CHECKIN_CHANNEL_SET.has(value.channel)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  if (typeof value.cadence !== "string" || !CHECKIN_CADENCE_SET.has(value.cadence)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return value as GoalCheckinConfig;
+}
+
+export function localTodayIso(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export function goalInput(input: GoalInput): Pick<
   Goal,
   | "title"
@@ -173,10 +267,10 @@ export function goalInput(input: GoalInput): Pick<
     category: input.category == null ? null : requiredText(input.category, 80).trim(),
     ...(input.targetDate === undefined ? {} : { targetDate: requireGoalTargetDate(input.targetDate) }),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
-    ...(input.zoneId !== undefined ? { zoneId: input.zoneId } : {}),
+    ...(input.zoneId !== undefined ? { zoneId: validateGoalZoneId(input.zoneId) } : {}),
     ...(input.parentGoalId !== undefined ? { parentGoalId: input.parentGoalId } : {}),
-    ...(input.mode !== undefined ? { mode: input.mode } : {}),
-    ...(input.goalKind !== undefined ? { goalKind: input.goalKind } : {}),
+    ...(input.mode !== undefined ? { mode: validateGoalMode(input.mode) } : {}),
+    ...(input.goalKind !== undefined ? { goalKind: validateGoalKind(input.goalKind) } : {}),
     ...(input.currentState !== undefined ? { currentState: input.currentState } : {}),
     ...(input.measureName !== undefined ? { measureName: input.measureName } : {}),
     ...(input.measureUnit !== undefined ? { measureUnit: input.measureUnit } : {}),
@@ -184,8 +278,8 @@ export function goalInput(input: GoalInput): Pick<
     ...(input.baselineAt !== undefined ? { baselineAt: input.baselineAt } : {}),
     ...(input.baselineSource !== undefined ? { baselineSource: input.baselineSource } : {}),
     ...(input.targetValue !== undefined ? { targetValue: input.targetValue } : {}),
-    ...(input.stages !== undefined ? { stages: input.stages } : {}),
-    ...(input.checkin !== undefined ? { checkin: input.checkin } : {}),
+    ...(input.stages !== undefined ? { stages: validateGoalStages(input.stages) } : {}),
+    ...(input.checkin !== undefined ? { checkin: validateGoalCheckin(input.checkin) } : {}),
   };
 }
 
@@ -212,7 +306,7 @@ export function deriveGoalTruth(
   tasksById: ReadonlyMap<string, TodoItem>,
   todayIso?: string,
 ): DerivedGoalTruth {
-  const today = todayIso ?? new Date().toISOString().slice(0, 10);
+  const today = todayIso ?? localTodayIso();
   const linked: TodoItem[] = [];
   let missingCount = 0;
   for (const id of goal.taskIds) {

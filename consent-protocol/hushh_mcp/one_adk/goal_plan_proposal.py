@@ -1,6 +1,7 @@
 """Typed Chat proposal for an owner-reviewed goal and its task steps."""
 
 import os
+import re
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from typing import Callable, Literal, TypedDict, TypeGuard
@@ -15,18 +16,123 @@ from hushh_mcp.one_adk.external_read_boundary import (
     STATE_RECEIPT_HANDBACK,
     external_read_active,
 )
-from hushh_mcp.one_adk.goal_intake_engine import (
-    GoalKind,
-    GoalPlanStage,
-    validate_goal_stages,
-)
-from hushh_mcp.one_adk.goal_playbooks.catalog import GOAL_ZONE_IDS, GoalMode, GoalZoneId
 
 GOAL_PLAN_TOOL = "propose_goal_plan"
 SAVED_GOALS_TOOL = "review_saved_goal_workspace"
 MAX_CONVERSATIONAL_APPROACHES = 5
+MAX_STAGES = 5
+MAX_TOTAL_STAGE_STEPS = 15
+_STAGE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+GoalZoneId = Literal[
+    "health",
+    "career",
+    "money",
+    "learning",
+    "relationships",
+    "family",
+    "travel",
+    "home",
+    "creativity",
+    "mind",
+]
+GoalMode = Literal["achieve", "track", "habit", "project"]
+GoalKind = Literal["general", "buying", "place", "project"]
+
+GOAL_ZONE_IDS: tuple[GoalZoneId, ...] = (
+    "health",
+    "career",
+    "money",
+    "learning",
+    "relationships",
+    "family",
+    "travel",
+    "home",
+    "creativity",
+    "mind",
+)
 _GOAL_MODES: frozenset[str] = frozenset(("achieve", "track", "habit", "project"))
 _GOAL_KINDS: frozenset[str] = frozenset(("general", "buying", "place", "project"))
+
+
+class GoalPlanStageStep(TypedDict, total=False):
+    title: str
+    owner: Literal["user", "one"]
+    why: str
+    done_criteria: str
+    due_date: str
+    cadence: str
+
+
+class GoalPlanStage(TypedDict):
+    name: str
+    timing: str
+    steps: list[GoalPlanStageStep]
+
+
+def validate_goal_stages(value: object) -> list[GoalPlanStage] | None:
+    """Validate optional 1..5 stages with up to 15 total steps across all stages."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_STAGES:
+        return None
+    stages: list[GoalPlanStage] = []
+    total_steps = 0
+    for raw_stage in value:
+        if not isinstance(raw_stage, dict):
+            return None
+        name = raw_stage.get("name")
+        timing = raw_stage.get("timing", "")
+        raw_steps = raw_stage.get("steps")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name.strip()) > 120
+            or not isinstance(timing, str)
+            or len(timing.strip()) > 80
+            or not isinstance(raw_steps, list)
+            or not 1 <= len(raw_steps) <= 6
+        ):
+            return None
+        parsed_steps: list[GoalPlanStageStep] = []
+        for raw_step in raw_steps:
+            if not isinstance(raw_step, dict):
+                return None
+            title = raw_step.get("title")
+            owner = raw_step.get("owner", "user")
+            if (
+                not isinstance(title, str)
+                or not title.strip()
+                or len(title.strip()) > 240
+                or owner not in ("user", "one")
+            ):
+                return None
+            step: GoalPlanStageStep = {
+                "title": title.strip(),
+                "owner": owner,
+            }
+            for optional_key, limit in (("why", 240), ("done_criteria", 240), ("cadence", 40)):
+                raw_val = raw_step.get(optional_key)
+                if raw_val is not None:
+                    if not isinstance(raw_val, str) or len(raw_val.strip()) > limit:
+                        return None
+                    if raw_val.strip():
+                        step[optional_key] = raw_val.strip()  # type: ignore[literal-required]
+            due_date = raw_step.get("due_date")
+            if due_date is not None and due_date != "":
+                if not isinstance(due_date, str) or not _STAGE_DATE_RE.fullmatch(due_date.strip()):
+                    return None
+                step["due_date"] = due_date.strip()
+            parsed_steps.append(step)
+            total_steps += 1
+            if total_steps > MAX_TOTAL_STAGE_STEPS:
+                return None
+        stages.append(
+            {
+                "name": name.strip(),
+                "timing": timing.strip(),
+                "steps": parsed_steps,
+            }
+        )
+    return stages
 
 
 class GoalPlanApproach(TypedDict):
