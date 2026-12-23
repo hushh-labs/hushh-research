@@ -21,6 +21,7 @@ import {
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import {
+  RetainedDeckMain,
   RetainedTabActiveProvider,
   useRetainedTabActive,
 } from "@/components/app-ui/retained-tab-activity-context";
@@ -663,7 +664,8 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
 
   return (
     <NotificationSettings.Provider value={notificationSettings}>
-      <div
+      <RetainedDeckMain
+        hidden={activeSlot === null}
         data-retained-tab-deck=""
         className="relative min-h-0 overflow-hidden"
         style={{ flex: activeSlot === null ? "0 0 0px" : "1 1 0%" }}
@@ -722,7 +724,7 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
             Body={RetainedFeedSlotBody}
           />
         ) : null}
-      </div>
+      </RetainedDeckMain>
     </NotificationSettings.Provider>
   );
 });
