@@ -4,11 +4,16 @@
  */
 const WORD_RE = /[\p{L}\p{N}\p{M}]+/gu;
 const MAX_LINE = 160;
+const FILLER = new Set(["a", "an", "the", "is", "are", "was", "and", "of", "to", "in", "on", "at", "my", "i"]);
 
 export type WordSearchSegment = { text: string; hit: boolean };
 
 export function searchWords(value: string): string[] {
   return [...new Set(value.normalize("NFC").toLowerCase().match(WORD_RE) ?? [])];
+}
+
+export function meaningfulWords(text: string): string[] {
+  return searchWords(text).filter((word) => !FILLER.has(word));
 }
 
 export function containsEveryWord(text: string, words: readonly string[]): boolean {
