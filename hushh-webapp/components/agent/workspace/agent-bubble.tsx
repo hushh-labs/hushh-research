@@ -1187,7 +1187,7 @@ export const AgentBubble = memo(function AgentBubble({
                   >
                     <AgentMarkdown
                       text={assistantText}
-                      onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                      onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                     />
                     {hoverResponseActionsNode}
                   </div>
@@ -1206,7 +1206,7 @@ export const AgentBubble = memo(function AgentBubble({
               >
                 <AgentMarkdown
                   text={assistantText}
-                  onChatAction={!isStreaming && !isError ? onMailQuickAction : undefined}
+                  onChatAction={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
                 />
               </div>
               {showAssistantBubble && !isError ? hoverResponseActionsNode : null}
