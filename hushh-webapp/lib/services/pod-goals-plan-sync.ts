@@ -32,6 +32,11 @@ export interface ProjectedGoalWire {
   task_ids: string[];
   revision: number;
   updated_at: string;
+  zone_id?: string | null;
+  kind?: "goal" | "zone";
+  parent_goal_id?: string | null;
+  mode?: "achieve" | "track" | "habit" | "project";
+  stages_summary?: string[];
 }
 
 export interface ProjectedTaskWire {
@@ -88,6 +93,11 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
   if (!mappedStatus) return null;
   const title = goal.title.trim().slice(0, 240);
   if (!title) return null;
+  const stagesSummary = Array.isArray(goal.stages) && goal.stages.length > 0
+    ? goal.stages
+        .slice(0, 8)
+        .map((stage) => `${stage.name} (${stage.steps.length} steps)`.slice(0, 160))
+    : undefined;
   return {
     id: goal.id,
     title,
@@ -97,6 +107,11 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
     task_ids: (goal.taskIds ?? []).slice(0, MAX_TASK_LINKS_PER_GOAL),
     revision: Math.max(1, Math.trunc(goal.revision || 1)),
     updated_at: (goal.updatedAt ?? "").slice(0, 64),
+    ...(goal.zoneId ? { zone_id: goal.zoneId } : {}),
+    ...(goal.kind ? { kind: goal.kind } : {}),
+    ...(goal.parentGoalId ? { parent_goal_id: goal.parentGoalId } : {}),
+    ...(goal.mode ? { mode: goal.mode } : {}),
+    ...(stagesSummary ? { stages_summary: stagesSummary } : {}),
   };
 }
 

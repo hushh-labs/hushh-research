@@ -1,8 +1,62 @@
-import { normalizeTodoDate } from "@/lib/todos/todo-list-model";
+import { normalizeTodoDate, type TodoItem } from "@/lib/todos/todo-list-model";
 
 /** Durable owner goals. Saving a plan conveys no execution authority. */
 export type GoalStatus = "active" | "completed" | "archived" | "deleted";
 export const MAX_GOAL_STEPS = 8;
+export const MAX_GOAL_STAGES = 5;
+export const MAX_GOAL_STAGE_STEPS = 15;
+
+export type GoalZoneId =
+  | "health"
+  | "career"
+  | "money"
+  | "learning"
+  | "relationships"
+  | "family"
+  | "travel"
+  | "home"
+  | "creativity"
+  | "mind";
+
+export type GoalMode = "achieve" | "track" | "habit" | "project";
+export type GoalKind = "general" | "buying" | "place" | "project";
+export type GoalStepOwner = "user" | "one";
+
+export type GoalStageStep = {
+  title: string;
+  owner: GoalStepOwner;
+  why?: string;
+  doneCriteria?: string;
+  dueDate?: string;
+  cadence?: string;
+  taskId?: string;
+};
+
+export type GoalStage = {
+  name: string;
+  timing?: string;
+  steps: GoalStageStep[];
+};
+
+export type GoalEntryKind = "progress" | "note" | "checkin" | "boundary" | "receipt";
+
+export type GoalEntry = {
+  id: string;
+  at: string;
+  kind: GoalEntryKind;
+  value?: number;
+  unit?: string;
+  note: string;
+};
+
+export type GoalCheckinConfig = {
+  enabled: boolean;
+  channel: "feed" | "feed_push";
+  cadence: "weekly" | "biweekly" | "monthly";
+  dayOfWeek?: number;
+  hourLocal?: number;
+  unansweredCount?: number;
+};
 
 export type Goal = {
   id: string;
@@ -18,11 +72,41 @@ export type Goal = {
   updatedAt: string;
   completedAt: string | null;
   deletedAt: string | null;
+  /** Optional schemaVersion 1 backward-compatible extensions. */
+  kind?: "goal" | "zone";
+  zoneId?: GoalZoneId | null;
+  parentGoalId?: string | null;
+  mode?: GoalMode;
+  goalKind?: GoalKind;
+  currentState?: string | null;
+  measureName?: string | null;
+  measureUnit?: string | null;
+  baselineValue?: number | null;
+  baselineAt?: string | null;
+  baselineSource?: "user" | "memory" | "connector" | null;
+  targetValue?: number | null;
+  stages?: GoalStage[];
+  entries?: GoalEntry[];
+  checkin?: GoalCheckinConfig | null;
 };
 
 export type GoalInput = Pick<Goal, "title" | "outcome"> & {
   category?: string | null;
   targetDate?: string | null;
+  kind?: "goal" | "zone";
+  zoneId?: GoalZoneId | null;
+  parentGoalId?: string | null;
+  mode?: GoalMode;
+  goalKind?: GoalKind;
+  currentState?: string | null;
+  measureName?: string | null;
+  measureUnit?: string | null;
+  baselineValue?: number | null;
+  baselineAt?: string | null;
+  baselineSource?: "user" | "memory" | "connector" | null;
+  targetValue?: number | null;
+  stages?: GoalStage[];
+  checkin?: GoalCheckinConfig | null;
 };
 
 export class GoalContractError extends Error {
@@ -62,18 +146,123 @@ function requireGoalTargetDate(value: unknown): string | null {
   return date;
 }
 
-export function goalInput(input: GoalInput): Pick<Goal, "title" | "outcome" | "category" | "targetDate"> {
+export function goalInput(input: GoalInput): Pick<
+  Goal,
+  | "title"
+  | "outcome"
+  | "category"
+  | "targetDate"
+  | "kind"
+  | "zoneId"
+  | "parentGoalId"
+  | "mode"
+  | "goalKind"
+  | "currentState"
+  | "measureName"
+  | "measureUnit"
+  | "baselineValue"
+  | "baselineAt"
+  | "baselineSource"
+  | "targetValue"
+  | "stages"
+  | "checkin"
+> {
   return {
     title: requiredText(input.title, 240).trim(),
     outcome: requiredText(input.outcome, 4_000).trim(),
     category: input.category == null ? null : requiredText(input.category, 80).trim(),
     ...(input.targetDate === undefined ? {} : { targetDate: requireGoalTargetDate(input.targetDate) }),
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.zoneId !== undefined ? { zoneId: input.zoneId } : {}),
+    ...(input.parentGoalId !== undefined ? { parentGoalId: input.parentGoalId } : {}),
+    ...(input.mode !== undefined ? { mode: input.mode } : {}),
+    ...(input.goalKind !== undefined ? { goalKind: input.goalKind } : {}),
+    ...(input.currentState !== undefined ? { currentState: input.currentState } : {}),
+    ...(input.measureName !== undefined ? { measureName: input.measureName } : {}),
+    ...(input.measureUnit !== undefined ? { measureUnit: input.measureUnit } : {}),
+    ...(input.baselineValue !== undefined ? { baselineValue: input.baselineValue } : {}),
+    ...(input.baselineAt !== undefined ? { baselineAt: input.baselineAt } : {}),
+    ...(input.baselineSource !== undefined ? { baselineSource: input.baselineSource } : {}),
+    ...(input.targetValue !== undefined ? { targetValue: input.targetValue } : {}),
+    ...(input.stages !== undefined ? { stages: input.stages } : {}),
+    ...(input.checkin !== undefined ? { checkin: input.checkin } : {}),
   };
 }
 
 export function goalStepTitles(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > MAX_GOAL_STEPS) throw new GoalContractError("invalid_goal");
   return [...new Set(value.map(step => requiredText(step, 240).trim()))];
+}
+
+export type DerivedGoalTruth = {
+  doneCount: number;
+  totalCount: number;
+  missingCount: number;
+  progressLabel: string;
+  nextStep: TodoItem | null;
+  overdueSteps: TodoItem[];
+  isOverdue: boolean;
+  latestProgressValue: number | null;
+  latestProgressUnit: string | null;
+};
+
+/** Honest, deterministic goal progress calculation. Never marks future or overdue work fine. */
+export function deriveGoalTruth(
+  goal: Goal,
+  tasksById: ReadonlyMap<string, TodoItem>,
+  todayIso?: string,
+): DerivedGoalTruth {
+  const today = todayIso ?? new Date().toISOString().slice(0, 10);
+  const linked: TodoItem[] = [];
+  let missingCount = 0;
+  for (const id of goal.taskIds) {
+    const task = tasksById.get(id);
+    if (!task || task.status === "deleted") {
+      missingCount += 1;
+    } else {
+      linked.push(task);
+    }
+  }
+  const doneCount = linked.filter((task) => task.status === "done").length;
+  const totalCount = goal.taskIds.length;
+  const pending = linked.filter((task) => task.status !== "done");
+  const nextStep = goal.status === "active" ? (pending[0] ?? null) : null;
+  const overdueSteps =
+    goal.status === "active"
+      ? pending.filter((task) => typeof task.date === "string" && task.date.length >= 10 && task.date.slice(0, 10) < today)
+      : [];
+  const isTargetPast =
+    goal.status === "active" &&
+    typeof goal.targetDate === "string" &&
+    goal.targetDate.length >= 10 &&
+    goal.targetDate.slice(0, 10) < today;
+
+  let progressLabel: string;
+  if (goal.status === "completed") {
+    progressLabel = "Completed";
+  } else if (totalCount === 0) {
+    progressLabel = "No steps yet. Add your first step.";
+  } else if (missingCount > 0) {
+    progressLabel = `${doneCount} of ${totalCount} steps done (some steps unavailable)`;
+  } else {
+    progressLabel = `${doneCount} of ${totalCount} steps done`;
+  }
+
+  const latestProgress = [...(goal.entries ?? [])]
+    .reverse()
+    .find((entry) => entry.kind === "progress" && typeof entry.value === "number");
+
+  return {
+    doneCount,
+    totalCount,
+    missingCount,
+    progressLabel,
+    nextStep,
+    overdueSteps,
+    isOverdue: isTargetPast || overdueSteps.length > 0,
+    latestProgressValue: latestProgress?.value ?? null,
+    latestProgressUnit: latestProgress?.unit ?? goal.measureUnit ?? null,
+  };
 }
 
 /** Reject unreadable versions/records instead of dropping them on the next save. */

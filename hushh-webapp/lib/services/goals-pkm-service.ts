@@ -7,6 +7,9 @@ import {
   isGoalRecord,
   readGoals,
   type Goal,
+  type GoalCheckinConfig,
+  type GoalEntry,
+  type GoalEntryKind,
   type GoalInput,
   type GoalStatus,
 } from "@/lib/goals/goal-model";
@@ -303,6 +306,41 @@ export const GoalsPkmService = {
       status,
       completedAt: status === "completed" ? now : null,
       deletedAt: status === "deleted" ? now : null,
+      // Auto-cancel active check-ins when a goal is completed, archived, or deleted.
+      ...(status !== "active" && goal.checkin?.enabled
+        ? { checkin: { ...goal.checkin, enabled: false } }
+        : {}),
+    }));
+  },
+
+  appendEntry(
+    params: GoalEditParams & {
+      entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string };
+    },
+  ) {
+    const note = params.entry.note.trim();
+    if (!note || note.length > 2000) throw new GoalContractError("invalid_goal");
+    const entryId = `entry_${crypto.randomUUID()}`;
+    return editGoal(params, (goal, _domain, now) => {
+      const nextEntry: GoalEntry = {
+        id: entryId,
+        at: now,
+        kind: params.entry.kind,
+        note,
+        ...(typeof params.entry.value === "number" && Number.isFinite(params.entry.value)
+          ? { value: params.entry.value }
+          : {}),
+        ...(params.entry.unit?.trim() ? { unit: params.entry.unit.trim().slice(0, 32) } : {}),
+      };
+      const existing = Array.isArray(goal.entries) ? goal.entries : [];
+      return { ...goal, entries: [...existing, nextEntry].slice(-100) };
+    });
+  },
+
+  updateCheckin(params: GoalEditParams & { checkin: GoalCheckinConfig | null }) {
+    return editGoal(params, (goal) => ({
+      ...goal,
+      checkin: params.checkin,
     }));
   },
 
