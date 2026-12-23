@@ -1,5 +1,6 @@
 import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import { OneAgentProfileSheet } from "@/components/agent/one-agent-profile-sheet";
 import { useOneDisplayName } from "@/lib/agent/use-one-display-name";
 import { LIVE_MEMORY_BOUNDARY_COPY, type LiveMirrorClaim, type LiveMirrorView } from "@/lib/pkm/live-mirror-contract";
@@ -20,6 +21,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { buildTodo } from "@/lib/services/todo-list-pkm-service";
 
 const mocks = vi.hoisted(() => ({
+  approvals: [] as FeedActionable[],
   uid: "viewer",
   epoch: 0,
   unlocked: true,
@@ -82,7 +84,7 @@ vi.mock("@/lib/services/todo-list-pkm-service", async original => {
   return { ...actual, TodoListPkmService: { ...actual.TodoListPkmService, load: mocks.loadTasks,
     setStatus: vi.fn().mockResolvedValue({ success: true }), remove: vi.fn().mockResolvedValue({ success: true }) } };
 });
-vi.mock("@/lib/feed/use-feed-actionables", () => ({ useFeedActionables: () => ({ actionables: [], loading: false, retry: vi.fn() }) }));
+vi.mock("@/lib/feed/use-feed-actionables", () => ({ useFeedActionables: () => ({ actionables: mocks.approvals, loading: false, retry: vi.fn() }) }));
 vi.mock("@/lib/feed/use-feed-briefing", () => ({ useFeedBriefing: () => ({ pendingKyc: null, kycLoading: false, retryKyc: vi.fn() }) }));
 vi.mock("@/lib/calendar/use-calendar-connection-status", () => ({ useCalendarConnectionStatus: () => ({ connected: false, loaded: true, refresh: vi.fn() }) }));
 vi.mock("@/lib/calendar/use-calendar-upcoming-events", () => ({ useCalendarUpcomingEvents: () => ({ events: [], loaded: true, refresh: vi.fn() }) }));
@@ -171,6 +173,7 @@ const mirrorStatus = () => within(screen.getByTestId("live-mirror-status"));
 describe("One agent profile feed preview", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.approvals = [];
     mocks.uid = "viewer";
     mocks.epoch = 0;
     mocks.peekLiveMirror.mockReset().mockReturnValue(null);
@@ -368,6 +371,37 @@ describe("One agent profile feed preview", () => {
     openProfileTab();
     const memory = await screen.findByRole("link", { name: "Open Memory" });
     expect(memory).toHaveAttribute("href", "/one/pkm");
+  });
+
+  it("expands approvals independently and keeps decisions and navigation separate from disclosure", async () => {
+    const run = vi.fn();
+    const request: FeedActionable = {
+      id: "first", title: "Share calendar", description: "Share availability for this week only.",
+      icon: () => null, iconTone: "accent", sortAt: 1,
+      actions: [{ key: "allow", label: "Allow", tone: "success", run }],
+    };
+    mocks.approvals = [
+      request,
+      { ...request, id: "second", title: "Access request", description: "Review permissions.",
+        href: "/one/consents", actions: [] },
+    ];
+    render(<OneAgentProfileSheet open onOpenChange={mocks.close} />);
+    openProfileTab();
+    const first = await screen.findByRole("button", { name: request.title });
+    const second = screen.getByRole("button", { name: "Access request" });
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(request.description)).toBeVisible();
+    fireEvent.click(second);
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/one/consents");
+    expect(screen.getByRole("button", { name: "Allow" })).toBeEnabled();
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    expect(run).not.toHaveBeenCalled();
+    expect(mocks.close).not.toHaveBeenCalled();
   });
 
   it("keeps native One on the shared hero and tabs without replacing the pane or leaking another owner's name", async () => {
