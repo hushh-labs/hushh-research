@@ -205,7 +205,7 @@ describe("the connection card for someone on Hussh", () => {
     const reply = between("const personCard = appAction", "if (specialistBusyRef.current");
     expect(reply).toContain("Tap Send request on the card to send it.");
     // A typed no answers only for people still waiting, never for a request already sent.
-    expect(reply).toContain('answerConnectCard(id, unanswered, { kind: "declined" })');
+    expect(reply).toContain('answerConnectCard(appAction, unanswered, { kind: "declined" })');
     expect(reply).toContain("personCard.otherQuestion || appAction.finishing) return false");
     expect(reply).not.toMatch(/sendFromConnectCard|sendConnectCardRequest|execute\(/);
   });
