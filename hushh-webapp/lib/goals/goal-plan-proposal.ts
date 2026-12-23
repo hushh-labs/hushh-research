@@ -1,9 +1,34 @@
-import { goalInput, goalStepTitles, isGoalRecord, type GoalInput } from "./goal-model";
+import {
+  goalInput,
+  goalStepTitles,
+  isGoalRecord,
+  type GoalInput,
+  type GoalKind,
+  type GoalMode,
+  type GoalStage,
+  type GoalStageStep,
+  type GoalZoneId,
+} from "./goal-model";
 import { normalizeTodoDate } from "@/lib/todos/todo-list-model";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 
 type GoalPlanApproach = { label: string; tradeoff: string; steps: string[] };
 type GoalPlanQuestion = { question: string; answers: string[] };
+
+const GOAL_ZONES_SET = new Set<string>([
+  "health",
+  "career",
+  "money",
+  "learning",
+  "relationships",
+  "family",
+  "travel",
+  "home",
+  "creativity",
+  "mind",
+]);
+const GOAL_MODES_SET = new Set<string>(["achieve", "track", "habit", "project"]);
+const GOAL_KINDS_SET = new Set<string>(["general", "buying", "place", "project"]);
 
 export type GoalPlanProposal = GoalPlanInput & {
   /** Current typed tool response only. Never a storage receipt. */
@@ -97,6 +122,48 @@ function readApproach(value: unknown): GoalPlanApproach | null {
   return steps.length ? { label: value.label.trim(), tradeoff: value.tradeoff.trim(), steps } : null;
 }
 
+function readStages(value: unknown): GoalStage[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 5) return null;
+  const stages: GoalStage[] = [];
+  let totalSteps = 0;
+  for (const rawStage of value) {
+    if (!isGoalRecord(rawStage) || typeof rawStage.name !== "string" || !rawStage.name.trim() || rawStage.name.length > 120) {
+      return null;
+    }
+    const timing = typeof rawStage.timing === "string" ? rawStage.timing.trim().slice(0, 80) : undefined;
+    if (!Array.isArray(rawStage.steps) || rawStage.steps.length < 1 || rawStage.steps.length > 6) {
+      return null;
+    }
+    const steps: GoalStageStep[] = [];
+    for (const rawStep of rawStage.steps) {
+      if (!isGoalRecord(rawStep) || typeof rawStep.title !== "string" || !rawStep.title.trim() || rawStep.title.length > 240) {
+        return null;
+      }
+      const owner = rawStep.owner === "one" ? "one" : rawStep.owner === "user" || rawStep.owner === undefined ? "user" : null;
+      if (!owner) return null;
+      const step: GoalStageStep = {
+        title: rawStep.title.trim(),
+        owner,
+        ...(typeof rawStep.why === "string" && rawStep.why.trim() ? { why: rawStep.why.trim().slice(0, 240) } : {}),
+        ...(typeof rawStep.done_criteria === "string" && rawStep.done_criteria.trim()
+          ? { doneCriteria: rawStep.done_criteria.trim().slice(0, 240) }
+          : {}),
+        ...(typeof rawStep.cadence === "string" && rawStep.cadence.trim()
+          ? { cadence: rawStep.cadence.trim().slice(0, 40) }
+          : {}),
+        ...(typeof rawStep.due_date === "string" && normalizeTodoDate(rawStep.due_date) === rawStep.due_date
+          ? { dueDate: rawStep.due_date }
+          : {}),
+      };
+      steps.push(step);
+      totalSteps += 1;
+      if (totalSteps > 15) return null;
+    }
+    stages.push({ name: rawStage.name.trim(), ...(timing ? { timing } : {}), steps });
+  }
+  return stages;
+}
+
 /** Admit editable plan fields only from a typed tool result. */
 export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
   result = decodeGoalResult(result);
@@ -113,6 +180,20 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
     const steps = goalStepTitles(result.steps);
     const clarification = readClarification(result.clarification);
     if (result.clarification !== undefined && (!clarification || result.approaches !== undefined)) return null;
+    const stages = result.stages !== undefined ? readStages(result.stages) : undefined;
+    if (result.stages !== undefined && !stages) return null;
+    const zoneId =
+      typeof result.zone_id === "string" && GOAL_ZONES_SET.has(result.zone_id.toLowerCase())
+        ? (result.zone_id.toLowerCase() as GoalZoneId)
+        : undefined;
+    const mode =
+      typeof result.mode === "string" && GOAL_MODES_SET.has(result.mode.toLowerCase())
+        ? (result.mode.toLowerCase() as GoalMode)
+        : undefined;
+    const goalKind =
+      typeof result.goal_kind === "string" && GOAL_KINDS_SET.has(result.goal_kind.toLowerCase())
+        ? (result.goal_kind.toLowerCase() as GoalKind)
+        : undefined;
     let approaches: GoalPlanProposal["approaches"];
     if (result.approaches !== undefined) {
       if (!Array.isArray(result.approaches) || result.approaches.length < 2 || result.approaches.length > 5) return null;
@@ -135,6 +216,10 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
       ...goalInput({
         title: result.title, outcome: result.outcome, category: result.category,
         targetDate: result.target_date ?? undefined,
+        ...(stages ? { stages } : {}),
+        ...(zoneId ? { zoneId } : {}),
+        ...(mode ? { mode } : {}),
+        ...(goalKind ? { goalKind } : {}),
       }),
       steps,
       taskIds: [],

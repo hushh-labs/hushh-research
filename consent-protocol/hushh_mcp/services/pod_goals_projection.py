@@ -119,11 +119,37 @@ class ProjectedGoalItem(BaseModel):
     task_ids: list[str] = Field(default_factory=list, max_length=MAX_TASK_LINKS_PER_GOAL)
     revision: int = Field(default=1, ge=1, le=1_000_000)
     updated_at: str = Field(default="", max_length=64)
+    zone_id: str | None = Field(default=None, max_length=40)
+    kind: Literal["goal", "zone"] | None = Field(default=None)
+    parent_goal_id: str | None = Field(default=None, max_length=128)
+    mode: Literal["achieve", "track", "habit", "project"] | None = Field(default=None)
+    stages_summary: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("title", "outcome")
     @classmethod
     def _clean_text(cls, value: str) -> str:
         return _reject_secret_like_text(value)
+
+    @field_validator("zone_id")
+    @classmethod
+    def _clean_zone_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        return _reject_secret_like_text(value)
+
+    @field_validator("parent_goal_id")
+    @classmethod
+    def _validate_parent_goal_id(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not _ID_RE.fullmatch(value):
+            raise ValueError("Invalid parent_goal_id")
+        return value
+
+    @field_validator("stages_summary")
+    @classmethod
+    def _clean_stages_summary(cls, value: list[str]) -> list[str]:
+        return [_reject_secret_like_text(item)[:160] for item in value if item.strip()]
 
     @field_validator("target_date")
     @classmethod
