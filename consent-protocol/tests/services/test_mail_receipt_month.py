@@ -818,3 +818,16 @@ def test_each_row_says_which_email_and_why_it_is_not_counted():
 
     assert offered("Due on: December 17, 2026\nAmount: $14.20") == "14.20"
     assert offered("Subtotal $13.00\nAmount $14.20") is None
+
+
+def test_a_row_names_the_numbers_of_every_email_it_was_told_in():
+    """The app matches them with another mailbox's, so one purchase in two mailboxes counts once."""
+    body = "Order total $58.20\nOrder #OL-88213. Thank you for your order!"
+    mail = [
+        _mail("Order confirmed", "Oak Lane", body),
+        _mail("Your receipt", "Oak Lane", body + "\nReceipt number: RC-7712", at=60),
+    ]
+    [row] = month.add_up([r for r in map(month.read_receipt, mail) if r])["rows"]
+    assert row["emails"] == 2
+    assert any("88213" in number for number in row["numbers"])
+    assert any("7712" in number for number in row["numbers"])
