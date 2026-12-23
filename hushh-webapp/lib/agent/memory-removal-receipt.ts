@@ -1,5 +1,7 @@
 import { meaningfulWords } from "@/lib/files/wiki/word-search";
+import { ROUTES } from "@/lib/navigation/routes";
 import { meaningfulTokens, parseMemoryV2 } from "@/lib/pkm/memory-v2";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { MemoryRemovalResult } from "./chat-memory-runtime";
 
 const factLines = (markdown: string) => {
@@ -8,6 +10,12 @@ const factLines = (markdown: string) => {
     .filter((line) => !/^\s*#/.test(line))
     .map((text) => ({ slug, text: text.trim(), words: meaningfulWords(text) })));
 };
+
+/** One saved line has every word of the request. A fact in other words is not found. */
+export function isSurelyStillSaved(request: string, markdown: string): boolean {
+  const asked = meaningfulTokens(request);
+  return asked.length > 0 && factLines(markdown).some(({ words }) => asked.every((word) => words.includes(word)));
+}
 
 /** What the two documents show: nothing went, something did, or what the owner asked for did. */
 function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryRemovalResult & { markdown: string }) {
@@ -31,7 +39,19 @@ function whatWent({ request, removalPages, previousMarkdown, markdown }: MemoryR
   return wasAsked ? "asked" : lost.length || maybeAsked ? "other" : "nothing";
 }
 
-export type MemoryRemovalNote = { conversationId: string; text: string; failed: boolean; isCurrent: () => boolean };
+/** Every memory page, with search and editing: the fact can be on any of them. */
+export const MEMORY_PAGES_HREF = `${ROUTES.ONE_FILES}?folder=personal-wiki`;
+
+export type MemoryRemovalNote = {
+  conversationId: string;
+  /** Says what it is about, so it reads right anywhere. */
+  text: string;
+  /** Says "that": only while `request` is the owner's latest message. */
+  textRightAfter: string;
+  request: string;
+  failed: boolean;
+  isCurrent: () => boolean;
+};
 let openChat: ((note: MemoryRemovalNote) => boolean) | null = null;
 const latest = new Map<string, string>();
 
@@ -60,11 +80,32 @@ export function sayMemoryRemovalsInChat(say: (note: MemoryRemovalNote) => boolea
   return () => { if (openChat === say) openChat = null; };
 }
 
+/** The ids of every message there was when the line was said, and of the last one the owner saw. */
+export type MemoryRemovalSpot = { after: ReadonlySet<string | undefined>; last: ReadonlySet<string | undefined> };
+
+/**
+ * The message a line goes under: the reply it followed, or the one written in its place.
+ * Null when a history reload gave that reply an id this screen never saw.
+ */
+export function memoryRemovalPlace(
+  { after, last }: MemoryRemovalSpot,
+  messages: ReadonlyArray<{ id: string; role: string; status?: string }>,
+): string | null {
+  let at = messages.findLastIndex(({ id }) => after.has(id));
+  const found = messages[at];
+  if (!found) return null;
+  if (found.role === "assistant") return last.has(found.id) ? found.id : null;
+  while (messages[at + 1]?.role === "assistant" && messages[at + 1]!.status !== "streaming") at += 1;
+  return messages[at]!.id;
+}
+
 /** Outside that chat, so that a failed removal is never silent. The reason would not fit a toast's two lines at 390px. */
 export async function toastMemoryRemoval({ text, failed, isCurrent }: MemoryRemovalNote): Promise<void> {
   const { toast } = await import("sonner");
   if (!isCurrent()) return;
-  if (failed) toast.error("One couldn't update your memory. You can change it yourself in Memory.");
+  if (failed) toast.error("One couldn't update your memory.", {
+    action: { label: "Open Memory", onClick: () => { requestInternalAppNavigation({ href: MEMORY_PAGES_HREF }); } },
+  });
   else toast(text);
 }
 
@@ -103,6 +144,8 @@ function whyNot(code: string): keyof typeof WHY {
   return "unknown";
 }
 
+const THAT = "that";
+
 /**
  * One only says it is removing a fact. This says what happened, in One's voice, and
  * never more than is known.
@@ -110,35 +153,39 @@ function whyNot(code: string): keyof typeof WHY {
 export async function reportMemoryRemoval(
   userId: string, result: MemoryRemovalResult, isCurrent: () => boolean,
 ): Promise<void> {
-  let text: string;
+  let say: (that: string) => string;
   if (result.markdown === null) {
     const why = whyNot(result.failure?.code ?? "");
     console.warn(`[ChatMemory] removal_failed reason=${why}`);
     // "Delete my address" may not have been about memory.
-    text = `I couldn't ${result.clear ? "remove that" : "update your memory"}. ${WHY[why]} ` + (result.failure?.retrying
-      ? "I'll try again soon."
-      : `I've stopped trying, but you can ${result.clear ? "remove" : "change"} it yourself in Memory.`);
+    say = (that) => `I couldn't ${result.clear ? `remove ${that}` : "update your memory"}. ${WHY[why]} ` +
+      `${result.failure?.retrying ? "I'll try again soon, or" : "I've stopped trying, but"} you can ` +
+      `${result.clear ? "remove" : "change"} it yourself in Memory.`;
   } else {
     const went = whatWent({ ...result, markdown: result.markdown });
     if (went !== "asked") {
       if (!result.clear) return;
-      text = went === "nothing"
+      say = (that) => went === "nothing"
         ? "I didn't remove anything. You can see what I have saved in Memory."
-        : "I updated your memory, but I can't tell if that was removed. You can check in Memory.";
+        : `I updated your memory, but I can't tell if ${that} was removed. You can check in Memory.`;
     } else {
       const [{ peekMarkdownMemory }, { syncMemoryDocumentToPod }] = await Promise.all([
         import("@/lib/pkm/markdown-memory"),
         import("@/lib/services/pod-memory-document-sync"),
       ]);
       const saved = peekMarkdownMemory(userId);
-      text = saved && await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt })
-        ? "Done, I've removed that from your memory."
-        : "I've removed that, but your private agent hasn't confirmed it yet. I may still mention it.";
+      const confirmed = saved &&
+        await syncMemoryDocumentToPod({ userId, markdown: saved.markdown, updatedAt: saved.updatedAt });
+      say = (that) => !confirmed
+        ? `I've removed ${that}, but your private agent hasn't confirmed it yet. I may still mention it.`
+        : that === THAT ? "Done, I've removed that from your memory." : `Done, I've removed ${that}.`;
     }
   }
   // Waiting can outlast the unlocked vault.
   if (!isCurrent()) return;
+  const text = say("what you asked me to forget");
   latest.set(result.conversationId, text);
-  const note = { conversationId: result.conversationId, text, failed: result.markdown === null, isCurrent };
+  const note = { conversationId: result.conversationId, text, textRightAfter: say(THAT), request: result.request,
+    failed: result.markdown === null, isCurrent };
   if (!openChat?.(note)) await toastMemoryRemoval(note);
 }

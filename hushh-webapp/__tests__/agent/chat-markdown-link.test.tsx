@@ -25,6 +25,9 @@ describe("ChatMarkdownLink", () => {
     const link = screen.getByRole("link", { name: "Profile" });
     expect(link).toHaveAttribute("href", "/one/profile?profile_pane=1");
     expect(link).not.toHaveAttribute("target", "_blank");
+    // Without a page reload, which would lock the vault.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(push).toHaveBeenCalledExactlyOnceWith("/one/profile?profile_pane=1");
   });
 
   it("routes same-origin absolute links without a page reload", () => {

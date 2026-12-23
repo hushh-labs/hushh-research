@@ -21,10 +21,12 @@ import { MemoryRemovalLines } from "@/components/agent/agent-memory-capture-stat
 import {
   isMemoryRemovalRunning,
   memoryRemovalForAgent,
+  memoryRemovalPlace,
   sayMemoryRemovalsInChat,
   subscribeMemoryRemovalRunning,
   toastMemoryRemoval,
   type MemoryRemovalNote,
+  type MemoryRemovalSpot,
 } from "@/lib/agent/memory-removal-receipt";
 import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
@@ -3122,7 +3124,8 @@ export function AgentChatWorkspace({
   const memoryRemovalNotes = useRef<MemoryRemovalNote[]>([]);
   const [memoryRemovalCount, setMemoryRemovalCount] = useState(0);
   // Kept out of `messages`: code that looks for One's last reply must never find one of these.
-  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: Set<string | undefined> }>>([]);
+  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string } & MemoryRemovalSpot>>([]);
+  const visibleMessagesRef = useRef<AgentMessage[]>([]);
   useEffect(() => {
     const waiting = memoryRemovalNotes.current;
     const stop = sayMemoryRemovalsInChat((note) => {
@@ -3138,14 +3141,21 @@ export function AgentChatWorkspace({
     if (isStreaming || isLoadingHistory) return;
     // Everything said so far, so the line keeps its place when the reply it followed is deleted
     // or written again. A history reload keeps only the second id.
-    const after = new Set(messagesRef.current.flatMap((message) => [message.id, message.serverMessageId]));
+    const ids = (list: AgentMessage[]) => new Set(list.flatMap((message) => [message.id, message.serverMessageId]));
+    const visible = visibleMessagesRef.current;
+    const spot: MemoryRemovalSpot = { after: ids(messagesRef.current), last: ids(visible.slice(-1)) };
+    const asked = messagesRef.current.findLast((message) => message.role === "user" && !isHiddenContinuationMessage(message));
     const shown = memoryRemovalNotes.current.splice(0).filter((note) => {
       if (note.conversationId === conversationId) return note.isCurrent();
       void toastMemoryRemoval(note);
       return false;
-    }).map((note) => ({ ...note, id: crypto.randomUUID(), after }));
+    }).map((note) => ({ ...note, ...spot, id: crypto.randomUUID(),
+      text: note.request === asked?.text?.trim() ? note.textRightAfter : note.text }));
     setShownMemoryRemovals((current) => current.length || shown.length
-      ? [...current.filter((note) => note.conversationId === conversationId), ...shown] : current);
+      ? [...current.filter((note) => note.conversationId === conversationId)
+        // Lost in a history reload: keep it at the end as it is now, not under every later reply.
+        .map((note) => memoryRemovalPlace(note, visible) ? note : { ...note, ...spot }), ...shown]
+      : current);
   }, [conversationId, isLoadingHistory, isStreaming, memoryRemovalCount]);
   // The prompt the queue is running now: dequeued, its turn not yet ended.
   const runningPromptIdRef = useRef<string | null>(null);
@@ -14932,11 +14942,11 @@ export function AgentChatWorkspace({
     ),
     liveNativeVisual,
   );
+  visibleMessagesRef.current = visibleMessages;
   const visibleMessageIds = visibleMessages.map((message) => message.id);
-  /** With the message each line followed, or at the end (null) when there is none. */
+  /** The lines under this message, or at the end (null). */
   const memoryRemovalsAfter = (messageId: string | null) => shownMemoryRemovals
-    .filter((note) => note.conversationId === conversationId &&
-      (visibleMessageIds.findLast((id) => note.after.has(id)) ?? null) === messageId);
+    .filter((note) => note.conversationId === conversationId && memoryRemovalPlace(note, visibleMessages) === messageId);
   /** One's words carry the line. An error, a card or the owner's own message cannot. */
   const carriesMemoryRemovals = (message: AgentMessage) => message.role === "assistant" && message.status !== "error" &&
     message.kind !== "selection" && !message.locationChatText && !redactedAnswerIds.has(message.id) &&

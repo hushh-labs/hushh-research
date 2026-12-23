@@ -449,7 +449,8 @@ export function FilesWorkspace({
 
   useBackLayer(
     ROUTES.ONE_FILES,
-    edit ? 2 : folders.length > 1 || trash ? 1 : 0,
+    // A link straight to the wiki folder leaves the way it came, not through the Files list.
+    edit ? 2 : (folders.length > 1 && !(routeFolder === "personal-wiki" && folders === WIKI_FOLDERS)) || trash ? 1 : 0,
     () => {
       if (busy) return true;
       if (edit) setEdit(null);
