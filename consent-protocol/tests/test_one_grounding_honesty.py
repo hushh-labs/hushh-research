@@ -303,3 +303,20 @@ def test_single_memory_rule_guides_background_delete_without_erroring_tools() ->
         SINGLE_MEMORY_GROUNDING_RULE
     )
     assert "without claiming you cannot delete facts from chat" in SINGLE_MEMORY_GROUNDING_RULE
+
+
+def test_one_never_reports_a_removal_as_done_before_it_is_stored() -> None:
+    """#11473: the removal runs after the reply, so the reply cannot say it is finished."""
+    from hushh_mcp.one_adk.prompt_kernel import SINGLE_MEMORY_GROUNDING_RULE
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    playbook = next(
+        skill.instructions
+        for skill in load_one_domain_skills()
+        if skill.name == "vault-memory-and-secrets"
+    )
+    for text in (SINGLE_MEMORY_GROUNDING_RULE, playbook):
+        assert "Forgotten:" not in text
+        assert "what was forgotten" not in text
+        assert "what is being removed" in text
+        assert "already removed" in text

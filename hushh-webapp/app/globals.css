@@ -7621,32 +7621,12 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
   --bottom-veil-chrome-height: var(--app-bottom-shell-height, 96px);
   --bottom-veil-feather: clamp(
-    var(--bottom-veil-feather-min, 52px),
-    calc(var(--bottom-veil-chrome-height) * 0.55),
-    var(--bottom-veil-feather-max, 72px)
+    var(--top-veil-feather-min, 52px),
+    calc(var(--bottom-veil-chrome-height) * 0.85),
+    var(--top-veil-feather-max, 72px)
   );
-}
-
-/* Keep the dock and the gap between pills opaque even at scroll end.
-   Only the top 8px of the chrome and the skirt above it feather out. */
-.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
-  --bottom-veil-surface: var(--app-layout-surface, var(--background));
-  --bottom-veil-solid: max(0px, calc(var(--bottom-veil-chrome-height) - 8px));
-  --bottom-veil-span: calc(100% - var(--bottom-veil-solid));
-  opacity: 1;
-  background: linear-gradient(
-    to top,
-    var(--bottom-veil-surface) 0px var(--bottom-veil-solid),
-    color-mix(in srgb, var(--bottom-veil-surface) 84%, transparent) calc(100% - var(--bottom-veil-span) * 0.75),
-    color-mix(in srgb, var(--bottom-veil-surface) 50%, transparent) calc(100% - var(--bottom-veil-span) * 0.5),
-    color-mix(in srgb, var(--bottom-veil-surface) 16%, transparent) calc(100% - var(--bottom-veil-span) * 0.25),
-    transparent 100%
-  );
-}
-
-[data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
-  --bottom-chrome-dim: var(--bottom-veil-dim, 0.11);
-  --bottom-chrome-matte: var(--bottom-veil-matte, 92%);
+  --bottom-chrome-dim: var(--top-veil-dim, 0.11);
+  --bottom-chrome-matte: var(--top-veil-matte, 92%);
   --bottom-veil-matte-color: color-mix(
     in srgb,
     var(--bottom-veil-surface) var(--bottom-chrome-matte),
@@ -7677,9 +7657,16 @@ html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
     );
 }
 
+.ambient-chrome-mask.ambient-chrome-mask--bottom::after {
+  /* Pinned bottom-only routes have no scroll stage to drive the veil. */
+  opacity: var(--infinity-shell-bottom-edge, 1);
+  --bottom-veil-surface: var(--app-layout-surface, var(--background));
+}
+
+.dark .ambient-chrome-mask.ambient-chrome-mask--bottom::after,
 .dark [data-one-chat-split-section="true"] [data-agent-chat-composer-form="embedded"]::before {
-  --bottom-chrome-dim: var(--bottom-veil-dim-dark, 0.42);
-  --bottom-chrome-matte: var(--bottom-veil-matte-dark, 94%);
+  --bottom-chrome-dim: var(--top-veil-dim-dark, 0.42);
+  --bottom-chrome-matte: var(--top-veil-matte-dark, 94%);
 }
 
 :root:has([data-app-chat-active]) .ambient-chrome-mask.ambient-chrome-mask--bottom::after {

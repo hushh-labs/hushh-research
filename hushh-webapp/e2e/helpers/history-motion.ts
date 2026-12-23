@@ -25,23 +25,33 @@ export async function verifyHistoryMovement(page: Page, measureMotion: boolean) 
   await expect(dialog.getByRole("button", { name: "Create new chat" })).toBeVisible();
   await expectPaneRestingAtFrame(page, dialog);
   expect(await chrome()).toEqual(before);
-  const measured = await dialog.evaluate(frame => {
+  const measured = await dialog.evaluate(async frame => {
     const title = frame.querySelector("h2")!;
     const body = frame.querySelector<HTMLElement>("aside")!;
-    const before = [title.getBoundingClientRect().x, body.getBoundingClientRect().x];
+    const read = () => [title.getBoundingClientRect().x, body.getBoundingClientRect().x];
+    const before = read();
     const dispatch = (type: string, x: number, time: number) => {
       const point = { identifier: 1, clientX: x, clientY: 320 };
       const event = new Event(type, { bubbles: true });
       Object.defineProperties(event, { touches: { value: [point] }, changedTouches: { value: [point] }, timeStamp: { value: time } });
       body.dispatchEvent(event);
     };
-    dispatch("touchstart", 160, 100); dispatch("touchmove", 110, 220);
-    const after = [title.getBoundingClientRect().x, body.getBoundingClientRect().x];
-    dispatch("touchcancel", 110, 240);
-    return { before, after, frameTransform: (frame as HTMLElement).style.transform };
+    // A move is drawn on the next frame, never later.
+    const drawn = () => new Promise(requestAnimationFrame);
+    dispatch("touchstart", 160, 100); dispatch("touchmove", 140, 160); await drawn();
+    const caught = read();
+    dispatch("touchmove", 90, 220); await drawn();
+    const after = read();
+    const frameTransform = (frame as HTMLElement).style.transform;
+    dispatch("touchcancel", 90, 240);
+    return { before, caught, after, frameTransform };
   });
-  expect(measured.after[0]! - measured.before[0]!).toBeCloseTo(-50, 0);
-  expect(measured.after[1]! - measured.before[1]!).toBeCloseTo(-50, 0);
+  for (const part of [0, 1]) {
+    // The 10px that identify the pull are not replayed as a jump; from there
+    // the whole panel moves exactly as far as the finger.
+    expect(measured.caught[part]! - measured.before[part]!).toBeCloseTo(-(20 - 10), 0);
+    expect(measured.after[part]! - measured.caught[part]!).toBeCloseTo(-50, 0);
+  }
   expect(measured.frameTransform).toContain("translate3d");
   expect(measured.after[0]! - measured.after[1]!).toBeCloseTo(measured.before[0]! - measured.before[1]!, 0);
   await expectPaneRestingAtFrame(page, dialog);

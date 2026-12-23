@@ -1372,6 +1372,11 @@ describe("EmailDraftCard", () => {
       expect(screen.queryByTestId("one-email-draft-schedule-confirm")).not.toBeInTheDocument();
       expect(screen.getByTestId("one-email-draft-send")).toBeEnabled();
       expect(screen.getByTestId("one-email-draft-save-gmail")).toBeEnabled();
+      // The time cannot be kept, so the card says so and Send says what it really does.
+      expect(screen.getByTestId("one-email-draft-schedule-unavailable")).toHaveTextContent(
+        "Your private agent can't schedule email yet. Send now sends it right away, not at the time you asked for (5 Dec, 9:00 AM IST).",
+      );
+      expect(screen.getByTestId("one-email-draft-send")).toHaveTextContent("Send now");
       expect(EmailDeliveryService.scheduleSend).not.toHaveBeenCalled();
     } finally {
       resetConnectorCustodyForTests();

@@ -95,7 +95,7 @@ def _draft_outcome(
         if (
             saved.get("ownerId") != owner
             or saved.get("kind") != "gmail_mailbox"
-            or (saved.get("payload") or {}).get("action") != "send_email"
+            or (saved.get("payload") or {}).get("action") not in {"send_email", "send_draft"}
             or _draft_key(saved) != key
         ):
             continue
