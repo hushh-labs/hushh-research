@@ -793,7 +793,9 @@ function EmailDraftCardView({
         : new EmailDeliveryError(
             "Gmail may have saved this draft. Check Gmail Drafts before trying again.", 502,
           );
-      if (failure.code === "GMAIL_COMPOSE_PERMISSION_REQUIRED" || failure.status === 400) {
+      // Each of these is a refusal before Gmail was asked to save, so Save stays usable.
+      if (failure.code === "GMAIL_COMPOSE_PERMISSION_REQUIRED" || failure.code === "PRIVATE_EMAIL_REVIEW_REQUIRED" ||
+          failure.status === 400 || failure.status === 422) {
         saveStartedRef.current = false;
       } else {
         outcome = "outcome_unknown";
@@ -1124,11 +1126,11 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
                     <Link className="font-medium underline" href="/one/gmail">
-                      Reconnect Mail
+                      Reconnect Gmail
                     </Link>
                   )
                 ) : null}
@@ -1140,10 +1142,10 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
-                    <Link className="font-medium underline" href="/one/gmail">Reconnect Mail</Link>
+                    <Link className="font-medium underline" href="/one/gmail">Reconnect Gmail</Link>
                   )
                 ) : null}
                 {error.needsGmailComposePermission ? (
