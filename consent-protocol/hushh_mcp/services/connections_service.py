@@ -1365,8 +1365,7 @@ class ConnectionsService:
         """Send the request behind a chat profile card, checking everything again.
 
         The reference only names a person. Whether they can still be found, the relationship
-        and earlier requests are read now. A second tap returns the request already waiting,
-        and a card whose request has been answered or withdrawn cannot send another.
+        and earlier requests are read now, the last two under the same lock as the send.
         """
         from hushh_mcp.services.connect_person_ref import (
             ConnectRefError,
@@ -1385,32 +1384,51 @@ class ConnectionsService:
                 status_code=410,
             ) from None
         self._assert_directory_visible(requester_user_id, person.target)
-        latest = self._execute_one(
+        return self.create_request(
+            requester_user_id,
+            addressee_user_id=person.target,
+            card_issued_at_ms=person.issued_at_ms,
+        )
+
+    def _assert_card_unused(
+        self,
+        requester_user_id: str,
+        target: str,
+        *,
+        issued_at_ms: int,
+        pending: dict[str, Any] | None,
+    ) -> None:
+        """Refuse a card tap that would answer their request, or send a second one.
+
+        Runs inside ``create_request``'s transaction, after its lock and its wait for a
+        request someone is answering, so two taps can't both pass. A second tap still
+        returns the request already waiting.
+        """
+        if pending:
+            if str(pending.get("requester_user_id") or "") != requester_user_id:
+                raise ConnectionsError(
+                    "CONNECTION_REQUEST_INCOMING",
+                    "They already sent you a request. You can accept it in Connect.",
+                    status_code=409,
+                )
+            return
+        used = self._execute_one(
             """
-            SELECT id, requester_user_id, addressee_user_id, status, message,
-                   created_at >= to_timestamp(:issued_at) AS after_card
+            SELECT id
             FROM connection_requests
-            WHERE (requester_user_id = :a AND addressee_user_id = :b)
-               OR (requester_user_id = :b AND addressee_user_id = :a)
-            ORDER BY (status = 'pending') DESC, created_at DESC, id DESC
+            WHERE requester_user_id = :a
+              AND addressee_user_id = :b
+              AND created_at >= to_timestamp(CAST(:card_issued_at_ms AS DOUBLE PRECISION) / 1000)
             LIMIT 1
             """,
-            {"a": requester_user_id, "b": person.target, "issued_at": person.issued_at},
+            {"a": requester_user_id, "b": target, "card_issued_at_ms": issued_at_ms},
         )
-        mine = latest and str(latest.get("requester_user_id") or "") == requester_user_id
-        if latest and latest.get("status") == "pending" and not mine:
-            raise ConnectionsError(
-                "CONNECTION_REQUEST_INCOMING",
-                "They already sent you a request. You can accept it in Connect.",
-                status_code=409,
-            )
-        if latest and latest.get("status") != "pending" and mine and latest.get("after_card"):
+        if used:
             raise ConnectionsError(
                 "CONNECTION_CARD_USED",
                 "This card was already used. Ask One to find them again.",
                 status_code=409,
             )
-        return self.create_request(requester_user_id, addressee_user_id=person.target)
 
     def create_request(
         self,
@@ -1421,6 +1439,7 @@ class ConnectionsService:
         message: str | None = None,
         requested_scope_handles: list[str] | None = None,
         offered_scope_handles: list[str] | None = None,
+        card_issued_at_ms: int | None = None,
     ) -> dict[str, Any]:
         requester_user_id = (requester_user_id or "").strip()
         if not requester_user_id:
@@ -1503,6 +1522,13 @@ class ConnectionsService:
                 """,
                 {"a": requester_user_id, "b": target},
             )
+            if card_issued_at_ms is not None:
+                self._assert_card_unused(
+                    requester_user_id,
+                    target,
+                    issued_at_ms=card_issued_at_ms,
+                    pending=existing,
+                )
             if existing:
                 # A pending request is idempotent only when it represents the
                 # same bilateral scope envelope. Returning an older request

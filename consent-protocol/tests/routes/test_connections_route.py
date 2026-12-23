@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -6,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth
 from api.routes.one.connections import router
-from hushh_mcp.services.connections_service import ConnectionsError
+from hushh_mcp.services.connect_person_ref import chat_digest, seal_connect_person
+from hushh_mcp.services.connections_service import ConnectionsError, ConnectionsService
 from hushh_mcp.services.directory_identity_service import DirectoryIdentityUnavailableError
 
 
@@ -189,6 +191,79 @@ def test_create_request_returns_request_payload():
         resp = client.post("/api/one/connections/requests", json={"addressee_user_id": "user-b"})
     assert resp.status_code == 200
     assert resp.json()["request"]["id"] == "req-1"
+
+
+def _card(owner="user-a", conversation="chat-1"):
+    return seal_connect_person(
+        owner=owner,
+        chat=chat_digest(conversation),
+        target="user-b",
+        query="Q",
+        relationship="none",
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"conversation_id": None},
+        {"conversation_id": "  "},
+        {"person_ref": None},
+        {"person_ref": "  "},
+        {"addressee_user_id": "user-c"},
+        {"query": "Kushal"},
+        {"message": "hi"},
+        {"requested_scope_handles": ["scope"]},
+        {"offered_scope_handles": ["scope"]},
+    ],
+)
+def test_a_profile_card_request_takes_the_card_and_its_chat_only(change):
+    body = {"person_ref": _card(), "conversation_id": "chat-1", **change}
+    body = {key: value for key, value in body.items() if value is not None}
+    with patch("api.routes.one.connections.ConnectionsService") as svc_cls:
+        resp = _client().post("/api/one/connections/requests", json=body)
+    assert resp.status_code == 422
+    svc_cls.return_value.request_from_ref.assert_not_called()
+    svc_cls.return_value.create_request.assert_not_called()
+
+
+class _RequestTable:
+    """The request rows as the send's own statements see them, with no lock to wait for."""
+
+    def __init__(self, *rows):
+        self.rows, self.sent = list(rows), []
+
+    def execute_raw(self, sql, params=None):
+        if "INSERT INTO connection_requests" in sql:
+            self.sent.append(params)
+            return SimpleNamespace(data=[{"id": "req-1"}])
+        if "card_issued_at_ms" in sql:
+            return SimpleNamespace(data=[r for r in self.rows if r["status"] != "pending"])
+        return SimpleNamespace(data=[r for r in self.rows if r["status"] == "pending"])
+
+
+@pytest.mark.parametrize(
+    ("card", "rows", "status", "code"),
+    [
+        ({"owner": "user-z"}, [], 410, "CONNECTION_CARD_EXPIRED"),
+        ({"conversation": "chat-2"}, [], 410, "CONNECTION_CARD_EXPIRED"),
+        ({}, [("user-b", "pending")], 409, "CONNECTION_REQUEST_INCOMING"),
+        ({}, [("user-a", "rejected")], 409, "CONNECTION_CARD_USED"),
+        ({}, [], 200, None),
+    ],
+)
+def test_a_profile_card_is_checked_again_when_it_is_sent(monkeypatch, card, rows, status, code):
+    table = _RequestTable(*({"id": "old", "requester_user_id": r, "status": s} for r, s in rows))
+    monkeypatch.setattr("hushh_mcp.services.connections_service.get_db", lambda: table)
+    monkeypatch.setattr(ConnectionsService, "_assert_directory_visible", lambda *_: None)
+    monkeypatch.setattr(ConnectionsService, "_notify_new_request", lambda *_: None)
+    resp = _client().post(
+        "/api/one/connections/requests",
+        json={"person_ref": _card(**card), "conversation_id": "chat-1"},
+    )
+    assert resp.status_code == status
+    assert (resp.json().get("detail") or {}).get("code") == code
+    assert len(table.sent) == (status == 200)
 
 
 def test_create_request_returns_typed_conflict_when_pair_is_already_connected():

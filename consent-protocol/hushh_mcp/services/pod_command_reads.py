@@ -65,7 +65,8 @@ class _MetadataCommandReads(LocationCommandReadService):
         result = super()._project(kind, value, page, limit)
         if self._chat:
             for item, row in zip(result["items"], value["items"], strict=False):
-                item["connect"] = self._connect_facts(row)
+                if row.get("userId"):
+                    item["connect"] = self._connect_facts(row)
         return result
 
     def _connect_facts(self, row: dict[str, Any]) -> dict[str, str]:

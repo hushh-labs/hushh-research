@@ -357,6 +357,19 @@ def _tool_schema_chars(tool_entries: Any) -> int:
 # Waits that no model or tool time shows by itself.
 TURN_STAGES = frozenset({"turn_setup", "scope_check", "people_reading", "people_lookup"})
 _MAX_TIMED_STEPS = 24
+# Where code stood in for a reading a model gives or would give. Each use is counted, so the
+# rate can be read (docs/reference/backend-semantic-boundary.md, "Skips").
+SEMANTIC_OVERRIDES = frozenset(
+    {
+        # A message that is only a new time is not sent to the guest reader.
+        "guests_not_read_for_new_time",
+        # The guest reader quoted the hour of "make it 2" as choice 2.
+        "quoted_choice_was_a_new_time",
+        # Memory that says an action happened, with nothing to show that it did.
+        "memory_claim_not_written",
+        "memory_claim_not_recalled",
+    }
+)
 
 
 @dataclass
@@ -412,6 +425,7 @@ class TurnTiming:
     model_steps_ms: list[int] = field(default_factory=list)
     tool_steps: list[tuple[str, int]] = field(default_factory=list)
     stages: dict[str, tuple[int, float]] = field(default_factory=dict)
+    semantic_overrides: dict[str, int] = field(default_factory=dict)
     prompt_chars_peak: int | None = None
     tool_schema_chars_peak: int | None = None
     history_items_peak: int | None = None
@@ -660,11 +674,13 @@ class TurnTiming:
 
     def step_snapshot(self) -> str:
         """``model_steps_ms=3511,3383 tool_steps_ms=calendar_events:402 stages_ms=...``."""
+        overrides = (f"{kind}:{count}" for kind, count in self.semantic_overrides.items())
         stages = (f"{name}:{round(ms)}/{count}" for name, (count, ms) in self.stages.items())
         return (
             f"model_steps_ms={','.join(map(str, self.model_steps_ms)) or 'none'} "
             f"tool_steps_ms={','.join(f'{name}:{ms}' for name, ms in self.tool_steps) or 'none'} "
-            f"stages_ms={','.join(stages) or 'none'}"
+            f"stages_ms={','.join(stages) or 'none'} "
+            f"semantic_overrides={','.join(overrides) or 'none'}"
         )
 
     def set_thinking_level(self, level: str) -> None:
@@ -1393,6 +1409,19 @@ def turn_stage(stage: str) -> Iterator[None]:
         timing = _CURRENT_TURN.get()
         if timing is not None:
             timing.record_stage(stage, (time.perf_counter() - started_at) * 1000)
+
+
+def record_semantic_override(kind: str, count: int = 1) -> None:
+    """Count one place where code stood in for a model's reading. Never any of the words.
+
+    Logged on its own as well, because memory is also read and written outside a turn.
+    """
+    if kind not in SEMANTIC_OVERRIDES or count < 1:
+        return
+    logger.info("one.semantic_override kind=%s count=%d", kind, count)
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.semantic_overrides[kind] = timing.semantic_overrides.get(kind, 0) + count
 
 
 def record_finance_thinking_level(level: str) -> None:

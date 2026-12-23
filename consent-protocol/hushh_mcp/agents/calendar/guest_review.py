@@ -59,6 +59,7 @@ from hushh_mcp.agents.calendar.request_scope import (
     current_user_messages,
     scope_receipt,
 )
+from hushh_mcp.one_adk.agui_turn_timing import record_semantic_override
 from hushh_mcp.one_adk.contacts_tool import (
     ContactPick,
     ContactSelection,
@@ -266,23 +267,32 @@ def _each_guest(raw: dict[str, Any], change: Any) -> dict[str, Any]:
     }
 
 
-def _load(context: Any, key: str) -> GuestRoster | None:
-    raw = stored_rosters(context.state.get).get(key)
+def _chat(get: Any) -> tuple[str, str]:
+    """The owner and conversation a saved suggestion belongs to."""
+    return str(get("hussh:user_id") or ""), str(get("hussh:conversation_id") or "")
+
+
+def _read(get: Any, key: str) -> GuestRoster | None:
+    """One saved list, in today's shape, while it is still this owner's and this chat's."""
+    raw, chat = stored_rosters(get).get(key), _chat(get)
     if not isinstance(raw, dict):
         return None
     try:
-        roster = GuestRoster.model_validate(_each_guest(raw, opened_rows))
+        roster = GuestRoster.model_validate(_each_guest(raw, lambda rows: opened_rows(rows, *chat)))
     except ValidationError:
         return None
-    if (
-        roster.owner_id != context.state.get("hussh:user_id")
-        or roster.conversation_id != str(context.state.get("hussh:conversation_id") or "")
-        or roster.session_id != _session_id(context)
-        or roster.expires_at <= time.time()
-        or _key(roster.action, roster.target) != key
-    ):
-        return None
-    return roster
+    current = roster.expires_at > time.time() and _key(roster.action, roster.target) == key
+    return roster if current and (roster.owner_id, roster.conversation_id) == chat else None
+
+
+def saved_rosters(get: Any) -> list[GuestRoster]:
+    """Every guest list this chat is working on, for what One is told about it."""
+    return [roster for key in stored_rosters(get) if (roster := _read(get, key)) is not None]
+
+
+def _load(context: Any, key: str) -> GuestRoster | None:
+    roster = _read(context.state.get, key)
+    return roster if roster and roster.session_id == _session_id(context) else None
 
 
 def load_roster(context: Any, action: str, target: str = "") -> GuestRoster | None:
@@ -311,7 +321,8 @@ def _may_be_saved(context: Any, roster: GuestRoster) -> set[str]:
 
 def save_roster(context: Any, roster: GuestRoster) -> None:
     roster.expires_at = time.time() + _ROSTER_TTL_SECONDS
-    saved = _each_guest(roster.model_dump(mode="json"), sealed_rows)
+    chat = _chat(context.state.get)
+    saved = _each_guest(roster.model_dump(mode="json"), lambda rows: sealed_rows(rows, *chat))
     # The last word on what is saved, whichever path put an address there.
     saved = without_raw_addresses(saved, keep=_may_be_saved(context, roster))
     _store(context, _key(roster.action, roster.target), saved)
@@ -528,10 +539,10 @@ class _Words:
         """
         if any(self.follows(turn) for turn in turns):
             return True
-        domain = address.rpartition("@")[2].casefold()
+        hint = mailbox_hint(address).casefold()
         words = {word for name in names for word in normalize_spoken_name(name).split()}
         said = set(normalize_spoken_name(self._reply).split())
-        return bool(turns) and f"({domain})" in self._reply and bool(words & said)
+        return bool(turns) and hint in self._reply and bool(words & said)
 
     def _since(self, stops: set[str]) -> list[str]:
         texts: list[str] = []
@@ -680,6 +691,7 @@ def _exact_answer(
         and owner_answer.only_sets_time(text)
         and not names & set(normalize_spoken_name(text).split())
     ):
+        record_semantic_override("guests_not_read_for_new_time")
         return reading
     if _usable_address(text) != text.casefold():
         return None
@@ -903,8 +915,10 @@ def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alon
         return ""
     quote = "\n".join(evidence.chosen)
     about = offered_words(guest.name, rows)
-    if not (
-        owner_answer.recipient_answer(words.current, about) or owner_answer.points_at(quote, about)
+    if owner_answer.asks(words.current):
+        return ""  # "Is that her email?" takes nothing, however it was read.
+    if not owner_answer.recipient_answer(words.current, about) and (
+        owner_answer.declines(words.current) or not owner_answer.quotes_pick(quote, about)
     ):
         return ""  # "ok make it 6" is about the time. Nobody took an address.
     mine = alone or _mentions(guest.name, evidence.picks)
@@ -931,7 +945,7 @@ def _took_past_address(guest: Guest, words: _Words, evidence: _Evidence, *, alon
         # One suggestion and the owner's very next words: a plain yes, or a quoted pick of it.
         agreed = owner_answer.approves(words.current, about)
         elsewhere = any(owner_answer.picks(quote, n, position=n) for n in range(2, 6))
-        picked = owner_answer.points_at(quote, about) and mine and not elsewhere
+        picked = owner_answer.quotes_pick(quote, about) and mine and not elsewhere
         picked = picked and not owner_answer.declines(words.current)
         if (agreed or picked) and not typed_addresses(words.current):
             taken = [rows[0]["email"]]
@@ -954,9 +968,11 @@ def _ask_address(name: str, address: str) -> dict[str, Any]:
 def _took_asked_address(roster: GuestRoster | None, words: _Words) -> str:
     """The address One was asked to check with the owner, when their next words take it."""
     asked = roster.asked if roster is not None else None
-    if asked is None or asked.kind != "address" or not words.follows(asked.invocation_id):
+    if roster is None or asked is None or asked.kind != "address":
         return ""
-    for row in opened_rows(asked.held):
+    if not words.follows(asked.invocation_id):
+        return ""
+    for row in opened_rows(asked.held, roster.owner_id, roster.conversation_id):
         if owner_answer.approves(words.current, offered_words(row["name"], [row])):
             return f"{row['name']} <{row['email']}>" if row["name"] else str(row["email"])
     return ""
@@ -984,6 +1000,8 @@ def _contact_settled(pick: ContactPick, guest: Guest, words: _Words, evidence: _
     mine = next(row for row in pick.options if row["ordinal"] == pick.ordinal)
     if len(pick.options) == 1 and is_same_name(pick.searched, mine["name"]):
         return words.said(pick.searched) or words.said(mine["name"])
+    if owner_answer.asks(words.current):
+        return False
     asked_before = any(turn != words.turn for turn in guest.offered)
     shown_before = bool(pick.shown_in) and pick.shown_in != words.turn
     if not (asked_before or shown_before):
@@ -1134,6 +1152,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         about_time = owner_answer.only_sets_time(
             words.current
         ) and not owner_answer.recipient_answer(words.current)
+        if about_time and intake.chosen:
+            record_semantic_override("quoted_choice_was_a_new_time")
         evidence = _Evidence(
             turn=words.turn,
             chosen=[
@@ -1264,7 +1284,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     def ask(kind: Any, subjects: list[str], question: dict[str, Any], *, about: str = "") -> Review:
         held = []
         if kind == "address":
-            held = sealed_rows([{"name": about, "email": subjects[0], "source": EARLIER_READ}])
+            row = {"name": about, "email": subjects[0], "source": EARLIER_READ}
+            held = sealed_rows([row], roster.owner_id, roster.conversation_id)
         roster.asked = Asked(kind=kind, names=subjects, invocation_id=words.turn, held=held)
         return done(question)
 
@@ -1608,7 +1629,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             unrequested.append(guest.name)
     if unrequested:
         agreed = just_asked("invite", unrequested) and owner_answer.approves(
-            words.current, unrequested
+            words.current, unrequested, to_invite=True
         )
         for guest in guests:
             guest.asked = guest.asked or (guest.name if agreed else "")
@@ -1808,6 +1829,7 @@ __all__ = [
     "open_review",
     "open_review_by_id",
     "review_guests",
+    "saved_rosters",
     "stored_rosters",
     "with_past_addresses",
 ]

@@ -73,7 +73,7 @@ def reach(context: Any, owner: str, names: list[str]) -> dict[str, Any]:
     scope = search_scope(context)
     named = set(owner_named(context, names))
     typed = context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
-    conversation = str(context.state.get("hussh:conversation_id") or "")
+    conversation = str(context.state.get("hussh:conversation_id") or "").strip()
 
     async def history(wanted: list[str]) -> dict[str, list[dict[str, str]]]:
         return await past_addresses(context, owner, [name for name in wanted if name in named])
