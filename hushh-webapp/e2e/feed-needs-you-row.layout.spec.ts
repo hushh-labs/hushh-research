@@ -67,7 +67,7 @@ async function buildFixture(dark: boolean): Promise<string> {
       productFontStyle() +
       "body{margin:0;background:var(--background);color:var(--foreground)}" +
       "main{max-width:1040px;margin:auto;padding:16px}</style></head><body>" +
-      '<main class="app-page-shell" data-app-density="compact" data-app-surface="one" data-profile-type-scale="page">' +
+      '<main class="app-page-shell" data-app-density="compact" data-app-surface="one" data-profile-type-scale="page" data-feed-page="">' +
       markup +
       "</main></body></html>",
   );
@@ -95,8 +95,9 @@ for (const dark of [false, true]) {
       await awaitProductFont(page);
       const rows = page.locator('[data-row-layout="settings"][data-testid^="feed-actionable-"]:not([data-testid^="feed-actionable-sms-emergency:"]), [data-row-layout="settings"][data-testid^="feed-drive-progress-"], [data-testid="feed-row"]');
       await expect(rows).toHaveCount(16);
+      // FeedPage opts into the 14px heading and 12px caption scale (BUG-FEED-06).
       for (const heading of await page.locator('[data-slot="settings-group-heading"]').all()) {
-        await expect(heading).toHaveCSS("font-size", "10px");
+        await expect(heading).toHaveCSS("font-size", "14px");
       }
       const measurements = await rows.evaluateAll(elements => elements.map(row => {
         const box = row.getBoundingClientRect();
@@ -107,6 +108,10 @@ for (const dark of [false, true]) {
         const t = title.getBoundingClientRect();
         const d = description?.getBoundingClientRect();
         const stamp = time?.getBoundingClientRect();
+        // An actionable row centers the whole time + controls column. A
+        // standalone timestamp is itself the trailing column.
+        const stack = time?.closest('[data-slot="feed-actionable-trailing"]');
+        const trailing = stack?.getBoundingClientRect() ?? stamp;
         const buttons = [...row.querySelectorAll('button')].filter(node => node.getBoundingClientRect().width > 0 && !node.contains(copy));
         return {
           label: title.textContent,
@@ -117,7 +122,10 @@ for (const dark of [false, true]) {
           titleHeight: t.height,
           descriptionHeight: d?.height ?? null,
           descriptionGap: d ? d.top - t.bottom : null,
-          timeCenterDelta: stamp ? Math.abs((box.top + box.height / 2) - (stamp.top + stamp.height / 2)) : null,
+          trailingCenterDelta: trailing ? Math.abs((box.top + box.height / 2) - (trailing.top + trailing.height / 2)) : null,
+          timeOverlapsAction: stamp && stack
+            ? buttons.some(node => stack.contains(node) && node.getBoundingClientRect().top < stamp.bottom)
+            : false,
           timeWidth: stamp?.width,
           timeLeft: stamp?.left,
           copyRight: copy.getBoundingClientRect().right,
@@ -135,7 +143,7 @@ for (const dark of [false, true]) {
       expect(measurements.some(row => row.descriptionHeight !== null)).toBe(true);
       expect(measurements.some(row => row.descriptionHeight === null)).toBe(true);
       for (const row of measurements) {
-        expect.soft(row.titleSize, row.label ?? "").toBe("13px");
+        expect.soft(row.titleSize, row.label ?? "").toBe("14px");
         if (row.descriptionSize !== null) expect.soft(row.descriptionSize).toBe("12px");
         if (row.timeSize) expect.soft(row.timeSize).toBe("12px");
         expect.soft(row.titleHeight).toBeGreaterThan(0);
@@ -143,8 +151,9 @@ for (const dark of [false, true]) {
           expect.soft(row.descriptionHeight).toBeGreaterThan(0);
           expect.soft(row.descriptionGap, row.label ?? "").toBeGreaterThanOrEqual(1);
         }
-        if (row.timeCenterDelta != null) {
-          expect.soft(row.timeCenterDelta).toBeLessThanOrEqual(1);
+        if (row.trailingCenterDelta != null) {
+          expect.soft(row.trailingCenterDelta).toBeLessThanOrEqual(1);
+          expect.soft(row.timeOverlapsAction, row.label ?? "").toBe(false);
           expect.soft(row.timeWidth).toBeGreaterThan(40);
           expect.soft(row.timeLeft).toBeGreaterThanOrEqual(row.copyRight - 1);
         }
@@ -177,8 +186,9 @@ for (const dark of [false, true]) {
         expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      if (width === 393 || width === 1280) {
-        await page.screenshot({ path: testInfo.outputPath("feed-rows.png"), fullPage: true });
+      if (width === 390 || width === 393 || width === 1280) {
+        // Freeze the active SMS dots only for the still capture.
+        await page.screenshot({ path: testInfo.outputPath("feed-rows.png"), fullPage: true, animations: "disabled" });
       }
     });
   }
