@@ -76,9 +76,11 @@ export function OneWelcomeArtwork({ motionEnabled = false }: { motionEnabled?: b
 /** Shared web and iOS WebView welcome, before the existing four-slide introduction. */
 export function OneWelcomeStory({
   headingRef,
+  heading,
   motionEnabled,
   children,
 }: {
+  heading?: string;
   headingRef: RefObject<HTMLDivElement | null>;
   motionEnabled: boolean;
   children: ReactNode;
@@ -89,8 +91,12 @@ export function OneWelcomeStory({
       <div className={styles.content}>
         <div ref={headingRef} tabIndex={-1} className={styles.headingFocus}>
           <h1 data-location-type-role="flow-title" className={styles.heading}>
-            <span>Your private AI agent</span>{" "}
-            <span>for everyday life.</span>
+            {heading ?? (
+              <>
+                <span>Your private AI agent</span>{" "}
+                <span>for everyday life.</span>
+              </>
+            )}
           </h1>
         </div>
         {children}

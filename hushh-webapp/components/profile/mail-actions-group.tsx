@@ -33,18 +33,18 @@ export function MailActionsGroup({
           disabled={busy} chevron onClick={onSync} />
       ) : (
         <SettingsRow icon={GmailAgentIcon} iconTone="capability"
-          title={needsReauthentication ? "Reconnect Mail" : "Connect Mail"}
+          title={needsReauthentication ? "Reconnect Gmail" : "Connect Gmail"}
           description="Review Mail data use, then authorize read-only receipt sync."
           disabled={busy || !configured} chevron onClick={onConnect} />
       )}
       <SettingsRow icon={SyncRowIcon} iconTone="capability" title="Refresh status"
-        description="Re-check your Mail connection, sync status, and inbox details."
+        description="Re-check your Gmail connection, sync status, and inbox details."
         disabled={busy} chevron onClick={onRefresh} />
       <SettingsRow icon={MemoryAgentIcon} iconTone="capability" title="Open receipts"
         description="Review synced receipts, merchants, and extracted totals."
         chevron onClick={onOpenReceipts} />
       {connected ? (
-        <SettingsRow icon={DisconnectRowIcon} iconTone="capability" title="Disconnect Mail"
+        <SettingsRow icon={DisconnectRowIcon} iconTone="capability" title="Disconnect Gmail"
           description="Revoke Mail, stop future syncs, and delete Mail receipt data."
           tone="destructive" disabled={busy} chevron onClick={onDisconnect} />
       ) : null}
