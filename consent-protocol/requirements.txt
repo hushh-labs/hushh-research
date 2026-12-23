@@ -165,6 +165,7 @@ propcache==0.4.1
 proto-plus==1.27.0
 protobuf==6.33.6
 psycopg2-binary==2.9.13
+publicsuffixlist==1.1.2.20261222
 py-rust-stemmers==0.1.8
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
