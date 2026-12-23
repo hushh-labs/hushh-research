@@ -350,7 +350,7 @@ export function GoalsIntakeSheet({
                       key={option.id}
                       type="button"
                       size="compact"
-                      variant={checkinMode === option.id ? "default" : "plain"}
+                      variant={checkinMode === option.id ? undefined : "plain"}
                       onClick={() => setCheckinMode(option.id)}
                     >
                       {option.label}
@@ -362,7 +362,7 @@ export function GoalsIntakeSheet({
                     <Button
                       type="button"
                       size="compact"
-                      variant={checkinCadence === "weekly" ? "default" : "plain"}
+                      variant={checkinCadence === "weekly" ? undefined : "plain"}
                       onClick={() => setCheckinCadence("weekly")}
                     >
                       Weekly
@@ -370,7 +370,7 @@ export function GoalsIntakeSheet({
                     <Button
                       type="button"
                       size="compact"
-                      variant={checkinCadence === "biweekly" ? "default" : "plain"}
+                      variant={checkinCadence === "biweekly" ? undefined : "plain"}
                       onClick={() => setCheckinCadence("biweekly")}
                     >
                       Every 2 weeks

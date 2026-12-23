@@ -845,7 +845,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               <Button
                 type="button"
                 size="compact"
-                variant={activeZoneFilter === "all" ? "default" : "plain"}
+                variant={activeZoneFilter === "all" ? undefined : "plain"}
                 onClick={() => setActiveZoneFilter("all")}
               >
                 All
@@ -855,7 +855,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                   key={zone.id}
                   type="button"
                   size="compact"
-                  variant={activeZoneFilter === zone.id ? "default" : "plain"}
+                  variant={activeZoneFilter === zone.id ? undefined : "plain"}
                   onClick={() => setActiveZoneFilter(zone.id)}
                 >
                   {zone.label}

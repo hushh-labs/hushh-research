@@ -153,7 +153,7 @@ export function GoalDetailExtensions({
                     key={kind}
                     type="button"
                     size="compact"
-                    variant={entryKind === kind ? "default" : "plain"}
+                    variant={entryKind === kind ? undefined : "plain"}
                     onClick={() => setEntryKind(kind)}
                   >
                     {kind === "progress" ? "Progress" : kind === "boundary" ? "Boundary" : "Note"}
@@ -254,7 +254,7 @@ export function GoalDetailExtensions({
                 key={option.id}
                 type="button"
                 size="compact"
-                variant={activeChannel === option.id ? "default" : "plain"}
+                variant={activeChannel === option.id ? undefined : "plain"}
                 disabled={saving}
                 onClick={() => void setCheckin(option.id)}
               >
