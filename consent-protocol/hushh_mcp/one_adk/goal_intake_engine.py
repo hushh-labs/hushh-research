@@ -10,9 +10,7 @@ from datetime import date, datetime
 from typing import Any, Literal, TypedDict
 
 from hushh_mcp.one_adk.goal_playbooks.catalog import (
-    BUYING_TEMPLATE,
     GOAL_PLAYBOOKS,
-    PLACE_TEMPLATE,
     GoalPlaybook,
     GoalZoneId,
     get_goal_playbook,
@@ -145,27 +143,25 @@ def detect_duplicate_active_goal(
     return None
 
 
-def classify_goal_intent(text: str) -> tuple[GoalZoneId, GoalKind]:
-    """Classify free-text goal intent into a canonical zone and goal kind."""
-    lower = text.strip().lower()
-    if not lower:
-        return ("career", "general")
-
-    if any(re.search(rf"\b{re.escape(kw)}\b", lower) for kw in BUYING_TEMPLATE.keywords):
-        return ("money", "buying")
-
-    # Single-word or short place names (e.g., "Fremont") or explicit place phrases
-    if any(re.search(rf"\b{re.escape(kw)}\b", lower) for kw in PLACE_TEMPLATE.keywords):
-        return ("travel", "place")
-
-    best_zone: GoalZoneId = "career"
-    best_score = 0
-    for zone_id, playbook in GOAL_PLAYBOOKS.items():
-        score = sum(1 for kw in playbook.keywords if re.search(rf"\b{re.escape(kw)}\b", lower))
-        if score > best_score:
-            best_score = score
-            best_zone = zone_id
-    return (best_zone, "general")
+def resolve_goal_intent(
+    *,
+    zone_id: str | None = None,
+    goal_kind: str | None = None,
+) -> tuple[GoalZoneId, GoalKind]:
+    """Validate and resolve typed model/UI goal zone and kind without string heuristics."""
+    clean_zone = (zone_id or "").strip().lower()
+    resolved_zone: GoalZoneId = (
+        clean_zone  # type: ignore[assignment]
+        if clean_zone in GOAL_PLAYBOOKS
+        else "career"
+    )
+    clean_kind = (goal_kind or "").strip().lower()
+    resolved_kind: GoalKind = (
+        clean_kind  # type: ignore[assignment]
+        if clean_kind in ("general", "buying", "place", "project")
+        else "general"
+    )
+    return (resolved_zone, resolved_kind)
 
 
 def validate_goal_stages(value: object) -> list[GoalPlanStage] | None:

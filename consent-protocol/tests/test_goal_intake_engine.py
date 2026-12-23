@@ -12,12 +12,12 @@ import pytest
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.goal_intake_engine import (
     build_stages_from_playbook,
-    classify_goal_intent,
     detect_duplicate_active_goal,
     evaluate_health_safety_guard,
     is_memory_fact_stale,
     next_intake_step,
     normalize_weight_to_kg,
+    resolve_goal_intent,
     validate_goal_stages,
 )
 from hushh_mcp.one_adk.goal_plan_proposal import (
@@ -106,8 +106,10 @@ def test_propose_goal_plan_preserves_legacy_shape_when_extensions_omitted():
 
 
 def test_intake_engine_one_question_at_a_time_and_transition_to_preview():
-    zone, kind = classify_goal_intent("I want to buy an iPhone")
+    zone, kind = resolve_goal_intent(zone_id="money", goal_kind="buying")
     assert zone == "money" and kind == "buying"
+    assert resolve_goal_intent(zone_id="mind") == ("mind", "general")
+    assert resolve_goal_intent() == ("career", "general")
 
     step1 = next_intake_step(zone_id=zone, known_slots={}, goal_kind=kind, asked_count=0)
     assert step1["state"] == "asking"
