@@ -1126,11 +1126,11 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
                     <Link className="font-medium underline" href="/one/gmail">
-                      Reconnect Mail
+                      Reconnect Gmail
                     </Link>
                   )
                 ) : null}
@@ -1142,10 +1142,10 @@ function EmailDraftCardView({
                       data-testid="one-email-draft-reconnect-gmail"
                       onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
                     >
-                      Reconnect Mail
+                      Reconnect Gmail
                     </button>
                   ) : (
-                    <Link className="font-medium underline" href="/one/gmail">Reconnect Mail</Link>
+                    <Link className="font-medium underline" href="/one/gmail">Reconnect Gmail</Link>
                   )
                 ) : null}
                 {error.needsGmailComposePermission ? (

@@ -1073,7 +1073,7 @@ describe("exact-file document review", () => {
     });
 
     it.each([
-      [new DriveSharingError("reconnect_required"), "Reconnect Drive in Connections, then retry."],
+      [new DriveSharingError("reconnect_required"), "Reconnect Google Drive in Connections, then retry."],
       [new DriveSharingError("request_unavailable"), "This document request is no longer available."],
       [new DriveSharingError("request_expired"), "This document request expired."],
       [new DriveSharingError("owner_share_expired"), "This document search expired. Start a new request."],
@@ -2607,7 +2607,7 @@ describe("exact-file document review", () => {
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Disconnecting Drive doesn't remove Google access. Other access may remain after removal.",
+        "Disconnecting Google Drive doesn't remove Google access. Other access may remain after removal.",
       ),
     ).toBeVisible();
     expect(document.body.textContent).not.toMatch(/\bprivate agent\b/i);

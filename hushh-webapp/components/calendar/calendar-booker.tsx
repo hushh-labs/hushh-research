@@ -33,7 +33,7 @@ const pill =
 const primary =
   "inline-flex min-h-[50px] items-center justify-center rounded-full bg-primary text-primary-foreground px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
 const join =
-  "inline-flex min-h-11 items-center justify-center rounded-full bg-[#0071E3] px-5 py-2 text-[14px] font-semibold leading-5 text-white hover:bg-[#0062C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071E3]";
+  "inline-flex min-h-11 items-center justify-center rounded-full bg-[color:var(--app-accent-deep)] [html[data-accent=gold]:not(.dark)_&]:bg-[color:color-mix(in_oklab,var(--app-accent-deep)_76%,black)] dark:bg-[color:color-mix(in_srgb,var(--app-accent-deep)_90%,black)] px-5 py-2 text-[14px] font-semibold leading-5 text-[color:var(--app-accent-fg)] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1 text-[16px] leading-6";
 const title = "text-[16px] font-semibold leading-6";
 /** Saturday, 19 December 2026 · 7:30–8:15 PM, in the guest's own zone. */

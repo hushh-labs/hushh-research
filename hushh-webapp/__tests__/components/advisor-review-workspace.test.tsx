@@ -414,7 +414,7 @@ it("offers a Calendar recovery path without marking a failed booking as confirme
   );
   await screen.findByRole("alert");
   expect(
-    await screen.findByRole("link", { name: "Connect Calendar" }),
+    await screen.findByRole("link", { name: "Connect Google Calendar" }),
   ).toHaveAttribute("href", "/one/calendar");
   expect(screen.queryByRole("button", { name: "Confirm meeting" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Join Google Meet" })).toBeNull();
@@ -527,7 +527,7 @@ it.each(["owner", "advisor"])("reads and refreshes the %s’s own connected Cale
   expect(mocks.calendarStatus).toHaveBeenCalledWith("synthetic", userId);
   expect(screen.getByRole("link", { name: "Manage Calendar" })).toBeVisible();
   fireEvent.focus(window);
-  expect(await screen.findByRole("link", { name: "Connect Calendar" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: "Connect Google Calendar" })).toBeVisible();
   expect(screen.queryByText(`${userId}@example.test`)).toBeNull();
 });
 
@@ -538,10 +538,10 @@ it("opens accepted reviews on Meeting and supports keyboard navigation without c
   expect(await screen.findByRole("button", { name: "Cancel advisor review" })).toHaveTextContent(/^Cancel$/);
   const meeting = screen.getByRole("tab", { name: "Meeting" });
   expect(meeting).toHaveAttribute("aria-selected", "true");
-  expect(await screen.findByRole("link", { name: "Connect Calendar" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: "Connect Google Calendar" })).toBeVisible();
   fireEvent.keyDown(meeting, { key: "ArrowRight" });
   expect(screen.getByRole("tab", { name: "Portfolio" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.queryByRole("link", { name: "Connect Calendar" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Connect Google Calendar" })).toBeNull();
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(unwindBackLayer("/ria/clients")).toBe(true);
   expect(close).toHaveBeenCalledOnce();
