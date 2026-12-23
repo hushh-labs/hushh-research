@@ -31,6 +31,7 @@ describe("One route orchestration index", () => {
       "auth.open_terms",
       "auth.sign_in_apple",
       "auth.sign_in_google",
+      "auth.sign_in_microsoft",
       "onboarding.back_to_intro",
     ]);
   });

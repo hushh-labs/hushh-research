@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from datetime import timezone as datetime_timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -214,6 +214,11 @@ class MailReadOffer(BaseModel):
         return None
 
 
+# The offer names exact emails for one owner and one chat, and any newer list replaces it, so
+# it can outlive a slow reader. Five minutes ran out while the person was still reading.
+_OFFER_LIFETIME_MS = 60 * 60 * 1000
+
+
 def current_mail_read_offer(
     raw: Any, *, owner_id: str, conversation_id: str, now_ms: int | None = None
 ) -> MailReadOffer | None:
@@ -227,7 +232,7 @@ def current_mail_read_offer(
     if (
         offer.owner_id != owner_id
         or offer.conversation_id != conversation_id
-        or now - offer.created_at_ms > 300_000
+        or now - offer.created_at_ms > _OFFER_LIFETIME_MS
         or offer.created_at_ms - now > 5_000
     ):
         return None
@@ -383,8 +388,23 @@ async def _assess_personal_row(row: dict[str, Any]) -> SensitiveRequestAssessmen
     return await get_personal_gmail_information_request_service().assess_without_recording(message)
 
 
+def _day_only(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def _due_time(value: str | None, zone: ZoneInfo) -> str | None:
+    """A due date with no time means the end of that day for the owner."""
+    day = _day_only(value)
+    if day is None:
+        return value
+    return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=zone).isoformat()
+
+
 def _analysis_time(value: str | None) -> bool:
-    if value is None:
+    if value is None or _day_only(value):
         return True
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -422,6 +442,7 @@ def _validate_extracted_findings(
     rejected_items: list[str] | None = None,
     requested_categories: list[AnalysisCategory],
     rows: list[dict[str, Any]],
+    zone: ZoneInfo = ZoneInfo("UTC"),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """Validate analyzer findings one by one so one malformed item never discards valid ones.
 
@@ -487,7 +508,7 @@ def _validate_extracted_findings(
             logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_update_ref")
             continue
         seen.add(key)
-        result.append(finding.model_dump())
+        result.append({**finding.model_dump(), "due_at": _due_time(finding.due_at, zone)})
 
     if rejected and rejected_items is not None:
         rejected_items.append("invalid_findings")
@@ -577,6 +598,7 @@ async def _analyze_rows(
             requested_categories=target_categories,
             rejected_items=issues,
             rows=rows,
+            zone=_owner_zone(time_context["user_timezone"]),
         )
 
     jobs: list[tuple[list[AnalysisCategory], Awaitable[list[dict[str, Any]]]]] = []
@@ -1113,6 +1135,8 @@ async def run_delegated_mail_read(
                     zone=zone,
                 )
                 offered_ids = reader.offered_message_ids()
+                if len(offered_ids) != len(outcome.order):
+                    offered_ids = ()
                 analysis = _result(
                     conversation_id,
                     outcome.text,
@@ -1128,7 +1152,7 @@ async def run_delegated_mail_read(
                     analysis_failed=tuple(failed),
                     offer=(
                         {
-                            "message_ids": list(offered_ids),
+                            "message_ids": [offered_ids[index] for index in outcome.order],
                             "account": reader.account,
                             "mailbox": arguments["mailbox"],
                             **owner_source,

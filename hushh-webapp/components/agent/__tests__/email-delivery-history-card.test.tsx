@@ -75,6 +75,17 @@ describe("EmailDeliveryHistoryCard", () => {
     );
   });
 
+  it("offers no retry when the draft had already gone out another way", () => {
+    render(
+      <EmailDeliveryHistoryCard
+        item={{ ...item, status: "failed", errorCode: "EMAIL_ACTION_ALREADY_USED" }}
+        onRetry={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("Mail activity"));
+    expect(screen.queryByRole("button", { name: "Edit and retry" })).toBeNull();
+  });
+
   it("offers a first Gmail connection in place when the mailbox was never connected", () => {
     const onEnableGmailSend = vi.fn();
     const failed = { ...item, status: "failed" as const, errorMessage: "Mail could not be sent." };

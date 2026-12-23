@@ -1055,7 +1055,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.getByText("24 Hussh coins ($0.24)")).toBeTruthy();
     expect(screen.queryByRole("combobox",{name:"Access duration"})).toBeNull();
     fireEvent.click(screen.getByRole("button",{name:"Allow"}));
-    await waitFor(()=>expect(mocks.handleApprove).toHaveBeenCalledWith(expect.objectContaining({id:"held-request",durationHours:168}),{modelProcessingAllowed:false}));
+    await waitFor(()=>expect(mocks.handleApprove).toHaveBeenCalledWith(expect.objectContaining({id:"held-request",durationHours:168}),expect.objectContaining({modelProcessingAllowed:false,successMessage:"Test can now see your Professional role."})));
   });
 
   it("renders a fixed 24-hour request without a one-option selector and preserves its approval duration", async () => {
@@ -1105,7 +1105,10 @@ describe("ConsentCenterPage requestId deep links", () => {
           id: "fixed-24",
           durationHours: 24,
         }),
-        { modelProcessingAllowed: false },
+        expect.objectContaining({
+          modelProcessingAllowed: false,
+          successMessage: "One can now see your Financial documents.",
+        }),
       );
     });
   });
@@ -1148,7 +1151,10 @@ describe("ConsentCenterPage requestId deep links", () => {
           id: "agent-task",
           durationHours: undefined,
         }),
-        { modelProcessingAllowed: false },
+        expect.objectContaining({
+          modelProcessingAllowed: false,
+          successMessage: expect.stringContaining("Travel Agent can now see your"),
+        }),
       );
     });
   });
@@ -1333,11 +1339,28 @@ describe("ConsentCenterPage requestId deep links", () => {
         );
       }
 
-      await waitFor(() =>
-        expect(
-          errorMessage ? mocks.toastError : mocks.toastSuccess,
-        ).toHaveBeenCalledWith(errorMessage ?? successMessage),
-      );
+      if (errorMessage) {
+        await waitFor(() =>
+          expect(mocks.toastError).toHaveBeenCalledWith(errorMessage),
+        );
+      } else if (action === "Allow") {
+        await waitFor(() =>
+          expect(mocks.toastSuccess).toHaveBeenCalledWith(
+            successMessage,
+            expect.objectContaining({
+              duration: 6000,
+              action: expect.objectContaining({
+                label: "View",
+                onClick: expect.any(Function),
+              }),
+            }),
+          ),
+        );
+      } else {
+        await waitFor(() =>
+          expect(mocks.toastSuccess).toHaveBeenCalledWith(successMessage),
+        );
+      }
       expect(mutate).toHaveBeenCalledWith(
         expect.objectContaining({ requestId: "connection-1" }),
       );
@@ -2471,7 +2494,10 @@ describe("ConsentCenterPage requestId deep links", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
     expect(mocks.handleApprove).toHaveBeenCalledWith(
       expect.objectContaining({ id: "req_food", durationHours: 168 }),
-      { modelProcessingAllowed: false },
+      expect.objectContaining({
+        modelProcessingAllowed: false,
+        successMessage: "Kushal can now see your Food preferences.",
+      }),
     );
 
     // The shared hook reports the confirmed approval.
@@ -2848,6 +2874,36 @@ describe("ConsentCenterPage requestId deep links", () => {
       unmount();
       expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
       expect(mocks.handleDeny).not.toHaveBeenCalled();
+    });
+
+    it("keeps the request sheet open when declining on a locked vault until unlock succeeds", async () => {
+      mocks.vaultKey = null;
+      mocks.search = "tab=pending&requestId=req_food";
+      mocks.listEntries.mockResolvedValue(pendingListResponse(foodRequestEntry()));
+      const { rerender } = render(<ConsentCenterPage />);
+
+      const sheet = await screen.findByRole("dialog");
+      fireEvent.click(await within(sheet).findByRole("button", { name: "Decline" }));
+
+      expect(
+        await screen.findByRole("alertdialog", { name: "Unlock to decline" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(mocks.toastShow).not.toHaveBeenCalled();
+
+      mocks.vaultKey = "vault-key";
+      rerender(<ConsentCenterPage />);
+
+      await waitFor(() =>
+        expect(mocks.toastShow).toHaveBeenCalledWith(
+          "Declined Kushal's request.",
+          expect.objectContaining({
+            duration: 5000,
+            action: expect.objectContaining({ label: "Undo" }),
+          }),
+        ),
+      );
+      expect(screen.queryByTestId("consent-entry-row")).toBeNull();
     });
 
     it("shows Start Date, End Date, and an inline Stop button on Active consent list rows", async () => {

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 
@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => {
     dispatchDirectMessagesUpdated: vi.fn(),
     dispatchFeedStateChanged: vi.fn(),
     markPendingConsentOpened: vi.fn(),
+    routerPush: vi.fn(),
+    routerReplace: vi.fn(),
     navigation: { pathname: "/settings", search: "" },
     vault: { unlocked: true, token: "vault-owner-token" },
   };
@@ -32,7 +34,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.navigation.pathname,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mocks.routerPush, replace: mocks.routerReplace }),
   useSearchParams: () => new URLSearchParams(mocks.navigation.search),
 }));
 
@@ -418,6 +420,46 @@ describe("connection-request Feed-first foreground policy", () => {
         reconcile: true,
       }),
     );
+
+    const reviewButton = await screen.findByTestId("incoming-consent-review-in-chat");
+    expect(reviewButton).toHaveTextContent("Review");
+    fireEvent.click(reviewButton);
+    expect(mocks.routerPush).toHaveBeenCalledWith(
+      "/one/consent?tab=pending&requestId=consent-1&from=%2Fsettings",
+    );
+  });
+
+  it("routes the in-app incoming request banner directly to the Consent request sheet with bundle context", async () => {
+    mocks.navigation.pathname = "/one/location";
+    await renderProvider();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("fcm-message", {
+          detail: {
+            data: {
+              type: "consent_request",
+              user_id: "recipient-user",
+              request_id: "req-bundle-1",
+              bundle_id: "bundle-dinner",
+              requester_label: "Kushal Trivedi",
+              scope: "attr.food.preferences.*",
+            },
+          },
+        }),
+      );
+    });
+
+    const banner = await screen.findByTestId("incoming-consent-chat-banner");
+    expect(banner).toHaveTextContent("Kushal Trivedi wants your Food preferences");
+    const reviewButton = screen.getByTestId("incoming-consent-review-in-chat");
+    expect(reviewButton).toHaveTextContent("Review");
+    expect(reviewButton).not.toHaveTextContent("Review in Chat");
+
+    fireEvent.click(reviewButton);
+    expect(mocks.routerPush).toHaveBeenCalledWith(
+      "/one/consent?tab=pending&requestId=req-bundle-1&bundleId=bundle-dinner&from=%2Fone%2Flocation",
+    );
+    expect(screen.queryByTestId("incoming-consent-chat-banner")).toBeNull();
   });
 
   it("reconciles an allowlisted opaque document-share notification without rendering its details", async () => {
