@@ -2344,6 +2344,10 @@ async def propose_calendar_event(
 ) -> dict[str, Any]:
     """Prepare a meeting for review. It is not created until the owner confirms.
 
+    When the owner gives a time, call this first. It looks up every guest and checks the
+    owner's calendar for conflicts itself, so no event read or people lookup comes before it.
+    "After 5" is later than 5:00: offer 5:15 or later. "Earliest 5:10" includes 5:10.
+
     If an explicitly requested booking needs its guest, call with clarification="guests"
     BEFORE asking the question. That mode asks only and creates no booking proposal.
     The next guest reply can complete this review in the same authenticated session.

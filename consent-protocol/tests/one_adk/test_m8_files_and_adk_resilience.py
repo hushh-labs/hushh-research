@@ -187,7 +187,7 @@ def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
         return {d.name for d in req.config.tools[0].function_declarations}
 
     # Drive is connected here, so only its front-door entry tool is declared.
-    door = {CONNECTOR_FRONT_DOORS["drive"]}
+    door = set(CONNECTOR_FRONT_DOORS["drive"])
     private_kept = run_scope("find my hushh recovery key in /one/files", SimpleNamespace(state={}))
     assert "files" in private_kept
     assert (drive_tools - door).isdisjoint(private_kept)

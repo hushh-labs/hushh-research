@@ -404,8 +404,9 @@ def _build_mail_calendar_cue(
         if contacts:
             cue += ", or contact_ordinals from search_my_contacts(for_calendar=true)"
         cue += (
-            " with propose_calendar_event; never copy contact addresses into attendees. Call "
-            "load_skill('calendar-scheduling') for full scheduling rules."
+            " with propose_calendar_event; never copy contact addresses into attendees. Given a "
+            "time, call it first: it finds the guests and conflicts itself. For anything more, "
+            "load_skill('calendar-scheduling')."
         )
     return cue
 

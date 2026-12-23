@@ -18,8 +18,8 @@ a read tool never declares the write tools.
 
 Connection still gates connector families upstream: a Workspace toolset with
 no connected account emits no declarations whatever this module decides. While
-a gated connector is connected, its one front-door entry tool (the tool the
-root kernel routes that connector to) stays declared with the core set.
+a gated connector is connected, its front-door entry tools (the tools the
+root kernel routes that connector to) stay declared with the core set.
 Nothing here reads the person's words. There are no keyword lists: the model
 chooses families through ``load_tools`` and session state records the choice.
 
@@ -704,14 +704,16 @@ def _ordered_scoped_declarations(
 # tool is the connection state (workspace_toolsets.py gates them upstream).
 CONNECTION_GATED_PROVIDERS: tuple[str, ...] = ("gmail", "calendar", "drive", "contacts")
 
-# Front door: while a gated connector is connected, the one entry tool the root
-# kernel routes that connector's requests to stays declared with the core set.
-# Its family still joins only by use or load_tools.
-CONNECTOR_FRONT_DOORS: dict[str, str] = {
-    "gmail": "open_gmail_email_draft",
-    "calendar": "calendar_events",
-    "drive": "discover_workspace_tools",
-    "contacts": "search_my_contacts",
+# Front doors: while a gated connector is connected, the entry tools the root
+# kernel routes that connector's requests to stay declared with the core set.
+# Their families still join only by use or load_tools. Calendar has two, because
+# asking what is on it and asking to meet someone are both first requests, and a
+# door that needs loading costs the owner one whole model step before it can open.
+CONNECTOR_FRONT_DOORS: dict[str, tuple[str, ...]] = {
+    "gmail": ("open_gmail_email_draft",),
+    "calendar": ("calendar_events", "propose_calendar_event"),
+    "drive": ("discover_workspace_tools",),
+    "contacts": ("search_my_contacts",),
 }
 
 
@@ -728,7 +730,9 @@ def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple
 def scope_declarations(declarations: list[Any], families: list[str]) -> list[Any]:
     """The declarations one model step sends: core, connected front doors, families."""
     connected = connected_connector_families(declarations)
-    front_doors = frozenset(CONNECTOR_FRONT_DOORS[provider] for provider in connected)
+    front_doors = frozenset(
+        door for provider in connected for door in CONNECTOR_FRONT_DOORS[provider]
+    )
     ordered, _removed = _ordered_scoped_declarations(declarations, families, front_doors)
     return ordered
 

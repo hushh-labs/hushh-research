@@ -418,16 +418,19 @@ async def lookup_people(
         known = rows
         results = await asyncio.to_thread(lambda: [match_connection(known, n) for n in fresh])
         open_names = [r.name for r in results if r.address is None and r.status != "ambiguous"]
-        results, found = await asyncio.gather(
-            search_directory_for(
-                results,
-                owner=owner,
-                directory_names=directory_names,
-                mutuals_only=mutuals_only,
-                chat=chat,
-            ),
-            past(open_names),
-        )
+        from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
+        with turn_stage("people_lookup"):
+            results, found = await asyncio.gather(
+                search_directory_for(
+                    results,
+                    owner=owner,
+                    directory_names=directory_names,
+                    mutuals_only=mutuals_only,
+                    chat=chat,
+                ),
+                past(open_names),
+            )
         results = _with_history(results, found)
     by_name = kept | {item.name: item for item in results}
     results = [by_name[name] for name in wanted]
