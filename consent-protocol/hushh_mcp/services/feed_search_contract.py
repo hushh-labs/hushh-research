@@ -54,13 +54,43 @@ def scope_sql(alias: str) -> str:
     return f"CASE {classified} {connectors} ELSE CASE {rules} ELSE 'one' END END"
 
 
+_INTERNAL_EVENT_TOKENS = frozenset(
+    {"created", "detected", "received", "required", "status", "outcome", "sms"}
+)
+
+
+def event_search_terms(event: str, rule: dict[str, Any]) -> list[str]:
+    """Return human-facing search terms for an event without leaking internal DB tokens."""
+    terms: list[str] = []
+    scope_label = str(SCOPES.get(rule.get("scope", ""), {}).get("label") or "").strip()
+    if scope_label:
+        terms.append(scope_label)
+    if "search_terms" in rule:
+        authored = rule.get("search_terms") or []
+        terms.extend(str(term).strip() for term in authored if str(term).strip())
+    else:
+        visible_words = [
+            token for token in event.split("_") if token and token not in _INTERNAL_EVENT_TOKENS
+        ]
+        if visible_words:
+            terms.append(" ".join(visible_words))
+    seen: set[str] = set()
+    unique: list[str] = []
+    for term in terms:
+        key = term.lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(term)
+    return unique
+
+
 def terms_sql(alias: str) -> str:
     if alias != "m":
         raise ValueError("Authored SQL alias required")
     rules = []
     for event, rule in EVENTS.items():
         aliases = ",".join(
-            "'" + term.replace("'", "''") + "'" for term in rule.get("search_terms", [])
+            "'" + term.replace("'", "''") + "'" for term in event_search_terms(event, rule)
         )
         rules.append(f"WHEN m.event_type='{event}' THEN ARRAY[{aliases}]::text[]")
     return "CASE " + " ".join(rules) + " ELSE ARRAY[]::text[] END"
