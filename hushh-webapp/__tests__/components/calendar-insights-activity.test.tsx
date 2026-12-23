@@ -252,7 +252,7 @@ describe("Calendar Insights page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Recordings, 1 meeting" }));
     const dialog = await screen.findByRole("dialog", { name: "Recordings" });
     expect(within(dialog).getByRole("searchbox", { name: "Search recordings" })).toBeVisible();
-    expect(within(dialog).getByRole("button", { name: "Connect Drive for second@example.com" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Connect Google Drive for second@example.com" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: /Weekly review · 13 Oct 2026/ }));
     expect(await screen.findByTestId("meeting-files-recording")).toBeVisible();
     expect(screen.queryByLabelText("Recording playback")).toBeNull();
@@ -292,7 +292,7 @@ describe("Calendar Insights page", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "Notes, No meetings yet" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Recordings, No meetings yet" }));
-    expect(await screen.findByRole("link", { name: "Connect Drive" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Connect Google Drive" })).toBeVisible();
     expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
   });
 
@@ -319,17 +319,17 @@ describe("Calendar Insights page", () => {
     expect(within(meetingDialog).getByRole("button", { name: "Pin" })).toBeVisible();
     fireEvent.click(await within(meetingDialog).findByRole("button", { name: "Draft mail" }));
     await waitFor(() => expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Send Manish the final test results")));
-    // Clicking Transcript when Drive is not connected opens the Connect your Drive connector popup.
+    // Clicking Transcript when Drive is not connected opens the Connect Google Drive popup.
     fireEvent.click(within(meetingDialog).getByRole("button", { name: "Transcript" }));
-    const drivePopup = await screen.findByRole("dialog", { name: "Connect your Drive connector" });
-    expect(within(drivePopup).getByRole("link", { name: "Connect Drive" })).toHaveAttribute("href", "/one/connected-systems");
+    const drivePopup = await screen.findByRole("dialog", { name: "Connect Google Drive" });
+    expect(within(drivePopup).getByRole("link", { name: "Connect Google Drive" })).toHaveAttribute("href", "/one/connected-systems");
     view.unmount();
 
     mocks.mail.mockResolvedValue({ mail_connected: false, monitoring_enabled: false, scan_state: "off" });
     workspace({ followups: [followup()], followupsAvailable: true, onChat });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
     fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
-    const mailPopup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
-    expect(within(mailPopup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
+    const mailPopup = await screen.findByRole("dialog", { name: "Connect Gmail" });
+    expect(within(mailPopup).getByRole("link", { name: "Connect Gmail" })).toHaveAttribute("href", "/one/connected-systems");
   });
 });

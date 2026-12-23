@@ -374,6 +374,8 @@ await emit(
     embeddedPng: trimmedMark,
   }),
 );
+// Link previews (iMessage, WhatsApp, X) expect a 1200x630 image.
+await emit("public/brand/share-card.png", await opaqueIcon(1200, 630, 320, 343));
 await emit("public/hushh_icon.png", await opaqueIcon(256, 256, 140, 146));
 
 await emit("app/apple-icon.png", await opaqueIcon(180, 180, 98, 103));

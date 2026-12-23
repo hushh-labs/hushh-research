@@ -76,7 +76,7 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
     focus: "calendar",
     explanation:
       "Once Google Calendar is connected, I can walk you through your week and find free time. I start with read-only access, and I ask before I add or change anything.",
-    action: { kind: "connector", provider: "calendar", label: "Connect Calendar" },
+    action: { kind: "connector", provider: "calendar", label: "Connect Google Calendar" },
   },
   money: {
     focus: "money",

@@ -148,7 +148,7 @@ function Fixture() {
           identifiers: row?.identifiers ?? [],
           transaction_date: row?.transaction_date ?? "2026-10-01",
         },
-        source_evidence: [], email_excerpt: null, live_unavailable: "Reconnect Mail or sync again to load the original email and source evidence.",
+        source_evidence: [], email_excerpt: null, live_unavailable: "Reconnect Gmail or sync again to load the original email and source evidence.",
       }; }} /></div> : null}
     <button onClick={() => void failRefresh()}>Fail synthetic refresh</button>
     <button onClick={() => void delayScan()}>Start delayed synthetic scan</button>
