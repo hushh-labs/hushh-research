@@ -13,6 +13,7 @@ import { awaitOwnerChatMemorySettled, ownerChatMemory } from "../chat-memory-own
 import {
   createChatMemoryRuntime,
   DEFAULT_CHAT_MEMORY_IDLE_MS,
+  EXPLICIT_MEMORY_DELETE_CUE_RE,
   hasImmediateMemoryMutationCue,
   type ChatMemoryMessage,
   type ChatMemoryRewrite,
@@ -525,6 +526,30 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).not.toContain("Lives in Mumbai");
     expect(memory.markdown).toContain("Wants to build AI tools");
+  });
+
+  // A match starts a paid rewrite at once and promises the owner a result.
+  it.each([
+    "Stop remembering where I live", "Please stop bringing up my old job",
+    "You no longer need to keep my address", "You don't need to remember where I live",
+    "Drop my address from what you know", "Wipe my address from your memory",
+    "Never bring up my old job again", "Don’t mention my old job anymore",
+    "Forget my address", "Delete my address", "Delete my email address", "Delete that", "Remove that allergy",
+    "Bhool jao mera address", "Hata do ye memory se",
+    "Don't forget my birthday, but forget my address",
+  ])("reads %j as a request to forget", (text) => {
+    expect(EXPLICIT_MEMORY_DELETE_CUE_RE.test(text)).toBe(true);
+    expect(hasImmediateMemoryMutationCue(text)).toBe(true);
+  });
+
+  it.each([
+    "Don't forget my address", "Don’t you forget my address", "Never forget my birthday",
+    "Stop reminding me at 9", "Drop me a pin", "Drop the file from the email", "Drop my address in the chat",
+    "You no longer need to call him", "You don't need to save my draft", "Never mind", "Stop",
+    "Delete that draft", "Delete my 3pm meeting", "Don't mention my salary in the email",
+    "I don't remember my password anymore",
+  ])("does not read %j as a request to forget", (text) => {
+    expect(EXPLICIT_MEMORY_DELETE_CUE_RE.test(text)).toBe(false);
   });
 
   it("triggers immediate consolidation for natural corrections, personal declarations, and Hinglish cues without firing on questions", async () => {

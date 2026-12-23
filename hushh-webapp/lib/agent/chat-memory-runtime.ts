@@ -57,11 +57,28 @@ const PURE_EPHEMERAL_ACK_RE =
 const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
   /^(?:what(?:'s|\s+is)\s+on\s+my\s+calendar|check\s+my\s+(?:calendar|mail|email|gmail|drive|schedule|inbox)|show\s+(?:me\s+)?my\s+(?:calendar|schedule|emails?|inbox)|is\s+(?:my\s+|our\s+)?(?:gmail|calendar|drive|plaid|stripe)\s+connected|can\s+i\s+add\s+(?:one\s+more|another)\s+account|(?:let'?s\s+)?connect\s+(?:to\s+)?(?:gmail|calendar|drive|plaid|stripe)|(?:let'?s\s+)?(?:open|go\s+to)\s+[a-z0-9.-]+\.[a-z]{2,})[?.!\s]*$/i;
 
-export const EXPLICIT_MEMORY_DELETE_CUE_RE =
-  /\b(?:forget|(?:delete|remove|erase)(?: [\w'-]+){0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))|(?:delete|remove|erase) (?:that|this|it|my (?:saved |stored )?[\w'-]+)|clear(?: [\w'-]+){0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes)))\b/i;
+const WORD = "(?: [\\w'’-]+)";
+/** "Delete my draft" is about the draft, and a match costs a model call. */
+const NOT_A_THING =
+  `(?!${WORD}{0,3} (?:drafts?|e-?mails?|messages?|files?|documents?|photos?|pictures?|meetings?|events?|reminders?|alarms?|tasks?|calls?|chats?|invites?|links?|cards?|accounts?)\\b(?! address))`;
+const FORGET_REQUESTS = [
+  "(?<!(?:n['’]t|\\bdont|\\bcant|not|\\bnever)(?: ever| you| to)? )forget",
+  "bhool\\s+ja(?:o|na)?",
+  `(?:delete|remove|erase)${WORD}{0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))`,
+  `(?:delete|remove|erase)${NOT_A_THING} my${WORD}`,
+  `clear${WORD}{0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes))`,
+  `(?:drop|wipe)${WORD}{1,6} from (?:(?:my |your )?(?:memory|memories|wiki|notes|profile)|what you (?:know|saved|remember))`,
+  `(?:stop|quit) (?:remembering|memori[sz]ing|(?:bringing up|mentioning|saving|storing|keeping)${NOT_A_THING} my)`,
+  `(?:you (?:no longer need|(?:don['’]?t|do not) (?:need|have))|no need) to (?:remember (?:that|this|it)|(?:keep|remember|store|save)${NOT_A_THING} (?:my|(?:where|when|what|who|how) (?:i|my)))`,
+  // Not "I don't remember my password anymore", which asks for nothing.
+  `(?<!\\b(?:i|we|they|he|she) )(?:never(?: ever)? bring up my|(?:never|don['’]?t|do not)(?: ever)? (?:bring up|mention|remember)${WORD}{1,6} (?:again|anymore|any more))`,
+].join("|");
+
+export const EXPLICIT_MEMORY_DELETE_CUE_RE = new RegExp(
+  `\\b(?:${FORGET_REQUESTS}|(?:delete|remove|erase)${NOT_A_THING} (?:that|this|it)|(?:hata|mita)\\s+do)\\b`, "i");
 
 export const MULTILINGUAL_MEMORY_MUTATION_CUE_RE =
-  /\b(?:yaad\s+rakh(?:na|o|le|lena)?|bhool\s+ja(?:o|na)?|hata\s+do|mita\s+do)\b/i;
+  /\byaad\s+rakh(?:na|o|le|lena)?\b/i;
 
 const CORRECTION_OR_REPLACEMENT_CUE_RE =
   /\b(?:not\s+[\w'’-]+|instead\s+of|changed\s+to|moved\s+to|updated\s+to|actually\b|no\s+longer|correction\b)\b/i;
