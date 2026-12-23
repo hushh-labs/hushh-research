@@ -467,7 +467,6 @@ class NativePortfolioContext:
         )
         tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
         optimizer_call_id: str | None = None
-        optimizer_call_id: str | None = None
         optimizer_history_meta: dict[str, Any] | None = None
         if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
             cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
