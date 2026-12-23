@@ -209,7 +209,7 @@ class HushhConsentPlugin : Plugin() {
                             put("lockVault", lockVault)
                         })
                     } else {
-                        call.reject("Backend rejected revoke: $responseBody")
+                        rejectConsentAction(call, "Backend rejected revoke", response.code, responseBody)
                     }
                 }
             } catch (e: Exception) {
@@ -705,7 +705,7 @@ class HushhConsentPlugin : Plugin() {
                     if (success) {
                         call.resolve(JSObject().put("success", true))
                     } else {
-                        call.reject("Backend rejected approval: $responseBody")
+                        rejectConsentAction(call, "Backend rejected approval", response.code, responseBody)
                     }
                 }
             } catch (e: Exception) {
@@ -760,7 +760,7 @@ class HushhConsentPlugin : Plugin() {
                     if (success) {
                         call.resolve(JSObject().put("success", true))
                     } else {
-                        call.reject("Backend rejected deny: $responseBody")
+                        rejectConsentAction(call, "Backend rejected deny", response.code, responseBody)
                     }
                 }
             } catch (e: Exception) {
@@ -802,9 +802,14 @@ class HushhConsentPlugin : Plugin() {
 
                 val response = httpClient.newCall(requestBuilder.build()).execute()
                 val success = response.isSuccessful
+                val responseBody = response.body?.string() ?: ""
                 
                 activity.runOnUiThread {
-                    call.resolve(JSObject().put("success", success))
+                    if (success) {
+                        call.resolve(JSObject().put("success", true))
+                    } else {
+                        rejectConsentAction(call, "Backend rejected cancel", response.code, responseBody)
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "❌ [cancel] Error: ${e.message}")
@@ -816,6 +821,16 @@ class HushhConsentPlugin : Plugin() {
     }
 
     // ==================== Private Helpers ====================
+
+    /**
+     * Rejects with the HTTP status in the message and the server's own code. The app reads both to
+     * tell a refusal from a lost answer. The response body itself is never included.
+     */
+    private fun rejectConsentAction(call: PluginCall, message: String, status: Int, responseBody: String) {
+        val payload = try { JSONObject(responseBody) } catch (e: Exception) { JSONObject() }
+        val code = payload.optJSONObject("detail")?.opt("code") as? String ?: payload.opt("code") as? String
+        call.reject("$message: HTTP Error: $status", code)
+    }
 
     /**
      * HMAC-SHA256 signing - matches Python _sign() function
