@@ -34,6 +34,29 @@ describe("compact person row", () => {
     expect(view.container.querySelector('[data-slot="settings-row-description"]')).toBeNull();
   });
 
+  it("flattens the identity slot and allows long titles and descriptions to wrap", () => {
+    const view = render(
+      <ConnectPersonRow
+        leading={<span>TP</span>}
+        title="Avery Featherstonehaugh-Rajendran"
+        description="Connected via mutual circle invitation"
+        openLabel="Open profile"
+        onOpen={() => {}}
+      />,
+    );
+    const row = view.container.querySelector('[data-row-layout="person-compact"]');
+    const identity = row?.querySelector(':scope > [data-slot="person-row-identity"]');
+    const title = view.container.querySelector('[data-slot="settings-row-title"]');
+    const description = view.container.querySelector('[data-slot="settings-row-description"]');
+    expect(identity).not.toBeNull();
+    expect(title?.className).toContain("whitespace-normal");
+    expect(title?.className).toContain("[overflow-wrap:anywhere]");
+    expect(title?.className).not.toContain("truncate");
+    expect(description?.className).toContain("whitespace-normal");
+    expect(description?.className).toContain("[overflow-wrap:anywhere]");
+    expect(description?.className).not.toContain("truncate");
+  });
+
   it("keeps bulk-selection checkboxes interactive", () => {
     const changed = vi.fn();
     render(

@@ -127,6 +127,31 @@ describe("agent chat history memory cache", () => {
     }
   });
 
+  it("does not treat a transcript-only cache as a fresh empty conversation list", async () => {
+    const input = { userId: "direct-open", vaultOwnerToken: "token", vaultKey: "", conversationId: conversation.id };
+    await loadAgentChatConversationHistory(input);
+    expect(peekAgentChatHistoryCache(input.userId)?.isFresh).toBe(false);
+    expect((await warmAgentChatHistoryCache(input)).conversations).toEqual([conversation]);
+    expect(mocks.list).toHaveBeenCalledOnce();
+    expect(mocks.history).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the encrypted list when a direct transcript opens first after reload", async () => {
+    const input = { userId: "reload-open", vaultOwnerToken: "token", vaultKey: "ce".repeat(32), conversationId: conversation.id };
+    const rows = [conversation, { ...conversation, id: "another-chat" }];
+    mocks.list.mockResolvedValueOnce(rows);
+    await warmAgentChatHistoryCache(input);
+    await loadAgentChatConversationHistory(input);
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(input.userId);
+
+    await loadAgentChatConversationHistory(input);
+    expect(peekAgentChatHistoryCache(input.userId)?.conversations).toEqual(rows);
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(input.userId);
+    expect((await hydrateAgentChatHistoryFromEncryptedCache(input))?.conversations).toEqual(rows);
+  });
+
   it("lets unlock paint before encrypted restore and shares its list request with workspace revalidation", async () => {
     const input = { userId: "resume", vaultOwnerToken: "token", vaultKey: "ae".repeat(32) };
     await warmAgentChatHistoryCache(input);
