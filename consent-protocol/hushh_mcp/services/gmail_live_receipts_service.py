@@ -545,13 +545,18 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             for item in total_candidates
         ):
             continue
+        # The three letters after an amount are its currency, or only the next word ("$2.99 You").
+        after = match.group(5)
+        stated = match.group(0)
+        if after and after not in VALID_ISO4217_CODES:
+            stated = stated[: match.start(5) - match.start()].rstrip()
         total_candidates.append(
             {
                 "id": f"total:{index}",
                 "label": " ".join(match.group(1).split())[:80],
                 "amount": amount,
                 "currency": currency,
-                "excerpt": _text(match.group(0), 180),
+                "excerpt": _text(stated, 180),
             }
         )
         if len(total_candidates) >= 12:
@@ -1219,7 +1224,7 @@ class ReceiptReadSession:
             path="/messages",
             params={
                 "q": query,
-                "maxResults": max(1, min(25, int(limit))),
+                "maxResults": max(1, min(200, int(limit))),
                 "includeSpamTrash": "false",
                 "fields": "messages(id,threadId)",
             },
@@ -1235,9 +1240,13 @@ class ReceiptReadSession:
                 ids.append(message_id)
         return ids
 
-    async def fetch(self, message_ids: list[str]) -> list[dict[str, Any]]:
+    async def fetch(
+        self, message_ids: list[str], *, fresh_budget: bool = False
+    ) -> list[dict[str, Any]]:
         """Full messages; ones deleted since they were listed are skipped, not errors."""
 
+        if fresh_budget:  # For a reader that keeps nothing of one batch when it asks for the next.
+            self._budget[0] = _RESPONSE_BUDGET
         return await self._service._fetch_messages(
             client=self._client,
             authority=self._authority,
@@ -2017,7 +2026,10 @@ class GmailLiveReceiptsService:
 
         async def supplement(message: dict[str, Any]) -> None:
             if document_budget[0] > 0:
-                evidence = await asyncio.to_thread(_evidence, message)
+                try:
+                    evidence = await asyncio.to_thread(_evidence, message)
+                except GmailApiError:
+                    return  # Whoever reads this message decides what a broken one means.
                 has_structured_total = any(
                     isinstance(entry, dict) and entry.get("total_price")
                     for entry in evidence.get("structured_jsonld") or []

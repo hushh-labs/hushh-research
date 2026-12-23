@@ -376,6 +376,16 @@ def test_a_mailbox_without_the_label_has_an_empty_section(gmail, client, folder)
     assert _page(client, folder).status_code == 503
 
 
+def test_receipts_are_a_search_of_all_mail_the_agent_words_itself(gmail, client):
+    from hushh_mcp.services.gmail_metadata_reader import RECEIPTS_QUERY
+
+    gmail.add("archived", _at(20, "IMPORTANT"))
+    page = _page(client, "receipts").json()
+    assert ([row["source"] for row in page["items"]], page["total"]) == ([_source("archivedm1")], None)  # fmt: skip
+    (listed,) = gmail.lists()
+    assert listed["q"] == [RECEIPTS_QUERY] and "labelIds" not in listed
+
+
 def test_sent_and_drafts_are_told_by_what_the_owner_wrote(gmail, client):
     to = {
         "payload": {
