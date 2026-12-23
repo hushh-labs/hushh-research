@@ -17,6 +17,10 @@ owner asked for are kept in ``unplaced`` from the first call, before the time is
 settled, until One places each one or the owner leaves them out. In the same way,
 someone only One passes is never invited: every guest needs the owner's words, or a
 selection from a list the owner was shown. An address a tool returned is not consent.
+
+Leaving someone out is reversible. A guest is active, waiting to be settled, or in
+``removed_history`` with the owner's request and everything already settled for them, so
+"no, keep everyone" puts back the same people and asks nothing twice.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ import time
 from collections.abc import Collection
 from typing import Any, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from hushh_mcp.agents.calendar import owner_answer
 from hushh_mcp.agents.calendar.guest_resolution import guest_question
@@ -79,6 +83,7 @@ _MAX_PRIOR_MESSAGES = 6
 _MAX_ROSTERS = 4
 _ROSTER_TTL_SECONDS = 24 * 60 * 60
 _MAX_GUESTS = 50
+_MAX_TITLE = 200
 _NAMED_ADDRESS = re.compile(r"\A(?P<name>[^<>]*)<\s*(?P<address>[^<>\s]+@[^<>\s]+)\s*>\Z")
 
 Source = Literal["connection", "typed", "contact", "selected"]
@@ -126,7 +131,8 @@ class GuestRoster(BaseModel):
     # The event being changed, by its own id. Empty for a new meeting.
     target: str = ""
     guests: list[Guest] = Field(default_factory=list, max_length=_MAX_GUESTS)
-    removed: list[str] = Field(default_factory=list, max_length=_MAX_GUESTS)
+    # Everyone the owner left out, whole, so taking it back needs no new question.
+    removed_history: list[Guest] = Field(default_factory=list, max_length=_MAX_GUESTS)
     # Asked for by the owner, in the owner's words, and not placed by One yet.
     unplaced: list[str] = Field(default_factory=list, max_length=_MAX_GUESTS)
     # The last owner turn the intake read for this list, and how many of its messages.
@@ -140,7 +146,55 @@ class GuestRoster(BaseModel):
     revision: int = 0
     proposal_id: str = ""
     asked: Asked | None = None
+    # The title and time last worked on. A draft only: nothing here was booked.
+    draft: dict[str, str] = Field(default_factory=dict)
     expires_at: float
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_names_only_history(cls, raw: Any) -> Any:
+        """A list saved before removals kept the guest holds names alone."""
+        if isinstance(raw, dict) and "removed" in raw:
+            raw = dict(raw)
+            names = [name for name in raw.pop("removed") or () if name]
+            raw.setdefault("removed_history", [{"name": n, "asked": n} for n in names])
+        return raw
+
+    @property
+    def active(self) -> list[str]:
+        """Who the review would invite now."""
+        return [guest.name for guest in self.guests if not guest.open]
+
+    @property
+    def pending_resolution(self) -> list[str]:
+        """Who the owner asked for and who can't be invited yet."""
+        return [*(guest.name for guest in self.guests if guest.open), *self.unplaced]
+
+    @property
+    def left_out(self) -> list[str]:
+        return [guest.name for guest in self.removed_history]
+
+    def leave_out(self, name: str) -> None:
+        """Move everyone with this name off the list, keeping what is known about them."""
+        gone = [guest for guest in self.guests if _same(guest.name, name)]
+        gone += [Guest(name=one, asked=one) for one in self.unplaced if _same(one, name)]
+        if not gone:
+            return
+        self.guests = [guest for guest in self.guests if not _same(guest.name, name)]
+        self.unplaced = [one for one in self.unplaced if not _same(one, name)]
+        earlier = [guest for guest in self.removed_history if not _same(guest.name, name)]
+        self.removed_history = [*earlier, *gone][-_MAX_GUESTS:]
+
+    def put_back(self, name: str) -> bool:
+        """Return someone left out, with the owner's request and address they already had."""
+        back = next((guest for guest in self.removed_history if _same(guest.name, name)), None)
+        if back is None:
+            return False
+        self.removed_history = [guest for guest in self.removed_history if guest is not back]
+        if not any(_same(guest.name, name) for guest in self.guests):
+            self.guests = [*self.guests, back]
+        self.unplaced = [one for one in self.unplaced if not _same(one, name)]
+        return True
 
 
 def enforced(context: Any) -> bool:
@@ -288,15 +342,13 @@ def confirmation_block(context: Any, proposal_id: str) -> dict[str, Any] | None:
     if not enforced(context):
         return None
     roster = _reviewed_by(context, proposal_id)
-    waiting = (
-        [*(guest.name for guest in roster.guests if guest.open), *roster.unplaced] if roster else []
-    )
+    waiting = roster.pending_resolution if roster else []
     if not waiting:
         return None
     return _correction(
         "calendar_review_superseded",
-        f"That Calendar review is out of date. Still to settle: {', '.join(waiting)}.",
-        "Do not confirm it. Settle everyone still open, then prepare one fresh review.",
+        f"The guest list changed after that review. Not ready yet: {', '.join(waiting)}.",
+        "Do not confirm it. Settle everyone who is not ready, then prepare one fresh review.",
     )
 
 
@@ -559,6 +611,7 @@ async def _read_request(
     held: list[Guest],
     unplaced: list[str],
     known: list[str],
+    left_out: list[str],
 ) -> ParticipantIntake | None:
     """The intake for these messages, read once however many calls this turn makes."""
     if not messages:
@@ -569,7 +622,7 @@ async def _read_request(
         *({"name": guest.name, "settled": not guest.open} for guest in held),
         *({"name": name, "settled": False} for name in unplaced),
     ]
-    key = hashlib.sha256(json.dumps([action, messages, on_list]).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([action, messages, on_list, left_out]).encode()).hexdigest()
     kept = context.state.get(_STATE_INTAKE)
     if isinstance(kept, dict) and kept.get("key") == key:
         return ParticipantIntake.model_validate(kept["intake"])
@@ -579,6 +632,7 @@ async def _read_request(
         messages=messages,
         on_list=on_list,
         known=known,
+        left_out=left_out,
     )
     if intake is not None:
         context.state[_STATE_INTAKE] = {"key": key, "intake": intake.model_dump(mode="json")}
@@ -606,6 +660,24 @@ def _leaves_out(one: Removed, replacing: bool, guests: list[Guest], unplaced: li
     return {normalize_spoken_name(name) for name in one.names} == {
         normalize_spoken_name(name) for name in open_names
     }
+
+
+def _put_back(
+    intake: ParticipantIntake | None, history: list[Guest], guests: list[Guest]
+) -> list[Guest]:
+    """The people left out earlier whom the owner's newest words bring back.
+
+    Either the owner takes the removal back, or asks for that same person again by name.
+    A name that fits two of them, or fits someone still invited, settles nobody here.
+    """
+    if intake is None or not history:
+        return []
+    names = [name for one in intake.restored for name in one.names]
+    for one in intake.participants:
+        fits = [guest for guest in history if _covers(one.phrase, _aliases(guest))]
+        if len(fits) == 1 and not any(_covers(one.phrase, _aliases(guest)) for guest in guests):
+            names.append(fits[0].name)
+    return [guest for guest in history if any(_same(guest.name, name) for name in names)]
 
 
 def _chose(
@@ -788,6 +860,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     replaces_list: bool = False,
     already_invited: Collection[str] = (),
     capture_only: bool = False,
+    draft_time: dict[str, str] | None = None,
 ) -> Review:
     """Check one call against the owner's request. ``capture_only`` accepts an empty list.
 
@@ -824,20 +897,24 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     }
     basis = None if new_meeting else before
     held = basis.guests if basis else []
+    history = basis.removed_history if basis else []
     messages = words.unread(basis, already_read)
     rows, (opened, held_binding) = await asyncio.gather(
         active_connections(user_id),
-        open_contact_guests(context, [guest.contact_ref for guest in held if guest.contact_ref]),
+        open_contact_guests(
+            context, [guest.contact_ref for guest in [*held, *history] if guest.contact_ref]
+        ),
     )
     known = _known_names(context, rows)
     waiting_names = basis.unplaced if basis else []
-    intake = await _read_request(context, action, messages, held, waiting_names, known)
+    left_out = [guest.name for guest in history]
+    intake = await _read_request(context, action, messages, held, waiting_names, known, left_out)
     unsure = (
         left_unsure(
             intake,
             messages,
             known=known,
-            on_list=[*(guest.name for guest in held), *waiting_names],
+            on_list=[*(guest.name for guest in held), *waiting_names, *left_out],
             change="create" if action == "create" else "edit",
         )
         if intake is not None and messages
@@ -868,6 +945,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             only_owner=intake.attendance == "only_owner",
         )
         context.state[_STATE_EVIDENCE] = evidence.model_dump(mode="json")
+    back = _put_back(intake if messages else None, history, held)
+    held = [*held, *back]
     call_names = [*names, *elsewhere]
     values = [
         *call_names,
@@ -937,6 +1016,16 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         expires_at=time.time() + _ROSTER_TTL_SECONDS,
     )
     asked, roster.asked = roster.asked, None
+    if new_meeting:
+        roster.draft = {}
+    # A new time replaces the old one whole, so a start is never kept with another end.
+    if draft_time:
+        roster.draft = {
+            **({"title": roster.draft["title"]} if "title" in roster.draft else {}),
+            **draft_time,
+        }
+    if title:
+        roster.draft = {**roster.draft, "title": title[:_MAX_TITLE]}
 
     def just_asked(kind: str, subjects: list[str]) -> bool:
         """Whether this message is the reply right after One asked exactly this."""
@@ -951,7 +1040,13 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         roster.unplaced, placed = _place(roster.unplaced, roster.guests)
         for guest in roster.guests:
             guest.asked = guest.asked or placed.get(id(guest), "")
-        if before or roster.guests or roster.unplaced or roster.removed or action == "create":
+        if (
+            before
+            or roster.guests
+            or roster.unplaced
+            or roster.removed_history
+            or action == "create"
+        ):
             save_roster(context, roster)
         return Review([], question)
 
@@ -992,12 +1087,11 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                     waiting=subjects,
                 ),
             )
-        roster.guests, roster.removed, roster.unplaced = [], [], []
+        roster.guests, roster.removed_history, roster.unplaced = [], [], []
         roster.proposal_id, roster.read, roster.needs_guest = "", "", False
 
-    guests = roster.guests
-    if not (guests or roster.unplaced) and roster.proposal_id:
-        roster.removed, roster.proposal_id = [], ""  # That review had nobody; start clean.
+    if not (roster.guests or roster.unplaced or back) and roster.proposal_id:
+        roster.removed_history, roster.proposal_id = [], ""  # That review had nobody; start clean.
 
     if (
         asked is not None
@@ -1008,25 +1102,21 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         # The owner says they were only mentioned. They were never on the list to remove.
         roster.unplaced = [n for n in roster.unplaced if not any(_same(n, a) for a in asked.names)]
     taken_in = roster.read == words.turn and roster.read_count >= len(words.messages)
-    draft = bool(guests or roster.unplaced)
+    draft = bool(roster.guests or roster.unplaced or back)
     if intake is not None and messages and not taken_in:
-
-        def leave_out(name: str) -> None:
-            roster.removed.extend(g.name for g in guests if _same(g.name, name))
-            roster.removed.extend(one for one in roster.unplaced if _same(one, name))
-            guests[:] = [g for g in guests if not _same(g.name, name)]
-            roster.unplaced = [one for one in roster.unplaced if not _same(one, name)]
-
+        # Bringing someone back comes first, so "keep everyone but Bo" still leaves out only Bo.
+        for one_back in back:
+            roster.put_back(one_back.name)
         replacing = intake.operation == "replace"
         for out in intake.removed:
-            if out.names and _leaves_out(out, replacing, guests, roster.unplaced):
+            if out.names and _leaves_out(out, replacing, roster.guests, roster.unplaced):
                 for name in out.names:
-                    leave_out(name)
+                    roster.leave_out(name)
         if intake.attendance == "only_owner":
-            for name in [*(guest.name for guest in guests), *roster.unplaced]:
-                leave_out(name)
+            for name in [*roster.active, *roster.pending_resolution]:
+                roster.leave_out(name)
         for one in wanted:
-            before_it = next((g for g in guests if _same(g.name, one.instead_of)), None)
+            before_it = next((g for g in roster.guests if _same(g.name, one.instead_of)), None)
             # Adding someone never takes a person off. A swap needs the owner to name who
             # goes, or that person to be still open.
             if intake.operation in ("correct", "replace") and (
@@ -1035,7 +1125,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                 or any(_same(name, one.instead_of) for name in roster.unplaced)
             ):
                 if not (before_it and _covers(one.phrase, [before_it.name])):
-                    leave_out(one.instead_of)
+                    roster.leave_out(one.instead_of)
             roster.unplaced.append(one.phrase)
         # Kept as asked for until the owner says otherwise, so no later call drops them.
         roster.unplaced.extend(unsure)
@@ -1043,6 +1133,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         roster.operation = intake.operation
         if intake.attendance != "not_said":
             roster.needs_guest = intake.attendance == "unclear"
+    guests = roster.guests
     if action == "reschedule":
         # The owner's words decide what happens to the current guests, never a list One sent.
         # A later edit that says nothing about them keeps what was already being prepared.
@@ -1077,16 +1168,15 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         label = guest.name if guest else one
         kept = guest is not None or any(_covers(name, [one]) for name in roster.unplaced)
         if not kept and (
-            _covers(one, roster.removed) or any(_mentions(one, text) for text in evidence.removed)
+            _covers(one, roster.left_out) or any(_mentions(one, text) for text in evidence.removed)
         ):
             continue  # The owner's own words already left them out.
         if not (just_asked("remove", [label]) and owner_answer.agrees_to_remove(words.current)):
             unproven.append(label)
             continue
-        if guest is not None:
-            guests.remove(guest)
-        roster.removed.append(label)
-        roster.unplaced = [name for name in roster.unplaced if not _covers(name, [one, label])]
+        for name in [label, *(n for n in roster.unplaced if _covers(n, [one, label]))]:
+            roster.leave_out(name)
+        guests = roster.guests
     if unproven and just_asked("remove", unproven) and owner_answer.holds(words.current):
         return done(
             _correction(
@@ -1303,7 +1393,9 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
             )
 
     # Someone the owner left out and then asked for again is on the list again.
-    roster.removed = [r for r in roster.removed if not any(_same(r, g.name) for g in guests)]
+    roster.removed_history = [
+        gone for gone in roster.removed_history if not any(_same(gone.name, g.name) for g in guests)
+    ]
     omitted = [guest for guest in guests if id(guest) not in claimed]
     if omitted and (added or (replaces_list and given)):
         return done(
@@ -1391,7 +1483,7 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     said_title = f" {normalize_spoken_name(title)} "
     gone = [
         name
-        for name in dict.fromkeys(roster.removed)
+        for name in dict.fromkeys(roster.left_out)
         if f" {normalize_spoken_name(name)} " in said_title
         and not any(_covers(name, _aliases(guest)) for guest in guests)
     ]

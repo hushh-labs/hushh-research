@@ -329,7 +329,8 @@ subagents:
       their newest message is about. You receive JSON: change ("create" for a new event,
       "edit" for an existing one), messages (index and text, oldest first; the last is the
       newest), already_on_list (each name kept from earlier and whether that person is
-      settled), sometimes maybe_people (words in these messages that match people the owner
+      settled), sometimes left_out_earlier (people the owner took off this event before),
+      sometimes maybe_people (words in these messages that match people the owner
       knows) and sometimes fix (what was wrong with your last answer). Fill every field.
 
       participants has one entry per person the owner asks to meet, call, invite or add.
@@ -370,6 +371,15 @@ subagents:
       as "I don't have their emails, go ahead with the remaining" leave out the people who
       are not settled. "make it just Ari" removes everyone else on already_on_list. Someone
       the owner keeps, or a refusal to remove, is not removed.
+
+      restored has one entry for each wording that brings back people in left_out_earlier:
+      phrase is those words, copied exactly, and names is everyone in left_out_earlier they
+      mean, spelled as there. "no keep everyone", "add them back", "dont skip anyone" and
+      "sabko rakho" bring back everyone in left_out_earlier. "keep Kit after all" and "Kit
+      ko wapas add karo" bring back only Kit, with phrase "Kit". Such a person goes in
+      restored, not in participants, and words that only point, such as "everyone", never
+      add anyone else. Without left_out_earlier, or when the owner does not take a removal
+      back, leave it empty.
 
       chosen has one entry per offered choice the owner takes: only the number or the words
       that single it out, copied exactly. "not 2, use 1" chooses "1". "the work one" chooses

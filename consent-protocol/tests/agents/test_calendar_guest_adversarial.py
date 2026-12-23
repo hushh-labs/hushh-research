@@ -421,3 +421,116 @@ async def test_a_connections_only_limit_holds_on_later_turns_and_for_invented_na
     assert searched == []
     await chat.say("ok, search the directory for Drew", attendee_names=["Drew", "Quinn"])
     assert searched == ["Drew"]  # Quinn was only ever the model's word.
+
+
+TEAM = [
+    {"displayName": name, "email": email, "publicPersonRef": email}
+    for name, email in [
+        ("Giri N", "giri@example.com"),
+        ("Jhumma Sen", "jhumma@example.com"),
+        ("Ankit Rao", "ankit@example.com"),
+    ]
+]
+
+
+@pytest.fixture
+def team(monkeypatch):
+    chat = Chat(monkeypatch, rows=TEAM)
+    everyone = "meet giri jhumma ankit at 5"
+    chat.reader.people[everyone] = ["giri", "jhumma", "ankit"]
+    chat.reader.removed["skip ankit and book"] = {"ankit": ["ankit"]}
+    chat.reader.removed["giri ko hata do"] = {"Giri": ["giri"]}
+    chat.reader.removed["drop giri"] = {"Giri": ["giri"]}
+    chat.first = everyone
+    return chat
+
+
+def facts(chat):
+    text = chat_task_instruction(chat.state.get)
+    return json.loads(text[text.index("{") : text.rindex("}") + 1])["calendar"][0]
+
+
+@pytest.mark.parametrize("back", ["no keep everyone", "add them back", "dont skip anyone"])
+@pytest.mark.parametrize("guests", [{}, {"attendee_names": ["giri", "jhumma", "ankit"]}])
+@pytest.mark.parametrize("last", ["giri ko hata do", "drop giri"])
+async def test_a_removal_taken_back_restores_the_same_guests(team, back, guests, last):
+    """The live failure: Ankit was asked about again, then lost when Giri was dropped."""
+    names = ["giri", "jhumma", "ankit"]
+    done = await team.say(team.first, title="Project Mango", attendee_names=names)
+    assert done["status"] == "confirmation_required" and len(team.invited()) == 3
+    await team.say("make it 6", hour=18, title="Project Mango")
+    done = await team.say("skip ankit and book", hour=18, removed_guests=["ankit"])
+    assert done["status"] == "confirmation_required"
+    assert team.invited() == ["giri@example.com", "jhumma@example.com"]
+    assert facts(team)["left_out_by_owner"] == ["ankit"]
+
+    phrase = "everyone" if "everyone" in back else back
+    team.reader.restored[back] = {phrase: ["ankit"]}
+    done = await team.say(back, hour=18, **guests)
+    assert done["status"] == "confirmation_required"  # Nothing is asked again.
+    assert len(team.invited()) == 3 and facts(team)["left_out_by_owner"] == []
+
+    done = await team.say(last, hour=18)
+    assert done["status"] == "confirmation_required"
+    assert team.invited() == ["ankit@example.com", "jhumma@example.com"]
+    done = await team.say("only change time to 7", hour=19)
+    assert team.invited() == ["ankit@example.com", "jhumma@example.com"]
+
+
+async def test_a_restored_guest_keeps_the_address_the_owner_typed(team):
+    await team.say(team.first, attendee_names=["giri", "jhumma", "ankit"])
+    text = "also kit <kit@example.net>"
+    team.reader.people[text] = ["kit"]
+    names = ["giri", "jhumma", "ankit"]
+    await team.say(text, attendees=["kit <kit@example.net>"], attendee_names=names)
+    assert "kit@example.net" in team.invited()
+    team.reader.removed["skip kit"] = {"Kit": ["kit"]}
+    await team.say("skip kit")
+    assert "kit@example.net" not in team.invited()
+    team.reader.people["add kit again"] = ["kit"]
+    done = await team.say("add kit again", attendee_names=["kit"])
+    assert done["status"] == "confirmation_required" and "kit@example.net" in team.invited()
+
+
+async def test_someone_never_settled_comes_back_still_open(team):
+    text = "meet giri and ros"
+    team.reader.people[text] = ["giri", "ros"]
+    await team.say(text, attendee_names=["giri", "ros"])
+    team.reader.removed["skip ros"] = {"Ros": ["ros"]}
+    assert (await team.say("skip ros"))["status"] == "confirmation_required"
+    team.reader.restored["keep everyone"] = {"everyone": ["ros"]}
+    team.service.propose.reset_mock()
+    back = await team.say("keep everyone")
+    team.service.propose.assert_not_awaited()
+    assert back["status"] == "input_required" and team.state[CARD] is None
+    assert [p["name"] for p in back["people"] if p["status"] != "matched_unique"] == ["ros"]
+
+
+async def test_one_cannot_bring_back_someone_the_owner_left_out(team):
+    await team.say(team.first, attendee_names=["giri", "jhumma", "ankit"])
+    await team.say("skip ankit and book")
+    result = await team.say("make it 6", hour=18, attendee_names=["giri", "jhumma", "ankit"])
+    assert result["reason_code"] == "calendar_guests_not_requested"
+    assert result["not_requested"] == ["ankit"]
+
+
+async def test_a_list_saved_by_an_older_build_still_loads(team):
+    roster = guest_review.GuestRoster.model_validate(
+        {
+            "owner_id": "owner",
+            "conversation_id": "chat",
+            "session_id": "session",
+            "action": "create",
+            "removed": ["Ankit"],
+            "expires_at": 1.0,
+        }
+    )
+    assert roster.left_out == ["Ankit"] and roster.put_back("ankit")
+    assert roster.pending_resolution == ["Ankit"] and roster.active == []
+
+
+async def test_the_draft_time_and_title_outlive_a_model_switch(team):
+    await team.say(team.first, title="Project Mango", attendee_names=["giri", "jhumma", "ankit"])
+    await team.say("make it 6", hour=18, title="Project Mango")
+    draft = facts(team)["draft_not_booked"]
+    assert draft["title"] == "Project Mango" and draft["start_at"] == "2099-11-06T18:00:00Z"

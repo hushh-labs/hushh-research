@@ -13715,6 +13715,7 @@ export function AgentChatWorkspace({
             ...message,
             text: result.detail || options.doneText,
             status: "done",
+            actionReceipt: "completed" as const,
           }));
         } catch (error) {
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;

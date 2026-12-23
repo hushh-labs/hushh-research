@@ -9,6 +9,8 @@ observed tool call is credited as recall.
 
 from __future__ import annotations
 
+from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
+
 MEMORY_DIGEST_HARD_CAP = 4000  # matches the configuration record's upper bound
 
 
@@ -31,4 +33,5 @@ def agent_memory_instruction(available: object, digest: object) -> str:
     return block + (
         "\nBefore answering anything about this person's preferences, history or facts "
         "they told you earlier, call `load_memory` with a short query; do not guess."
+        + PAST_ACTIONS_RULE
     )

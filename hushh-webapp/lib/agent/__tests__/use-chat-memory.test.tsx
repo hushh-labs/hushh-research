@@ -165,12 +165,68 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     const snapshot = runtimeMocks.registerSnapshot.mock.calls[0]![0];
     expect(snapshot).toMatchObject({
       messages: [
-        { content: "Review your Location share." },
         { content: "Remember that I prefer short live shares." },
       ],
     });
     expect(JSON.stringify(snapshot)).not.toMatch(/location-review-id|Synthetic recipient/);
     await vi.waitFor(() => expect(runtimeMocks.trigger).toHaveBeenCalledWith("remember"));
+  });
+
+  const memoryOf = async (messages: Array<Record<string, unknown>>) => {
+    const hook = renderHook(({ list }) => useChatMemory({
+      userId: "owner-1", vaultKey: "vault-key", vaultEpoch: 1, vaultOwnerToken: "vault-token",
+      getToken: () => "vault-token", conversationId: "chat-mango", messages: list as never,
+    }), { initialProps: { list: messages } });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    const saved = () => runtimeMocks.registerSnapshot.mock.calls
+      .flatMap(call => (call as unknown as [{ messages: Array<{ content: string }> }])[0].messages.map(one => one.content));
+    return { hook, saved };
+  };
+  const calendar = [{ toolBadge: "propose_calendar_event" }];
+
+  it("never saves a drafted, changed or dropped meeting for other chats", async () => {
+    const { saved } = await memoryOf([
+      { id: "1", role: "user", text: "meet giri jhumma ankit at 5" },
+      { id: "2", role: "assistant", text: "Project Mango is ready for 5 PM.", streamEvents: calendar },
+      { id: "3", role: "user", text: "make it 6" },
+      { id: "4", role: "assistant", text: "Project Mango is now at 6 PM.", streamEvents: calendar },
+      { id: "5", role: "user", text: "giri ko hata do" },
+      { id: "6", role: "assistant", text: "Project Mango is with Jhumma and Ankit." },
+      { id: "7", role: "user", text: "how tall is Everest?" },
+      { id: "8", role: "assistant", text: "8,849 metres." },
+    ]);
+    expect(saved()).toEqual(["how tall is Everest?"]);
+    expect(runtimeMocks.trigger).not.toHaveBeenCalled();
+  });
+
+  it("saves an action only with the receipt of the code that ran it", async () => {
+    const { saved } = await memoryOf([
+      { id: "1", role: "user", text: "meet giri at 5" },
+      { id: "2", role: "assistant", text: "Ready to review.", streamEvents: calendar },
+      { id: "3", role: "user", text: "Schedule meeting", kind: "selection" },
+      { id: "4", role: "assistant", text: "Meeting scheduled for 5 PM.", actionReceipt: "completed" },
+      { id: "5", role: "user", text: "thanks" },
+      { id: "6", role: "assistant", text: "Any time." },
+    ]);
+    expect(saved()).toEqual(["Schedule meeting", "[Verified receipt] Meeting scheduled for 5 PM.", "thanks", "Any time."]);
+  });
+
+  it("keeps a personal fact from an unfinished request, labelled as unfinished", async () => {
+    const { saved } = await memoryOf([
+      { id: "1", role: "user", text: "my manager is Dana, book 30 min with her" },
+      { id: "2", role: "assistant", text: "What time?", streamEvents: calendar },
+    ]);
+    expect(saved()).toEqual(["[Unfinished request] my manager is Dana, book 30 min with her"]);
+  });
+
+  it("waits for One's answer before saving, and keeps the words if the owner leaves first", async () => {
+    const { hook, saved } = await memoryOf([
+      { id: "1", role: "user", text: "suggest a plan for a spring marathon" },
+      { id: "2", role: "assistant", text: "", status: "streaming" },
+    ]);
+    expect(saved()).toEqual([]);
+    hook.unmount();
+    expect(saved()).toEqual(["suggest a plan for a spring marathon"]);
   });
 
   it("triggers remember immediately for natural wiki and scope save instructions in chat", async () => {

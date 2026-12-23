@@ -404,6 +404,7 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
 
     Without a boundary the prefix ends before the four most recent user turns.
     """
+    from hushh_mcp.one_adk.action_lifecycle import stage_note, turn_stages
     from hushh_mcp.one_adk.consent_redaction import tagged_bundles
 
     if boundary is None:
@@ -423,8 +424,17 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
     tagged = {item for values in tagged_bundles(session.state).values() for item in values}
     tagged |= account_private_invocations(session.state, session.events)
     tagged |= portfolio_private_invocations(session.state, session.events)
+    stages = turn_stages(prefix)
+
+    def said(event: Any, text: str) -> str:
+        # One's words about a draft read like a finished booking without its stage beside them.
+        stage = stages.get(event.invocation_id)
+        if stage is None or event.author == "user":
+            return text
+        return f"{stage_note(stage[1], stage[0])} {text}"
+
     messages = [
-        {"role": "user" if event.author == "user" else "assistant", "content": text}
+        {"role": "user" if event.author == "user" else "assistant", "content": said(event, text)}
         for event in prefix[offset:]
         if event.invocation_id not in tagged
         and (text := _text(event))

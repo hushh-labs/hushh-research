@@ -29,6 +29,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_INSTRUCTION,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
+from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
 from hushh_mcp.one_adk.agent_memory_instruction import agent_memory_instruction
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.one_adk.consent_continuation import consent_continuation_instruction
@@ -843,7 +844,7 @@ def build_one_instruction_blocks(
             "do not treat it as exhaustive truth, and do not claim access beyond it. "
             "For an owner fact present in this packet, answer directly from the packet. "
             "Do not call read_my_pkm_domain_summary when this packet is present: that "
-            "tool is index-only metadata and cannot add private values."
+            "tool is index-only metadata and cannot add private values." + PAST_ACTIONS_RULE
         )
     elif pkm_declared:
         reason = _get(_STATE_GROUNDING_REASON)

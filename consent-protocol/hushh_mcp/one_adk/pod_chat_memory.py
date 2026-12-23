@@ -278,6 +278,7 @@ class PodChatMemory(BaseMemoryService):
             PRIVATE_ACCOUNT_ANSWER,
             account_private_invocations,
         )
+        from hushh_mcp.one_adk.action_lifecycle import lasting_events
         from hushh_mcp.one_adk.consent_redaction import tagged_bundles
         from hushh_mcp.one_adk.portfolio_context_contract import (
             PRIVATE_PORTFOLIO_ANSWER,
@@ -306,6 +307,8 @@ class PodChatMemory(BaseMemoryService):
                 )
             )
         ]
+        # A draft or an open question is not something that happened to the owner.
+        events = lasting_events(events)
         if not events:
             return False
         await self.service.add_session_to_memory(

@@ -215,7 +215,12 @@ def _calendar(state_getter: Callable[[str], Any]) -> list[dict[str, Any]]:
                 "change": roster.get("action"),
                 "guests": guests,
                 **({"named_not_placed": unplaced} if unplaced else {}),
-                "left_out_by_owner": roster.get("removed") or [],
+                "left_out_by_owner": [
+                    guest.get("name")
+                    for guest in roster.get("removed_history") or ()
+                    if isinstance(guest, dict)
+                ],
+                **({"draft_not_booked": draft} if (draft := roster.get("draft")) else {}),
                 "revision": roster.get("revision") or 0,
                 "review_covers_everyone": bool(roster.get("proposal_id"))
                 and not unplaced
@@ -231,7 +236,9 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         return ""
     held = _held(state_getter)
     calendar = [
-        view for view in _calendar(state_getter) if view["guests"] or view.get("named_not_placed")
+        view
+        for view in _calendar(state_getter)
+        if view["guests"] or view.get("named_not_placed") or view["left_out_by_owner"]
     ]
     withdrawn = state_getter(STATE_REVIEW_WITHDRAWN)
     if held is None and not calendar and not withdrawn:
@@ -258,7 +265,9 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         + "\nUse it to know who a name, a pronoun or 'the other one' means, and never ask again "
         "for something settled here. The owner's newest words win over it. Everyone marked "
         "still_open or named_not_placed stays part of the request until settled or left out by the "
-        "owner. Statuses "
+        "owner. An edit changes only what the owner names: keep every other guest and the time and "
+        "title in draft_not_booked. When the owner takes a removal back, call the tool with those "
+        "people again and never ask whether to add them. Statuses "
         "can change, so call the tool again before acting. Say these facts in everyday words."
     )
 
