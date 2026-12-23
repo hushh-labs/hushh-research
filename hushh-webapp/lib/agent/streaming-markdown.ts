@@ -2,7 +2,7 @@
  * Streaming Markdown syntax balancer for One's chat answers.
  *
  * Keeps partially streamed turns visually calm: an open fenced code block,
- * display math block, collapsible section, half-written GFM table row, or
+ * display math block, collapsible section, half-written GFM table row, incomplete link, or
  * unclosed inline formatting (`**bold`, `*italic`, `~~strike`, `` `code ``)
  * is closed deterministically on the fly without mutating completed content
  * or misparsing currency (`$842.60`, `$19`) as math.
@@ -114,6 +114,32 @@ export function getUnclosedFenceInfo(rawText: string): UnclosedFenceInfo | null 
   };
 }
 
+type InlineToken = "**" | "*" | "~~" | "__" | "_";
+
+// Ignore escaped parentheses and those inside angle destinations or quoted titles.
+function linkEnd(line: string, start: number): number {
+  let depth = 1;
+  let until = "";
+  for (let i = start + 1; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === "\\") {
+      i += 1;
+    } else if (until) {
+      if (ch === until) until = "";
+    } else if (ch === "<" && (i === start + 1 || /\s/.test(line[i - 1]!))) {
+      until = ">";
+    } else if ((ch === '"' || ch === "'") && /\s/.test(line[i - 1]!)) {
+      until = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 /**
  * Balance unclosed inline formatting in a single trailing prose block
  * (outside code fences and display math). Skips URLs, escaped characters,
@@ -123,7 +149,9 @@ function balanceTrailingInlineSyntax(block: string): string {
   if (!block || HORIZONTAL_RULE_RE.test(block.trim())) return block;
 
   // Track inline code spans and emphasis/strikethrough delimiters.
-  const stack: Array<{ token: "**" | "*" | "~~"; index: number }> = [];
+  const stack: Array<{ token: InlineToken; index: number }> = [];
+  const labels: Array<{ index: number; depth: number }> = [];
+  let result = block;
   let inCodeTicks = 0;
   let codeStartIndex = -1;
   let inLatexMath = false;
@@ -153,6 +181,7 @@ function balanceTrailingInlineSyntax(block: string): string {
       // Skip autolinked URLs so underscores/tildes/stars inside URLs are untouched.
       if (inCodeTicks === 0 && (line.startsWith("https://", i) || line.startsWith("http://", i) || line.startsWith("www.", i))) {
         while (i < line.length && !/\s/.test(line[i]!)) {
+          if (labels.length && line[i] === "]") break;
           i += 1;
         }
         continue;
@@ -195,6 +224,56 @@ function balanceTrailingInlineSyntax(block: string): string {
 
       if (inLatexMath) {
         i += 1;
+        continue;
+      }
+
+      if (ch === "[") {
+        labels.push({ index: offset + i, depth: stack.length });
+      } else if (ch === "]") {
+        const label = labels.pop();
+        if (label !== undefined && line[i + 1] === "(") {
+          const end = linkEnd(line, i + 1);
+          if (end < 0) {
+            // Keep only the visible label. Never activate a truncated URL.
+            if (lineIdx === lines.length - 1) {
+              const start = block[label.index - 1] === "!" ? label.index - 1 : label.index;
+              result = block.slice(0, start) + block.slice(label.index + 1, offset + i);
+            }
+            break;
+          }
+          // Delimiters inside a completed label cannot extend past the link.
+          if (stack.length > label.depth) stack.length = label.depth;
+          i = end + 1;
+          continue;
+        }
+      }
+
+      // Underscores cannot open or close inside a word (including snake_case).
+      if (ch === "_") {
+        let run = 1;
+        while (line[i + run] === "_") run += 1;
+        const prev = line[i - 1] ?? "";
+        const next = line[i + run] ?? "";
+        const boundary = /[\s\p{P}\p{S}]/u;
+        const canClose = !!prev && !/\s/.test(prev) && (!next || boundary.test(next));
+        const canOpen = (!prev || boundary.test(prev)) && (!next || !/\s/.test(next));
+        let remaining = run;
+        while (canClose && remaining > 0) {
+          const top = stack[stack.length - 1]?.token;
+          if ((top !== "_" && top !== "__") || top.length > remaining) break;
+          stack.pop();
+          remaining -= top.length;
+        }
+        const atEnd = offset + i + run === block.length;
+        if (atEnd && canClose && remaining === 1 && stack[stack.length - 1]?.token === "__") {
+          // The first half of a closing double underscore has arrived.
+          result += "_";
+          stack.pop();
+        } else if (canOpen && remaining === run && run <= 3) {
+          if (run >= 2) stack.push({ token: "__", index: offset + i });
+          if (run % 2) stack.push({ token: "_", index: offset + i + run - 1 });
+        }
+        i += run;
         continue;
       }
 
@@ -269,8 +348,6 @@ function balanceTrailingInlineSyntax(block: string): string {
     offset += line.length + 1;
   }
 
-  let result = block;
-
   // If still inside inline code, close or trim dangling backticks first, then
   // fall through so any outer open emphasis (`**`, `*`, `~~`) also closes cleanly.
   if (inCodeTicks > 0) {
@@ -296,14 +373,16 @@ function balanceTrailingInlineSyntax(block: string): string {
     if (!trailing.trim()) {
       result = (result.slice(0, index) + trailing).trimEnd();
     } else {
-      result = `${result}${token}`;
+      // Markdown requires an underscore closer to touch the preceding text.
+      if (token === "_" || token === "__") result = result.trimEnd();
+      result += token;
     }
   }
 
   return result;
 }
 
-function findLastToken(stack: Array<{ token: "**" | "*" | "~~"; index: number }>, target: "**" | "*" | "~~"): number {
+function findLastToken(stack: Array<{ token: InlineToken; index: number }>, target: InlineToken): number {
   for (let i = stack.length - 1; i >= 0; i -= 1) {
     if (stack[i]!.token === target) return i;
   }
