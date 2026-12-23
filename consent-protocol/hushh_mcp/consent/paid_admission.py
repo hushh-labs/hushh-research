@@ -219,6 +219,7 @@ def _latest_external_grants(
         if scope and row_scope != scope:
             continue
 
+        key: tuple[Any, ...]
         if (
             row_metadata.get("commercial_required") is True
             and row.get("action") == "CONSENT_GRANTED"

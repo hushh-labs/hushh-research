@@ -23,7 +23,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal, cast
 
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
@@ -114,9 +114,9 @@ def _is_at_or_below(path: str, prefix: str) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _contract() -> dict:
+def _contract() -> dict[str, Any]:
     with _CONTRACT_PATH.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
+        return cast(dict[str, Any], json.load(handle))
 
 
 @lru_cache(maxsize=1)

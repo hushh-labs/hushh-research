@@ -10,6 +10,7 @@ identity and lifecycle field in :class:`ConsentExportAadV2`.
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 from typing import Any, Literal
@@ -17,7 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CONSENT_EXPORT_ENVELOPE_VERSION = 2
-CONSENT_EXPORT_PAYLOAD_ALGORITHM = "AES-256-GCM"
+CONSENT_EXPORT_PAYLOAD_ALGORITHM: Literal["AES-256-GCM"] = "AES-256-GCM"
 CONSENT_EXPORT_WRAPPING_ALGORITHM = "X25519-AES256-GCM"
 CONSENT_EXPORT_REFRESH_POLICIES = frozenset({"snapshot", "continuous_until_expiry"})
 
@@ -98,7 +99,7 @@ def digest_bytes(value: bytes) -> str:
 def decode_base64_strict(value: str) -> bytes:
     try:
         return base64.b64decode(str(value or ""), validate=True)
-    except (ValueError, base64.binascii.Error) as exc:
+    except (ValueError, binascii.Error) as exc:
         raise ValueError("invalid_base64_export_field") from exc
 
 
