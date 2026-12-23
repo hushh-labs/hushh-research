@@ -78,11 +78,13 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
   keeps the app's own text view. So does one from an older agent, or one over
   500,000 characters.
 - A formatted email is untrusted. It sits in a sandboxed frame without scripts, whose
-  content policy allows HTTPS pictures and nothing else. Links open outside the app
+  content policy lets it fetch nothing. Links open outside the app
   view. The markup goes to the owner's screen only, never to a model.
-- Pictures load when the email is opened, never while it is only reached for. They
-  come from the sender's server without a referrer, so a sender can still learn that
-  a picture was fetched. Pictures too small to see are removed first.
+- Pictures load when the email is opened, never while it is only reached for. The
+  owner's private agent fetches them, so the sender never sees the owner's address,
+  device or cookies. A sender can still learn that a picture was fetched, because
+  its address can be unique to one email. Pictures too small to see are removed
+  first. One that cannot be fetched shows its description.
 - Snooze hides a conversation in One until **Later today**, **Tomorrow**, **Next
   week** or a chosen time. It is one private Task, so it follows the owner to
   other devices and reminds them when it ends. Gmail is not changed and the first

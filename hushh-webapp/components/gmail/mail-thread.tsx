@@ -33,7 +33,7 @@ type Props = {
   keepOpen?: boolean;
   onReply?: (source: string) => void;
   /** Where the emails are read from. It must stay the same object between renders. */
-  mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document">;
+  mail?: Pick<typeof MailFollowupsService, "conversation" | "open" | "document" | "images">;
 };
 
 type Email = Pick<MailConversationPage["items"][number], "source" | "subject" | "sender" | "received_at"> &
@@ -67,6 +67,8 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
   const known = useRef<HTMLElement>(null);
   const seenAt = useRef<number | null>(null);
   const [heights] = useState(() => new Map<string, number>());
+  const [pictures] = useState(() => new Map<string, string>());
+  const onPictures = useCallback<Pictures["onPictures"]>((urls, arrived, signal) => void mail.images(urls, arrived, signal), [mail]);
 
   const readText = useCallback((from: string, signal: AbortSignal | null) => {
     if (!signal) return;
@@ -201,7 +203,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
               {[email.to ? `To ${toLine(email.to, address)}` : "", formatMailMoment(email.received_at ?? null)].filter(Boolean).join(" · ")}
             </p>
             {plainSubject(email.subject) !== plainSubject(title) ? <p className={styles.renamed}>{email.subject}</p> : null}
-            <Words source={email.source} heights={heights} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
+            <Words source={email.source} heights={heights} pictures={pictures} onPictures={onPictures} body={body} html={text?.state === "ready" ? text.html : email.html} state={text?.state} unreadable={email.unreadable}
               cut={text?.state === "ready" ? text.body_truncated : email.body_truncated}
               onRead={() => readText(email.source, lifetime.current)} />
             {(text?.state === "ready" ? text.files : email.files ?? []).map((name, at) => (
@@ -248,7 +250,7 @@ function Thread({ box, source, subject, sender, receivedAt, count = 1, marked, k
           {first?.state === "ready" ? (
             <div className={styles.message}>
               <p className={styles.quiet}>{formatMailMoment(receivedAt ?? null) ?? "\u00a0"}</p>
-              <Words source={source} heights={heights} body={first.body} html={first.html} state="ready" cut={first.body_truncated} onRead={() => undefined} />
+              <Words source={source} heights={heights} pictures={pictures} onPictures={onPictures} body={first.body} html={first.html} state="ready" cut={first.body_truncated} onRead={() => undefined} />
             </div>
           ) : <Waiting label="Loading conversation" />}
         </div>
@@ -322,8 +324,10 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
+type Pictures = Pick<Parameters<typeof MailEmailFrame>[0], "pictures" | "onPictures">;
+
 /** What the sender wrote, formatted as they sent it, with the history they quoted behind a button. */
-function Words({ source, heights, body, html, state, unreadable, cut, onRead }: {
+function Words({ source, heights, pictures, onPictures, body, html, state, unreadable, cut, onRead }: {
   source: string;
   heights: Map<string, number>;
   body?: string;
@@ -333,7 +337,7 @@ function Words({ source, heights, body, html, state, unreadable, cut, onRead }: 
   unreadable?: boolean;
   cut?: boolean;
   onRead: () => void;
-}) {
+} & Pictures) {
   const [quotedOpen, setQuotedOpen] = useState(false);
   const { fresh, quoted } = useMemo(() => splitQuotedHistory(readableEmailText(body ?? "")), [body]);
   const page = useMemo(() => (html ? emailPage(html, !quoted || quotedOpen) : null), [html, quoted, quotedOpen]);
@@ -344,7 +348,7 @@ function Words({ source, heights, body, html, state, unreadable, cut, onRead }: 
   }
   return (
     <>
-      {page ? <MailEmailFrame key={page.document} page={page.document} source={source} heights={heights} /> : fresh ? <div className={styles.words}><MailLinkedText text={fresh} /></div> : <p className={styles.quiet}>This email has no text.</p>}
+      {page ? <MailEmailFrame key={page.document} page={page.document} source={source} heights={heights} pictures={pictures} onPictures={onPictures} /> : fresh ? <div className={styles.words}><MailLinkedText text={fresh} /></div> : <p className={styles.quiet}>This email has no text.</p>}
       {quoted && (!page || page.quotes) ? (
         <button type="button" className={styles.link} aria-expanded={quotedOpen} onClick={() => setQuotedOpen(!quotedOpen)}>
           {quotedOpen ? "Hide quoted text" : "Show quoted text"}

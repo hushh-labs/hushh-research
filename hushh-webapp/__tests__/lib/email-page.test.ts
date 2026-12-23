@@ -16,7 +16,7 @@ it("keeps the sender's formatting, pictures and styles", () => {
   const doc = page('<style>td{color:red}</style><table bgcolor="#036"><tr><td><img src="http://a.test/logo.png" alt="Logo"></td></tr></table>')!;
   expect(doc.querySelector("table")!.getAttribute("bgcolor")).toBe("#036");
   expect(doc.documentElement.outerHTML).toContain("td{color:red}");
-  expect(doc.querySelector("img")!.getAttribute("src")).toBe("https://a.test/logo.png");
+  expect(doc.querySelector("img")!.getAttribute("data-picture")).toBe("https://a.test/logo.png");
 });
 
 it("puts its content policy before anything the sender wrote, and takes out whatever could act", () => {
@@ -35,7 +35,7 @@ it("puts its content policy before anything the sender wrote, and takes out what
 it("drops pictures nobody can see, and shows the description of one it cannot fetch", () => {
   const doc = page(`<b>Hi</b><img src="https://t.test/1" width="1" height="1"><img src="https://t.test/2" style="display:none">
     <img src="https://t.test/3" style="width:1px;height:1px"><img src="cid:logo" alt="Our logo"><img src="https://a.test/line" width="600" height="1" style="max-width:100%">`)!;
-  expect(Array.from(doc.querySelectorAll("img"), (image) => image.getAttribute("src"))).toEqual(["https://a.test/line"]);
+  expect(Array.from(doc.querySelectorAll("img"), (image) => image.getAttribute("data-picture"))).toEqual(["https://a.test/line"]);
   expect(doc.body.textContent).toContain("Our logo");
 });
 
@@ -44,4 +44,13 @@ it("folds the history the sender's mail app marked", () => {
   expect(emailPage(html, false)!.quotes).toBe(true);
   expect(page(html, false)!.body.textContent).not.toContain("Old");
   expect(page(html, true)!.body.textContent).toContain("Old");
+});
+
+it("leaves nothing in the email that could reach the sender", () => {
+  const doc = page(`<picture><source srcset="https://a.test/s"><img src="//a.test/a b.png?u=1" srcset="https://a.test/2x 2x"></picture>
+    <img src="data:image/png;base64,AA" data-picture="https://a.test/named"><table background="https://a.test/back"><tr><td>Hi</td></tr></table>`)!;
+  expect(doc.head.firstElementChild!.getAttribute("content")).toContain("img-src data:;");
+  expect(Array.from(doc.querySelectorAll("[data-picture]"), (node) => node.getAttribute("data-picture"))).toEqual(["https://a.test/a%20b.png?u=1"]);
+  expect(doc.querySelector("table")!.style.backgroundImage).toContain("https://a.test/back");
+  expect(doc.querySelector("source,[srcset],[background],img[src^=http]")).toBeNull();
 });
