@@ -21,6 +21,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
 import { connectorAccessPurpose, googleAccountAccessLabel, RECONNECT_NEEDED } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
+import { COMPACT_TOUCH_REACH, ROW_TOUCH_REACH } from "@/lib/ui/touch-reach";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
 export function PrivateOwnerConnectorsPanel(props: {
@@ -38,7 +39,9 @@ export function PrivateOwnerConnectorsPanel(props: {
   const [localSelection, setSelection] = useState<string | null>(null);
   const [refreshingGoogle, setRefreshingGoogle] = useState(false);
   const drawerScrollRef = useRef<HTMLDivElement | null>(null);
-  const selected = props.activeConnector !== undefined ? props.activeConnector : localSelection;
+  const requested = props.activeConnector !== undefined ? props.activeConnector : localSelection;
+  // Drive cards, the feed and older links name the catalog id; this panel lists it as "drive".
+  const selected = requested === "google_drive" ? "drive" : requested;
   useEffect(() => {
     if (props.surface === "profile" || !selected) return;
     drawerScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -133,6 +136,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                       <Button
                         variant="outline"
                         size="row"
+                        className={ROW_TOUCH_REACH}
                         disabled={disabled}
                         onClick={() => void google.run(entry.connector, false)}
                       >
@@ -142,6 +146,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                       <Button
                         variant="outline"
                         size="row"
+                        className={ROW_TOUCH_REACH}
                         disabled={disabled}
                         onClick={() => void (google.reconnectConnectorAccount ? google.reconnectConnectorAccount(entry.connector, account) : google.reconnectMailAccount(account))}
                       >
@@ -151,6 +156,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                       <Button
                         variant="outline"
                         size="row"
+                        className={ROW_TOUCH_REACH}
                         disabled={disabled}
                         aria-label={`Disconnect ${account.email || `${entry.label} account`}`}
                         onClick={() => google.requestDisconnect(entry.connector, account)}
@@ -171,6 +177,7 @@ export function PrivateOwnerConnectorsPanel(props: {
             <Button
               variant="default"
               size="compact"
+              className={COMPACT_TOUCH_REACH}
               data-testid={entry.connector === "gmail" ? "private-gmail-add-account" : `private-${entry.connector}-add-account`}
               data-connector-action="add-account"
               disabled={disabled}
@@ -180,7 +187,7 @@ export function PrivateOwnerConnectorsPanel(props: {
             </Button>
           ) : null}
           {entry.allowChanges && !allowChangesInPermissions ? (
-            <Button variant={entry.canAddAccount ? "outline" : "default"} size="compact" data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
+            <Button variant={entry.canAddAccount ? "outline" : "default"} size="compact" className={COMPACT_TOUCH_REACH} data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
               Allow changes
             </Button>
           ) : null}
@@ -189,6 +196,7 @@ export function PrivateOwnerConnectorsPanel(props: {
             <Button
               variant="default"
               size="compact"
+              className={COMPACT_TOUCH_REACH}
               data-connector-action="primary"
               disabled={disabled}
               onClick={() => void google.run(entry.connector, false)}
@@ -203,7 +211,7 @@ export function PrivateOwnerConnectorsPanel(props: {
           <div className="flex flex-wrap items-center gap-2">
             <p role="status" className="text-xs text-muted-foreground">{google.message}</p>
             {google.retrySignIn ? (
-              <Button variant="outline" size="compact" data-connector-action="retry" disabled={disabled} onClick={google.retrySignIn}>
+              <Button variant="outline" size="compact" className={COMPACT_TOUCH_REACH} data-connector-action="retry" disabled={disabled} onClick={google.retrySignIn}>
                 Try again
               </Button>
             ) : null}

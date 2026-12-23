@@ -225,7 +225,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
         </>
       ) : null}
       {needsConnection && onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
           {experience.status === "connect_required"
             ? `Connect ${drive ? "Drive" : "Gmail"}`
             : `Review ${drive ? "Drive" : "Gmail"} access`}
@@ -656,7 +656,7 @@ function CustomConnectorsCard({
       title="Your connectors"
       detail={experience.saved?.length ? undefined : "No custom connectors saved."}
       action={onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
           Open connectors
         </Button>
       ) : null}
