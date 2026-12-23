@@ -81,8 +81,10 @@ describe("incremental owner chat memory", () => {
     const again = runtime.trigger("remember");
     const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
     await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    // The owner's next message waits for this save, and must not add one of its own.
+    const settled = runtime.awaitSettled();
     release();
-    await again;
+    await Promise.all([again, settled]);
     expect(rewrite).toHaveBeenCalledOnce();
     // The reply never pays on its own: it goes with the owner's next words.
     await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "My sister is called Ana")] });
@@ -570,7 +572,7 @@ describe("paged memory (Confidential Sandbox)", () => {
       "Hata do ye memory se", "Don't forget my birthday, but forget my address"]],
     ["maybe", ["Delete that", "Remove that allergy", "Delete my address", "Delete my email address", "Delete my wife's email",
       "Get rid of my address", "Clear my address", "Purge my address", "Clear my preference for window seats", "Hata do"]],
-    [null, ["Don't forget my address", "Don’t you forget my address", "Never forget my birthday", "Don't let me forget to call mom",
+    [null, ["Delete the email that I sent yesterday", "Delete the expense that I added", "Did you forget my birthday?", "Don't forget my address", "Don’t you forget my address", "Never forget my birthday", "Don't let me forget to call mom",
       "I always forget my keys", "I forget what it's called", "Did I forget anything?", "Forget it",
       "Remove my name from the guest list", "Delete my last payment", "Delete my home address from the draft",
       "Delete that draft", "Delete my 3pm meeting", "Can you clear my doubt about recursion?",
