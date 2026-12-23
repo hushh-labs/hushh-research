@@ -402,7 +402,7 @@ describe("EmailDeliveryService", () => {
 
   it("maps reply-binding failures to local copy without echoing the server's detail", async () => {
     const cases = [
-      ["REPLY_SOURCE_CHANGED", "The original email or your Mail connection changed. Ask One to prepare the reply again."],
+      ["REPLY_SOURCE_CHANGED", "The original email or your Gmail connection changed. Ask One to prepare the reply again."],
       ["REPLY_SOURCE_REF_EXPIRED", "This reply expired. Ask One to prepare it again."],
     ] as const;
     for (const [code, message] of cases) {
@@ -432,7 +432,7 @@ describe("EmailDeliveryService", () => {
       }),
     ).rejects.toMatchObject<Partial<EmailDeliveryError>>({
       code: "GMAIL_SEND_PERMISSION_REQUIRED",
-      message: "Reconnect Mail to grant mail sending permission.",
+      message: "Reconnect Gmail to grant mail sending permission.",
     });
   });
 
@@ -452,7 +452,7 @@ describe("EmailDeliveryService", () => {
       }),
     ).rejects.toMatchObject<Partial<EmailDeliveryError>>({
       code: "GMAIL_SEND_DISABLED",
-      message: "Reconnect Mail to continue. Your draft is still here.",
+      message: "Reconnect Gmail to continue. Your draft is still here.",
       needsGmailReconnect: false,
       needsGmailSendingEnabled: true,
     });
@@ -498,7 +498,7 @@ describe("EmailDeliveryService", () => {
       expect((error as EmailDeliveryError).message).not.toContain("private provider detail");
       expect((error as EmailDeliveryError).message).toBe(
         reconnect
-          ? "Reconnect Mail to continue."
+          ? "Reconnect Gmail to continue."
           : status === 503
             ? "Mail could not be completed. Please review the draft and try again."
             : "Unlock your vault and try again.",

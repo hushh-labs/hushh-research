@@ -2728,8 +2728,12 @@ async function streamAgentChatAttempt(input: {
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
-          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({ nwsReport: null, plaidPosture: "" }))
-          : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({
+              nwsReport: null,
+              plaidPosture: "",
+              investorPersona: null,
+            }))
+          : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
       const [connectors, turnLocation, nativeFin] = await Promise.all([
         connectorProjection(),
         resolveTurnLocation(),
@@ -2787,7 +2791,10 @@ async function streamAgentChatAttempt(input: {
               ...(wireMediaAttachments.length ? { attachments: wireMediaAttachments } : {}),
             }),
         forwardedProps: {
-          ...connectors, timezone, turnLocation, communicationPreferences, screenContext: input.screenContext,
+          ...connectors, timezone, turnLocation, communicationPreferences,
+          screenContext: nativeFin.investorPersona
+            ? { ...(input.screenContext || {}), investor_persona: nativeFin.investorPersona }
+            : input.screenContext,
           specialistFocus: input.specialistFocus, mainChat: input.mainChat,
           emailDraftContract: 2,
           calendarReviewContract: 1,
@@ -2924,7 +2931,7 @@ async function streamAgentChatAttempt(input: {
     (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance") &&
     !input.consentContinuation && !input.financeShare && !input.feedAttention && !recovered
     ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
-    : Promise.resolve({ nwsReport: null, plaidPosture: "" });
+    : Promise.resolve({ nwsReport: null, plaidPosture: "", investorPersona: null });
   void initialConnectorProjection.catch(() => undefined);
   const availableActionIds = (() => {
     const screen = input.screenContext || {};
@@ -4535,10 +4542,13 @@ async function streamAgentChatAttempt(input: {
   });
   const unsubscribeReceiptReset = subscribeDurableOwnerReset(owner => { if (owner === input.userId) receiptReset = true; });
   try {
-    const [connectors, { nwsReport, plaidPosture }] = await Promise.all([
+    const [connectors, { nwsReport, plaidPosture, investorPersona }] = await Promise.all([
       initialConnectorProjection,
       financialProjection,
     ]);
+    const effectiveScreenContext = investorPersona
+      ? { ...(input.screenContext || {}), investor_persona: investorPersona }
+      : input.screenContext;
     assertTurnSessionCurrent();
     await runUntilTerminal({
       tools,
@@ -4568,7 +4578,7 @@ async function streamAgentChatAttempt(input: {
         ...(sharedWikiSession ? { wikiClientReady: true } : {}),
         ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),
         ...(accountContextEnabled ? { accountContextContract: ACCOUNT_CONTEXT_CONTRACT } : {}),
-        screenContext: input.screenContext,
+        screenContext: effectiveScreenContext,
         ...(input.consentContinuation ? { consentContinuation: input.consentContinuation } : {}),
         ...(input.connectorContinuation ? { connectorContinuation: input.connectorContinuation } : {}),
         ...(input.financeShare ? { financeShare: input.financeShare } : {}),
@@ -4656,7 +4666,7 @@ async function streamAgentChatAttempt(input: {
         context: [],
         forwardedProps: {
           timezone,
-          screenContext: input.screenContext,
+          screenContext: effectiveScreenContext,
           communicationPreferences,
           ...(sharedWikiSession ? { wikiClientReady: true } : {}),
           ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),
@@ -4733,7 +4743,7 @@ async function streamAgentChatAttempt(input: {
         context: [],
         forwardedProps: {
           timezone,
-          screenContext: input.screenContext,
+          screenContext: effectiveScreenContext,
           communicationPreferences,
           ...(sharedWikiSession ? { wikiClientReady: true } : {}),
           ...(turnWiki.wikiHotDigest ? { wikiHotDigest: turnWiki.wikiHotDigest } : {}),

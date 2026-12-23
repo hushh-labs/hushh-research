@@ -700,7 +700,7 @@ for (const width of [393, 1024, 1440]) {
       return [style.fontSize, style.lineHeight, style.fontWeight];
     });
     expect(headingType).toEqual(["16px", "22px", "600"]);
-    const connect = status.getByRole("button", { name: "Connect Mail" });
+    const connect = status.getByRole("button", { name: "Connect Gmail" });
     const geometry = await connect.evaluate(element => {
       const pill = element.querySelector<HTMLElement>("[data-slot=mail-action-pill]")!;
       const style = getComputedStyle(pill);
@@ -798,7 +798,7 @@ for (const width of [393, 1024, 1440]) {
     });
     expect(titleType).toEqual(["16px", "22px", "600"]);
     await expect(page.getByTestId("receipt-detail")).toBeVisible();
-    await expect(page.getByText("Saved receipt details are available. Reconnect Mail or sync again to load the original email and source evidence.")).toBeVisible();
+    await expect(page.getByText("Saved receipt details are available. Reconnect Gmail or sync again to load the original email and source evidence.")).toBeVisible();
     const detail = page.getByTestId("receipt-detail");
     const valueType = await detail.locator("dd").first().evaluate(element => {
       const style = getComputedStyle(element);
@@ -847,7 +847,7 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
   }));
   await page.goto("http://localhost/mail-workspace");
   await expect(page.getByRole("button", { name: "Skip Mail setup" })).toBeVisible();
-  await expect(page.getByText("You can connect Mail from setup whenever you are ready.")).toBeVisible();
+  await expect(page.getByText("You can connect Gmail from setup whenever you are ready.")).toBeVisible();
   await page.route("http://localhost/mail-skeleton", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
     body: `<!doctype html><html class="light" data-workspace="skeleton"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
