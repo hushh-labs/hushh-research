@@ -5,7 +5,6 @@ import {
   ArrowRightLeft,
   Check,
   CheckCircle2,
-  ChevronRight,
   Clock,
   FileText,
   Layers,
@@ -13,7 +12,6 @@ import {
   Mail,
   MoreHorizontal,
   PenLine,
-  TrendingUp,
   Workflow,
 } from "@/components/icons";
 import type { PointerEvent, ReactNode } from "react";
@@ -38,7 +36,6 @@ import {
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
-import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { mailAvatarIdentity, mailReceiverIdentity, type MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
 import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
@@ -532,37 +529,6 @@ function UpdateRow({
   );
 }
 
-function ReceiptUpdateRow({
-  update,
-  onOpen,
-}: {
-  update: ReceiptPriceUpdate;
-  onOpen: (findingId: string) => void;
-}) {
-  return (
-    <li className={styles.row} data-testid="receipt-update-row">
-      <span className={styles.rowIcon} aria-hidden="true">
-        <TrendingUp className="size-5" />
-      </span>
-      <div className={styles.rowText}>
-        <h3 className={styles.rowTitle}>{update.title}</h3>
-        <p className={styles.rowLine}>{update.line}</p>
-      </div>
-      <div className={styles.rowAction}>
-        <button
-          type="button"
-          className={styles.link}
-          onClick={() => onOpen(update.findingId)}
-          data-testid="open-in-receipts"
-        >
-          Open in Receipts
-          <ChevronRight aria-hidden="true" className="size-4" />
-        </button>
-      </div>
-    </li>
-  );
-}
-
 export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   banner?: OverviewBannerProps;
@@ -570,7 +536,6 @@ export type MailBriefSectionsProps = {
   mailboxes?: readonly ShortcutMailbox[];
   onCompose?: () => void;
   brief: BriefPart<MailBrief>;
-  receiptUpdates: ReceiptPriceUpdate[];
   mailboxAddress?: string | null;
   mailboxPortrait?: MailboxPortrait | null;
   /** The draft being prepared, by card key. Only one runs at a time. */
@@ -582,7 +547,6 @@ export type MailBriefSectionsProps = {
   onDraftIntent?: (request: DraftRequest) => void;
   /** The owner is reaching for a card's email; the private path reads it ahead. */
   onOpenIntent?: (sourceId: string) => void;
-  onOpenReceipt: (findingId: string) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
   onReconnect: () => void;
@@ -622,7 +586,7 @@ export function scanLine(brief: MailBrief): string {
 }
 
 export function MailBriefSections(props: MailBriefSectionsProps) {
-  const { brief, receiptUpdates } = props;
+  const { brief } = props;
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
@@ -643,7 +607,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
-  const updatesTotal = updates.length + receiptUpdates.length;
+  const updatesTotal = updates.length;
   const updatesVisible = Math.min(updatesShown, updatesTotal);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
@@ -747,13 +711,13 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
           </div>
 
           {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
-          {!briefFailure && ((briefLoading && !receiptUpdates.length) || (brief.data?.scanInProgress && !updates.length && !receiptUpdates.length)) ? (
+          {!briefFailure && (briefLoading || (brief.data?.scanInProgress && !updates.length)) ? (
             <p className={styles.state} role="status">Checking…</p>
           ) : null}
-          {briefFailure && brief.data?.scanInProgress && !updates.length && !receiptUpdates.length ? (
+          {briefFailure && brief.data?.scanInProgress && !updates.length ? (
             <SectionState failure={{ message: "Not checked yet.", action: "retry" }} {...state} />
           ) : null}
-          {(brief.data || receiptUpdates.length) && (updates.length || receiptUpdates.length) ? (
+          {brief.data && updates.length ? (
             <ul className={styles.panel} data-testid="updates-list">
               {updates.slice(0, updatesVisible).map((item) => (
                 <UpdateRow
@@ -766,9 +730,6 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   onDraftIntent={props.verifiedMailbox ? undefined : props.onDraftIntent}
                   {...(props.updateActions ? { onRemove: props.updateActions.remove } : {})}
                 />
-              ))}
-              {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (
-                <ReceiptUpdateRow key={update.findingId} update={update} onOpen={props.onOpenReceipt} />
               ))}
               {updatesTotal > UPDATES_PAGE_SIZE ? (
                 <li className={styles.pager} data-testid="updates-pager">
@@ -796,7 +757,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
               ) : null}
             </ul>
           ) : null}
-          {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length && !receiptUpdates.length ? (
+          {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("updates") && !updates.length ? (
             <SectionState {...state}>No changes to report.</SectionState>
           ) : null}
         </section>
