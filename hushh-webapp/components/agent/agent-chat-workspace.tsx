@@ -17,8 +17,15 @@ import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-c
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import { useChatMemory } from "@/lib/agent/use-chat-memory";
-import { MemoryRemovalNotice } from "@/components/agent/agent-memory-capture-status";
-import { memoryRemovalForAgent, sayMemoryRemovalsInChat, toastMemoryRemoval, type MemoryRemovalNote } from "@/lib/agent/memory-removal-receipt";
+import { MemoryRemovalLines } from "@/components/agent/agent-memory-capture-status";
+import {
+  isMemoryRemovalRunning,
+  memoryRemovalForAgent,
+  sayMemoryRemovalsInChat,
+  subscribeMemoryRemovalRunning,
+  toastMemoryRemoval,
+  type MemoryRemovalNote,
+} from "@/lib/agent/memory-removal-receipt";
 import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
@@ -837,7 +844,7 @@ import {
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
 import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
-import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   ChatTranscriptRowErrorBoundary,
@@ -3114,8 +3121,8 @@ export function AgentChatWorkspace({
   });
   const memoryRemovalNotes = useRef<MemoryRemovalNote[]>([]);
   const [memoryRemovalCount, setMemoryRemovalCount] = useState(0);
-  // Kept out of `messages`: code that looks for One's last reply must never find a notice.
-  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: (string | undefined)[] }>>([]);
+  // Kept out of `messages`: code that looks for One's last reply must never find one of these.
+  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: Set<string | undefined> }>>([]);
   useEffect(() => {
     const waiting = memoryRemovalNotes.current;
     const stop = sayMemoryRemovalsInChat((note) => {
@@ -3128,9 +3135,10 @@ export function AgentChatWorkspace({
   }, []);
   // Shown under One's reply, never in the middle of it.
   useEffect(() => {
-    if (isStreaming) return;
-    const last = messagesRef.current.at(-1);
-    const after = [last?.id, last?.serverMessageId]; // A history reload keeps only the second.
+    if (isStreaming || isLoadingHistory) return;
+    // Everything said so far, so the line keeps its place when the reply it followed is deleted
+    // or written again. A history reload keeps only the second id.
+    const after = new Set(messagesRef.current.flatMap((message) => [message.id, message.serverMessageId]));
     const shown = memoryRemovalNotes.current.splice(0).filter((note) => {
       if (note.conversationId === conversationId) return note.isCurrent();
       void toastMemoryRemoval(note);
@@ -3138,7 +3146,7 @@ export function AgentChatWorkspace({
     }).map((note) => ({ ...note, id: crypto.randomUUID(), after }));
     setShownMemoryRemovals((current) => current.length || shown.length
       ? [...current.filter((note) => note.conversationId === conversationId), ...shown] : current);
-  }, [conversationId, isStreaming, memoryRemovalCount]);
+  }, [conversationId, isLoadingHistory, isStreaming, memoryRemovalCount]);
   // The prompt the queue is running now: dequeued, its turn not yet ended.
   const runningPromptIdRef = useRef<string | null>(null);
   const operationQueueRef = useRef(
@@ -3311,7 +3319,11 @@ export function AgentChatWorkspace({
     : Boolean(commandPresentation?.active) || commandPresentation?.view.phase === "result");
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
-  const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
+  const isRemovingMemory = useSyncExternalStore(
+    subscribeMemoryRemovalRunning, () => isMemoryRemovalRunning(conversationId), () => false,
+  );
+  const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0 || isRemovingMemory;
+  const memoryStatusText = isRemovingMemory ? "Updating memory…" : isVisiblePkmMemoryWorking ? "Saving to Memory" : null;
   const appOpening = useAppOpening(
     isChatLoading || isStreaming || voiceActive || chatWake.isChecking ||
       chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "awake" ||
@@ -4009,7 +4021,7 @@ export function AgentChatWorkspace({
     if (isWritingResponse) return "Writing…";
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
-    if (isVisiblePkmMemoryWorking) return "Saving to Memory";
+    if (memoryStatusText) return memoryStatusText;
     if (finishingResponse) return "Finishing…";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${wakeStatus} · ${queuedPrompts.length} queued`;
@@ -4039,7 +4051,7 @@ export function AgentChatWorkspace({
     finishingResponse,
     isAgentWaking,
     chatWake.isChecking,
-    isVisiblePkmMemoryWorking,
+    memoryStatusText,
     emailDraftOpen,
     isPuppySurface,
     isToolWorking,
@@ -14921,11 +14933,18 @@ export function AgentChatWorkspace({
     liveNativeVisual,
   );
   const visibleMessageIds = visibleMessages.map((message) => message.id);
-  /** Under the message each notice followed, or at the end (null) when that message is gone. */
-  const renderMemoryRemovals = (messageId: string | null) => shownMemoryRemovals
+  /** With the message each line followed, or at the end (null) when there is none. */
+  const memoryRemovalsAfter = (messageId: string | null) => shownMemoryRemovals
     .filter((note) => note.conversationId === conversationId &&
-      (visibleMessageIds.findLast((id) => note.after.includes(id)) ?? null) === messageId)
-    .map((note) => <MemoryRemovalNotice key={note.id} text={note.text} failed={note.failed} />);
+      (visibleMessageIds.findLast((id) => note.after.has(id)) ?? null) === messageId);
+  /** One's words carry the line. An error, a card or the owner's own message cannot. */
+  const carriesMemoryRemovals = (message: AgentMessage) => message.role === "assistant" && message.status !== "error" &&
+    message.kind !== "selection" && !message.locationChatText && !redactedAnswerIds.has(message.id) &&
+    Boolean(message.text?.trim());
+  const renderMemoryRemovals = (messageId: string | null) => {
+    const lines = memoryRemovalsAfter(messageId);
+    return lines.length ? <OneChatBubble tone="assistant"><MemoryRemovalLines lines={lines} /></OneChatBubble> : null;
+  };
   const legacyLocationReviewAction = locationChatReviewEnabled && pendingSpecialistDirective
     ? locationReviewActionForLegacyDirective(pendingSpecialistDirective) : null;
   const latestLocationProposalMessageId = visibleMessages.findLast((message) => message.locationChatProposal)?.id;
@@ -17684,7 +17703,7 @@ export function AgentChatWorkspace({
                   activeToolCalls: headerToolCalls,
                   statusText,
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
-                  icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
+                  icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : undefined)}
                   id={agentHeaderStatusId} />
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
@@ -18437,6 +18456,7 @@ export function AgentChatWorkspace({
                         });
                       }}
                       driveMemoryReview={renderDriveMemoryReview(message)}
+                      memoryRemovals={carriesMemoryRemovals(message) ? memoryRemovalsAfter(message.id) : undefined}
                       onResendAttachment={
                         message.role === "user" && message.attachments?.length && !message.calendarMeeting && !message.attachments.some(item => item.name === "Meeting sources.txt")
                           ? (index, editedText) => resendTextAttachment(message, index, editedText)
@@ -19017,7 +19037,7 @@ export function AgentChatWorkspace({
                   {scheduleIsAnchored && scheduleReview?.assistantId === message.id
                     ? renderScheduleReview()
                     : null}
-                  {renderMemoryRemovals(message.id)}
+                  {carriesMemoryRemovals(message) ? null : renderMemoryRemovals(message.id)}
                 </ChatTranscriptRowErrorBoundary>
                 );
               })}
