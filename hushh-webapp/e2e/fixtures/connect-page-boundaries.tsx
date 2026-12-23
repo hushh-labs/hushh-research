@@ -29,12 +29,15 @@ const navigate = (href: string) => {
   document.body.dataset.navigationCount = String(request);
   const apply = () => {
     if (request !== navigationRequest) return;
+    document.body.dataset.navigationApplied = String(request);
     currentPath = destination.pathname;
     currentQuery = destination.search;
     routeListeners.forEach((listener) => listener());
   };
   const wait = delay("navigationMs", 0);
-  if (wait > 0) window.setTimeout(apply, wait);
+  if (dataset().holdNavigation === "1") {
+    window.addEventListener("fixture-release-navigation", apply, { once: true });
+  } else if (wait > 0) window.setTimeout(apply, wait);
   else apply();
 };
 const router = { replace: navigate, push: navigate, prefetch: noop, back: noop, refresh: noop };

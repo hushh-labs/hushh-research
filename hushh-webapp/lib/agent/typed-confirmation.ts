@@ -57,6 +57,7 @@ export const TAP_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   // Sign-in, connections to providers and OS prompts.
   "auth.sign_in_google",
   "auth.sign_in_apple",
+  "auth.sign_in_microsoft",
   "setup.connect_calendar",
   "setup.connect_gmail",
   "profile.gmail.connect",

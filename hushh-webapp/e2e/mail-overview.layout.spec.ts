@@ -27,7 +27,10 @@ async function sharedReadingGutter(page: Page): Promise<number> {
   );
 }
 
-for (const width of [360, 393, 430, 768, 1024, 1440]) {
+for (const width of [360, 393, 430, 768, 1024, 1440]) test.describe(() => {
+  // Phones and tablets are touched; desktops are pointed at.
+  const touch = width < 1024;
+  test.use({ hasTouch: touch });
   for (const theme of ["light", "dark"] as const) {
     for (const workspace of ["overview", "followups"] as const) {
       test(`Mail ${workspace} ${theme} at ${width}px uses the Mail agent column`, async ({ page }, testInfo) => {
@@ -74,7 +77,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(overviewPanel.getByTestId("attention-card").filter({ visible: true })).toHaveCount(2);
           await expect(page.getByTestId("show-all")).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
-          // Every control in the brief is a touch target that sits fully inside the frame.
+          // Every control in the brief sits fully inside the frame, at the full 44px
+          // touch size on phones and tablets and at least the compact 32px for a mouse.
           const frameBox = (await frame.boundingBox())!;
           const controls = await overviewPanel.getByRole("button").evaluateAll(elements =>
             elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => {
@@ -86,7 +90,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           for (const control of controls) {
             expect(control.right, control.name).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
-            if (width < 768 || !control.title) expect(control.height, control.name).toBeGreaterThanOrEqual(44);
+            if (width < 768 || !control.title) expect(control.height, control.name).toBeGreaterThanOrEqual(touch ? 44 : 32);
           }
           await expect(overviewPanel.getByRole("button", { name: "Review emails", exact: true })).toBeVisible();
           // Finding, writing and tracking mail belong to the Inbox.
@@ -117,7 +121,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       });
     }
   }
-}
+});
 
 // The fixed layer behind the top bar reaches past the search row's top. At rest it must not paint over it.
 for (const width of [390, 1280]) {
@@ -869,6 +873,10 @@ test("Shared Mail gives a sender one face on the row and in the details, beside 
 
 test("Mail avatar touch hold exposes identity after release in the details of a card", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Touch input uses Chromium DevTools");
+  // Touch is on before anything is measured: it also gives the toolbar above
+  // its full touch height, which moves the card down.
+  const input = await page.context().newCDPSession(page);
+  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   await openOverview(page, { width: 393, height: 852 });
   await page.getByTestId("attention-card").first().getByTestId("attention-open").click({ position: { x: 5, y: 5 } });
   const card = page.getByTestId("attention-detail");
@@ -876,8 +884,6 @@ test("Mail avatar touch hold exposes identity after release in the details of a 
   await expect(avatar).toBeVisible();
   await page.waitForTimeout(400);
   const box = (await avatar.boundingBox())!;
-  const input = await page.context().newCDPSession(page);
-  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 0 };
   await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
   const label = card.getByText("neha · neha@hushh.ai", { exact: true });

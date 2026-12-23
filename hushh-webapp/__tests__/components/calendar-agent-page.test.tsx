@@ -531,6 +531,18 @@ describe("CalendarAgentPage", () => {
     );
   });
 
+  it("stays connected and names the lapsed account while another account works", async () => {
+    const account = (account_id: string, connected: boolean) => ({ account_id, google_email: `${account_id}@example.com`, connected,
+      status: connected ? "connected" : "needs_reauth", access_level: "manage", calendar_list_access: true });
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "needs_reauth", scope_csv: "",
+      google_email: "default@example.com", accounts: [account("default", false), account("second", true)] });
+    render(<CalendarAgentPage journeyVariant="onboarding" onFinishSetup={vi.fn()} onSkipSetup={vi.fn()} />);
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByText("default@example.com needs reconnecting")).toBeTruthy();
+    expect(screen.queryByText("Reconnect needed")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reconnect|^Connect/ })).toBeNull();
+  });
+
   it.each([["workspace", false], ["onboarding", false], ["workspace", true], ["onboarding", true]] as const)("shows disconnected %s with correct native audit (native=%s)", async (journeyVariant, native) => {
     const routePresentation = vi.spyOn(calendarPresentation, "NativeCalendarRoute");
     mocks.native = native;

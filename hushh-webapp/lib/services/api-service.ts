@@ -1553,6 +1553,20 @@ export interface AccountPhoneTestStartResponse {
 }
 
 /**
+ * The web route's answer for a consent call the native plugin rejected: the server's own
+ * status and code, or 504 when no answer came back, so nobody mistakes "lost" for "refused".
+ */
+function nativeConsentFailure(error: unknown, context: string): Response {
+  const { message: text, code } = (error ?? {}) as { message?: unknown; code?: unknown };
+  const status = Number(/HTTP Error: ([45]\d{2})\b/.exec(String(text ?? ""))?.[1] ?? 504);
+  const { message } = sanitizeErrorMessage(error, status, context);
+  return new Response(
+    JSON.stringify({ error: message, ...(typeof code === "string" && code ? { code } : {}) }),
+    { status, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+/**
  * API Service for platform-aware API calls
  */
 /**
