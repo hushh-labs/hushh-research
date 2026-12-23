@@ -80,6 +80,25 @@ def receipt_source_key() -> bytes:
     ).derive(raw)
 
 
+def sealed_month(result: dict[str, Any], connection: PodReceiptConnection) -> dict[str, Any]:
+    """The month with every Gmail identifier sealed, as the Inbox seals its own."""
+    from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
+    from hushh_mcp.services.mail_source_identity import seal_source_id, thread_ref
+
+    place = {
+        "key": resolve_pod_log_key(),
+        "owner_user_id": connection.owner,
+        "account": connection.current().gmail_mailbox_id,
+    }
+    rows = []
+    for row in result["rows"]:
+        shown = {k: v for k, v in row.items() if k not in {"message_id", "thread_id"}}
+        shown["source"] = seal_source_id(message_id=row["message_id"], **place)
+        shown["thread_ref"] = thread_ref(thread_id=row["thread_id"], **place)
+        rows.append(shown)
+    return {**result, "rows": rows}
+
+
 def owner_receipt_model():
     from fastapi import HTTPException
 
@@ -96,17 +115,19 @@ def owner_receipt_model():
     return model
 
 
-def owner_receipt_service(connection: PodReceiptConnection, require_access: Any):
+def owner_receipt_service(
+    connection: PodReceiptConnection, require_access: Any, *, uses_model: bool = True
+):
     from hushh_mcp.services.gmail_live_receipts_service import GmailLiveReceiptsService
     from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
     revision = ai_selection_revision()
-    model = owner_receipt_model()
+    model = owner_receipt_model() if uses_model else None
 
     async def current():
         await require_access()
         connection.current()
-        if ai_selection_revision() != revision:
+        if uses_model and ai_selection_revision() != revision:
             raise GmailApiError(
                 "Your private agent model changed. Start a new scan.",
                 status_code=409,

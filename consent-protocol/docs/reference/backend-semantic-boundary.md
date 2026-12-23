@@ -51,6 +51,30 @@ Mail the mailbox filed under promotions, social or forums is settled as nothing 
 holds a word that may need the owner, a day still to come or another language. Rule
 answers pass the same validators as the model's.
 
+### Declared: the month's receipts added up by rules
+
+`hushh_mcp/services/mail_receipt_month.py` answers what the owner spent this month, above
+the Receipts list in Mail. No model is asked, so this too "decides instead" and its limits
+are strict. A payment or refund is added only when the email states one total and says, in
+its own words, that the owner paid it or got it back. A purchase that is not clear is
+counted apart, shown as not counted, and never guessed. Card bills, transfers, invoices,
+future payments and somebody else's payments are never spending. Two emails are one
+purchase only when they share an order, invoice, receipt or transaction number, or when one
+shop sends the same amount within two days in two different kinds of document. A purchase
+whose payment later failed or was cancelled is moved to not counted. When two emails may
+tell of the same money and neither says so, one is counted and the other is not counted.
+The owner can open the sum and see every email in it and every email not counted, with why.
+For an email not counted, the owner may say "I paid this" or "Not a cost". Only the owner's
+answer moves it. An amount the email states is offered, never assumed to be paid, and the
+owner types it when there is none. Answers are sealed in the browser and can be undone.
+The rules read mostly English, so a receipt in another language is usually left out.
+
+Most answers pass the receipt extractor's validators. `mail_receipt_forms.py` beside it reads
+the fixed statements big senders use, such as "You paid $12.00 USD to Oak Lane", where the
+adverts and small print around the statement do not matter. A payment service's email and
+the shop's own are one purchase when the shop says that service took the money. A log line
+records how many were counted and how many were not, with no email content.
+
 ## Visual Context
 
 Canonical visual owner: [consent-protocol](../README.md). Use that map for the top-down system view; this page is the narrower detail beneath it.

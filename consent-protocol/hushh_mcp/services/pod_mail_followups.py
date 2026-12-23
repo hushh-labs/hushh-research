@@ -134,7 +134,7 @@ class InboxFilters(BaseModel):
 class InboxPage(Selection):
     """One page of conversations. ``all`` with a query is search."""
 
-    folder: Literal["inbox", "important", "promotions", "sent", "all"]
+    folder: Literal["inbox", "important", "promotions", "receipts", "sent", "all"]
     query: str = Field(default="", max_length=512)
     filters: InboxFilters = Field(default_factory=InboxFilters)
     cursor: str | None = Field(default=None, min_length=16, max_length=2048)

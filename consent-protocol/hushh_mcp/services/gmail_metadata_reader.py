@@ -106,11 +106,17 @@ _CONVERSATION_BUDGET = 16 * 1024 * 1024
 # each instead of every header, so a few very long ones cannot cost the owner the page.
 _CONVERSATION_LEAN_BELOW = 8 * 1024 * 1024
 # The labels one message must carry to be in a folder. The first is the message that tells it.
+# What the Receipts list shows, and the same emails its month total is added up from.
+RECEIPTS_QUERY = (
+    "{category:purchases subject:receipt subject:invoice subject:order subject:payment "
+    "subject:refund filename:receipt filename:invoice} -in:sent -in:drafts"
+)
 _CONVERSATION_LABELS: dict[str, tuple[str, ...]] = {
     "inbox": ("INBOX",),
     "important": ("INBOX", "IMPORTANT"),
     "promotions": ("INBOX", "CATEGORY_PROMOTIONS"),
     "sent": ("SENT",),
+    "receipts": (),
     "all": (),
 }
 _ASKS_FOR_DRAFTS = re.compile(r"""(?<![\w-])(?:in|is|label):["'(]?drafts?\b""", re.IGNORECASE)
@@ -781,6 +787,8 @@ class GmailMetadataReader:
             params["labelIds"] = list(labels)
         if folder == "important":
             query = f"-category:promotions {query}"
+        elif folder == "receipts":
+            query = f"{RECEIPTS_QUERY} {query}"
         elif folder == "all" and not query:
             query = "-in:drafts"
         if asked := f"{filters} {query}".strip():
