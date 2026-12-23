@@ -50,6 +50,7 @@ def registry(monkeypatch):
 def _client(owner_id: str = "owner-a", log: FakeLog | None = None) -> TestClient:
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id="hushh-a",
         log=log or FakeLog(),
         require_access=AsyncMock(),
@@ -401,7 +402,7 @@ def _turn(**forwarded):
 
 def _owner():
     authority = SimpleNamespace(environment="uat", local_token=lambda claims: "local-token")
-    return SimpleNamespace(owner="owner-a", authority=authority, claims={})
+    return SimpleNamespace(owner="owner-a", authority=authority, claims={}, subject_id="tdv_a")
 
 
 async def test_location_conversation_requires_a_capable_owner_chat(monkeypatch):
