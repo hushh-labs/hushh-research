@@ -70,6 +70,7 @@
     "verify:accent-tokens": "node ./scripts/design/verify-accent-tokens.mjs",
     "verify:motion-tokens": "node ./scripts/design/verify-motion-tokens.mjs && node ./packages/morphy/scripts/generate-motion-tokens.mjs --check",
     "verify:docs": "node ./scripts/architecture/verify-docs.mjs",
+    "verify:dead-code": "node ./scripts/architecture/verify-dead-code.mjs && node --test ./scripts/architecture/verify-dead-code.test.mjs",
     "verify:surface-map": "node ./scripts/architecture/generate-surface-map.mjs --check",
     "sync:native-firebase-configs": "node ./scripts/native/sync-native-firebase-configs.mjs",
     "verify:capacitor:static": "node ./scripts/native/verify-native-static-parity.mjs && npm run verify:siri-action-contract",
@@ -146,7 +147,6 @@
   },
   "dependencies": {
     "@ag-ui/client": "1.0.4",
-    "@ag-ui/core": "1.0.4",
     "@base-ui/react": "^1.4.1",
     "@capacitor-firebase/analytics": "^8.2.0",
     "@capacitor-firebase/authentication": "^8.2.0",
@@ -165,7 +165,6 @@
     "@capacitor/share": "^8.0.1",
     "@googlemaps/js-api-loader": "^1.16.10",
     "@hpke/core": "1.9.0",
-    "@material/web": "^2.4.1",
     "@phosphor-icons/react": "^2.1.10",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-radio-group": "^1.3.8",

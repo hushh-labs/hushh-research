@@ -85,7 +85,15 @@ export default [
     },
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/ban-ts-comment": "warn",
+      "@typescript-eslint/ban-ts-comment": [
+        "error",
+        {
+          "ts-expect-error": "allow-with-description",
+          "ts-ignore": true,
+          "ts-nocheck": true,
+          "ts-check": false,
+        },
+      ],
       "@typescript-eslint/no-unused-vars": [
         "error",
         {
@@ -137,13 +145,6 @@ export default [
     files: ["*.config.ts", "*.config.js", "*.config.mjs"],
     rules: {
       "@typescript-eslint/no-require-imports": "off",
-    },
-  },
-  // Override: registry-owned vendor files (keep parity-safe without local lint edits)
-  {
-    files: ["components/ui/**/*.tsx"],
-    rules: {
-      "@typescript-eslint/no-unused-vars": "off",
     },
   },
   // Enforce design-system purity: base UI primitives must not import app, services, or app-ui.
@@ -280,7 +281,6 @@ export default [
       "lib/firebase/auth-context.tsx",
       "lib/vault/vault-context.tsx",
       "app/logout/**/*",
-      "components/exit-dialog.tsx",
     ],
     rules: {
       "no-restricted-globals": "off", // These files handle defensive storage cleanup on logout/exit
