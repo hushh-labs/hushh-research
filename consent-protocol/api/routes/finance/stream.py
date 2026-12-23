@@ -1264,21 +1264,16 @@ def _derive_fair_value(
             "target",
         ),
     )
-    val_rec = (
-        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
-    )
     gap_pct: float | None = None
     if current_price and current_price > 0 and target_price is not None and target_price > 0:
         gap_pct = ((target_price - current_price) / current_price) * 100.0
         score = _clamp(5.0 + (gap_pct / 4.0), 0.0, 10.0)
-    elif val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
-        return "Overvalued", 3.2, None
-    elif val_rec in {"hold", "fair", "fairly_valued", "neutral", "in_line"}:
-        return "Fairly Valued", 5.2, None
-    elif val_rec in {"undervalued", "buy", "strong_buy", "accumulate", "bullish"}:
-        return "Undervalued", 6.8, None
     else:
         return "Unavailable", None, None
+
+    val_rec = (
+        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
+    )
 
     if val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
         score = min(score, 3.6)
@@ -1624,14 +1619,13 @@ async def _load_stream_committee_dossier(
                 rounded_chg = round(float(live_chg), 4)
                 merged_quote["change_percent_today"] = rounded_chg
                 merged_quote["change_pct"] = rounded_chg
-            live_as_of = (
-                live_public_quote.get("quoted_at")
-                or live_public_quote.get("fetched_at")
-                or _now_utc_iso()
-            )
-            merged_quote["as_of"] = str(live_as_of)[:40]
-            merged_quote["observed_at"] = str(live_as_of)[:40]
-            merged_quote["source"] = str(live_public_quote.get("source") or "public_market_quotes")
+            live_as_of = live_public_quote.get("quoted_at") or live_public_quote.get("fetched_at")
+            if live_as_of:
+                merged_quote["as_of"] = str(live_as_of)[:40]
+                merged_quote["observed_at"] = str(live_as_of)[:40]
+            live_source = str(live_public_quote.get("source") or "").strip()
+            if live_source:
+                merged_quote["source"] = live_source
             if live_public_quote.get("currency"):
                 merged_quote["currency"] = str(live_public_quote["currency"]).strip().upper()[:8]
             if live_public_quote.get("market_state"):
@@ -1926,20 +1920,16 @@ def _insights_from_stream_committee(
         ):
             market_snapshot_raw["change_pct"] = market_snapshot_raw["change_percent_today"]
         if not market_snapshot_raw.get("observed_at"):
-            fallback_obs = (
-                market_snapshot_raw.get("as_of")
-                or market_snapshot_raw.get("quoted_at")
-                or _now_utc_iso()
-            )
-            market_snapshot_raw["observed_at"] = str(fallback_obs)[:40]
-        if not market_snapshot_raw.get("source"):
-            market_snapshot_raw["source"] = "public_market_quotes"
+            upstream_obs = market_snapshot_raw.get("as_of") or market_snapshot_raw.get("quoted_at")
+            if upstream_obs:
+                market_snapshot_raw["observed_at"] = str(upstream_obs)[:40]
+    quote_source = str(quote.get("source") or "").strip() if quote else ""
     valuation = ValuationInsight(
         summary=str(r1_val.get("summary") or val_p.get("summary") or ""),
         valuation_metrics=val_metrics,
         peer_comparison={sym: dict(data) for sym, data in peer_quotes.items()},
         price_targets=price_targets,
-        sources=[str(quote.get("source") or "Market Data")] if quote else [],
+        sources=[quote_source] if quote_source else [],
         confidence=_conf(val_p),
         recommendation=val_rec,
         market_snapshot=market_snapshot_raw,

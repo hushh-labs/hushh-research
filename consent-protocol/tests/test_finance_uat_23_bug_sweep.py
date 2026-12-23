@@ -7,7 +7,11 @@ from __future__ import annotations
 import pytest
 
 from api.routes.finance.market_insights import _normalize_market_news_rows
-from api.routes.finance.stream import _build_canonical_portfolio_context, _clean_display_text
+from api.routes.finance.stream import (
+    _build_canonical_portfolio_context,
+    _clean_display_text,
+    _insights_from_stream_committee,
+)
 from api.routes.market_quotes import _render_monogram_logo_svg
 from hushh_mcp.agents.finance.stock_committee_adk import normalize_risk_profile
 from hushh_mcp.one_adk import finance_market_tools as market_tools
@@ -346,3 +350,30 @@ async def test_bug23c_profile_discovery_disabled_returns_200_instead_of_404(
     monkeypatch.setattr(profile_discovery, "_service", lambda: _DisabledService())
     result = await profile_discovery.get_profile_discovery(firebase_uid="uid_test")
     assert result == {"job": None, "enabled": False}
+
+
+def test_stream_insights_never_fabricate_missing_market_metadata() -> None:
+    _, _, valuation_missing = _insights_from_stream_committee(
+        committee_payload={"pillars": []},
+        dossier={"quote": {"price": 188.63}},
+    )
+    assert valuation_missing.market_snapshot is not None
+    assert valuation_missing.market_snapshot["last_price"] == 188.63
+    assert "observed_at" not in valuation_missing.market_snapshot
+    assert "source" not in valuation_missing.market_snapshot
+    assert valuation_missing.sources == []
+
+    _, _, valuation_present = _insights_from_stream_committee(
+        committee_payload={"pillars": []},
+        dossier={
+            "quote": {
+                "price": 188.63,
+                "quoted_at": "2026-12-23T15:30:00Z",
+                "source": "finnhub",
+            }
+        },
+    )
+    assert valuation_present.market_snapshot is not None
+    assert valuation_present.market_snapshot["observed_at"] == "2026-12-23T15:30:00Z"
+    assert valuation_present.market_snapshot["source"] == "finnhub"
+    assert valuation_present.sources == ["finnhub"]

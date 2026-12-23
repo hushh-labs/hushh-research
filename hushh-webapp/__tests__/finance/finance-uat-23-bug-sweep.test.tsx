@@ -9,6 +9,10 @@ import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import { localCompanyMark } from "@/lib/finance/company-mark";
 import { classifyConcentration } from "@/lib/finance/portfolio-performance";
+import {
+  extractDebatePortfolioContext,
+  inferRiskProfileFromPortfolioContext,
+} from "@/lib/finance/prepare-stock-debate";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
 
 describe("UAT 23-bug Finance & One Chat regression sweep", () => {
@@ -139,5 +143,76 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
     ].join("\n");
     const listExport = extractStructuredChatExport(multiSectionList);
     expect(listExport?.title).toBe("Apple (AAPL) & NVIDIA (NVDA)");
+  });
+
+  it("Review hardening: respects asset class (80% bonds != aggressive) and full weights across 200 holdings", () => {
+    const bondHeavy = extractDebatePortfolioContext("owner-bonds", {
+      total_value: 100_000,
+      cash_balance: 0,
+      holdings: [
+        { symbol: "BND", name: "Vanguard Total Bond Market ETF", market_value: 80_000, asset_type: "fixed_income" },
+        { symbol: "VTI", name: "Vanguard Total Stock Market ETF", market_value: 20_000, asset_type: "equity" },
+      ],
+    });
+    expect(bondHeavy).not.toBeNull();
+    expect(inferRiskProfileFromPortfolioContext(bondHeavy!)).toBe("conservative");
+
+    const twoHundredEquities = extractDebatePortfolioContext("owner-200", {
+      total_value: 200_000,
+      cash_balance: 0,
+      holdings: Array.from({ length: 200 }, (_, i) => ({
+        symbol: `EQ${i + 1}`,
+        name: `Equity ${i + 1}`,
+        market_value: 1_000,
+        asset_type: "equity",
+      })),
+    });
+    expect(twoHundredEquities).not.toBeNull();
+    expect((twoHundredEquities!.holdings as unknown[]).length).toBe(64);
+    const snap = (twoHundredEquities!.debate_context as Record<string, Record<string, unknown>>).portfolio_snapshot;
+    expect(snap?.equity_allocation_pct).toBe(100);
+    expect(inferRiskProfileFromPortfolioContext(twoHundredEquities!)).toBe("aggressive");
+  });
+
+  it("Review hardening: finance.set_price_alert preserves non-USD currencies (GBP, EUR, INR)", async () => {
+    const onFollowUpPrompt = vi.fn();
+    const gbpSurface: A2uiSurface = {
+      surfaceId: "stock_azn_1",
+      catalogId: "one.a2ui.v1",
+      rootId: "root",
+      components: new Map(),
+      dataModel: { currency: "GBP" },
+    };
+    await dispatchA2uiSurfaceIntent({
+      intent: "finance.set_price_alert:AZN.L:112.40",
+      surfaceId: gbpSurface.surfaceId,
+      surface: gbpSurface,
+      onFollowUpPrompt,
+    });
+    expect(onFollowUpPrompt).toHaveBeenLastCalledWith(
+      "Set a daily price alert to notify me if AZN.L drops to £112.40.",
+    );
+
+    const eurSurface: A2uiSurface = { ...gbpSurface, surfaceId: "stock_asml_1", dataModel: { currency: "EUR" } };
+    await dispatchA2uiSurfaceIntent({
+      intent: "finance.set_price_alert:ASML.AS:725.00",
+      surfaceId: eurSurface.surfaceId,
+      surface: eurSurface,
+      onFollowUpPrompt,
+    });
+    expect(onFollowUpPrompt).toHaveBeenLastCalledWith(
+      "Set a daily price alert to notify me if ASML.AS drops to €725.00.",
+    );
+
+    const inrSurface: A2uiSurface = { ...gbpSurface, surfaceId: "stock_rel_1", dataModel: { currency: "INR" } };
+    await dispatchA2uiSurfaceIntent({
+      intent: "finance.set_price_alert:RELIANCE.NS:1300.50",
+      surfaceId: inrSurface.surfaceId,
+      surface: inrSurface,
+      onFollowUpPrompt,
+    });
+    expect(onFollowUpPrompt).toHaveBeenLastCalledWith(
+      "Set a daily price alert to notify me if RELIANCE.NS drops to ₹1,300.50.",
+    );
   });
 });
