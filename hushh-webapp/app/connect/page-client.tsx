@@ -624,6 +624,7 @@ export default function ConnectPageClient() {
       new URLSearchParams(window.location.search).get(CONNECT_SURFACE_PARAM),
     )) return;
     if (
+      requestedSurfaceTimerRef.current !== null &&
       requestedSurfaceRef.current !== null &&
       routeSurface !== requestedSurfaceRef.current
     ) {
@@ -1674,15 +1675,20 @@ export default function ConnectPageClient() {
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
       const committedSurface = requestedSurfaceRef.current ?? routeSurface;
-      if (next === committedSurface && next === surface) return;
+      // Selection changes at swipe snap, before the route commit. A late
+      // reverse swipe must supersede the prior request even when the visible
+      // pane and the last acknowledged URL already agree.
+      const canRetry = requestedSurfaceTimerRef.current === null && next !== routeSurface;
+      if (!canRetry && next === committedSurface && next === surface) return;
       requestedSurfaceRef.current = next;
       if (requestedSurfaceTimerRef.current !== null) {
         window.clearTimeout(requestedSurfaceTimerRef.current);
         requestedSurfaceTimerRef.current = null;
       }
       if (typeof window !== "undefined") {
+        // End stale-echo suppression, but retain the submitted destination
+        // until the route acknowledges it or another selection supersedes it.
         requestedSurfaceTimerRef.current = window.setTimeout(() => {
-          requestedSurfaceRef.current = null;
           requestedSurfaceTimerRef.current = null;
         }, 1200);
       }
