@@ -2,6 +2,7 @@
 
 import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
+import { formatAttachmentBytes } from "@/lib/direct-messages/media-links-docs";
 import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
@@ -384,9 +385,9 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
         </DialogContent>
       </Dialog>
     </> : <><div className={styles.fileMessageCard}>
-      {attachment.kind === "video" ? <Play className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
+      {attachment.kind === "video" ? null : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
-        <span>{attachment.size < 1024 * 1024 ? `${(attachment.size / 1024).toFixed(1)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {typeLabel}</span></div>
+        <span>{formatAttachmentBytes(attachment.size) || "0 B"} · {typeLabel}</span></div>
       <button type="button" disabled={!admitted || opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
         {opening ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileActionIcon className="h-5 w-5" aria-hidden="true" />}
       </button>
@@ -428,7 +429,18 @@ function conversationPreview(conversation: InboxConversation): string {
     return "Answered request";
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
-  const preview = `${prefix}${walletMessagePreview(latest.content) || (latest.attachment ? latest.attachment.kind[0]!.toUpperCase() + latest.attachment.kind.slice(1) : "")}`.replace(/\s+/g, " ").trim();
+  const bodyPreview =
+    walletMessagePreview(latest.content) ||
+    (latest.attachment
+      ? latest.attachment.kind === "photo"
+        ? "Photo"
+        : latest.attachment.kind === "video"
+          ? "Video"
+          : latest.attachment.kind === "audio"
+            ? "Voice message"
+            : latest.attachment.name || "Document"
+      : "Attachment");
+  const preview = `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
   const maxLength = 88;
   return preview.length > maxLength
     ? `${preview.slice(0, maxLength - 1).trimEnd()}…`
@@ -3683,7 +3695,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     key={opening?.sequence ?? 0}
                                     side="top"
                                     align={message.senderIsViewer ? "end" : "start"}
-                                    collisionPadding={12}
+                                    collisionPadding={{ top: 16, right: 12, bottom: 132, left: 12 }}
                                     className={styles.messageMenu}
                                     onCloseAutoFocus={(event) => {
                                       // Settle the menu before handing focus to another surface.
@@ -3908,7 +3920,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         // Selected encrypted media stays local until Send; blob URLs cannot use the image optimizer.
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={selectedPhotoUrl} alt="Photo ready to send" />
-                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name} · ${(attachment.size / 1024 / 1024).toFixed(1)} MB`}</span>}
+                      ) : attachment.type.startsWith("image/") ? <span>Preparing photo…</span> : <span title={attachment.type === "audio/wav" ? undefined : attachment.name}>{attachment.type === "audio/wav" ? "Voice message" : `${attachment.name}${formatAttachmentBytes(attachment.size) ? ` · ${formatAttachmentBytes(attachment.size)}` : ""}`}</span>}
                       <button type="button" aria-label="Remove attachment" disabled={sending || hasUnconfirmedSend} onClick={() => {
                         if (sendingSelections.current.has(draftScope) || sendAttempts.current.get(draftScope)?.unconfirmed) return;
                         attachmentDrafts.current.delete(draftScope); setAttachment(null);
