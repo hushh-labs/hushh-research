@@ -68,8 +68,9 @@ async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_we
     graph = build_kai_stock_committee_agent(ticker="TSLA", risk_profile="conservative")
     round1_agents = graph.sub_agents[0].sub_agents
     for specialist in round1_agents:
-        assert specialist.model == "gemini-4-hydrogen"
-        # gemini-4-hydrogen drops unsupported temperature and uses thinking_config cleanly.
+        # "gemini-default" follows the lane's managed fleet model.
+        assert specialist.model == constants_mod.GEMINI_MODEL
+        # Current fleet models drop unsupported temperature and use thinking_config cleanly.
         assert getattr(specialist.generate_content_config, "temperature", None) is None
 
     # HUSSH_GEMINI_TEXT_MODEL fleet switch routes cleanly through "gemini-default" -> constants.GEMINI_MODEL.
