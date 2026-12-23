@@ -265,6 +265,33 @@ class PublishTests(unittest.TestCase):
         self.assertIn("2026-12-18T12:00:00Z", plan.body)
         self.assertTrue(plan.changes)
 
+    def test_hand_written_plans_survive_a_ring_update(self) -> None:
+        row = "| Launch | `26.12.9` | `3/5` | Production frozen until all connectors pass |"
+        body = _body()
+        start = body.index(sync.PLANS_HEADING)
+        end = body.index("\n## ", start)
+        edited = f"{body[:start]}{sync.PLANS_HEADING}\n\n{row}\n{body[end:]}"
+
+        plan = sync.plan_publish(edited, _lanes(), FakeGit(), now="2026-12-18T12:00:00Z")
+
+        assert plan.body is not None
+        self.assertEqual(_rings(plan.body)["production"]["web_revision"], "web-prod-2")
+        self.assertIn(row, plan.body)
+        self.assertEqual(plan.body.count(sync.PLANS_HEADING), 1)
+        self.assertIn("Operator prose.", plan.body)
+        again = sync.plan_publish(plan.body, _lanes(), FakeGit(), now="2026-12-18T18:00:00Z")
+        self.assertIsNone(again.body)
+
+    def test_version_comes_from_the_branch_the_board_links(self) -> None:
+        class BranchGit(FakeGit):
+            def version_at(self, sha: str) -> str | None:
+                return {SHA_MAIN: "26.12.5", SHA_UAT: "26.12.8"}.get(sha)
+
+        url = "https://github.com/hushh-labs/hushh-research/blob/{}/config/release-version.json"
+        for link, expected in ((url.format("uat"), "26.12.8"), (url.format("main"), "26.12.5"), ("", "26.12.5")):
+            merged, _ = sync.merge_live_state({"rings": [], "canonical_version_url": link}, {}, BranchGit())
+            self.assertEqual(merged["canonical_version"], expected, link)
+
     def test_operator_status_survives_only_while_revisions_are_unchanged(self) -> None:
         first = sync.plan_publish(
             _body(), _lanes(), FakeGit(), now="2026-12-18T12:00:00Z"

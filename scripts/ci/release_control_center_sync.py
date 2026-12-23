@@ -56,6 +56,7 @@ SHORT_SHA_LEN = 10
 DEFAULT_ISSUE = 10174
 DEFAULT_REPO = "hushh-labs/hushh-research"
 RING_HEADING = "## 1. Live Environment Ring Matrix"
+PLANS_HEADING = "## 3. Active Milestone Initiatives (Project 79)"
 
 # Lane name -> Cloud Run project, region and the protected branch it serves.
 LANES: dict[str, dict[str, str]] = {
@@ -381,6 +382,29 @@ def extract_operator_notice(body: str) -> str:
     return "\n".join(lines[start:end]).strip()
 
 
+def keep_operator_plans(rendered: str, current: str) -> str:
+    """Keep the hand-written plans section. This sync only owns measured facts."""
+
+    def section(body: str) -> tuple[int, int] | None:
+        start = body.find(f"{PLANS_HEADING}\n")
+        end = body.find("\n## ", start + 1) if start >= 0 else -1
+        return (start, end) if end > start else None
+
+    old, new = section(current), section(rendered)
+    if old is None or new is None:
+        return rendered
+    return rendered[: new[0]] + current[old[0] : old[1]] + rendered[new[1] :]
+
+
+def version_branch(snapshot: Mapping[str, Any]) -> str:
+    """The branch the board links its version to. Main when the link names none."""
+    match = re.search(
+        r"/blob/(main|uat|dev)/config/release-version\.json$",
+        str(snapshot.get("canonical_version_url") or ""),
+    )
+    return match.group(1) if match else "main"
+
+
 def _short(sha: str) -> str:
     return sha[:SHORT_SHA_LEN]
 
@@ -503,9 +527,9 @@ def merge_live_state(
         if revisions_changed or not prior_status or prior_status in DERIVED_STATUSES:
             ring["status"] = rvc.classify_ring_status({**ring, "status": None})
 
-    main_head = git.branch_head("main")
-    if main_head:
-        canonical = git.version_at(main_head)
+    version_head = git.branch_head(version_branch(new))
+    if version_head:
+        canonical = git.version_at(version_head)
         if canonical:
             new["canonical_version"] = canonical
 
@@ -598,7 +622,7 @@ def plan_publish(
         "db_schema_basis": "highest release migration in the serving backend commit",
     }
     return PublishPlan(
-        rvc.render_control_center_markdown(merged),
+        keep_operator_plans(rvc.render_control_center_markdown(merged), current_body),
         ring_changes(snapshot, merged),
         notes,
     )
