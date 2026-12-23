@@ -143,7 +143,7 @@ const VAULT_EXPLAINER_SCREENS: [ExplainerScreen, ...ExplainerScreen[]] = [
     id: "who",
     icon: Eye,
     title: "Only you can open it",
-    body: "The key is made on this device and never leaves it. We cannot see inside — not even us.",
+    body: "The key is made on this device and never leaves it. No one else can see inside, not even us.",
     action: "Next",
   },
   {

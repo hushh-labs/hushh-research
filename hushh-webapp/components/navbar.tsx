@@ -421,6 +421,20 @@ export const Navbar = ({
   }, [bottomNavScope, pendingTarget, navOptions]);
   const activeNav = (optimisticNav ?? routeActiveNav) as AppBottomNavKey;
 
+  // Tabs that are already mounted swap on touch-down. Anything that loads a
+  // route or may ask a question first waits for the completed tap.
+  const swapsOnPress = (value: string) => {
+    if (
+      !onRetainedPrimaryTab ||
+      busyOperations["portfolio_save"] ||
+      busyOperations["portfolio_review_active"]
+    ) {
+      return false;
+    }
+    const action = resolveBottomNavAction(value as AppBottomNavKey, "one");
+    return action.type === "route" && retainedTabRouteSet.has(action.href);
+  };
+
   const navigateTo = (value: string) => {
     if (busyOperations["portfolio_save"]) {
       toast.info("Saving to vault. Please wait until encryption completes.");
@@ -537,7 +551,7 @@ export const Navbar = ({
           )}
           ref={pillRef}
         >
-          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} />
+          <BottomNavigationSurface native={nativeNavigation} value={activeNav} options={navOptions} onValueChange={navigateTo} selectOnPress={swapsOnPress} />
         </div>
       </div>
     </nav>
