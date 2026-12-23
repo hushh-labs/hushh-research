@@ -504,6 +504,43 @@ async def test_a_schedule_stopped_before_gmail_waits_for_a_new_yes(gmail, client
     assert len(gmail.sent) == 1
 
 
+async def test_a_schedule_resumed_after_its_time_frees_the_draft(gmail, client, agent):
+    task = _schedule(client, agent, _card(client, KEY, BOX)).json()
+
+    def control(operation: str, revision: int) -> httpx.Response:
+        body = {"schedule_id": task["id"], "revision": revision, "operation": operation}
+        confirmed = {"confirmed": True} if operation == "resume" else {}
+        return client.post(f"{TASKS}/control", headers=SESSION, json=body | confirmed)
+
+    paused = control("pause", task["revision"])
+    assert paused.json()["state"] == "paused", paused.text
+    agent.now = task["next_run_at"] + 60
+    resumed = control("resume", paused.json()["revision"])
+    if resumed.status_code == 200:
+        again = client.get(TASKS, headers=SESSION).json()["tasks"][0]
+        assert (await agent.due(again))["state"] == "needs_review"
+    assert gmail.sent == []
+    assert _tap_send(client, _card(client, KEY, BOX)).status_code == 200
+    assert len(gmail.sent) == 1
+
+
+async def test_a_saved_draft_cannot_go_out_beside_its_scheduled_copy(gmail, client, agent):
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services.pod_action_proposals import DraftAlreadyHandled, pod_action_proposals
+    from hushh_mcp.services.pod_gmail_mailbox import KIND, PodGmailMailboxActions
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    _scheduled(client, agent, mailbox=None)
+    saved = await PodGmailMailboxActions(h.OWNER_UID).propose_prepared_draft(
+        user_id=h.OWNER_UID, draft_payload=DRAFT, draft_id="gmaildraft1"
+    )
+    assert saved["action"] == "send_draft"
+    with pytest.raises(DraftAlreadyHandled):
+        await pod_action_proposals().claim(
+            proposal_id=saved["proposal_id"], owner_id=h.OWNER_UID, kind=KIND
+        )
+
+
 async def test_a_send_that_slips_in_while_scheduling_still_goes_out_once(
     gmail, client, agent, monkeypatch
 ):

@@ -199,6 +199,7 @@ class ScheduledMailFollowup:
         held = "held" in terms
         due = terms["due"] if held else terms["request"]["due"]
         if row["repeat"] != "once" or row["first_run_at"] != due or row["next_run_at"] != due:
+            await self.release(terms)
             return "needs_review"
         if held:
             return await self._send_approved(lease, terms)
