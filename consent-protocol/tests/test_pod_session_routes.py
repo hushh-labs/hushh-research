@@ -1040,6 +1040,21 @@ async def test_work_that_starts_just_after_the_revoke_ends_at_once(pod):
             await run_until_revoked("tdv_lost", asyncio.sleep(30))
 
 
+async def test_stop_after_a_finished_step_does_not_doubt_it(pod, monkeypatch):
+    import asyncio
+
+    turns = _Turns(pod, monkeypatch, thinks_after_first=True)
+    turns.release.set()
+    session = _admit(pod["client"], Subject("tdv_stop", "web"))
+    async with turns.http() as http:
+        reply = turns.send(http, session, "a")
+        await asyncio.wait_for(turns.thinking.wait(), 10)
+        stop = await http.post("/api/one/pod/agent-chat/runs/a/stop", headers=_auth(session))
+        assert stop.json()["stopped"] is True
+        assert "stepMayHaveFinished" not in stop.json()
+        await asyncio.wait_for(reply, 10)
+
+
 async def test_revoking_a_device_ends_its_voice_session(pod, monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
@@ -1085,6 +1100,46 @@ async def test_revoking_a_device_ends_its_voice_session(pod, monkeypatch):
     late = socket()
     await pod_live_direct.pod_live_direct_websocket(late)
     late.accept.assert_not_awaited()
+
+
+@pytest.mark.parametrize("late", ["ignores_cancel", "thread"])
+async def test_after_stop_no_step_starts_nothing_is_saved_and_the_answer_is_honest(
+    pod, monkeypatch, late
+):
+    """The first step already left and finishes anyway, as a sent request would."""
+    import asyncio
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+
+    turns = _Turns(pod, monkeypatch, late=late)
+    session = _admit(pod["client"], Subject("tdv_stop", "web"))
+    async with turns.http() as http:
+        reply = turns.send(http, session, "a")
+        await asyncio.wait_for(turns.entered["a"].wait(), 10)
+        stop = await http.post("/api/one/pod/agent-chat/runs/a/stop", headers=_auth(session))
+        assert stop.json() == {
+            "stopped": True,
+            "returned": [],
+            "reason": "cancelled",
+            "stepMayHaveFinished": True,
+        }
+        ended = await asyncio.wait_for(reply, 10)
+    assert ended.content.endswith(b"event: done\ndata: {}\n\n")
+    if late == "thread":
+        # Stop has answered and the thread is still running. Let it finish now.
+        assert not turns.thread_done.is_set()
+        turns.thread_release.set()
+        assert await asyncio.to_thread(turns.thread_done.wait, 5)
+        await asyncio.sleep(0.1)
+    assert turns.started == ["a:first"]
+    with bind_request_chat_key(RequestChatKey(b"c" * 32)):
+        saved = await PodChatContext(_auth(session)["Authorization"]).sessions.get_session(
+            app_name=ONE_APP_NAME, user_id=USER, session_id="a"
+        )
+    text = saved.model_dump_json()
+    assert "Do both steps" in text and "LATE-RESULT" not in text
 
 
 def test_the_wall_passes_the_app_surface_and_walls_the_rest(pod):

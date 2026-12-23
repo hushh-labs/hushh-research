@@ -629,6 +629,7 @@ import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import {
   RECEIPT_PRIVATE_SESSION_TTL_MS,
   TURN_DETACHED_STOPPED_TEXT,
+  stoppedReplyText,
   TURN_STOPPED_TEXT,
   isReceiptPrivateVisible,
   redactReceiptAnswer,
@@ -11152,7 +11153,7 @@ export function AgentChatWorkspace({
         const outcome = stopPromise
           ? await Promise.race([
               stopPromise,
-              new Promise<{ stopped: false; waiting: string[] }>((resolve) =>
+              new Promise<Awaited<ReturnType<LiveTurnQueue["stop"]>>>((resolve) =>
                 window.setTimeout(
                   () => resolve({ stopped: false, waiting: [] }),
                   STOP_CONFIRMATION_TIMEOUT_MS,
@@ -11179,7 +11180,9 @@ export function AgentChatWorkspace({
                   stopUnconfirmed: false,
                   errorNotice: undefined,
                   status: "done",
-                  text: retainedText || (replacingReply ? "" : TURN_STOPPED_TEXT),
+                  text: replacingReply && !late.stepMayHaveFinished
+                    ? retainedText
+                    : stoppedReplyText(retainedText, late.stepMayHaveFinished),
                   streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
                 };
               });
@@ -11190,7 +11193,10 @@ export function AgentChatWorkspace({
           if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
             setQueuedPlacement(outcome.waiting, "waiting");
           }
-          if (replacingReply && confirmedStopped) removeReplacedPlaceholder();
+          // A step that may have gone through is said even when the reply is replaced.
+          if (replacingReply && confirmedStopped && !outcome?.stepMayHaveFinished) {
+            removeReplacedPlaceholder();
+          }
           updateMessage(assistantMessageId, (message) => {
             const settled = {
               ...message,
@@ -11206,7 +11212,13 @@ export function AgentChatWorkspace({
                 stopUnconfirmed: true,
               };
             }
-            return { ...settled, text: message.text || (replacingReply ? "" : TURN_STOPPED_TEXT), status: "done" };
+            return {
+              ...settled,
+              text: replacingReply && !outcome?.stepMayHaveFinished
+                ? message.text
+                : stoppedReplyText(message.text, outcome?.stepMayHaveFinished),
+              status: "done",
+            };
           });
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
