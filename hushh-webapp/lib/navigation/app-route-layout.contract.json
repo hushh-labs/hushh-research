@@ -1313,11 +1313,6 @@
     "route": "/one/location/check-in",
     "mode": "hidden",
     "persistentChrome": "none",
-    "webLayout": {
-      "mode": "standard",
-      "persistentChrome": "top-only",
-      "pageTopLocalOffset": "-26px"
-    },
     "interactionLayerPolicy": {
       "allowedFamilies": []
     },
@@ -1347,22 +1342,11 @@
       "cases": [
         {
           "href": "/one/location/check-in",
-          "expected": {
-            "href": "/one/location",
-            "mode": "push",
-            "transitionMode": "full"
-          }
-        },
-        {
-          "href": "/one/location/check-in?from=map",
-          "expected": {
-            "href": "/one/location/map",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         }
       ],
-      "kind": "parent"
+      "kind": "surface-owned",
+      "reason": "/one/location/check-in owns entry or recovery navigation outside the top shell."
     }
   },
   {

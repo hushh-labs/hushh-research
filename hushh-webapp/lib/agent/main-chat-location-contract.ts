@@ -233,10 +233,14 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     "setup_location", "enable_location", "enable_device_location", "resume_updates",
     "sos_review", "sos_stop", "sos_test",
     "manage_places", "manage_ratings", "manage_contacts", "manage_settings",
-    "disable_auto_approve", "manage_links", "nearby_check_in", "checkout_nearby", "view_self", "manage_geofences",
+    "disable_auto_approve", "manage_links", "checkout_nearby", "view_self", "manage_geofences",
   ].some((entry) => entry === action);
   if (dedicatedReview && (people?.length || circles?.length || input.durationHours != null ||
       input.durationMode != null || input.direction != null)) return null;
+  if (action === "nearby_check_in" && (people?.length || circles?.length || input.durationMode != null ||
+      input.direction != null ||
+      (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) ||
+        input.durationHours < 0.25 || input.durationHours > 2)))) return null;
   if (action === "emergency_share" && (people?.length || circles?.length || input.durationMode != null || input.direction != null ||
       (input.durationHours != null && (typeof input.durationHours !== "number" || !Number.isFinite(input.durationHours) || input.durationHours > 2)))) return null;
   if (action === "sms_contacts" && (input.durationHours != null || input.durationMode != null || input.direction != null)) return null;

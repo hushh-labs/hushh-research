@@ -26,7 +26,6 @@ import { useRouter } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { StarRatingInput } from "@/components/one-location/nearby-check-in/star-rating-input";
-import { PrivateCheckInPanel } from "@/components/one-location/nearby-check-in/private-check-in-panel";
 import { LocationAccountSettingsResource, resumeLocationUpdates } from "@/lib/location/account-settings";
 import { LocationPermissionRecoveryCard } from "@/components/one-location/location-permission-recovery-card";
 import { Label } from "@/components/ui/label";
@@ -746,16 +745,6 @@ export function NearbyCheckInSheet({
   const [state, setState] =
     useState<OneLocationNearbyPresenceState>(EMPTY_NEARBY_STATE);
   const [durationMinutes, setDurationMinutes] = useState<30 | 60 | 120>(60);
-  const [checkInMode, setCheckInMode] = useState<"nearby" | "private">(() => {
-    if (typeof window === "undefined") return "nearby";
-    try {
-      return new URLSearchParams(window.location.search).get("mode") === "private"
-        ? "private"
-        : "nearby";
-    } catch {
-      return "nearby";
-    }
-  });
   const [resumingPausedUpdates, setResumingPausedUpdates] = useState(false);
   const [pauseResumeRev, setPauseResumeRev] = useState(0);
   const [allowConnectionRequests, setAllowConnectionRequests] = useState(false);
@@ -2648,7 +2637,6 @@ export function NearbyCheckInSheet({
           // gesture off AND took the grab handle with it — a phone bottom sheet
           // with no affordance to put it away.
           contentDragDismiss={false}
-          showCloseButton={false}
           showOverlay={false}
           portalContainer={portalContainer}
           onCloseButtonClick={onExit}
@@ -2687,55 +2675,13 @@ export function NearbyCheckInSheet({
             <div className="flex min-h-9 flex-col justify-center gap-1">
               <SheetTitle asChild>
                 <h1 className={CHECK_IN_DRAWER_TITLE_CLASSNAME}>
-                  Check in
+                  Check in nearby
                 </h1>
               </SheetTitle>
               {!state.presence && viewState !== "completed" ? (
-                <>
-                  <SheetDescription
-                    data-location-type-role="row-description"
-                    className="text-sm leading-5 text-muted-foreground"
-                  >
-                    {checkInMode === "private"
-                      ? "Check in privately with selected people or a Circle."
-                      : "Check in to let people nearby know you are here."}
-                  </SheetDescription>
-                  <div
-                    role="tablist"
-                    aria-label="Check-in audience"
-                    data-testid="one-location-check-in-mode-tabs"
-                    className="mt-2 inline-flex w-fit rounded-full bg-muted p-0.5 text-xs font-medium"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={checkInMode === "nearby"}
-                      onClick={() => setCheckInMode("nearby")}
-                      className={cn(
-                        "rounded-full px-3 py-1 transition-colors",
-                        checkInMode === "nearby"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      Nearby
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={checkInMode === "private"}
-                      onClick={() => setCheckInMode("private")}
-                      className={cn(
-                        "rounded-full px-3 py-1 transition-colors",
-                        checkInMode === "private"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      Private
-                    </button>
-                  </div>
-                </>
+                <SheetDescription className="sr-only">
+                  Let people checked in nearby know you&apos;re here.
+                </SheetDescription>
               ) : null}
             </div>
           </SheetHeader>
@@ -2803,16 +2749,6 @@ export function NearbyCheckInSheet({
                 </div>
               );
             })()}
-            {checkInMode === "private" && !state.presence && viewState !== "completed" ? (
-              <PrivateCheckInPanel
-                ownerId={ownerId}
-                vaultOwnerToken={vaultOwnerToken}
-                initialPlaceName={selectedPlace?.name}
-                captureCurrentPosition={captureCurrentPosition}
-                onDone={() => onOpenChange(false)}
-              />
-            ) : (
-            <>
             <p data-location-type-role="helper" className="sr-only" aria-live="polite" aria-atomic="true">
               {state.presence
                 ? `Checked in. ${state.attendees.length} ${
@@ -3673,8 +3609,6 @@ export function NearbyCheckInSheet({
                   Check in
                 </Button>
               </div>
-            )}
-            </>
             )}
           </TaskSurfaceBody>
         </TaskSheetContent>

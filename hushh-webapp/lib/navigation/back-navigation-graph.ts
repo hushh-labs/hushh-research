@@ -820,17 +820,16 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
   },
   {
     id: "one-location-map",
-    resolve: (pathname, searchParams) => {
-      if (pathname !== ROUTES.ONE_LOCATION_MAP && pathname !== ROUTES.ONE_LOCATION_CHECK_IN) return undefined;
-      const checkIn = pathname === ROUTES.ONE_LOCATION_CHECK_IN;
+    resolve: (pathname) => {
+      if (pathname !== ROUTES.ONE_LOCATION_MAP) return undefined;
       return {
-        backHref: checkIn && searchParams?.get("from") === "map" ? ROUTES.ONE_LOCATION_MAP : ROUTES.ONE_LOCATION,
+        backHref: ROUTES.ONE_LOCATION,
         width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Location", href: ROUTES.ONE_LOCATION },
-          { label: checkIn ? "Check in" : "Your Map" },
+          { label: "Your Map" },
         ],
       };
     },

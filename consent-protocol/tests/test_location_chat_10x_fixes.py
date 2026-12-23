@@ -269,3 +269,34 @@ def test_peer_unavailable_uses_circle_aware_message_for_circle_errors() -> None:
     assert circle_err.code == "LOCATION_RECIPIENT_NOT_CONNECTED"
     assert "circle" in circle_err.message.lower()
     assert "person" not in circle_err.message.lower()
+
+
+def test_nearby_check_in_accepts_place_and_duration_without_private_check_in_prompt() -> None:
+    """Check-in in chat is always GPS-grounded nearby_check_in (no private check-in)."""
+    ctx = SimpleNamespace(state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True})
+    ok = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        check_in_place="Taj Hotel",
+        duration_hours=0.5,
+        tool_context=ctx,
+    )
+    assert ok["status"] == location_chat_proposal.PROPOSAL_READY
+    assert ok["action"] == "nearby_check_in"
+    assert ok["checkInPlace"] == "Taj Hotel"
+    assert ok["durationHours"] == 0.5
+
+    too_long = location_chat_proposal.propose_location_action(
+        action="nearby_check_in",
+        duration_hours=4.0,
+        tool_context=ctx,
+    )
+    assert too_long["status"] == "invalid_proposal"
+
+    assert (
+        "treat it as a private check-in"
+        not in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION
+    )
+    assert (
+        "Use check_in for privately sharing"
+        not in location_chat_proposal.LOCATION_CHAT_TYPED_INSTRUCTION
+    )

@@ -2,30 +2,22 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const getPermissionStateMock = vi.fn();
+const captureCurrentPositionMock = vi.fn();
+const nearbyPlacesMock = vi.fn();
+const checkInNearbyMock = vi.fn();
 const reverseGeocodeMock = vi.fn();
-const listRecipientsMock = vi.fn();
-const listCirclesMock = vi.fn();
-const executePrivateCheckInMock = vi.fn();
+const getNearbyPresenceMock = vi.fn();
 
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
-    listRecipients: (...args: unknown[]) => listRecipientsMock(...args),
-    listCircles: (...args: unknown[]) => listCirclesMock(...args),
+    getPermissionState: (...args: unknown[]) => getPermissionStateMock(...args),
+    captureCurrentPosition: (...args: unknown[]) => captureCurrentPositionMock(...args),
+    nearbyPlaces: (...args: unknown[]) => nearbyPlacesMock(...args),
+    checkInNearby: (...args: unknown[]) => checkInNearbyMock(...args),
     reverseGeocode: (...args: unknown[]) => reverseGeocodeMock(...args),
-    getNearbyPresence: vi.fn(async () => ({ presence: null })),
+    getNearbyPresence: (...args: unknown[]) => getNearbyPresenceMock(...args),
   },
-}));
-
-vi.mock("@/lib/one-location/command-private-check-in", () => ({
-  executePrivateCheckIn: (...args: unknown[]) => executePrivateCheckInMock(...args),
-}));
-
-vi.mock("@/lib/navigation/back-layers", () => ({
-  useBackLayer: vi.fn(),
-}));
-
-vi.mock("../location-chat-share-picker", () => ({
-  LocationChatSharePicker: () => <div data-testid="mock-picker" />,
 }));
 
 vi.mock("../location-chat-action-card", () => ({
@@ -40,24 +32,34 @@ vi.mock("../location-chat-action-card", () => ({
       status?: string;
       confirmLabel?: string;
       dismissLabel?: string;
-      facts?: Array<{ label: string; value: string }>;
+      choiceId?: string;
+      choices?: Array<{ id: string; label: string; detail?: string }>;
+      duration?: { minutes?: number; options: readonly number[] };
     };
-    onConfirm?: (input: { durationMinutes?: number }, event: { nativeEvent: { isTrusted: boolean } }) => void;
+    onConfirm?: (
+      input: { choiceId?: string; durationMinutes?: number },
+      event: { nativeEvent: { isTrusted: boolean } },
+    ) => void;
     onDismiss?: () => void;
   }) => (
     <div data-testid="mock-card">
       <h3>{model.title}</h3>
       {model.description ? <p>{model.description}</p> : null}
       {model.status ? <p>{model.status}</p> : null}
-      {model.facts?.map((f) => (
-        <div key={f.label}>
-          <span>{f.label}</span>: <span>{f.value}</span>
+      {model.choices?.map((choice) => (
+        <div key={choice.id} data-testid={`choice-${choice.id}`}>
+          {choice.label}
         </div>
       ))}
       {model.confirmLabel && onConfirm ? (
         <button
           type="button"
-          onClick={() => onConfirm({ durationMinutes: 15 }, { nativeEvent: { isTrusted: true } })}
+          onClick={() =>
+            onConfirm(
+              { choiceId: model.choiceId ?? "0", durationMinutes: model.duration?.minutes ?? 60 },
+              { nativeEvent: { isTrusted: true } },
+            )
+          }
         >
           {model.confirmLabel}
         </button>
@@ -76,9 +78,19 @@ import {
   checkInPlaceMatchesAddress,
 } from "../location-chat-check-in";
 
-describe("Wave 5 Report 12 intelligence", () => {
+describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getPermissionStateMock.mockResolvedValue({ state: "granted", precise: true });
+    getNearbyPresenceMock.mockResolvedValue({ presence: null, attendees: [] });
+    captureCurrentPositionMock.mockResolvedValue({
+      latitude: 18.559,
+      longitude: 73.786,
+      accuracyM: 12,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    });
+    checkInNearbyMock.mockResolvedValue({ active: true });
   });
 
   it("validates typed check-in place names against reverse-geocoded GPS addresses", () => {
@@ -89,24 +101,19 @@ describe("Wave 5 Report 12 intelligence", () => {
     expect(checkInPlaceMatchesAddress("Gateway of India", "Hinjewadi Phase 2, Pune")).toBe(false);
   });
 
-  it("warns and holds PrivateCheckIn before sending when typed place mismatches GPS pin (Bug 2.17)", async () => {
-    listRecipientsMock.mockResolvedValue([
+  it("truthfully explains when requested place (Taj Hotel) is not within 500 m and lists real nearby venues instead (Bug 2.17)", async () => {
+    nearbyPlacesMock.mockResolvedValue([
       {
-        userId: "u-ankit",
-        displayName: "Ankit Kumar Singh",
-        canReceiveLocation: true,
-        keyId: "k1",
-        publicKeyJwk: { kty: "EC" },
+        placeId: "place-baner-cafe",
+        name: "Third Wave Baner",
+        text: "Third Wave Baner",
+        address: "Baner Road, Pune",
+        distanceMeters: 45,
       },
     ]);
-    listCirclesMock.mockResolvedValue([]);
     reverseGeocodeMock.mockResolvedValue({
       formattedAddress: "Baner Road, Pune, Maharashtra",
       name: "Baner Road",
-    });
-    executePrivateCheckInMock.mockResolvedValue({
-      succeededRecipientIds: ["u-ankit"],
-      failedRecipientIds: [],
     });
 
     const transcript = vi.fn();
@@ -114,92 +121,77 @@ describe("Wave 5 Report 12 intelligence", () => {
       <LocationChatCheckIn
         proposal={{
           id: "checkin-taj-mismatch",
-          action: "check_in",
-          people: ["Ankit"],
+          action: "nearby_check_in",
           checkInPlace: "Taj Hotel",
         }}
         ownerId="owner-1"
         token="tok-1"
-        capturePoint={async () => ({
-          latitude: 18.559,
-          longitude: 73.786,
-          accuracyM: 12,
-          capturedAt: new Date().toISOString(),
-          sourcePlatform: "web",
-        })}
-        renderPoint={() => <div />}
         onChanged={vi.fn()}
         onBack={vi.fn()}
         onConversationText={transcript}
       />,
     );
 
-    // Row 21 (P0): mount-time pre-check flags the Taj Hotel vs Pune mismatch BEFORE Send.
-    expect(await screen.findByText("Check your check-in location")).toBeTruthy();
-    expect(executePrivateCheckInMock).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(transcript).toHaveBeenCalledWith(
-        expect.stringContaining("Baner Road, Pune, Maharashtra"),
-      ),
-    );
+    expect(await screen.findByText(/Baner Road, Pune, Maharashtra/)).toBeTruthy();
+    expect(screen.getByText(/Taj Hotel.*isn’t within 500 m/i)).toBeTruthy();
+    expect(screen.getByText("Third Wave Baner")).toBeTruthy();
+    expect(screen.queryByText(/private check-in/i)).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    const confirmAnyway = await screen.findByRole("button", { name: "Send check-in anyway" });
-    fireEvent.click(confirmAnyway);
-    await waitFor(() => expect(executePrivateCheckInMock).toHaveBeenCalledTimes(1));
+    const checkInBtn = await screen.findByRole("button", { name: "Check in here" });
+    fireEvent.click(checkInBtn);
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-baner-cafe",
+        durationMinutes: 60,
+      }),
+    );
   });
 
-  it("reuses a fresh matching precheck GPS fix on Send check-in without forcing a second capture", async () => {
-    listRecipientsMock.mockResolvedValue([
+  it("prioritizes matching nearby venue to top slot and honors requested durationHours", async () => {
+    nearbyPlacesMock.mockResolvedValue([
       {
-        userId: "u-neelesh",
-        displayName: "Neelesh Meena",
-        canReceiveLocation: true,
-        keyId: "k1",
-        publicKeyJwk: { kty: "EC" },
+        placeId: "place-other",
+        name: "Random Pharmacy",
+        text: "Random Pharmacy",
+        address: "Kota",
+        distanceMeters: 15,
+      },
+      {
+        placeId: "place-sukhdham",
+        name: "B-21, Sukhdham Enclave",
+        text: "B-21, Sukhdham Enclave",
+        address: "Kota, Rajasthan",
+        distanceMeters: 22,
       },
     ]);
-    listCirclesMock.mockResolvedValue([]);
-    reverseGeocodeMock.mockResolvedValue({
-      formattedAddress: "1, Sukhdham Enclave Rd, Kota",
-      name: "Sukhdham Enclave",
-    });
-    executePrivateCheckInMock.mockResolvedValue({
-      succeededRecipientIds: ["u-neelesh"],
-      failedRecipientIds: [],
-    });
-
-    const capturePoint = vi.fn(async () => ({
-      latitude: 25.1825,
-      longitude: 75.8648,
-      accuracyM: 12,
-      capturedAt: new Date().toISOString(),
-      sourcePlatform: "web" as const,
-    }));
 
     render(
       <LocationChatCheckIn
         proposal={{
-          id: "checkin-office-match",
-          action: "check_in",
-          people: ["Neelesh"],
-          checkInPlace: "Office",
+          id: "checkin-sukhdham-30m",
+          action: "nearby_check_in",
+          checkInPlace: "Sukhdham Enclave",
           durationHours: 0.5,
         }}
         ownerId="owner-1"
         token="tok-1"
-        capturePoint={capturePoint}
-        renderPoint={() => <div />}
         onChanged={vi.fn()}
         onBack={vi.fn()}
         onConversationText={vi.fn()}
       />,
     );
 
-    await screen.findByText(/1, Sukhdham Enclave Rd, Kota/);
-    const callsBeforeTap = capturePoint.mock.calls.length;
-    const sendBtn = await screen.findByRole("button", { name: "Send check-in" });
-    fireEvent.click(sendBtn);
-    await waitFor(() => expect(executePrivateCheckInMock).toHaveBeenCalledTimes(1));
-    expect(capturePoint.mock.calls.length).toBe(callsBeforeTap);
+    expect(await screen.findByTestId("choice-0")).toHaveTextContent("B-21, Sukhdham Enclave");
+    const checkInBtn = await screen.findByRole("button", { name: "Check in here" });
+    fireEvent.click(checkInBtn);
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-sukhdham",
+        durationMinutes: 30,
+      }),
+    );
   });
 });

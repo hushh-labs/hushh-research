@@ -449,28 +449,11 @@ export function SosPanel({
       className="flex min-w-0 w-full flex-col pb-6"
     >
       <header className="space-y-2">
-        <h1 className="ui-text-page-title">
-          SMS
-        </h1>
-        <PageSubtitle data-location-type-role="row-description">
-          Send your location to emergency contacts.
-        </PageSubtitle>
-        {recipientsLoading && noContacts ? (
-          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
-        ) : noContacts ? null : (
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                {formattedRecipientNames
-                  ? `${formattedRecipientNames} will get a Save My Soul (SMS) alert with your message.`
-                  : `${recipientCountLabel} will get a Save My Soul (SMS) alert with your message.`}
-              </RowDescription>
-              {!locationBlocked ? (
-                <HelperText as="p" className="text-[color:var(--sos-label)]">
-                  {locationInclusionDetail}
-                </HelperText>
-              ) : null}
-            </div>
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="ui-text-page-title">
+            SMS
+          </h1>
+          {!recipientsLoading && !noContacts ? (
             <button
               type="button"
               onClick={onEditContacts}
@@ -480,8 +463,16 @@ export function SosPanel({
             >
               Edit
             </button>
-          </div>
-        )}
+          ) : null}
+        </div>
+        {noContacts ? (
+          <PageSubtitle data-location-type-role="row-description">
+            Send your location to emergency contacts.
+          </PageSubtitle>
+        ) : null}
+        {recipientsLoading && noContacts ? (
+          <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
+        ) : null}
       </header>
 
       {!active && recipientsLoading && noContacts ? (
