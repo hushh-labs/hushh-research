@@ -109,6 +109,8 @@ const markUserScrollInput = (event: Event) => {
     const keyEvent = event as KeyboardEvent;
     if (isEditableKeyTarget(event.target) || !SCROLL_NAVIGATION_KEYS.has(keyEvent.key)) return;
   }
+  // An immediate drag can beat the queued navigation rebind.
+  if (scrollRootRefreshFrame !== null) attachScrollListener();
   lastUserScrollInputAt = performance.now();
 };
 
@@ -427,18 +429,23 @@ function detachScrollListener() {
   detachUserInputListeners();
 }
 
-export function resetKaiBottomChromeVisibility(): void {
-  cancelAnimation();
+function resetScrollTracking(): void {
   pointerPressLocked = false;
-  state.progress = 0;
-  state.targetProgress = 0;
+  // onScroll seeds lastY on the first sample from the destination.
   state.initialized = false;
-  state.lastY = readActiveScrollY();
+  state.lastY = 0;
   state.direction = 0;
   state.directionalDistance = 0;
   // A new scroll root is a new page: the tap that opened it is not a scroll
   // on it, so the page's own first scroll cannot hide the chrome.
   lastUserScrollInputAt = Number.NEGATIVE_INFINITY;
+}
+
+export function resetKaiBottomChromeVisibility(): void {
+  cancelAnimation();
+  resetScrollTracking();
+  state.progress = 0;
+  state.targetProgress = 0;
   emit();
 }
 
@@ -449,10 +456,15 @@ export function resetKaiBottomChromeVisibility(): void {
  * The retained tab deck moves the scroll-root marker between panes that all
  * stay mounted, so no node is replaced and the root observer never fires. The
  * listener stayed on the pane the person left; the next tab's scroll then
- * drove nothing and the chrome held its old hidden state. Rebind first, then
- * reveal.
+ * drove nothing and the chrome held its old hidden state. Reveal a hidden
+ * bar immediately, but defer root discovery when the bar is already shown.
  */
 export function revealKaiBottomChromeForNavigation(): void {
+  if (state.progress === 0 && state.targetProgress === 0) {
+    resetScrollTracking();
+    scheduleScrollTargetRefresh();
+    return;
+  }
   if (scrollListenerAttached && resolveScrollTarget() !== activeScrollTarget) {
     // Rebinding resets the state and re-seeds it from the new root.
     attachScrollListener();

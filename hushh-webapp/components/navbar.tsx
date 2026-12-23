@@ -52,7 +52,7 @@ import {
   type AppBottomNavKey,
 } from "@/lib/navigation/app-bottom-nav";
 import { resolveAgentNavigationContextForPath } from "@/lib/navigation/agent-sections";
-import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { useNativeNavigation, NATIVE_NAVIGATION_TABS, type NativeNavigationTab } from "@/lib/capacitor/native-navigation";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
@@ -195,6 +195,21 @@ function navOptionForKey(
   return { ...option, badge };
 }
 
+// Only the newest unresolved navigation can change the optimistic selection.
+// A stable target keeps action progress and accepted -> committing out of React.
+function pendingNavigationTarget() {
+  const intents = appInteractionCoordinator.getSnapshot();
+  for (let index = intents.length - 1; index >= 0; index--) {
+    const intent = intents[index]!;
+    if (
+      intent.kind === "navigation" &&
+      (intent.status === "accepted" || intent.status === "committing") &&
+      intent.target
+    ) return intent.target;
+  }
+  return null;
+}
+
 export const Navbar = ({
   shellNavigationHidden = false,
   layout = "fixed",
@@ -207,7 +222,11 @@ export const Navbar = ({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const interactionIntents = useInteractionIntents();
+  const pendingTarget = React.useSyncExternalStore(
+    appInteractionCoordinator.subscribe,
+    pendingNavigationTarget,
+    pendingNavigationTarget,
+  );
   const { isAuthenticated } = useAuth();
   const { isVaultUnlocked } = useVault();
   const surface = useVoiceSurfaceMetadata();
@@ -408,14 +427,6 @@ export const Navbar = ({
     searchParams,
   );
   const optimisticNav = useMemo(() => {
-    const pendingTarget = [...interactionIntents]
-      .reverse()
-      .find(
-        (intent) =>
-          intent.kind === "navigation" &&
-          (intent.status === "accepted" || intent.status === "committing") &&
-          intent.target,
-      )?.target;
     if (!pendingTarget) return null;
     const target = new URL(pendingTarget, "https://app.invalid");
     const pendingKey = resolveBottomNavActiveKey(
@@ -426,7 +437,7 @@ export const Navbar = ({
     return navOptions.some((option) => option.value === pendingKey)
       ? pendingKey
       : null;
-  }, [bottomNavScope, interactionIntents, navOptions]);
+  }, [bottomNavScope, pendingTarget, navOptions]);
   const activeNav = (optimisticNav ?? routeActiveNav) as AppBottomNavKey;
 
   const navigateTo = (value: string) => {
