@@ -38,6 +38,7 @@ from hushh_mcp.operons.referral.slug import (
     is_valid_slug,
     normalize_slug,
 )
+from hushh_mcp.runtime_settings import get_app_runtime_settings
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.one_referral_scoring_service import enqueue_scoring_work
 
@@ -97,7 +98,7 @@ def referral_base_url() -> str:
     configured = (
         os.getenv("HUSHH_ONE_PUBLIC_APP_URL")
         or os.getenv("NEXT_PUBLIC_APP_URL")
-        or os.getenv("APP_FRONTEND_ORIGIN")
+        or get_app_runtime_settings().app_frontend_origin
         or ""
     ).strip()
     return configured.rstrip("/") or _CANONICAL_PRODUCTION_APP_URL
