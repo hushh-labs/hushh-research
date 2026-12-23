@@ -13,7 +13,9 @@
  */
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronRight, ConsentAgentIcon, Minus, Search } from "@/components/icons";
+import { AlwaysAllowToggle } from "@/components/agent/always-allow";
 import { AskProposalMessageContext, AskProposalRegistryContext } from "@/lib/agent/ask-proposal-registry";
+import { isAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
@@ -368,6 +370,13 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
     });
     return () => { registry.open.delete(key); };
   });
+  // "Always allow information requests" sends the free request One prepared, unchanged.
+  useEffect(() => {
+    if (!registry || !messageId || !canSend || paid || touched.size || extras.length || proposal.alwaysAllowed !== true ||
+        !isAlwaysAllowed(registry.ownerId, "consent.request") || !registry.claimStanding(messageId)) return;
+    registry.onStandingSend(personName);
+    submit();
+  });
 
   return (
     <section
@@ -470,6 +479,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
                 : "Send"}
         </MorphyButton>
       </div>
+      {registry && !paid ? <AlwaysAllowToggle ownerId={registry.ownerId} category="info_requests" /> : null}
     </section>
   );
 }

@@ -26,6 +26,10 @@ export type AskProposalRegistry = {
   ownerId: string | null;
   conversationId: string | null;
   open: Map<symbol, OpenAskProposal>;
+  /** True once, for a request that arrived in this session and that "Always allow" covers. */
+  claimStanding: (messageId: string) => boolean;
+  /** Says what was sent without asking. */
+  onStandingSend: (personName: string) => void;
 };
 
 export const AskProposalRegistryContext = createContext<AskProposalRegistry | null>(null);

@@ -73,6 +73,8 @@ import { ApiError, apiErrorCode } from "@/lib/services/api-client";
 import { settleMainLocationBatch } from "@/lib/agent/main-chat-location-batch";
 import { exactDirectSharePlans, exactDirectShareTargets, formatLocationClockTime, literalShareProposal, locationChoiceFromReply, locationConfirmActionLabel, locationDurationReply, locationPlanGroups, locationPlanSentence, locationReviewDecision, locationReviewText, locationTextPage, nextLocationTextPage, parseQuickAudienceReply, parseShareAudienceModeReply, sameDirectShareRecipients, stripUniqueMaskedPhone, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { locationApprovalTier } from "@/lib/agent/approval-policy";
+import { AlwaysAllowToggle, AutoAllowedNote } from "@/components/agent/always-allow";
+import { isAlwaysAllowed } from "@/lib/agent/confirmation-tap-policy";
 import { locationYesNeedsTap } from "@/lib/agent/typed-confirmation";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -2408,9 +2410,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   // A new end time only counts once the prepared times show every share ending sooner.
   const endsSmsAlert = selected.some((target) => Boolean(target.grant && isSmsTriggeredGrant(target.grant)));
   const approvalFacts = { changes: plans ?? [], endsSmsAlert };
+  const [askedByItself, setAskedByItself] = useState(false);
+  const asksWithoutQuestion = intent.action === "ask" && isAlwaysAllowed(ownerId, "location.send_request");
   const runsOnRequest = proposal.autoExecute === true && intent.action === proposal.action && !companionProposals?.length &&
-    ["stop", "decline", "set_duration"].includes(intent.action) &&
-    locationApprovalTier(intent, approvalFacts) === "auto_execute";
+    (asksWithoutQuestion || (["stop", "decline", "set_duration"].includes(intent.action) &&
+      locationApprovalTier(intent, approvalFacts) === "auto_execute"));
   useEffect(() => {
     if (
       !runsOnRequest ||
@@ -2425,6 +2429,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       return;
     }
     autoStopExecutedRef.current = true;
+    if (asksWithoutQuestion) setAskedByItself(true);
     void withPending((version) => commit(version));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowReview, busy, error, plans, runsOnRequest, stage, staleReview]);
@@ -3049,7 +3054,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       conversationalConfirmLabel ? <LocationChatSend host={sendHost}
         label={conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }}
-        onCancel={dismiss} /> : null}
+        onCancel={dismiss}
+        footer={intent.action === "ask" ? <AlwaysAllowToggle ownerId={ownerId} category="location_requests" /> : null} /> : null}
+    {askedByItself && settled.length ? <AutoAllowedNote ownerId={ownerId} category="location_requests" /> : null}
     {!paused && allowReview && inRecovery && recoveryConfirmLabel ? (
       <LocationChatSend host={sendHost}
         label={recoveryConfirmLabel} busy={busy}
