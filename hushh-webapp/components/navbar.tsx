@@ -52,7 +52,7 @@ import {
   type AppBottomNavKey,
 } from "@/lib/navigation/app-bottom-nav";
 import { resolveAgentNavigationContextForPath } from "@/lib/navigation/agent-sections";
-import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
+import { usePendingNavigationTarget } from "@/lib/interaction/interaction-intent-coordinator";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { useNativeNavigation, NATIVE_NAVIGATION_TABS, type NativeNavigationTab } from "@/lib/capacitor/native-navigation";
 import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
@@ -195,21 +195,6 @@ function navOptionForKey(
   return { ...option, badge };
 }
 
-// Only the newest unresolved navigation can change the optimistic selection.
-// A stable target keeps action progress and accepted -> committing out of React.
-function pendingNavigationTarget() {
-  const intents = appInteractionCoordinator.getSnapshot();
-  for (let index = intents.length - 1; index >= 0; index--) {
-    const intent = intents[index]!;
-    if (
-      intent.kind === "navigation" &&
-      (intent.status === "accepted" || intent.status === "committing") &&
-      intent.target
-    ) return intent.target;
-  }
-  return null;
-}
-
 export const Navbar = ({
   shellNavigationHidden = false,
   layout = "fixed",
@@ -222,11 +207,7 @@ export const Navbar = ({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const pendingTarget = React.useSyncExternalStore(
-    appInteractionCoordinator.subscribe,
-    pendingNavigationTarget,
-    pendingNavigationTarget,
-  );
+  const pendingTarget = usePendingNavigationTarget();
   const { isAuthenticated } = useAuth();
   const { isVaultUnlocked } = useVault();
   const surface = useVoiceSurfaceMetadata();
