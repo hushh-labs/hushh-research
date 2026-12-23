@@ -41,6 +41,10 @@ import {
   type NegativeNetTerms,
 } from "@/lib/services/scope-commerce-service";
 import { AuthService } from "@/lib/services/auth-service";
+import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
+import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { ExternalLink, RefreshCcw, Search } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -845,13 +849,14 @@ function ConsentEntryRow({
                 disabled={stopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(entry)}`}
+                aria-label={`Stop sharing with ${resolveCounterpartLabel(entry)}`}
                 onClick={(event) => {
                   event.stopPropagation();
                   onStop(entry);
                 }}
                 className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
-                {stopBusy ? "Stopping…" : "Stop"}
+                {stopBusy ? "Stopping…" : "Stop sharing"}
               </Button>
             ) : null}
             <Badge data-consent-role="status" data-one-type-role="caption"
@@ -956,7 +961,7 @@ function ConsentActiveRequestRow({
         }
         trailing={
           <div className="flex shrink-0 items-center gap-2">
-            {onStopEntry && revocableMembers.length > 0 ? (
+            {onStopEntries && revocableMembers.length > 0 ? (
               <Button
                 type="button"
                 variant="plain"
@@ -964,19 +969,14 @@ function ConsentActiveRequestRow({
                 disabled={groupStopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(head)}`}
+                aria-label={`Stop sharing with ${resolveCounterpartLabel(head)}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  if (onStopEntries) {
-                    onStopEntries(revocableMembers);
-                    return;
-                  }
-                  for (const member of revocableMembers) {
-                    onStopEntry(member);
-                  }
+                  onStopEntries(revocableMembers);
                 }}
                 className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
-                {groupStopBusy ? "Stopping…" : "Stop"}
+                {groupStopBusy ? "Stopping…" : "Stop sharing"}
               </Button>
             ) : null}
             <Badge data-consent-role="status" data-one-type-role="caption"
@@ -1018,7 +1018,7 @@ function ConsentActiveRequestRow({
                       }}
                       className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
                     >
-                      {memberBusy ? "Stopping…" : "Stop"}
+                      {memberBusy ? "Stopping…" : "Stop sharing"}
                     </Button>
                   ) : undefined
                 }
@@ -1292,7 +1292,7 @@ function ConsentEntryDetail({
    * adds the chosen amount to what is still live rather than replacing it
    * (#6256), so a control labelled "Access duration" holding "1 hour" would
    * read as a cap while actually granting an hour on top -- an owner narrowing
-   * the number would be lengthening the share. Written by the Consent Center
+   * the number would be lengthening the share. Written by the Access
    * contributor beside the requested amount.
    */
   const isLocationExtension =
@@ -1348,6 +1348,7 @@ function ConsentEntryDetail({
     bundleChosen?.key === bundleMemberKey
       ? bundleChosen.refs
       : new Set(bundleMembers.map(bundleMemberRef));
+  const [logDialog, setLogDialog] = useState<"closed" | "confirm" | "busy" | "failed">("closed");
   const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
   useEffect(() => {
     // Information owners' requested scopes are selected by default; offers
@@ -1358,6 +1359,7 @@ function ConsentEntryDetail({
     setSelectedOfferedScopes([]);
     disarmDeny();
     setRevokeDialogOpen(false);
+    setLogDialog("closed");
   }, [disarmDeny, entry?.id, requestedProposalKey]);
 
   const { user: authUser, userId: previewUserId } = useAuth();
@@ -2029,26 +2031,47 @@ function ConsentEntryDetail({
               <p className="text-xs leading-5 text-muted-foreground">
                 Routine agent check-ins can be hidden without affecting your consent records.
               </p>
-              <ActionButton
-                type="button"
-                variant="danger"
-                size="action"
-                onClick={async () => {
-                  try {
-                    const idToken = await authUser?.getIdToken?.();
-                    if (!idToken) return;
-                    await ConsentCenterService.clearSystemLogs({
-                      idToken,
-                      userId: previewUserId,
-                    });
-                    onSystemLogsCleared?.();
-                  } catch {
-                    // Non-blocking cleanup action
-                  }
-                }}
-              >
+              <ActionButton type="button" variant="danger" size="action" onClick={() => setLogDialog("confirm")}>
                 Hide routine check-ins
               </ActionButton>
+              <AlertDialog open={logDialog !== "closed"} onOpenChange={(open) => {
+                if (!open && logDialog !== "busy") setLogDialog("closed");
+              }}>
+                <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Hide routine check-ins?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      Routine check-ins will disappear from History. Your sharing decisions will stay.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  {logDialog === "failed" ? (
+                    <p role="alert">Could not hide routine check-ins. Try again.</p>
+                  ) : null}
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={logDialog === "busy"}>Cancel</AlertDialogCancel>
+                    <ActionButton type="button" variant="danger" size="action" disabled={logDialog === "busy"}
+                      onClick={async () => {
+                        const owner = snapshotValidatedAuthSessionOwner();
+                        setLogDialog("busy");
+                        try {
+                          const idToken = await authUser?.getIdToken?.();
+                          if (!idToken || !owner || owner.userId !== previewUserId || !isValidatedAuthSessionOwnerCurrent(owner)) {
+                            setLogDialog("failed");
+                            return;
+                          }
+                          await ConsentCenterService.clearSystemLogs({ idToken, userId: previewUserId });
+                          setLogDialog("closed");
+                          if (isValidatedAuthSessionOwnerCurrent(owner)) onSystemLogsCleared?.();
+                        } catch {
+                          setLogDialog("failed");
+                        }
+                      }}
+                    >
+                      {logDialog === "busy" ? "Hiding…" : "Hide check-ins"}
+                    </ActionButton>
+                  </AlertDialogFooter>
+                </TaskAlertDialogContent>
+              </AlertDialog>
             </div>
           ) : null}
           <ConsentHistoryLifecycleDetails
@@ -2447,6 +2470,11 @@ export function ConsentCenterPage() {
   const [stoppingGrants, setStoppingGrants] = useState<Set<string>>(
     () => new Set(),
   );
+  useLayoutEffect(() => {
+    setPendingStopDialog(null);
+    setStoppingGrants(new Set());
+    setLocallyRevokedGrants(new Set());
+  }, [userId]);
   const hiddenActiveGrants = useMemo(
     () =>
       stoppingGrants.size
@@ -2675,10 +2703,11 @@ export function ConsentCenterPage() {
   );
   const isScopeBusy = useCallback(
     (scope?: string | null, requestId?: string | null) =>
+      stoppingGrants.has(stoppedGrantKey(scope || "", requestId)) ||
       isGenericScopeBusy(scope, requestId) ||
       isLocationScopeBusy(scope, requestId) ||
       isMarketplaceScopeBusy(scope, requestId),
-    [isGenericScopeBusy, isLocationScopeBusy, isMarketplaceScopeBusy],
+    [isGenericScopeBusy, isLocationScopeBusy, isMarketplaceScopeBusy, stoppingGrants],
   );
 
   // Route a consent entry to the correct backend pipeline. Location rows
@@ -2847,32 +2876,6 @@ export function ConsentCenterPage() {
       userId,
     ],
   );
-  const revokeEntry = useCallback(
-    (entry: ConsentCenterEntry) => {
-      if (isDriveSharingEntry(entry)) return;
-      if (isLocationEntry(entry)) {
-        void handleLocationRevoke(entry);
-        return;
-      }
-      if (isMarketplaceEntry(entry)) {
-        void handleMarketplaceRevoke(entry);
-        return;
-      }
-      if (!entry.scope) return;
-      // Always aim at this person's grant; a bare scope can match several
-      // people, and the server refuses rather than guess.
-      void handleRevoke(entry.scope, entry.request_id || null, {
-        counterpartId: entry.counterpart_id || null,
-      });
-    },
-    [
-      handleLocationRevoke,
-      handleMarketplaceRevoke,
-      handleRevoke,
-      isLocationEntry,
-      isMarketplaceEntry,
-    ],
-  );
   const approveBundleEntries = useCallback(
     (
       members: ConsentCenterEntry[],
@@ -2992,57 +2995,49 @@ export function ConsentCenterPage() {
       setRowDecided,
     ],
   );
-  /**
-   * Stop sharing, then say plainly what changed. The sheet closes first, so
-   * the entry leaving the Active list never strands the owner on a "Request
-   * not visible" panel, which is what the old path did.
-   */
-  const revokeEntryCalmly = useCallback(
-    (entry: ConsentCenterEntry) => {
-      if (
-        isDriveSharingEntry(entry) ||
-        isLocationEntry(entry) ||
-        isMarketplaceEntry(entry) ||
-        !entry.scope
-      ) {
-        revokeEntry(entry);
-        return;
-      }
-      const name = requesterShortName(
-        resolveCounterpartLabel(entry),
-        entry.counterpart_type === "person",
-      );
-      const label = consentEntryInformationLabel(entry);
-      const scope = entry.scope;
-      const grantKey = stoppedGrantKey(scope, entry.request_id);
-      setLocallyGrantedEntries((current) =>
-        current.filter(
-          (row) => stoppedGrantKey(row.scope || "", row.request_id) !== grantKey,
-        ),
-      );
-      setStoppingGrants((current) => new Set(current).add(grantKey));
-      void handleRevoke(scope, entry.request_id || undefined, {
-        quiet: true,
-        counterpartId: entry.counterpart_id || null,
-      })
-        .then(() => {
-          toast.success(`${name} can no longer see your ${label}.`);
-        })
-        .catch((error: unknown) => {
-          setStoppingGrants((current) => {
-            const next = new Set(current);
-            next.delete(grantKey);
-            return next;
+  // Keep optimistic grants until the server confirms each removal, so Undo
+  // and partial failures can restore the exact rows without a refetch.
+  function stopSharing(entries: ConsentCenterEntry[]) {
+    const first = entries[0];
+    if (!first) return;
+    const name = connectionName(first);
+    const restore = (keys: string[]) => setStoppingGrants(current => {
+      const next = new Set(current);
+      for (const key of keys) next.delete(key);
+      return next;
+    });
+    scheduleConsentStop({
+      userId,
+      name,
+      canSend: () => Boolean(getVaultOwnerToken()),
+      grants: entries.map(entry => ({
+        key: stoppedGrantKey(entry.scope || entry.id, entry.request_id),
+        send: async () => {
+          if (isDriveSharingEntry(entry)) throw new Error("Manage this share in Drive.");
+          if (isLocationEntry(entry)) return handleLocationRevoke(entry, { quiet: true });
+          if (isMarketplaceEntry(entry)) return handleMarketplaceRevoke(entry, { quiet: true });
+          if (!entry.scope) throw new Error("Could not identify this access. Refresh and try again.");
+          return handleRevoke(entry.scope, entry.request_id || undefined, {
+            quiet: true,
+            counterpartId: entry.counterpart_id || null,
           });
-          toast.error(
-            error instanceof Error && error.message
-              ? error.message
-              : "Could not stop sharing. Try again.",
-          );
-        });
-    },
-    [handleRevoke, isLocationEntry, isMarketplaceEntry, revokeEntry],
-  );
+        },
+      })),
+      onWaiting: keys => setStoppingGrants(current => new Set([...current, ...keys])),
+      onRestore: restore,
+      onStopped: keys => {
+        const stopped = new Set(keys);
+        setLocallyGrantedEntries(current => current.filter(row =>
+          !stopped.has(stoppedGrantKey(row.scope || row.id, row.request_id)),
+        ));
+        setLocallyRevokedGrants(current => new Set([...current, ...keys]));
+        restore(keys);
+      },
+      success: entries.length === 1
+        ? name + " can no longer see your " + consentEntryInformationLabel(first) + "."
+        : "Stopped sharing these items with " + name + ".",
+    });
+  }
   const idTokenLoader = async () => user?.getIdToken();
 
   const summaryResource = useStaleResource({
@@ -3053,7 +3048,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to open Consent Center.");
+        throw new Error("Sign in to open Access.");
       }
       return ConsentCenterService.getSummary({
         idToken,
@@ -3078,7 +3073,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to open Consent Center.");
+        throw new Error("Sign in to open Access.");
       }
       const [center, activeConnections] = await Promise.all([
         selectedId
@@ -3128,7 +3123,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to open Consent Center.");
+        throw new Error("Sign in to open Access.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3161,7 +3156,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to open Consent Center.");
+        throw new Error("Sign in to open Access.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3193,7 +3188,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to open Consent Center.");
+        throw new Error("Sign in to open Access.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3597,7 +3592,7 @@ export function ConsentCenterPage() {
   // aggregate after a new Drive request). Treating that failure as a list
   // outage made a healthy Requests tab show the blocking "Consent service is
   // unavailable" banner while its rows were still loading or already usable.
-  // Only the active surface determines whether the Consent Center itself is
+  // Only the active surface determines whether the Access itself is
   // unavailable; the header refresh still retries both resources.
   const consentLoadError = activeListError;
   const isAuthLoadError = isAuthConsentLoadError(consentLoadError);
@@ -3622,11 +3617,11 @@ export function ConsentCenterPage() {
       Boolean(listResource?.refreshing) ||
       centerResource.refreshing);
   const accessibilityStatusMessage = activeListLoading
-    ? "Loading Consent Center."
+    ? "Loading Access."
     : activeListRefreshing && !quietlyRefreshing
-      ? "Refreshing Consent Center."
+      ? "Refreshing Access."
       : consentLoadError
-        ? "Could not refresh Consent Center."
+        ? "Could not refresh Access."
         : "";
   const selectedEntry = useMemo(() => {
     if (selectedId) {
@@ -3759,7 +3754,7 @@ export function ConsentCenterPage() {
   ]);
   const consentVoiceSurfaceMetadata = useMemo(() => {
     const tabTitle =
-      tab === "requests" ? "Pending" : tab === "active" ? "Active" : "Previous";
+      TOP_SHELL_TAB_REGISTRY.consent.tabs.find(option => option.value === tab)?.label ?? "Requests";
     // Nothing here is advertised as a voice action. The only executable ids on
     // this screen are the ones the generated gateway contract carries
     // (route.consents, consent.deny, consent.revoke, ...); the search box and
@@ -3770,28 +3765,28 @@ export function ConsentCenterPage() {
 
     return {
       screenId: "consents",
-      title: "Consent manager",
+      title: "Access",
       purpose:
         "This screen is the permission workspace for reviewing pending requests, active access, and prior decisions.",
       sections: [
         {
           id: "pending",
-          title: "Pending",
+          title: "Requests",
           purpose: "Shows consent requests waiting for a decision.",
         },
         {
           id: "active",
-          title: "Active",
+          title: "Shared",
           purpose: "Shows the access you are sharing right now.",
         },
         {
           id: "previous",
-          title: "Previous",
+          title: "History",
           purpose: "Shows prior consent decisions and closed requests.",
         },
         {
           id: "consent_details",
-          title: "Consent details",
+          title: "Access details",
           purpose:
             "Shows the selected request details and next available actions.",
         },
@@ -3800,13 +3795,13 @@ export function ConsentCenterPage() {
       controls: [
         {
           id: "consent_search",
-          label: "Search consents",
+          label: "Search access",
           purpose: "Filters the current consent list.",
           role: "input",
         },
         {
           id: "consent_detail_panel",
-          label: "Consent details",
+          label: "Access details",
           purpose: "Shows the selected consent request details and actions.",
           role: "panel",
         },
@@ -3816,13 +3811,13 @@ export function ConsentCenterPage() {
           ? [
               {
                 id: "consent_approve",
-                label: "Approve request",
+                label: CONSENT_DECISION_LABELS.allow,
                 purpose: "Approves the selected incoming consent request.",
                 role: "button",
               },
               {
                 id: "consent_deny",
-                label: "Deny request",
+                label: CONSENT_DECISION_LABELS.decline,
                 purpose: "Denies the selected incoming consent request.",
                 role: "button",
               },
@@ -3832,7 +3827,7 @@ export function ConsentCenterPage() {
           ? [
               {
                 id: "consent_revoke",
-                label: "Revoke active access",
+                label: "Stop sharing",
                 purpose: "Ends the selected access that is still active.",
                 role: "button",
               },
@@ -3842,20 +3837,20 @@ export function ConsentCenterPage() {
       concepts: [
         {
           id: "consents",
-          label: "Consents",
+          label: "Access",
           explanation:
-            "Consents is the permission workspace where sharing requests and active access are reviewed.",
+            "Access shows who can see your information and lets you review requests.",
           aliases: ["consents", "consent center", "consent manager"],
         },
       ],
       activeSection: tabTitle,
       activeTab: tab,
       visibleModules: [
-        "Consent manager",
+        "Access",
         tabTitle,
-        ...(selectedEntry ? ["Consent details"] : []),
+        ...(selectedEntry ? ["Access details"] : []),
       ],
-      focusedWidget: selectedEntry ? "Consent details" : "Consent manager",
+      focusedWidget: selectedEntry ? "Access details" : "Access",
       searchQuery: searchValue.trim() || null,
       availableActions: actions.map((action) => action.label),
       activeControlId:
@@ -4139,7 +4134,7 @@ export function ConsentCenterPage() {
     actionRow("direction:received", "Received", () => setParam({ requestView: null, page: null, requestId: null, selected: null, bundleId: null }), undefined, !sentDocumentRequests);
     actionRow("direction:sent", "Sent documents", () => setParam({ requestView: "sent", page: null, requestId: null, selected: null, bundleId: null }), undefined, sentDocumentRequests);
   }
-  actionRow("refresh", "Refresh Consent Center", retryConsentCenter);
+  actionRow("refresh", "Refresh Access", retryConsentCenter);
   if (isConsentActionRefreshing) nativeRows[nativeRows.length - 1]!.enabled = false;
   if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading…", enabled: false, readOnly: true });
   if (!activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("empty"), label: emptyListMessage, enabled: false, readOnly: true });
@@ -4185,8 +4180,8 @@ export function ConsentCenterPage() {
     searchValue.length <= 256 && nativeRows.length <= 200 && nativeRows.every(row => row.label.length > 0 && row.label.length <= 4096 && (!row.detail || row.detail.length <= 4096) && (!row.trailing || row.trailing.length <= 32));
   const nativeActive = customNativePresentationEnabled() && nativeCurrent() && nativeSupported && !nativeChild &&
     !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open;
-  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Consent Center", enabled: nativeActive, backEnabled: false,
-    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Consent Center", options: tabOptions },
+  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Access", enabled: nativeActive, backEnabled: false,
+    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Access", options: tabOptions },
     search: { id: searchId, label: searchPlaceholder, query: searchValue, live: true } };
   const nativePhase = useNativeWorkspace({ owner: userId || "", content: nativeContent, actions: nativeActions, current: nativeCurrent,
     back: () => {}, active: nativeActive, presentationOwner: presentation.owner, contentFrame: nativeFrame, activationRevision: nativeActivation });
@@ -4249,7 +4244,7 @@ export function ConsentCenterPage() {
                     effect="fade"
                     size="sm"
                     onClick={retryConsentCenter}
-                    aria-label="Refresh Consent Center"
+                    aria-label="Refresh Access"
                     disabled={isConsentActionRefreshing}
                   >
                     <RefreshCcw
@@ -4284,11 +4279,11 @@ export function ConsentCenterPage() {
                       onClick={() => commitConsentTab("requests")}
                       testId="consent-overview-requests"
                     />
-                    {/* Access & sharing lives in Memory. Opened from here, its
-                        Back returns to Consent Center, not to Memory. */}
+                    {/* Memory sharing has its own settings. Opened from here, its
+                        Back returns to Access, not to Memory. */}
                     <SettingsRow
-                      title="Access & sharing"
-                      description="Your sharing settings."
+                      title="Memory sharing"
+                      description="Review sharing settings or download your memory."
                       chevron
                       onClick={() =>
                         openProfilePane(
@@ -4317,7 +4312,7 @@ export function ConsentCenterPage() {
 
                 {showFullRetryState && !showSessionRecovery ? (
                   <ApiRetryState
-                    title="Consent Center is unavailable"
+                    title="Access is unavailable"
                     description={
                       consentLoadError
                         ? `Could not load the latest access. ${consentLoadError}`
@@ -4428,7 +4423,7 @@ export function ConsentCenterPage() {
                           isPaidCalendar: isPaidCalendarConsentEntry(entry),
                           onConfirm: () => {
                             setPendingStopDialog(null);
-                            revokeEntryCalmly(entry);
+                            stopSharing([entry]);
                           },
                         })
                       }
@@ -4449,9 +4444,7 @@ export function ConsentCenterPage() {
                           ),
                           onConfirm: () => {
                             setPendingStopDialog(null);
-                            for (const member of entries) {
-                              revokeEntryCalmly(member);
-                            }
+                            stopSharing(entries);
                           },
                         });
                       }}
@@ -4719,7 +4712,7 @@ export function ConsentCenterPage() {
               }}
               onRevoke={(entry) => {
                 closeDetailPanel();
-                revokeEntryCalmly(entry);
+                stopSharing([entry]);
               }}
 
               onRevokeScope={(scope, requestId) => {
@@ -4739,11 +4732,14 @@ export function ConsentCenterPage() {
                   isPaidCalendar,
                   onConfirm: () => {
                     setPendingStopDialog(null);
-                    void handleRevoke(
+                    if (!selectedEntry) return;
+                    closeDetailPanel();
+                    stopSharing([{
+                      ...selectedEntry,
                       scope,
-                      requestId ?? historyTrailRequestId(selectedEntry, scope),
-                      { counterpartId: selectedEntry?.counterpart_id || null },
-                    );
+                      scope_description: humanizeConsentScope(scope),
+                      request_id: requestId ?? historyTrailRequestId(selectedEntry, scope),
+                    }]);
                   },
                 });
               }}

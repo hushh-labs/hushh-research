@@ -1,3 +1,5 @@
+import { ONE_PRODUCTION_ORIGIN } from "../one/app-origin";
+
 /**
  * SEO site configuration.
  *
@@ -14,15 +16,15 @@
 
 /** Canonical application origin; public brand pages are owned by www.hussh.si. */
 export function canonicalSiteUrl(raw = process.env.NEXT_PUBLIC_APP_URL): string {
-  if (!raw) return "https://one.hussh.si";
+  if (!raw) return ONE_PRODUCTION_ORIGIN;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:") return "https://one.hussh.si";
-    const host = url.hostname.replace(/\.(?:hushh\.ai|hussh\.ai|hussh\.si)$/, ".hussh.si");
-    if (!["one.hussh.si", "uat.one.hussh.si", "dev.one.hussh.si"].includes(host)) return "https://one.hussh.si";
+    if (url.protocol !== "https:") return ONE_PRODUCTION_ORIGIN;
+    const host = url.hostname.replace(/\.(?:hushh\.ai|hussh\.ai|hushh\.si|hussh\.si)$/, ".hussh.si");
+    if (!["one.hussh.si", "uat.one.hussh.si", "dev.one.hussh.si"].includes(host)) return ONE_PRODUCTION_ORIGIN;
     return `https://${host}`;
   } catch {
-    return "https://one.hussh.si";
+    return ONE_PRODUCTION_ORIGIN;
   }
 }
 

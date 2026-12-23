@@ -18,6 +18,7 @@ import {
   type ChatMemoryRewrite,
   type ChatMemoryRewriteInput,
 } from "../chat-memory-runtime";
+import { forgetRequest } from "@/lib/pkm/forget-request";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -57,6 +58,39 @@ beforeEach(() => {
 afterEach(() => { advanceVaultSessionEpoch(); runtimes.splice(0).forEach(runtime => runtime.clear()); vi.useRealTimers(); });
 
 describe("incremental owner chat memory", () => {
+  it("pays for one rewrite per request, not one for every later message", async () => {
+    const { runtime, rewrite } = create();
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("a"));
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke")] });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "Tell me a joke"), source("d", "Forget my old job")] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledTimes(2));
+  });
+  it("pays once when the screen asks twice and One replies during the rewrite", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { runtime, rewrite } = create(vi.fn(async () => { await held; return { markdown: "# Memory" }; }));
+    const asked = source("a", "Forget my address");
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked] });
+    await vi.waitFor(() => expect(rewrite).toHaveBeenCalledOnce());
+    const again = runtime.trigger("remember");
+    const reply: ChatMemoryMessage = { ...source("b", "I'm removing your address from memory."), role: "assistant" };
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply] });
+    // The owner's next message waits for this save, and must not add one of its own.
+    const settled = runtime.awaitSettled();
+    release();
+    await Promise.all([again, settled]);
+    expect(rewrite).toHaveBeenCalledOnce();
+    // The reply never pays on its own: it goes with the owner's next words.
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [asked, reply, source("c", "My sister is called Ana")] });
+    await runtime.trigger("switch");
+    expect(rewrite.mock.calls.at(-1)![0].messages.map((message: ChatMemoryMessage) => message.id)).toEqual(["b", "c"]);
+  });
   it("keeps one owner writer across navigation and cancels it immediately on lock", async () => {
     const owner = { ...session, token: session.vaultOwnerToken, vaultEpoch: snapshotVaultSessionEpoch(), readToken: () => session.vaultOwnerToken };
     const first = ownerChatMemory(owner);
@@ -525,6 +559,28 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).not.toContain("Lives in Mumbai");
     expect(memory.markdown).toContain("Wants to build AI tools");
+  });
+
+  // A match starts a paid rewrite at once. Only a clear one hears that nothing was removed.
+  it.each([
+    ["clear", ["Stop remembering where I live", "Please stop bringing up my old job", "You no longer need to keep my address",
+      "You don't need to remember where I live", "Never bring up my old job again", "Don’t mention my old job anymore",
+      "Don't remember my address", "Never remember my address", "I don't want you to remember my address", "Don't bring up my ex",
+      "Drop my address from what you know", "Wipe my address from your memory", "Take my address out of your memory",
+      "Delete everything you know about me", "Erase everything", "Remove that I live in Mumbai", "Clear your memory",
+      "Forget my address", "Can you forget my address?", "I want you to forget my address", "Bhool jao mera address",
+      "Hata do ye memory se", "Don't forget my birthday, but forget my address"]],
+    ["maybe", ["Delete that", "Remove that allergy", "Delete my address", "Delete my email address", "Delete my wife's email",
+      "Get rid of my address", "Clear my address", "Purge my address", "Clear my preference for window seats", "Hata do"]],
+    [null, ["Delete the email that I sent yesterday", "Delete the expense that I added", "Did you forget my birthday?", "Don't forget my address", "Don’t you forget my address", "Never forget my birthday", "Don't let me forget to call mom",
+      "I always forget my keys", "I forget what it's called", "Did I forget anything?", "Forget it",
+      "Remove my name from the guest list", "Delete my last payment", "Delete my home address from the draft",
+      "Delete that draft", "Delete my 3pm meeting", "Can you clear my doubt about recursion?",
+      "Stop reminding me at 9", "Drop me a pin", "Drop the file from the email", "Drop my address in the chat",
+      "You no longer need to call him", "You don't need to save my draft", "Don't mention my salary in the email",
+      "I don't remember my password anymore", "I no longer need to remember my password", "Never mind", "Stop"]],
+  ] as const)("reads requests to forget: %s", (expected, texts) => {
+    expect(texts.filter((text) => forgetRequest(text) !== expected)).toEqual([]);
   });
 
   it("triggers immediate consolidation for natural corrections, personal declarations, and Hinglish cues without firing on questions", async () => {
