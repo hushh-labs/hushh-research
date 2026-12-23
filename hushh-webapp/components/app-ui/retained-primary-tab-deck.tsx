@@ -3,16 +3,18 @@
 import {
   Activity,
   Suspense,
+  createContext,
   memo,
   startTransition,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type ReactNode,
+  type ComponentType,
 } from "react";
 
 import ConnectPageClient from "@/app/connect/page-client";
@@ -20,7 +22,10 @@ import OneHomePage from "@/app/one/page";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
+import {
+  RetainedTabActiveProvider,
+  useRetainedTabActive,
+} from "@/components/app-ui/retained-tab-activity-context";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -169,12 +174,9 @@ const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
   feed: "Feed",
 };
 
-/**
- * Keeps a primary peer tab mounted in memory without tearing down and
- * re-running 25-60+ React useEffects on every bottom-bar tap, while skipping
- * browser layout/paint when hidden and restoring scroll depth on revisit.
- */
-function RetainedTabSlotPane({
+// Activity pauses hidden effects. Keep the scroll host outside it so the
+// pane stays in the layout tree and the deck owns scroll restoration.
+const RetainedTabSlotPane = memo(function RetainedTabSlotPane({
   paneId,
   active,
   resolveGlideDirection,
@@ -183,7 +185,7 @@ function RetainedTabSlotPane({
   scrollClassName,
   withTopSpacer = false,
   contentClassName,
-  children,
+  Body,
 }: {
   paneId: PrimaryRetainedTabSlot;
   active: boolean;
@@ -193,7 +195,7 @@ function RetainedTabSlotPane({
   scrollClassName: string;
   withTopSpacer?: boolean;
   contentClassName: string;
-  children: ReactNode;
+  Body: ComponentType;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -237,7 +239,7 @@ function RetainedTabSlotPane({
 
     const content = contentRef.current;
     if (!content) return;
-    if (!active) {
+    if (!active || document.documentElement.classList.contains("native-android")) {
       glideCleanupRef.current?.();
       glideCleanupRef.current = null;
       delete content.dataset.retainedTabGlide;
@@ -279,7 +281,13 @@ function RetainedTabSlotPane({
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
       ...baseStyle,
-      display: active ? "flex" : "none",
+      position: "absolute",
+      inset: 0,
+      display: "flex",
+      visibility: active ? "visible" : "hidden",
+      contentVisibility: active ? "visible" : "hidden",
+      pointerEvents: active ? "auto" : "none",
+      contain: active ? baseStyle.contain : "strict",
     }),
     [active, baseStyle],
   );
@@ -317,7 +325,7 @@ function RetainedTabSlotPane({
                   surfaceId={`tab-${paneId}`}
                   surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
                 >
-                  {children}
+                  <Body />
                 </WorkspaceSurfaceErrorBoundary>
               </Activity>
             </RetainedTabActiveProvider>
@@ -326,23 +334,30 @@ function RetainedTabSlotPane({
       </div>
     </VoiceSurfaceActivityBoundary>
   );
+});
+
+// Keep changing chrome state local to the prompt, outside workspace props.
+const NotificationSettings = createContext({ showDialog: false, showBanner: false });
+
+function RetainedSlotNotification({ pathname }: { pathname: string }) {
+  const active = useRetainedTabActive();
+  const { showDialog, showBanner } = useContext(NotificationSettings);
+  const feed = pathname === ROUTES.ONE_FEED;
+  if (!feed && !(active && showDialog)) return null;
+  return (
+    <OneAppNotificationBanner
+      enabled={active && feed && showBanner}
+      dialogEnabled={active && showDialog}
+      pathname={pathname}
+    />
+  );
 }
 
-const RetainedChatSlotBody = memo(function RetainedChatSlotBody({
-  showDialog,
-}: {
-  showDialog: boolean;
-}) {
+const RetainedChatSlotBody = memo(function RetainedChatSlotBody() {
   return (
     <Suspense fallback={null}>
       <OnboardingJourneyGuard>
-        {showDialog ? (
-          <OneAppNotificationBanner
-            enabled={false}
-            dialogEnabled
-            pathname={ROUTES.HOME}
-          />
-        ) : null}
+        <RetainedSlotNotification pathname={ROUTES.HOME} />
         <VaultLockGuard>
           <PhoneMandateGuard>
             <NativeTestBeacon
@@ -360,21 +375,11 @@ const RetainedChatSlotBody = memo(function RetainedChatSlotBody({
   );
 });
 
-const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody({
-  showDialog,
-}: {
-  showDialog: boolean;
-}) {
+const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody() {
   return (
     <Suspense fallback={null}>
       <OnboardingJourneyGuard>
-        {showDialog ? (
-          <OneAppNotificationBanner
-            enabled={false}
-            dialogEnabled
-            pathname={ROUTES.ONE_HOME}
-          />
-        ) : null}
+        <RetainedSlotNotification pathname={ROUTES.ONE_HOME} />
         <LocationFunnelObserver />
         <VaultLockGuard>
           <LocationVaultUnlockedObserver />
@@ -387,21 +392,11 @@ const RetainedDashboardSlotBody = memo(function RetainedDashboardSlotBody({
   );
 });
 
-const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody({
-  showDialog,
-}: {
-  showDialog: boolean;
-}) {
+const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody() {
   return (
     <Suspense fallback={null}>
       <OnboardingJourneyGuard>
-        {showDialog ? (
-          <OneAppNotificationBanner
-            enabled={false}
-            dialogEnabled
-            pathname={ROUTES.CONNECT}
-          />
-        ) : null}
+        <RetainedSlotNotification pathname={ROUTES.CONNECT} />
         <LocationFunnelObserver />
         <VaultLockGuard>
           <LocationVaultUnlockedObserver />
@@ -414,21 +409,11 @@ const RetainedConnectSlotBody = memo(function RetainedConnectSlotBody({
   );
 });
 
-const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody({
-  showBanner,
-  showDialog,
-}: {
-  showBanner: boolean;
-  showDialog: boolean;
-}) {
+const RetainedFeedSlotBody = memo(function RetainedFeedSlotBody() {
   return (
     <Suspense fallback={null}>
       <OnboardingJourneyGuard>
-        <OneAppNotificationBanner
-          enabled={showBanner}
-          dialogEnabled={showDialog}
-          pathname={ROUTES.ONE_FEED}
-        />
+        <RetainedSlotNotification pathname={ROUTES.ONE_FEED} />
         <LocationFunnelObserver />
         <VaultLockGuard>
           <LocationVaultUnlockedObserver />
@@ -658,85 +643,78 @@ const RetainedPrimaryTabDeckInner = memo(function RetainedPrimaryTabDeckInner({
     return () => window.cancelAnimationFrame(raf);
   }, [activeSlot, enabled]);
 
+  const notificationSettings = useMemo(
+    () => ({
+      showDialog: showNotificationPermissionDialog,
+      showBanner: showFeedNotificationBanner,
+    }),
+    [showNotificationPermissionDialog, showFeedNotificationBanner],
+  );
+
   if (!enabled) return null;
 
   return (
-    <>
-      {effectiveWarmed.chat ? (
-        <RetainedTabSlotPane
-          paneId="chat"
-          active={activeSlot === "chat"}
-          resolveGlideDirection={resolveGlideDirection}
-          baseStyle={CHAT_SLOT_CONTAIN_STYLE}
-          scrollMode="fullscreen-flow"
-          scrollClassName="flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
-          contentClassName="min-h-0 h-full flex-1 flex flex-col"
-        >
-          <RetainedChatSlotBody
-            showDialog={
-              activeSlot === "chat" && showNotificationPermissionDialog
-            }
+    <NotificationSettings.Provider value={notificationSettings}>
+      <div
+        data-retained-tab-deck=""
+        className="relative min-h-0 overflow-hidden"
+        style={{ flex: activeSlot === null ? "0 0 0px" : "1 1 0%" }}
+      >
+        {effectiveWarmed.chat ? (
+          <RetainedTabSlotPane
+            paneId="chat"
+            active={activeSlot === "chat"}
+            resolveGlideDirection={resolveGlideDirection}
+            baseStyle={CHAT_SLOT_CONTAIN_STYLE}
+            scrollMode="fullscreen-flow"
+            scrollClassName="flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
+            contentClassName="min-h-0 h-full flex-1 flex flex-col"
+            Body={RetainedChatSlotBody}
           />
-        </RetainedTabSlotPane>
-      ) : null}
+        ) : null}
 
-      {effectiveWarmed.dashboard ? (
-        <RetainedTabSlotPane
-          paneId="dashboard"
-          active={activeSlot === "dashboard"}
-          resolveGlideDirection={resolveGlideDirection}
-          baseStyle={STANDARD_ONE_SLOT_STYLE}
-          scrollMode="standard"
-          scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-          withTopSpacer
-          contentClassName="min-h-0"
-        >
-          <RetainedDashboardSlotBody
-            showDialog={
-              activeSlot === "dashboard" && showNotificationPermissionDialog
-            }
+        {effectiveWarmed.dashboard ? (
+          <RetainedTabSlotPane
+            paneId="dashboard"
+            active={activeSlot === "dashboard"}
+            resolveGlideDirection={resolveGlideDirection}
+            baseStyle={STANDARD_ONE_SLOT_STYLE}
+            scrollMode="standard"
+            scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
+            withTopSpacer
+            contentClassName="min-h-0"
+            Body={RetainedDashboardSlotBody}
           />
-        </RetainedTabSlotPane>
-      ) : null}
+        ) : null}
 
-      {effectiveWarmed.connect ? (
-        <RetainedTabSlotPane
-          paneId="connect"
-          active={activeSlot === "connect"}
-          resolveGlideDirection={resolveGlideDirection}
-          baseStyle={STANDARD_ONE_SLOT_STYLE}
-          scrollMode="standard"
-          scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-          withTopSpacer
-          contentClassName="min-h-0"
-        >
-          <RetainedConnectSlotBody
-            showDialog={
-              activeSlot === "connect" && showNotificationPermissionDialog
-            }
+        {effectiveWarmed.connect ? (
+          <RetainedTabSlotPane
+            paneId="connect"
+            active={activeSlot === "connect"}
+            resolveGlideDirection={resolveGlideDirection}
+            baseStyle={STANDARD_ONE_SLOT_STYLE}
+            scrollMode="standard"
+            scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
+            withTopSpacer
+            contentClassName="min-h-0"
+            Body={RetainedConnectSlotBody}
           />
-        </RetainedTabSlotPane>
-      ) : null}
+        ) : null}
 
-      {effectiveWarmed.feed ? (
-        <RetainedTabSlotPane
-          paneId="feed"
-          active={activeSlot === "feed"}
-          resolveGlideDirection={resolveGlideDirection}
-          baseStyle={STANDARD_ONE_SLOT_STYLE}
-          scrollMode="standard"
-          scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
-          withTopSpacer
-          contentClassName="min-h-0"
-        >
-          <RetainedFeedSlotBody
-            showBanner={activeSlot === "feed" && showFeedNotificationBanner}
-            showDialog={
-              activeSlot === "feed" && showNotificationPermissionDialog
-            }
+        {effectiveWarmed.feed ? (
+          <RetainedTabSlotPane
+            paneId="feed"
+            active={activeSlot === "feed"}
+            resolveGlideDirection={resolveGlideDirection}
+            baseStyle={STANDARD_ONE_SLOT_STYLE}
+            scrollMode="standard"
+            scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
+            withTopSpacer
+            contentClassName="min-h-0"
+            Body={RetainedFeedSlotBody}
           />
-        </RetainedTabSlotPane>
-      ) : null}
-    </>
+        ) : null}
+      </div>
+    </NotificationSettings.Provider>
   );
 });
