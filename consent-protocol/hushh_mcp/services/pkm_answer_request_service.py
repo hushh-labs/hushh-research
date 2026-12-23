@@ -99,8 +99,6 @@ MAX_NEGOTIATION_ROUNDS = 20
 NEGOTIABLE_STATUSES = frozenset(
     {"awaiting_owner_engagement", "pending_resolution", "awaiting_owner"}
 )
-# Read with the locked row, so the database clock decides and no sweep is needed.
-_PAST_EXPIRY = "(expires_at <= clock_timestamp()) AS past_expiry"
 TERMINAL_STATUSES = frozenset(
     {"answered", "declined", "cancelled", "expired", "not_found", "revoked"}
 )
@@ -721,8 +719,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def engage(connection):
             row = self._row(
                 connection,
-                f"""SELECT request_id, owner_user_id, requester_user_id, question, status,
-                          {_PAST_EXPIRY}, format_preference, offered_amount_cents, agreed_amount_cents,
+                """SELECT request_id, owner_user_id, requester_user_id, question, status,
+                          (expires_at <= clock_timestamp()) AS past_expiry, format_preference, offered_amount_cents, agreed_amount_cents,
                           negotiation_state, negotiation_round, owner_steering_prompt
                    FROM pkm_answer_requests
                    WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
@@ -879,8 +877,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             row = self._row(
                 connection,
-                f"""SELECT request_id, owner_user_id, requester_user_id, question, status,
-                          {_PAST_EXPIRY}, escrow_id
+                """SELECT request_id, owner_user_id, requester_user_id, question, status,
+                          (expires_at <= clock_timestamp()) AS past_expiry, escrow_id
                    FROM pkm_answer_requests
                    WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
                 {"request": request_id, "owner": owner_user_id},
@@ -1096,7 +1094,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             row = self._row(
                 connection,
-                f"""SELECT request_id, owner_user_id, requester_user_id, status, {_PAST_EXPIRY},
+                """SELECT request_id, owner_user_id, requester_user_id, status, (expires_at <= clock_timestamp()) AS past_expiry,
                           negotiation_state, negotiation_round, negotiation_history
                    FROM pkm_answer_requests
                    WHERE request_id = :request
@@ -1207,7 +1205,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             row = self._row(
                 connection,
-                f"""SELECT request_id, owner_user_id, requester_user_id, status, {_PAST_EXPIRY},
+                """SELECT request_id, owner_user_id, requester_user_id, status, (expires_at <= clock_timestamp()) AS past_expiry,
                           offered_amount_cents, agreed_amount_cents,
                           negotiation_state, negotiation_round, negotiation_history
                    FROM pkm_answer_requests
@@ -1600,7 +1598,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def retry(connection):
             row = self._row(
                 connection,
-                f"""SELECT *, {_PAST_EXPIRY} FROM pkm_answer_requests
+                """SELECT *, (expires_at <= clock_timestamp()) AS past_expiry FROM pkm_answer_requests
                 WHERE request_id=:request AND owner_user_id=:owner FOR UPDATE""",
                 {"request": request_id, "owner": owner_user_id},
             )
@@ -1976,7 +1974,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             request = self._row(
                 connection,
-                f"""SELECT *, {_PAST_EXPIRY} FROM pkm_answer_requests
+                """SELECT *, (expires_at <= clock_timestamp()) AS past_expiry FROM pkm_answer_requests
                    WHERE request_id = :request FOR UPDATE""",
                 {"request": request_id},
             )
