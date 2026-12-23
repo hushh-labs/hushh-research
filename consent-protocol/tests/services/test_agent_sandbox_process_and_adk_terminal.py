@@ -169,3 +169,28 @@ def test_adk_roster_registers_terminal_only_when_pod_and_sandbox_bound(
         bound_tools = agent_tree._one_roster_tools(specialist_model="test-model")
         for tool in (terminal_start, terminal_poll, terminal_write, terminal_stop):
             assert tool in bound_tools
+
+
+async def test_revoking_a_device_stops_the_command_it_started(tmp_path: Path) -> None:
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    manager = SandboxProcessSessionManager(tmp_path / "ws_revoke")
+    sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+    started = {}
+    try:
+        for device in ("tdv_lost", "tdv_kept"):
+            access = TerminalOwnerAccess(
+                owner_id="owner_1",
+                lease_id="lease_1",
+                workspace_id="ws_alpha01",
+                subject_id=device,
+            )
+            with terminal_session_invocation(manager, access):
+                started[device] = (await terminal_start(sleeper))["proc_id"]
+        await asyncio.sleep(0)  # Both turns are over; only the commands remain.
+        assert end_subject_work("tdv_lost") is True
+        lost = await manager.poll_process(started["tdv_lost"], wait_ms=3000)
+        kept = await manager.poll_process(started["tdv_kept"], wait_ms=1)
+        assert (lost.status, kept.status) == ("stopped", "running")
+    finally:
+        await manager.close_all()

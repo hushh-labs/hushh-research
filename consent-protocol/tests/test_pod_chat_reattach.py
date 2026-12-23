@@ -142,3 +142,28 @@ async def test_native_start_names_the_turn_so_a_reader_can_recognise_its_own():
     first, second = await start_of("conv-name"), await start_of("conv-name")
     assert first["sessionId"] == second["sessionId"] == "conv-name"
     assert first["turnId"] and first["turnId"] != second["turnId"]
+
+
+@pytest.mark.asyncio
+async def test_a_removed_device_loses_its_rejoined_turn_and_cannot_rejoin(monkeypatch):
+    from hushh_mcp.services import pod_subject_work
+
+    gate = asyncio.Event()
+
+    async def source():
+        yield b"one"
+        await gate.wait()
+        yield b"event: done\ndata: {}\n\n"
+
+    async with aclosing(_stream(source, "conv-removed")) as first:
+        assert await anext(first) == b"one"
+    rejoined = transport.attach_pod_chat_frames(OWNER, "conv-removed", subject_id="tdv_lost")[1]
+    assert await anext(rejoined) == b"one"
+
+    monkeypatch.setattr(pod_subject_work, "subject_revoked", lambda subject: subject == "tdv_lost")
+    pod_subject_work.end_subject_work("tdv_lost")
+    again = transport.attach_pod_chat_frames(OWNER, "conv-removed", subject_id="tdv_lost")[1]
+    kept = transport.attach_pod_chat_frames(OWNER, "conv-removed", subject_id="tdv_kept")[1]
+    gate.set()
+    assert [frame async for frame in rejoined] == [] == [frame async for frame in again]
+    assert [frame async for frame in kept] == [b"one", b"event: done\ndata: {}\n\n"]
