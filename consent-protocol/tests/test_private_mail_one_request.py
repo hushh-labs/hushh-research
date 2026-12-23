@@ -21,6 +21,7 @@ from tests.test_private_mail_sync import DAY, KEY, NOW, Mailbox, Model, pod, que
 @pytest.fixture(autouse=True)
 def _switch_on(monkeypatch):
     monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "true")
+    monkeypatch.setenv("MAIL_OVERVIEW_AI_REQUESTS", "1")
     batches.forget_assessments()
     yield
     batches.forget_assessments()
