@@ -301,7 +301,7 @@ export function scoreAdvisorPersonalFit(
       /\b(conservative|capital preservation|preservation|fixed income|income only|dividend income|annuit)\b/.test(text);
     if (growthFit && !conservativeTilt) {
       score += 24;
-      reasons.push("Fits your aggressive growth persona");
+      reasons.push("Fits your growth-oriented persona");
     } else if (growthFit) {
       score += 12;
       reasons.push("Offers growth-capable equity guidance");

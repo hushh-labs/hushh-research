@@ -132,7 +132,7 @@ export async function GET(request: NextRequest) {
     }
 
     const backendUrl = getPythonApiUrl(request);
-    const cacheKey = `${backendUrl}:${userId}`;
+    const cacheKey = `${backendUrl}:${userId}:${authHeader ? authHeader.slice(-12) : "no-auth"}`;
     const forceFresh = searchParams.get("fresh") === "1";
 
     const cached = forceFresh ? null : readFreshVaultCheck(cacheKey);

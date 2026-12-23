@@ -266,15 +266,25 @@ export function AdvisorRequestFlow({
               />
               <span>Itemized holdings</span>
             </label>
-            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 pl-6 text-sm">
               <input
                 type="checkbox"
                 checked={includeHoldings && includeCostBasis}
-                disabled={!includeHoldings}
-                onChange={(e) => setIncludeCostBasis(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  if (checked && !includeHoldings) {
+                    setIncludeHoldings(true);
+                  }
+                  setIncludeCostBasis(checked);
+                }}
               />
-              <span className={!includeHoldings ? "text-muted-foreground" : undefined}>
+              <span>
                 Cost basis per holding
+                {!includeHoldings ? (
+                  <span className="ml-1.5 text-xs text-muted-foreground">
+                    (includes holdings list)
+                  </span>
+                ) : null}
               </span>
             </label>
             <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">

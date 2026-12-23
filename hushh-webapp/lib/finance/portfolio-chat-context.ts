@@ -11,6 +11,7 @@ import {
   isLiveQuotableHolding,
   repricePortfolioWithLiveQuotes,
 } from "@/lib/finance/use-portfolio-live-quotes";
+import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
 import { loadPublicStockQuotesBatch } from "@/lib/services/public-stock-quote";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -389,7 +390,11 @@ export async function readPortfolioContext(
     let mergedQuotes = cachedQuotes;
     if (missingSymbols.length > 0) {
       try {
-        const fetched = await loadPublicStockQuotesBatch(missingSymbols, undefined, false);
+        const fetched = await loadPublicStockQuotesBatch(
+          missingSymbols,
+          undefined,
+          isMarketSessionOpen("US"),
+        );
         mergedQuotes = { ...cachedQuotes, ...fetched };
       } catch {
         // Non-blocking: fall back to cached or statement prices.

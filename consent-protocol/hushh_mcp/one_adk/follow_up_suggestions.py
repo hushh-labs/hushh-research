@@ -94,6 +94,15 @@ _SKIP_FOLLOW_UP_PATTERNS = (
     "link your bank",
     "confirm before",
     "would you like me to send",
+    "cannot find data",
+    "can't find data",
+    "could not find",
+    "couldn't find",
+    "invalid ticker",
+    "not a valid ticker",
+    "no market data",
+    "give a reliable price",
+    "no live market quote",
 )
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -273,6 +282,7 @@ def synthesize_finance_follow_ups(
     peers: list[str] = []
     top_loser: str | None = None
     saw_section: str | None = None
+    watch_price: float | None = None
 
     for tool_name, meta in finance_tools:
         if not isinstance(meta, Mapping):
@@ -283,6 +293,15 @@ def synthesize_finance_follow_ups(
         single_ticker = _clean_ticker_label(meta.get("ticker"))
         if single_ticker and single_ticker not in tickers:
             tickers.append(single_ticker)
+        raw_watch = meta.get("watch_price")
+        if (
+            watch_price is None
+            and isinstance(raw_watch, (int, float))
+            and not isinstance(raw_watch, bool)
+            and raw_watch == raw_watch
+            and 0 < float(raw_watch) < 1e9
+        ):
+            watch_price = round(float(raw_watch), 2)
         raw_tickers = meta.get("tickers")
         if isinstance(raw_tickers, Sequence) and not isinstance(raw_tickers, (str, bytes)):
             for item in raw_tickers:
@@ -344,12 +363,24 @@ def synthesize_finance_follow_ups(
         elif len(non_index) == 1:
             t1 = non_index[0]
             peer = peers[0] if peers else None
-            candidates = [
-                f"Compare {t1} vs {peer}" if peer else f"Prepare my advisor review brief for {t1}",
-                f"Prepare my advisor review brief for {t1}"
-                if peer
-                else f"What are the latest news catalysts for {t1}?",
-            ]
+            if watch_price is not None and any(
+                cue in lowered for cue in ("watch", "alert", "dip", "pullback", "wait")
+            ):
+                candidates = [
+                    f"Set a price alert for {t1} at ${watch_price:,.2f}",
+                    f"Compare {t1} vs {peer}"
+                    if peer
+                    else f"Prepare my advisor review brief for {t1}",
+                ]
+            else:
+                candidates = [
+                    f"Compare {t1} vs {peer}"
+                    if peer
+                    else f"Prepare my advisor review brief for {t1}",
+                    f"Prepare my advisor review brief for {t1}"
+                    if peer
+                    else f"What are the latest news catalysts for {t1}?",
+                ]
         else:
             candidates = [
                 "Show my portfolio holdings",

@@ -10,8 +10,12 @@ export function HoldingGainLoss({ holding, className, showPercentage = false, fo
 }) {
   const { gainLossValue, gainLossPct, costBasis, currency, isCash, pendingDelete } = holding;
   const gain = gainLossValue ?? gainLossPct;
-  const tone = pendingDelete || gain === null || gain === 0 ? "text-muted-foreground"
-    : "text-foreground";
+  const tone =
+    pendingDelete || gain === null || gain === 0
+      ? "text-muted-foreground"
+      : gain > 0
+        ? "text-emerald-600 dark:text-emerald-400"
+        : "text-rose-600 dark:text-rose-400";
   const amount = gainLossValue === null ? null
     : `${gainLossValue > 0 ? "+" : gainLossValue < 0 ? "−" : ""}${formatAmount(Math.abs(gainLossValue), currency)}`;
   const percent = gainLossPct === null ? null : `${gainLossPct > 0 ? "+" : gainLossPct < 0 ? "−" : ""}${Math.abs(gainLossPct).toFixed(2)}%`;

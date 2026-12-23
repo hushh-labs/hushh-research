@@ -408,6 +408,19 @@ export function resolveEquitySector({
     .trim()
     .toUpperCase();
   const strippedSymbol = normalizedSymbol.replace(/\.(NS|BO)$/i, "");
+  const normalizedName = String(name || "").trim().toLowerCase();
+  const normalizedAssetType = String(assetType || "").trim().toLowerCase();
+  if (
+    normalizedSymbol === "CASH" ||
+    normalizedSymbol === "MMF" ||
+    normalizedSymbol === "SWEEP" ||
+    normalizedSymbol === "QACDS" ||
+    normalizedAssetType.includes("cash") ||
+    normalizedName.includes("cash & money market") ||
+    normalizedName.includes("money market sweep")
+  ) {
+    return "Cash & Cash Equivalents";
+  }
 
   // Authoritative GICS mapping takes precedence for well-known stocks & broad ETFs
   // so corrupted statement/provider sector tags (e.g. CCL mislabeled Utilities, SPY mislabeled Financials)

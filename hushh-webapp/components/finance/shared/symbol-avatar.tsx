@@ -97,10 +97,13 @@ export function getCompanyLogoUrl({
   const normalized = String(symbol || "")
     .trim()
     .toUpperCase();
-  // Skip remote logo fetches for CUSIPs, 529 plan IDs (e.g. NHX105509), and OCC option contracts.
+  // Skip remote logo fetches for CUSIPs, 529 plan IDs (e.g. NHX105509), OCC option contracts,
+  // and 5-letter OTC foreign F/Y/Q tickers (e.g. APXCF, ACMIF, AMPWF) that lack public logos.
+  const isOtcForeignFiveLetter = /^[A-Z]{4}[FYQ]$/.test(normalized);
   const isStandardPublicTicker =
-    /^[A-Z]{1,5}(?:[.-][A-Z]{1,3})?$/.test(normalized) ||
-    /^[A-Z0-9&_-]{1,15}\.(?:NS|BO)$/.test(normalized);
+    !isOtcForeignFiveLetter &&
+    (/^[A-Z]{1,5}(?:[.-][A-Z]{1,3})?$/.test(normalized) ||
+      /^[A-Z0-9&_-]{1,15}\.(?:NS|BO)$/.test(normalized));
   if (!normalized || !isStandardPublicTicker) return null;
   return buildFirstPartyLogoUrl(normalized);
 }

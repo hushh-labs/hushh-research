@@ -29,7 +29,15 @@ function isCashEquivalentRow(row: {
   symbol: string;
   name: string;
   asset_type?: string;
+  is_cash_equivalent?: boolean;
+  security_listing_status?: string;
 }): boolean {
+  if (row.is_cash_equivalent) return true;
+  const assetType = String(row.asset_type || "").trim().toLowerCase();
+  if (assetType === "cash_equivalent" || assetType === "cash") return true;
+  if (String(row.security_listing_status || "").trim().toLowerCase() === "cash_or_sweep") {
+    return true;
+  }
   const hint = `${row.symbol} ${row.name} ${row.asset_type || ""}`.toLowerCase();
   return (
     hint.includes("cash") ||
@@ -41,6 +49,148 @@ function isCashEquivalentRow(row: {
   );
 }
 
+type DebateAssetBucket = "cash_equivalent" | "fixed_income" | "real_asset" | "equity" | "other";
+
+const KNOWN_EQUITY_SECTORS = new Set([
+  "technology",
+  "information technology",
+  "healthcare",
+  "health care",
+  "financials",
+  "financial services",
+  "consumer discretionary",
+  "consumer cyclical",
+  "consumer staples",
+  "consumer defensive",
+  "communication services",
+  "industrials",
+  "energy",
+  "materials",
+  "basic materials",
+  "utilities",
+]);
+
+const CRYPTO_SYMBOL_SET = new Set([
+  "BTC",
+  "BTC-USD",
+  "ETH",
+  "ETH-USD",
+  "SOL",
+  "SOL-USD",
+  "XRP",
+  "ADA",
+  "DOGE",
+  "AVAX",
+  "MATIC",
+  "LTC",
+  "BCH",
+  "USDT",
+  "USDC",
+  "WBTC",
+  "IBIT",
+  "FBTC",
+  "GBTC",
+  "ETHE",
+]);
+
+export function classifyDebateHoldingBucket(row: {
+  symbol?: string;
+  name?: string;
+  sector?: string;
+  asset_type?: string;
+  asset_class?: string;
+  is_cash_equivalent?: boolean;
+  is_sec_common_equity_ticker?: boolean;
+  symbol_kind?: string;
+  security_listing_status?: string;
+}): DebateAssetBucket {
+  const symbol = String(row.symbol || "").trim().toUpperCase();
+  const name = String(row.name || "").trim();
+  const sector = String(row.sector || "").trim();
+  const assetType = String(row.asset_type || row.asset_class || "").trim().toLowerCase();
+  const listingStatus = String(row.security_listing_status || "").trim().toLowerCase();
+  const symbolKind = String(row.symbol_kind || "").trim().toLowerCase();
+
+  if (
+    isCashEquivalentRow({
+      symbol,
+      name,
+      asset_type: assetType,
+      is_cash_equivalent: row.is_cash_equivalent,
+      security_listing_status: listingStatus,
+    })
+  ) {
+    return "cash_equivalent";
+  }
+
+  const hint = `${symbol} ${name} ${sector} ${assetType}`.toLowerCase();
+  if (
+    CRYPTO_SYMBOL_SET.has(symbol) ||
+    assetType.includes("crypto") ||
+    assetType.includes("digital") ||
+    hint.includes("bitcoin") ||
+    hint.includes("ethereum") ||
+    hint.includes("cryptocurrency") ||
+    hint.includes("digital asset")
+  ) {
+    return "other";
+  }
+
+  if (
+    assetType === "fixed_income" ||
+    assetType.includes("bond") ||
+    assetType.includes("fixed income") ||
+    assetType.includes("fixed_income") ||
+    assetType.includes("treasury") ||
+    assetType.includes("debt") ||
+    listingStatus === "fixed_income" ||
+    hint.includes("fixed income") ||
+    hint.includes("bond") ||
+    hint.includes("treasury") ||
+    hint.includes("municipal") ||
+    hint.includes("tax free") ||
+    hint.includes("income fund") ||
+    hint.includes("t-bill") ||
+    hint.includes("certificate of deposit")
+  ) {
+    return "fixed_income";
+  }
+
+  if (
+    assetType === "real_asset" ||
+    assetType.includes("real estate") ||
+    assetType.includes("commodity") ||
+    hint.includes("real asset") ||
+    hint.includes("real estate") ||
+    hint.includes("reit") ||
+    hint.includes("commod") ||
+    hint.includes("gold")
+  ) {
+    return "real_asset";
+  }
+
+  // Require positive equity evidence so crypto and unclassified holdings are never
+  // promoted into equities.
+  if (
+    assetType === "equity" ||
+    assetType === "equities" ||
+    assetType === "stock" ||
+    assetType === "stocks" ||
+    assetType === "common_stock" ||
+    assetType === "common stock" ||
+    assetType === "equity_etf" ||
+    assetType === "etf" ||
+    listingStatus === "sec_common_equity" ||
+    symbolKind === "us_common_equity_ticker" ||
+    row.is_sec_common_equity_ticker ||
+    KNOWN_EQUITY_SECTORS.has(sector.toLowerCase())
+  ) {
+    return "equity";
+  }
+
+  return "other";
+}
+
 function pickFirstNumber(source: Record<string, unknown>, keys: string[]): number | undefined {
   for (const key of keys) {
     const value = toFiniteNumber(source[key]);
@@ -49,7 +199,7 @@ function pickFirstNumber(source: Record<string, unknown>, keys: string[]): numbe
   return undefined;
 }
 
-function extractDebatePortfolioContext(
+export function extractDebatePortfolioContext(
   userId: string,
   source?: Record<string, unknown> | null
 ): Record<string, unknown> | null {
@@ -209,9 +359,47 @@ function extractDebatePortfolioContext(
         ? 1
         : 0;
 
+  // Aggregate asset-class totals across ALL holdings before slicing `holdings` to 64
+  // so risk posture never truncates large portfolios or misclassifies bonds as equity.
+  let fullEquityValue = 0;
+  let fullFixedIncomeValue = 0;
+  let fullRealAssetValue = 0;
+  let fullCashHoldingsValue = 0;
+  let fullNonCashValue = 0;
+  for (const row of allHoldings) {
+    const mv = typeof row.market_value === "number" && Number.isFinite(row.market_value) ? Math.max(0, row.market_value) : 0;
+    const bucket = classifyDebateHoldingBucket(row);
+    if (bucket === "cash_equivalent") {
+      fullCashHoldingsValue += mv;
+    } else {
+      fullNonCashValue += mv;
+      if (bucket === "equity") fullEquityValue += mv;
+      else if (bucket === "fixed_income") fullFixedIncomeValue += mv;
+      else if (bucket === "real_asset") fullRealAssetValue += mv;
+    }
+  }
+  const effectiveCashValue =
+    fullCashHoldingsValue > 0 ? fullCashHoldingsValue : Math.max(0, resolvedCashBalance ?? 0);
+  const effectiveTotalValue =
+    typeof resolvedTotalValue === "number" && resolvedTotalValue > 0
+      ? resolvedTotalValue
+      : fullNonCashValue + effectiveCashValue;
+  const fullEquityAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((fullEquityValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+  const fullFixedIncomeAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((fullFixedIncomeValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+  const fullInvestedAllocationPct =
+    effectiveTotalValue > 0
+      ? Number(((fullNonCashValue / effectiveTotalValue) * 100).toFixed(2))
+      : undefined;
+
   return {
     holdings,
-    holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
+    holdings_count: nonCashHoldings.length,
     account_summary: Object.keys(accountSummary).length > 0 ? accountSummary : undefined,
     asset_allocation:
       cached.asset_allocation && typeof cached.asset_allocation === "object"
@@ -239,6 +427,10 @@ function extractDebatePortfolioContext(
         cash_positions_count: effectiveCashPositionsCount,
         total_value: resolvedTotalValue,
         cash_balance: resolvedCashBalance,
+        equity_allocation_pct: fullEquityAllocationPct,
+        fixed_income_allocation_pct: fullFixedIncomeAllocationPct,
+        invested_allocation_pct: fullInvestedAllocationPct,
+        real_asset_value: fullRealAssetValue > 0 ? fullRealAssetValue : undefined,
       },
       coverage: {
         ticker_coverage_pct: tickerCoveragePct,
@@ -254,6 +446,75 @@ function extractDebatePortfolioContext(
       excluded_positions: excludedPositions,
     },
   };
+}
+
+export function inferRiskProfileFromPortfolioContext(
+  portfolioContext: Record<string, unknown>,
+  fallback: string = "balanced",
+): string {
+  const debateCtx =
+    portfolioContext.debate_context &&
+    typeof portfolioContext.debate_context === "object" &&
+    !Array.isArray(portfolioContext.debate_context)
+      ? (portfolioContext.debate_context as Record<string, unknown>)
+      : null;
+  const snapshot =
+    debateCtx?.portfolio_snapshot &&
+    typeof debateCtx.portfolio_snapshot === "object" &&
+    !Array.isArray(debateCtx.portfolio_snapshot)
+      ? (debateCtx.portfolio_snapshot as Record<string, unknown>)
+      : null;
+  let equityPct = toFiniteNumber(snapshot?.equity_allocation_pct);
+  if (equityPct === undefined) {
+    const assetAlloc =
+      portfolioContext.asset_allocation &&
+      typeof portfolioContext.asset_allocation === "object" &&
+      !Array.isArray(portfolioContext.asset_allocation)
+        ? (portfolioContext.asset_allocation as Record<string, unknown>)
+        : null;
+    const rawEqPct =
+      toFiniteNumber(assetAlloc?.equities_pct) ??
+      toFiniteNumber(assetAlloc?.equity_pct) ??
+      toFiniteNumber(assetAlloc?.stocks_pct);
+    if (rawEqPct !== undefined) {
+      equityPct = rawEqPct <= 1 ? rawEqPct * 100 : rawEqPct;
+    }
+  }
+  if (equityPct === undefined) {
+    const ctxHoldings = Array.isArray(portfolioContext.holdings)
+      ? (portfolioContext.holdings as Array<Record<string, unknown>>)
+      : [];
+    let equityVal = 0;
+    let cashHoldingsVal = 0;
+    let nonCashVal = 0;
+    for (const row of ctxHoldings) {
+      const mv = Math.max(0, toFiniteNumber(row.market_value) ?? 0);
+      const bucket = classifyDebateHoldingBucket(row);
+      if (bucket === "cash_equivalent") {
+        cashHoldingsVal += mv;
+      } else {
+        nonCashVal += mv;
+        if (bucket === "equity") equityVal += mv;
+      }
+    }
+    const cashVal =
+      cashHoldingsVal > 0
+        ? cashHoldingsVal
+        : Math.max(0, toFiniteNumber(portfolioContext.cash_balance) ?? 0);
+    const totalVal =
+      (toFiniteNumber(portfolioContext.total_value) ?? 0) > 0
+        ? (toFiniteNumber(portfolioContext.total_value) as number)
+        : nonCashVal + cashVal;
+    if (totalVal > 0) {
+      equityPct = (equityVal / totalVal) * 100;
+    }
+  }
+  if (equityPct !== undefined && Number.isFinite(equityPct)) {
+    if (equityPct >= 75) return "aggressive";
+    if (equityPct <= 35) return "conservative";
+    return "balanced";
+  }
+  return fallback;
 }
 
 function hasRequiredDebateContext(context: Record<string, unknown> | null): boolean {
@@ -421,6 +682,15 @@ export async function prepareStockDebate({
   }
 
   if (portfolioContext) {
+    // When explicit user risk preference is unset (default "balanced"), align Stock Analysis
+    // persona with the Portfolio screen's inferred Growth-oriented / Balanced / Careful posture.
+    const explicitProfileRisk =
+      profile && typeof profile.preferences?.risk_profile === "string"
+        ? profile.preferences.risk_profile.trim().toLowerCase()
+        : "";
+    if (!explicitProfileRisk && (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced")) {
+      effectiveRiskProfile = inferRiskProfileFromPortfolioContext(portfolioContext, effectiveRiskProfile);
+    }
     const sourceTag =
       portfolioSource ||
       (portfolioContext.source_metadata &&
@@ -428,10 +698,17 @@ export async function prepareStockDebate({
       typeof (portfolioContext.source_metadata as Record<string, unknown>).source_type === "string"
         ? ((portfolioContext.source_metadata as Record<string, unknown>).source_type as PortfolioSource)
         : undefined);
+    const investorPersonaLabel =
+      effectiveRiskProfile === "aggressive"
+        ? "Growth-oriented"
+        : effectiveRiskProfile === "conservative"
+          ? "Careful"
+          : "Balanced";
     context = {
       ...(context || {}),
       ...portfolioContext,
       portfolio_source: sourceTag,
+      investor_persona_label: investorPersonaLabel,
     };
   }
 

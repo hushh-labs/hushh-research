@@ -383,7 +383,7 @@ def _fit_rationale(
     elif tech_pct >= 35.0 and any(
         kw in searchable for kw in ("concentration", "equity", "tax", "rsu", "growth")
     ):
-        reasons.append(f"fits a tech-heavy portfolio (~{tech_pct:.0f}% look-through tech)")
+        reasons.append(f"fits a tech-heavy portfolio (~{tech_pct:.0f}% total tech including ETFs)")
     if persona:
         if any(p in persona for p in ("aggressive", "growth")) and any(
             kw in searchable for kw in ("equity", "growth", "concentration", "tax", "rsu")
@@ -474,6 +474,12 @@ async def search_verified_advisors(
         }
 
     mirror, state_persona, state_locality = _extract_state_context(tool_context, owner)
+    if mirror is None:
+        from hushh_mcp.one_adk.finance_domain_toolset import _load_in_pod_financial_mirror
+
+        loaded_mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=owner)
+        if isinstance(loaded_mirror, dict):
+            mirror = loaded_mirror
     raw_setup = state.get("setupStatus")
     setup_meta: dict[str, Any] = raw_setup if isinstance(raw_setup, dict) else {}
     feed_persona = (
@@ -529,14 +535,23 @@ async def search_verified_advisors(
             cash_val = float(norm_mirror.get("cash_value") or 0.0)
             if total_val > 0:
                 equity_pct = max(0.0, min(100.0, ((total_val - cash_val) / total_val) * 100.0))
-        top_positions = analytics.get("top_positions") or []
-        if top_positions and isinstance(top_positions[0], dict):
-            raw_weight = top_positions[0].get("weight_pct")
-            if raw_weight is not None:
-                try:
-                    largest_weight_pct = float(raw_weight)
-                except (TypeError, ValueError):
-                    largest_weight_pct = None
+        raw_top_weight = analytics.get("top_weight_pct")
+        if raw_top_weight is not None:
+            try:
+                parsed_top = float(raw_top_weight)
+                if parsed_top > 0:
+                    largest_weight_pct = parsed_top
+            except (TypeError, ValueError):
+                largest_weight_pct = None
+        if largest_weight_pct is None:
+            top_positions = analytics.get("top_positions") or []
+            if top_positions and isinstance(top_positions[0], dict):
+                raw_weight = top_positions[0].get("weight_pct")
+                if raw_weight is not None:
+                    try:
+                        largest_weight_pct = float(raw_weight)
+                    except (TypeError, ValueError):
+                        largest_weight_pct = None
         if not eff_focus:
             if top_losses and isinstance(top_losses[0], dict):
                 eff_focus = str(top_losses[0].get("symbol") or "").strip().upper()
@@ -603,7 +618,6 @@ async def search_verified_advisors(
             elif not raw_firm:
                 score -= 50
             if adv.get("connected"):
-                score += 6
                 factors.append("Existing One connection")
             if adv.get("ready"):
                 score += 4
@@ -715,6 +729,9 @@ async def search_verified_advisors(
                 "sec_number": adv.get("secNumber"),
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
+                "certifications": list(adv.get("certifications") or []),
+                "rating": adv.get("rating"),
+                "review_count": int(adv.get("reviewCount") or adv.get("review_count") or 0),
                 "locality": locality_label or None,
                 "fee_structure": fee_display,
                 "commission_disclosure": adv.get("commissionDisclosure")
@@ -929,7 +946,7 @@ async def prepare_advisor_review_brief(
         else f"Which positions deserve priority review for {topics[0]}?"
     )
     concentration_question = (
-        f"With estimated look-through tech exposure around {lookthrough_tech_pct:.0f}%, what single-stock and sector caps fit my goals?"
+        f"With estimated total tech exposure around {lookthrough_tech_pct:.0f}% (including ETFs), what single-stock and sector caps fit my goals?"
         if lookthrough_tech_pct >= 25.0
         else "What maximum single-stock weight and asset-class mix fit my risk tolerance and timeline?"
     )
