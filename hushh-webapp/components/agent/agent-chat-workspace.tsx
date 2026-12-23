@@ -3114,6 +3114,8 @@ export function AgentChatWorkspace({
   });
   const memoryRemovalNotes = useRef<MemoryRemovalNote[]>([]);
   const [memoryRemovalCount, setMemoryRemovalCount] = useState(0);
+  // Kept out of `messages`: code that looks for One's last reply must never find a notice.
+  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string; after: string[] }>>([]);
   useEffect(() => {
     const waiting = memoryRemovalNotes.current;
     const stop = sayMemoryRemovalsInChat((note) => {
@@ -3127,11 +3129,14 @@ export function AgentChatWorkspace({
   // Shown under One's reply, never in the middle of it.
   useEffect(() => {
     if (isStreaming) return;
-    for (const note of memoryRemovalNotes.current.splice(0)) {
-      if (note.conversationId !== conversationId) { void toastMemoryRemoval(note); continue; }
-      if (note.isCurrent()) setMessages((current) => [...current, { id: `memory-removal-${crypto.randomUUID()}`, role: "assistant",
-        text: note.text, ...stampNow(), status: note.failed ? "error" : "done", ephemeral: true, kind: "memory-removal" }]);
-    }
+    const after = messagesRef.current.map((message) => message.id);
+    const shown = memoryRemovalNotes.current.splice(0).filter((note) => {
+      if (note.conversationId === conversationId) return note.isCurrent();
+      void toastMemoryRemoval(note);
+      return false;
+    }).map((note) => ({ ...note, id: crypto.randomUUID(), after }));
+    setShownMemoryRemovals((current) => current.length || shown.length
+      ? [...current.filter((note) => note.conversationId === conversationId), ...shown] : current);
   }, [conversationId, isStreaming, memoryRemovalCount]);
   // The prompt the queue is running now: dequeued, its turn not yet ended.
   const runningPromptIdRef = useRef<string | null>(null);
@@ -14454,7 +14459,7 @@ export function AgentChatWorkspace({
     }
     const [submittedText = "", ...attachmentTexts] = kept;
     const activeLocation = locationReply.current;
-    const lastLocationAnswer = messagesRef.current.findLast(message => message.role === "assistant" && message.kind !== "memory-removal");
+    const lastLocationAnswer = messagesRef.current.findLast(message => message.role === "assistant");
     if (directLocationComposer && submittedText === typedText && !attachments.length && locationChatScreenActive.current &&
         !isStreaming && !isChatLoading && !pendingSpecialistDirective && !pendingMcpReviewsRef.current.length &&
         isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId &&
@@ -14915,13 +14920,16 @@ export function AgentChatWorkspace({
     liveNativeVisual,
   );
   const visibleMessageIds = visibleMessages.map((message) => message.id);
+  /** Under the message each notice followed, or at the end (null) when a history reload replaced it. */
+  const renderMemoryRemovals = (messageId: string | null) => shownMemoryRemovals
+    .filter((note) => note.conversationId === conversationId &&
+      (visibleMessageIds.findLast((id) => note.after.includes(id)) ?? null) === messageId)
+    .map((note) => <MemoryRemovalNotice key={note.id} text={note.text} failed={note.failed} />);
   const legacyLocationReviewAction = locationChatReviewEnabled && pendingSpecialistDirective
     ? locationReviewActionForLegacyDirective(pendingSpecialistDirective) : null;
   const latestLocationProposalMessageId = visibleMessages.findLast((message) => message.locationChatProposal)?.id;
-  // A notice under the last reply does not take over from it: its cards and follow-ups stay.
-  const isReply = (message: AgentMessage) => message.kind !== "memory-removal";
-  const latestLocationAnswer = visibleMessages.findLast(message => message.role === "assistant" && isReply(message));
-  const latestVisibleMessage = visibleMessages.findLast(isReply);
+  const latestLocationAnswer = visibleMessages.findLast(message => message.role === "assistant");
+  const latestVisibleMessage = visibleMessages.at(-1);
   const latestItems = useMemo(
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
@@ -18315,8 +18323,6 @@ export function AgentChatWorkspace({
                   ) : null}
                   {message.role === "assistant" && redactedAnswerIds.has(message.id) ? (
                     <AccessEndedNotice variant="message" {...accessEndedNoticeFor(message)} />
-                  ) : message.kind === "memory-removal" ? (
-                    <MemoryRemovalNotice text={message.text} failed={message.status === "error"} />
                   ) : message.kind === "selection" ? (
                     consentTags.get(message.id)?.role === "chip"
                     && !consentChipEnded(message)
@@ -18880,7 +18886,7 @@ export function AgentChatWorkspace({
                     disabled={suggestionsDisabled}
                     onSelect={submitSuggestedPrompt}
                   />
-                  {locationChatReviewEnabled && message.role === "assistant" && message.id === latestVisibleMessage?.id &&
+                  {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
                     ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
@@ -19010,9 +19016,11 @@ export function AgentChatWorkspace({
                   {scheduleIsAnchored && scheduleReview?.assistantId === message.id
                     ? renderScheduleReview()
                     : null}
+                  {renderMemoryRemovals(message.id)}
                 </ChatTranscriptRowErrorBoundary>
                 );
               })}
+              {renderMemoryRemovals(null)}
               <ChatAuxiliarySectionErrorBoundary
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}

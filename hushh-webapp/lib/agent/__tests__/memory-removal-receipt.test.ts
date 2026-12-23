@@ -227,6 +227,15 @@ describe("what the app says after One is asked to forget something", () => {
       "Memory not updated. The AI that updates your memory didn't answer. One will try again soon."]));
   });
 
+  it("tells what the promised retry found, even for a request that may not be about memory", async () => {
+    mocks.replace.mockImplementationOnce(async () => ({ success: false }));
+    await say("Delete my hat size", (markdown) => markdown);
+    await vi.waitFor(() => expect(heard()).toHaveLength(1));
+    await runtime!.trigger("remember");
+    await vi.waitFor(() => expect(heard()).toEqual([
+      "Memory not updated. The change couldn't be saved. One will try again soon.", "No saved memory was removed."]));
+  });
+
   it("answers each chat about its own request", async () => {
     const heardIn = (chat: string) => said.filter((note) => note.conversationId === chat).map(({ text }) => text);
     openConversation = null;
