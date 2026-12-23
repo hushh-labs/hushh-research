@@ -284,7 +284,9 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         "still_open or named_not_placed stays part of the request until settled or left out by the "
         "owner. An edit changes only what the owner names: keep every other guest and the time and "
         "title in draft_not_booked. When the owner takes a removal back, call the tool with those "
-        "people again and never ask whether to add them. Statuses "
+        "people again and never ask whether to add them. When the owner says yes to an address in "
+        "past_addresses, call the tool with that person's name: it fills in the full address, so "
+        "never ask for it. Statuses "
         "can change, so call the tool again before acting. Say these facts in everyday words."
     )
 

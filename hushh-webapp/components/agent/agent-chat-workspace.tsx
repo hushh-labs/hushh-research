@@ -2853,14 +2853,14 @@ export function AgentChatWorkspace({
     emailDeliveryActionByAttemptRef.current.clear();
     setEmailDeliveryHistory([]);
   }, [applicationOwnerId, vaultSessionEpoch]);
+  const [activeFrontendToolCount, setActiveFrontendToolCount] = useState(0);
+  const [activePkmToolCount, setActivePkmToolCount] = useState(0);
   // Sent from the card, or found sent when its status was checked: the draft is finished.
   useEffect(() => {
     const sent = new Set(emailDeliveryHistory.flatMap(item =>
       item.status === "sent" && item.anchorMessageId ? [item.anchorMessageId] : []));
     if (sent.size) markActionCompleted(message => sent.has(message.id), "email");
   }, [emailDeliveryHistory, markActionCompleted]);
-  const [activeFrontendToolCount, setActiveFrontendToolCount] = useState(0);
-  const [activePkmToolCount, setActivePkmToolCount] = useState(0);
   const [visiblePkmToolCount, setVisiblePkmToolCount] = useState(0);
   const [walletWidgets, setWalletWidgets] = useState<AgentWalletWidget[]>([]);
   const pkmCaptureEnabledRef = useRef(false);

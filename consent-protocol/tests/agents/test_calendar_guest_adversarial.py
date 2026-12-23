@@ -24,7 +24,12 @@ from hushh_mcp.one_adk.external_read_boundary import (
     after_external_read_tool,
     owner_typed_turn_untainted,
 )
-from hushh_mcp.one_adk.person_history import offered_words, opened_rows, sealed_rows
+from hushh_mcp.one_adk.person_history import (
+    address_ref,
+    offered_words,
+    opened_rows,
+    sealed_rows,
+)
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
 from tests.agents.calendar_participants import use_contacts_grant
@@ -709,6 +714,33 @@ async def test_only_an_explicit_yes_takes_an_unconfirmed_address(history, grant,
         assert result["status"] != "confirmation_required"
         assert OLD not in json.dumps(history.state)
     history.service.propose.assert_not_awaited()
+
+
+@pytest.mark.parametrize("source", ["past_meeting", "google_contacts"])
+@pytest.mark.parametrize("answer", ["use that", "yes use that email"])
+@pytest.mark.parametrize(
+    "passed",
+    [
+        {"attendee_names": ["Ari", "Jhumma Roy"]},
+        {"attendee_names": ["Jhumma Roy"]},
+        {"attendees": ["Jhumma Roy"]},
+        {"attendees": [address_ref(OLD)]},
+        {"attendee_names": ["Ari", "Jhumma Roy"], "attendees": [address_ref(OLD)]},
+        {},
+    ],
+)
+async def test_a_yes_is_enough_whichever_name_one_passes(history, grant, answer, passed, source):
+    """One reads "Jhumma Roy" beside the address. Passing that is the same guest, not a new one."""
+    history.history = [{**history.history[0], "source": source}]
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    await history.say("ok make it 6", hour=18, attendee_names=["Ari", "Jhumma Roy"])
+    done = await history.say(answer, hour=18, **passed)
+    assert done["status"] == "confirmation_required"
+    if source == "google_contacts":  # Only its reference is kept, never the address.
+        assert sent(history) == ([OLD], BINDING)
+        assert OLD not in json.dumps(history.state["hussh:email_memory_pending"])
+    else:
+        assert history.invited() == ["ari@example.com", OLD]
 
 
 async def test_outside_names_limit_the_turn_that_shows_them_and_not_the_owners_yes(history):
