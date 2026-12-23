@@ -83,7 +83,8 @@ class PersonLookup:
     omitted_choices: int = 0
     directory: tuple[dict[str, Any], ...] = ()
     suggestions: tuple[dict[str, Any], ...] = ()
-    # Addresses from the owner's own accounts, each with its source. Never settled by itself.
+    # Addresses from the owner's own accounts, each with its source. Never settled by itself,
+    # and never in ``public()``: One reads a hint and an opaque reference in their place.
     history: tuple[dict[str, str], ...] = ()
     # Set when this chat had already settled the person.
     origin: str = ""
@@ -107,13 +108,20 @@ class PersonLookup:
         if self.suggestions:
             result["suggestions"] = [_without_ref(item) for item in self.suggestions]
         if self.history:
-            result["past_addresses"] = [dict(item) for item in self.history]
+            from hushh_mcp.one_adk.person_history import shown_rows
+
+            result["past_addresses"] = shown_rows(self.history)
         result["searched"] = list(self.searched)
         if self.unavailable:
             result["unavailable"] = list(self.unavailable)
         if self.unchecked:
             result["unchecked"] = list(self.unchecked)
         return result
+
+    def private(self) -> dict[str, Any]:
+        """The same facts with the suggested addresses, for the server's own checks only."""
+        history = {"past_addresses": [dict(item) for item in self.history]} if self.history else {}
+        return {**self.public(), **history}
 
 
 @dataclass(frozen=True)
@@ -564,7 +572,8 @@ PLAIN_REPLY = (
     "search'). With a source in unavailable, say you couldn't check it just now and offer to try "
     "again. With one in unchecked, say you only looked in the others. An address in "
     "past_addresses is only a suggestion: say where it came from (a past meeting, a past email, "
-    "their contacts) and ask whether to use it. Nothing is held, reserved or booked until it is "
+    "their contacts) with its mailbox_hint, and ask whether to use it. Never write its address_ref "
+    "or guess the full address. Nothing is held, reserved or booked until it is "
     "confirmed. Never show a status, a code or tool words such as directory, lookup, roster, "
     "settle, ambiguous or grant."
 )

@@ -590,10 +590,10 @@ async def test_an_address_the_owner_has_not_taken_is_never_saved(history, grant,
     asked = await history.call(context, attendee_names=["Ari", "Jhumma"])
     record_chat_task_facts(SimpleNamespace(name="propose_calendar_event"), context, asked)
     assert OLD not in json.dumps(history.state)
-    # A Google contact's address is only hinted at, as in every other Contacts answer.
-    assert (OLD in json.dumps(asked)) == (source != "google_contacts")
-    if source == "google_contacts":
-        assert OLD not in json.dumps(facts(history))
+    # Whichever account it came from, One reads a hint and an opaque reference.
+    assert OLD not in json.dumps([asked, facts(history)])
+    [row] = _jhumma(asked)["past_addresses"]
+    assert row["mailbox_hint"] == "j… (past.example)" and row["address_ref"].startswith("pa_")
     taken = await history.say("use that", attendee_names=["Ari", "Jhumma"])
     assert taken["status"] == "confirmation_required"
     if source == "google_contacts":  # Sent only with the grant it was read under.
@@ -618,11 +618,150 @@ async def test_a_suggestion_no_longer_held_is_asked_about_again(history, grant, 
     assert "Jhumma" in again["message"]
 
 
-async def test_an_old_address_passed_with_no_name_is_a_question_too(history):
+@pytest.mark.parametrize(
+    "answer",
+    [{"attendee_names": ["Ari"], "attendees": [OLD]}, {"attendee_names": ["Ari", "Jhumma"]}],
+)
+async def test_an_old_address_passed_with_no_name_is_a_question_too(history, answer):
     bare = {"attendee_names": ["Ari"], "attendees": [OLD]}
     asked = await history.say("meet Ari and Jhumma", **bare)
-    assert asked["status"] == "input_required" and OLD in asked["message"]
-    done = await history.say("yes", **bare)
+    assert asked["status"] == "input_required" and "j… (past.example)" in asked["message"]
+    assert OLD not in json.dumps([asked, history.state])
+    done = await history.say("yes", **answer)
+    assert done["status"] == "confirmation_required"
+    assert history.invited() == ["ari@example.com", OLD]
+
+
+EDITS = [
+    ("ok make it 6", ["ok"]),
+    ("ok, make it 6", ["ok", "6"]),
+    ("okay move to 7", ["okay"]),
+    ("sure move to tomorrow", ["sure"]),
+    ("alright 6 pm then", ["alright"]),
+    ("fine, push it to 6", ["fine"]),
+    ("yes make it 6", ["yes"]),
+    ("theek hai 6 baje kar do", ["theek hai"]),
+    ("ok call it Design Sync", ["ok"]),
+]
+
+
+@pytest.mark.parametrize("source", ["past_meeting", "past_email", "google_contacts"])
+@pytest.mark.parametrize(("edit", "misread"), EDITS)
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_an_edit_that_starts_with_ok_takes_no_address(
+    history, grant, source, edit, misread, fields
+):
+    """Even when the reader takes the "ok" for a pick, the change is all that happens."""
+    history.history = [{**history.history[0], "source": source}]
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    history.reader.chosen[edit] = misread
+    result = await history.say(edit, hour=18, **fields)
+    assert result["status"] == "input_required" and history.state.get(CARD) is None
+    history.service.propose.assert_not_awaited()
+    assert facts(history)["draft_not_booked"]["start_at"] == "2099-11-06T18:00:00Z"
+    assert _jhumma(facts_as_people(history))["still_open"] is True
+    # The suggestion is still there for a real answer, and the new time is kept.
+    done = await history.say("yes", hour=18, **fields)
+    assert done["status"] == "confirmation_required"
+
+
+def facts_as_people(chat):
+    return {"people": facts(chat)["guests"]}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "yes",
+        "use that",
+        "1",
+        "the past one",
+        "ok use the past meeting email",
+        "yes use that email and make it 6",
+        "use that one, and make it 6",
+        "yes that's her",
+        "ok jhumma's past.example one",
+        "haan wahi use karo",
+    ],
+)
+async def test_a_clear_yes_to_the_address_still_takes_it(history, answer):
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    done = await history.say(answer, attendee_names=["Ari", "Jhumma"])
+    assert done["status"] == "confirmation_required"
+    assert history.invited() == ["ari@example.com", OLD]
+
+
+async def test_a_new_hour_is_not_a_numbered_choice(history):
+    second = {"name": "Jhumma", "email": "jroy@mail.example", "source": "past_email"}
+    history.history = [*history.history, second]
+    await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    history.reader.chosen["ok make it 2"] = ["2"]
+    assert blocked(history, await history.say("ok make it 2", attendee_names=["Ari", "Jhumma"]))
+    done = await history.say("2", attendee_names=["Ari", "Jhumma"])
+    assert history.invited() == ["ari@example.com", "jroy@mail.example"], done
+
+
+async def test_an_edit_does_not_pick_between_two_connections_either(chat):
+    await chat.say("meet Bo", attendee_names=["Bo"])
+    chat.reader.chosen["ok make it 2"] = ["2"]
+    result = await chat.say("ok make it 2", attendees=["Bo <bo@studio.example>"])
+    assert blocked(chat, result)
+
+
+@pytest.mark.parametrize("source", ["past_meeting", "past_email", "google_contacts"])
+@pytest.mark.parametrize(
+    "echoed", [[OLD], [f"Jhumma <{OLD}>"], [f"{OLD} <{OLD}>"], [OLD.upper()], [f"Roy {OLD}"]]
+)
+async def test_an_address_one_passes_back_in_the_same_turn_is_never_saved(
+    history, grant, source, echoed
+):
+    """The audit's probe: the retry put the raw address into ``roster.asked.names``."""
+    history.history = [{**history.history[0], "source": source}]
+    context = history.context("meet Ari and Jhumma")
+    seen = [await history.call(context, attendee_names=["Ari", "Jhumma"])]
+    for names in (["Ari"], ["Ari", "Jhumma"], []):
+        seen.append(await history.call(context, attendees=echoed, attendee_names=names))
+        record_chat_task_facts(SimpleNamespace(name="propose_calendar_event"), context, seen[-1])
+        for roster in guest_review.stored_rosters(history.state.get).values():
+            assert not any("@" in name for name in (roster["asked"] or {}).get("names", ()))
+        assert "past.example" not in json.dumps(history.state).casefold().replace(
+            "j… (past.example)", ""
+        )
+    said = json.dumps(seen, ensure_ascii=False) + chat_task_instruction(history.state.get)
+    assert OLD not in said.casefold()
+    history.service.propose.assert_not_awaited()
+
+
+def test_a_question_never_records_an_address():
+    asked = guest_review.Asked(kind="address", names=[OLD, "Jhumma"], invocation_id="turn-1")
+    assert asked.names[0].startswith("pa_") and asked.names[1] == "Jhumma"
+
+
+async def test_the_saved_list_holds_no_address_wherever_one_was_put(history):
+    """The last check before saving stands on its own, whatever an earlier step let through."""
+    typed = "kit@example.net"
+    history.reader.people[f"meet {typed}"] = [typed]
+    context = history.context(f"meet {typed}")
+    roster = guest_review.GuestRoster(
+        owner_id="owner",
+        conversation_id="chat",
+        session_id="session",
+        action="create",
+        expires_at=1.0,
+    )
+    roster.asked = guest_review.Asked(kind="mentioned", names=[], invocation_id="turn-1")
+    roster.asked.names = [OLD, typed]  # Past the check on the question itself.
+    guest_review.save_roster(context, roster)
+    saved = json.dumps(history.state)
+    assert OLD not in saved and typed in saved
+
+
+async def test_a_reference_says_whose_address_and_never_takes_it(history):
+    asked = await history.say("meet Ari and Jhumma", attendee_names=["Ari", "Jhumma"])
+    ref = _jhumma(asked)["past_addresses"][0]["address_ref"]
+    passed = {"attendee_names": ["Ari"], "attendees": [ref]}
+    assert blocked(history, await history.say("make it 6", hour=18, **passed))
+    done = await history.say("use that", **passed)
     assert done["status"] == "confirmation_required"
     assert history.invited() == ["ari@example.com", OLD]
 
@@ -633,7 +772,9 @@ async def test_an_old_address_is_offered_the_same_way_to_every_model(history, fi
     assert asked["status"] == "input_required" and history.state.get(CARD) is None
     person = _jhumma(asked)
     assert person["status"] == "address_from_history"
-    assert person["past_addresses"] == history.history
+    [row] = person["past_addresses"]
+    assert (row["name"], row["source"]) == ("Jhumma Roy", "past_meeting")
+    assert OLD not in json.dumps([asked, facts(history)])
     # The same turn again, and a turn about something else, never take it.
     await history.say("make it 6", hour=18, **fields)
     history.service.propose.assert_not_awaited()

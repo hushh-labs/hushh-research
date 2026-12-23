@@ -64,7 +64,9 @@ def test_people_and_sources_reach_the_next_turn_as_data():
     _record(state, name="gmail_search_mail", status="ok")
     facts = _facts(state)
     assert [person["name"] for person in facts["people"]] == ["Bo", "Dev"]
-    assert facts["people"][0]["choices"] == PEOPLE[0]["choices"]
+    choices = facts["people"][0]["choices"]
+    assert [one["name"] for one in choices] == [one["name"] for one in PEOPLE[0]["choices"]]
+    assert all(one["mailbox_hint"] for one in choices) and "@" not in json.dumps(choices)
     assert facts["sources_searched"] == ["connections", "people_on_hussh", "gmail"]
     # A newer lookup replaces the older answer for the same person.
     _record(state, people=[{"name": "bo", "status": "matched_unique", "matched_name": "Bo Reed"}])

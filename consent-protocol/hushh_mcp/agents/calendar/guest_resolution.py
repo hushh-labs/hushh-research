@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from hushh_mcp.one_adk.person_history import shown_rows
 from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PLAIN_REPLY, PersonLookup
 
 _NEXT_STEP = (
     "Prepare nothing yet. Keep the time, length and every guest. Never ask again for someone "
     "already found. Cover everyone in people in this one reply: who is ready; for several people "
     "with one name, every choice on its own line under its own number, with the email address; an "
-    "address in past_addresses, with where it came from, as something to use or not (numbered when "
-    "there are several); who is on Hussh but not connected, with a connection request (on their card when "
+    "address in past_addresses, as its mailbox_hint and where it came from, to use or not (numbered "
+    "when there are several); who is on Hussh but not connected, with a connection request (on their card when "
     "profile_card is present) or an email address as the two ways forward, or that a request is "
     "already waiting; several such people under their numbers; a similar name as 'did "
     "you mean'; and the date, time or length if the owner has not given it. Ask for an address only "
@@ -57,11 +56,7 @@ def guest_question(people: list[PersonLookup]) -> dict[str, Any] | None:
     result: dict[str, Any] = {
         "status": "input_required",
         "reason_code": _reason(open_people),
-        "people": [
-            {**view, "past_addresses": shown_rows(person.history)} if person.history else view
-            for person in people
-            for view in [person.public()]
-        ],
+        "people": [person.public() for person in people],
     }
     if all(person.status == "search_unavailable_or_timeout" for person in open_people):
         failed = {source for person in open_people for source in person.unavailable}

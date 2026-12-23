@@ -24,7 +24,12 @@ from hushh_mcp.one_adk.account_context_contract import (
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
 from hushh_mcp.one_adk.contacts_tool import contact_guest_is_held, mailbox_hint
-from hushh_mcp.one_adk.person_history import opened_rows, shown_rows
+from hushh_mcp.one_adk.person_history import (
+    mailbox_hints,
+    opened_rows,
+    shown_rows,
+    without_raw_addresses,
+)
 from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
@@ -63,10 +68,22 @@ _NAMES = ("name", "matched_name")
 
 
 def _fact(key: str, value: Any) -> Any:
-    """One fact as saved. A suggested address nobody has taken stays out of the saved chat."""
-    if key != "past_addresses":
-        return value
-    return [{k: v for k, v in row.items() if k != "email"} for row in value]
+    """One fact as saved. No email address is ever kept here, whichever source it came from.
+
+    A choice keeps a hint of its mailbox, which is enough to know which one was meant. The
+    next lookup reads the address again.
+    """
+    if isinstance(value, list):
+        hints = mailbox_hints(
+            str(row.get("email") or "") if isinstance(row, dict) else "" for row in value
+        )
+        value = [
+            {**{k: v for k, v in row.items() if k != "email"}, "mailbox_hint": hint}
+            if hint
+            else row
+            for row, hint in zip(value, hints, strict=True)
+        ]
+    return without_raw_addresses(value, instead=mailbox_hint)
 
 
 def _binding(state_getter: Callable[[str], Any]) -> list[str]:

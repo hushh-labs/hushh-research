@@ -9,18 +9,22 @@ An address found here is a suggestion. It becomes a recipient only after the own
 in a later message (``guest_review`` for Calendar, ``email_recipient_offer`` for Email), so
 which model is answering cannot change who is invited or emailed.
 
-Until then the saved chat holds only a reference to it (``sealed_rows``). The address stays in
-this process for minutes, as a chosen Google contact already does. When it is gone, the
-person is simply looked up and asked about again.
+Until then neither One nor the saved chat holds it. One reads a hint of the mailbox and an
+opaque ``address_ref`` (``shown_rows``), the same as for a Google contact, and the chat keeps
+only a reference (``sealed_rows``). The address stays in this process for minutes. When it is
+gone, the person is simply looked up and asked about again.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import re
-from collections.abc import Iterable
+import secrets
+from collections.abc import Callable, Collection, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -49,7 +53,12 @@ _LOOK_BACK = timedelta(days=180)
 _EVENTS = 100
 _MESSAGES = 10
 _TIMEOUT_SECONDS = 4
-_REF = "address_ref"
+_SEALED = "sealed_address"
+# Lives as long as this process, like the addresses themselves, so a reference that outlives
+# them matches nothing and never says which address it stood for.
+_REF_KEY = secrets.token_bytes(32)
+ADDRESS_REF_PREFIX = "pa_"
+_ADDRESS = re.compile(r"[^\s@<>,;:\"'()\[\]{}]+@[^\s@<>,;:\"'()\[\]{}]+")
 
 
 def _fits(name: str, shown: str, address: str) -> bool:
@@ -69,6 +78,17 @@ def from_named_source(rows: list[dict[str, Any]], text: str) -> list[dict[str, A
     said = set(normalize_spoken_name(text).split())
     source = next((kind for kind, spoken in _SPOKEN_SOURCES.items() if spoken & said), None)
     return [row for row in rows if row.get("source") == source] if source else []
+
+
+def offered_words(name: str, rows: Iterable[dict[str, Any]]) -> list[str]:
+    """What an owner may call these choices: a name, part of a mailbox, or where it came from."""
+    words = [name]
+    for row in rows:
+        words += [str(row.get("name") or ""), str(row.get("email") or "")]
+        words += _SPOKEN_SOURCES.get(str(row.get("source") or ""), ())
+        if row.get("source") in HISTORY_SOURCES:
+            words += ["past", "old", "previous", "earlier"]
+    return [word for word in words if word]
 
 
 def _row(name: str, shown: str, address: Any, source: str) -> dict[str, str] | None:
@@ -190,13 +210,45 @@ def contacts_grant() -> tuple[str, ...]:
         return ()
 
 
+def address_ref(address: str) -> str:
+    """An opaque name for one address. It cannot be turned back into the address."""
+    digest = hmac.new(_REF_KEY, address.strip().casefold().encode(), hashlib.sha256)
+    return ADDRESS_REF_PREFIX + digest.hexdigest()[:16]
+
+
+def without_raw_addresses(
+    value: Any, *, keep: Collection[str] = (), instead: Callable[[str], str] = address_ref
+) -> Any:
+    """The same data with every email address in it replaced, by its reference unless told how.
+
+    ``keep`` are the addresses the owner typed or took, which may stay.
+    """
+    kept = {address.casefold() for address in keep}
+
+    def hide(found: re.Match[str]) -> str:
+        address = found.group().rstrip(".")
+        rest = found.group()[len(address) :]
+        return found.group() if address.casefold() in kept else instead(address) + rest
+
+    if isinstance(value, str):
+        return _ADDRESS.sub(hide, value)
+    if isinstance(value, dict):
+        return {
+            key: without_raw_addresses(one, keep=keep, instead=instead)
+            for key, one in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [without_raw_addresses(one, keep=keep, instead=instead) for one in value]
+    return value
+
+
 def sealed_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rows as they may be saved with the chat: a reference in place of each address."""
     sealed = []
     for row in rows:
         grant = contacts_grant() if row.get("source") == CONTACTS else ()
         kept = {key: value for key, value in row.items() if key != "email"}
-        kept[_REF] = store_request_secret(json.dumps([row["email"], grant]))
+        kept[_SEALED] = store_request_secret(json.dumps([row["email"], grant]))
         sealed.append(kept)
     return sealed
 
@@ -208,25 +260,40 @@ def opened_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     opened = []
     for row in rows:
-        held = resolve_request_secret(row[_REF]) if row.get(_REF) else ""
+        held = resolve_request_secret(row[_SEALED]) if row.get(_SEALED) else ""
         if not held:
             continue
         address, grant = json.loads(held)
         if row.get("source") == CONTACTS and (not grant or tuple(grant) != contacts_grant()):
             continue
-        opened.append({**{k: v for k, v in row.items() if k != _REF}, "email": address})
+        opened.append({**{k: v for k, v in row.items() if k != _SEALED}, "email": address})
     return opened
 
 
-def shown_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows as One may read them. A Google contact's address is only ever hinted at."""
+def mailbox_hints(addresses: Iterable[str]) -> list[str]:
+    """One hint per mailbox, a little longer when two would read the same."""
     from hushh_mcp.one_adk.contacts_tool import mailbox_hint
 
+    asked = list(addresses)
+    hints = [mailbox_hint(address) if address else "" for address in asked]
     return [
-        {**{k: v for k, v in row.items() if k != "email"}, "mailbox_hint": mailbox_hint(address)}
-        if row.get("source") == CONTACTS and (address := row.get("email"))
-        else dict(row)
-        for row in rows
+        f"{address[0]}…{address.rpartition('@')[0][-2:]} ({address.rpartition('@')[2]})"
+        if hint and hints.count(hint) > 1
+        else hint
+        for address, hint in zip(asked, hints, strict=True)
+    ]
+
+
+def shown_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows as One may read them: whose, from where, and a hint, never the address."""
+    asked = list(rows)
+    hints = mailbox_hints(str(row.get("email") or "") for row in asked)
+    return [
+        {
+            **{k: v for k, v in row.items() if k not in {"email", _SEALED}},
+            **({"mailbox_hint": hint, "address_ref": address_ref(row["email"])} if hint else {}),
+        }
+        for row, hint in zip(asked, hints, strict=True)
     ]
 
 
@@ -275,15 +342,20 @@ async def past_addresses(
 
 
 __all__ = [
+    "ADDRESS_REF_PREFIX",
     "CONTACTS",
     "EARLIER_READ",
     "HISTORY_SOURCES",
     "PAST_EMAIL",
     "PAST_MEETING",
+    "address_ref",
     "contacts_grant",
     "from_named_source",
+    "mailbox_hints",
+    "offered_words",
     "opened_rows",
     "past_addresses",
     "sealed_rows",
     "shown_rows",
+    "without_raw_addresses",
 ]
