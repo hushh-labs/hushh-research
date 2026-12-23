@@ -114,6 +114,13 @@ import {
   type ConsentRowDecision,
 } from "@/components/consent/consent-pending-row";
 import { OwnerConsentUnlockPrompt } from "@/components/consent/owner-consent-unlock-prompt";
+import {
+  buildConnectionViewToastOptions,
+  CONSENT_DECISION_LABELS,
+  formatConnectionAllowFeedback,
+  formatConnectionDeclineFeedback,
+  formatConsentAllowFeedback,
+} from "@/lib/consent/consent-decision-contract";
 import { useOwnerConsentDecisionWith } from "@/lib/consent/use-owner-consent-decision";
 import {
   documentShareRequestId,
@@ -1537,7 +1544,7 @@ function ConsentEntryDetail({
     bundleMembers.length > 1 &&
     Boolean(onApproveBundle && onDeclineWithUndo);
   // One verb per action across Consent: Allow, Decline, Stop sharing.
-  const denyRestingLabel = "Decline";
+  const denyRestingLabel = CONSENT_DECISION_LABELS.decline;
   // R5: a grouped request is chosen item by item when the page can decide part of it.
   const canChooseItems = isBundleDecision && Boolean(onDecideBundle);
   const bundleChoiceItems = canChooseItems
@@ -1919,10 +1926,10 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_approve"
           >
             {approveBusy
-              ? "Allowing…"
+              ? CONSENT_DECISION_LABELS.allowing
               : canChooseItems
                 ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
-                : "Allow"}
+                : CONSENT_DECISION_LABELS.allow}
           </Button>
           <Button data-consent-role="task-action" data-one-type-role="action"
             variant="none"
@@ -1947,7 +1954,7 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_deny"
           >
             {denyBusy
-              ? "Declining…"
+              ? CONSENT_DECISION_LABELS.declining
               : denyConfirm.label(denyRestingLabel)}
           </Button>
         </section>
@@ -2746,7 +2753,10 @@ export function ConsentCenterPage() {
             });
             CacheSyncService.onConnectionGraphMutated(userId);
             markConnectionRequestHandled(requestId);
-            toast.success(`You're connected with ${connectionName(entry)}.`);
+            toast.success(
+              formatConnectionAllowFeedback(connectionName(entry)),
+              buildConnectionViewToastOptions(),
+            );
           } catch (error) {
             console.error(
               "[ConsentCenter] Couldn't accept the connection request:",
@@ -2769,6 +2779,13 @@ export function ConsentCenterPage() {
       void handleApprove(toPendingConsent(entry, durationHours), {
         modelProcessingAllowed,
         negativeNetAcknowledgement,
+        successMessage: formatConsentAllowFeedback(
+          requesterShortName(
+            resolveCounterpartLabel(entry),
+            entry.counterpart_type === "person",
+          ),
+          [consentEntryInformationLabel(entry)],
+        ),
       });
     },
     [
@@ -2798,7 +2815,7 @@ export function ConsentCenterPage() {
             });
             CacheSyncService.onConnectionCapabilityMutated(userId);
             markConnectionRequestHandled(requestId);
-            toast.success(`Declined ${connectionName(entry)}'s connection request.`);
+            toast.success(formatConnectionDeclineFeedback(connectionName(entry)));
           } catch (error) {
             console.error(
               "[ConsentCenter] Couldn't decline the connection request:",
@@ -2880,7 +2897,7 @@ export function ConsentCenterPage() {
           bundleId: String(head.metadata?.bundle_id || "") || undefined,
           modelProcessingAllowed,
           negativeNetAcknowledgements,
-          successMessage: `${name} can now see your ${joinInformationLabels(labels)}.`,
+          successMessage: formatConsentAllowFeedback(name, labels),
         },
       ).catch((error: unknown) => {
         // The bundle path toasts its own failures; only the up-front refusal
@@ -3942,9 +3959,9 @@ export function ConsentCenterPage() {
     });
   }, [setParam, startPanelUrlSync]);
   // The same Undo the row's ✗ gives, for every row this request occupies.
+  // Keep the sheet open until the vault is unlocked and the Undo window starts.
   const declineSelectedRequest = () => {
     if (!selectedRequest) return;
-    closeDetailPanel();
     const setDecided = (decided: boolean) => {
       for (const row of pendingItems) {
         const [request] = groupPendingConsentRequests([row]);
@@ -3952,7 +3969,10 @@ export function ConsentCenterPage() {
       }
     };
     void declineRowRequest(selectedRequest, {
-      onHide: () => setDecided(true),
+      onHide: () => {
+        closeDetailPanel();
+        setDecided(true);
+      },
       onRestore: () => setDecided(false),
     });
   };
