@@ -1087,7 +1087,25 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Schedule and send reply" })).toBeNull());
   });
-  it.each([true, false])("shows what became of a removal under the reply, or as a toast once the chat is gone (%s)", async stays => {
+  it.each(["stored", "refused", "refused before One finished", "refused as the chat closed"])("runs the header while a removal is %s, then says so in One's reply", async outcome => {
+    const { emptyMemoryV2 } = await import("@/lib/pkm/memory-v2");
+    const { clearStickyMemoryV2 } = await import("@/lib/pkm/memory-format");
+    const markdown = await import("@/lib/pkm/markdown-memory");
+    const memory = await chatMemoryPorts();
+    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
+      hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active",
+    } as never);
+    const before = emptyMemoryV2().replace("## Facts", "## Facts\n\n- Address is 12 Example Street\n- Lives in Pune");
+    const after = before.replace("- Address is 12 Example Street\n", "");
+    await markdown.replaceChatMarkdownMemory({ markdown: before,
+      checkpoint: { version: 1, editGeneration: 0, conversations: {}, requests: [] } } as never);
+    vi.spyOn(markdown, "peekMarkdownMemory").mockReturnValue({ markdown: after, updatedAt: "2026-12-22T10:00:00.000Z" } as never);
+    vi.spyOn(await import("@/lib/services/pod-memory-document-sync"), "syncMemoryDocumentToPod").mockResolvedValue(true);
+    let answer!: () => void;
+    memory.rewrite.mockImplementation(() => new Promise((resolve, reject) => {
+      answer = () => outcome === "stored" ? resolve({ markdown: after }) : reject(new Error("OWNER_AI_QUOTA_EXCEEDED"));
+    }));
+
     const line = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
     const run = { threadId: "", runId: "forget" };
     let reply!: ReadableStreamDefaultController<Uint8Array>;
@@ -1100,22 +1118,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         controller.enqueue(line({ type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "I'm removing your address from memory." }));
       },
     }), { headers: { "Content-Type": "text/event-stream" } }));
-    const toast = vi.spyOn((await import("sonner")).toast, "error");
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const view = workspace();
-    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Drop my address" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    const said = await screen.findByText("I'm removing your address from memory.");
-    const { reportMemoryRemoval } = await import("@/lib/agent/memory-removal-receipt");
-    await act(() => reportMemoryRemoval("owner", { conversationId: run.threadId, clear: true, request: "", removalPages: [],
-      previousMarkdown: "", markdown: null, failure: { code: "OWNER_AI_KEY_REFUSED", retrying: true } }, () => true));
-    expect(screen.queryByTestId("memory-removal-notice")).toBeNull();
-    if (!stays) {
-      view.unmount();
-      await waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith("Memory not removed. You can change it yourself in Memory."));
-      return;
-    }
-    await act(async () => {
+    const finishReply = () => act(async () => {
       for (const event of [
         { type: "TEXT_MESSAGE_END", messageId: "m" },
         { type: "TOOL_CALL_START", toolCallId: "f", toolCallName: "suggest_follow_ups" },
@@ -1126,15 +1129,65 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       ]) reply.enqueue(line(event));
       reply.close();
     });
-    const notice = await screen.findByTestId("memory-removal-notice");
-    expect(within(notice).getByRole("alert")).toHaveTextContent(
-      "Memory not removed. Your AI provider refused your key. Check it in your AI settings. One will try again soon.");
-    expect(within(notice).getByRole("link", { name: "View Memory" })).toHaveAttribute("href", "/one/pkm");
-    expect(said.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Show my memory" })).toBeEnabled();
-    expect(toast).not.toHaveBeenCalled();
-    expect(stream).toHaveBeenCalledOnce();
-  });
+    const { toast } = await import("sonner");
+    const toasts = [vi.spyOn(toast, "error"), vi.spyOn(toast, "success"), vi.spyOn(toast, "warning")];
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const header = () => screen.getByTestId("agent-chat-header-status");
+    const memoryIcon = () => header().querySelector('[data-agent-activity-icon="memory"]');
+
+    const view = workspace();
+    try {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Drop my address from what you know" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      const said = await screen.findByText("I'm removing your address from memory.");
+      await waitFor(() => expect(memory.rewrite).toHaveBeenCalledOnce());
+      if (outcome === "stored" || outcome === "refused") {
+        await finishReply();
+        await waitFor(() => expect(header()).toHaveTextContent("Updating memory…"));
+        expect(memoryIcon()).not.toBeNull();
+        expect(screen.getByRole("textbox", { name: "Message One" })).toBeEnabled();
+        expect(screen.queryByTestId("memory-removal-line")).toBeNull();
+        await act(async () => answer());
+      } else {
+        await act(async () => { answer(); await new Promise(resolve => setTimeout(resolve, 50)); });
+        expect(screen.queryByTestId("memory-removal-line")).toBeNull();
+        if (outcome === "refused as the chat closed") {
+          view.unmount();
+          await waitFor(() => expect(toasts[0]).toHaveBeenCalledExactlyOnceWith("One couldn't update your memory. You can change it yourself in Memory."));
+          return;
+        }
+        await finishReply();
+      }
+      const result = await screen.findByTestId("memory-removal-line");
+      expect(result).toHaveAttribute("role", outcome === "stored" ? "status" : "alert");
+      expect(result).toHaveTextContent(outcome === "stored" ? "Done, I've removed that from your memory."
+        : "I couldn't remove that. Your AI provider says your key is out of quota for now. I'll try again soon.");
+      // One reply: the words, then the line, then the action icons.
+      const bubble = said.closest("[data-message-role]")!;
+      expect(bubble).toContainElement(result);
+      expect(said.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const icons = within(bubble as HTMLElement).getAllByRole("button", { name: "Copy response", hidden: true });
+      for (const icon of icons) expect(result.compareDocumentPosition(icon) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(within(result).queryByRole("link")).toBeNull();
+      await waitFor(() => expect(header()).not.toHaveTextContent("Updating memory"));
+      expect(memoryIcon()).toBeNull();
+      expect(await screen.findByRole("button", { name: "Show my memory" })).toBeEnabled();
+      for (const shown of toasts) expect(shown).not.toHaveBeenCalled();
+      expect(stream).toHaveBeenCalledOnce();
+      expect(memory.rewrite).toHaveBeenCalledOnce();
+      if (outcome === "stored") {
+        // Without its reply the line stays where it was said, after the owner's question.
+        fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: /delete/i, hidden: true })[0]!);
+        await waitFor(() => expect(said).not.toBeInTheDocument());
+        const kept = screen.getByTestId("memory-removal-line");
+        expect(screen.getByText("Drop my address from what you know").compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    } finally {
+      view.unmount();
+      advanceVaultSessionEpoch();
+      clearStickyMemoryV2("owner");
+    }
+  }, 15_000);
 
   it("keeps the Calendar connect card beside its source across two Mail turns", async () => {
     const mailReply = (messageId: string, text: string) => new Response(
