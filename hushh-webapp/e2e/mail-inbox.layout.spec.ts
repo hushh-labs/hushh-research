@@ -462,7 +462,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       ["all", 'data-boxes="2"', "December spending$432.60From 15 receipts, 2 mailboxes added together. 3 unclear, not counted."],
       ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50From 187 receipts. 13 unclear, not counted. Some receipts weren’t read."],
       ["none", 'data-receipts="none"', "December spendingNothing yet"],
-      ["slow", 'data-receipts="slow"', "December spendingAdding up…Reading this month’s receipts."],
+      ["slow", 'data-receipts="slow"', "December spendingAdding up…Reading the month’s receipts."],
     ] as const;
     for (const [name, attributes, copy] of cases) {
       const tab = await page.context().newPage();

@@ -65,7 +65,10 @@
 .total p { margin: 0; }
 .total strong { font-size: 16px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .total small { flex: 1 0 100%; min-height: 18px; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
-.total > .link { justify-self: start; }
+.total > div + div { flex-wrap: nowrap; align-items: center; justify-content: start; }
+.months { display: inline-flex; margin-inline-start: auto; }
+.months .link { width: 44px; padding: 0; }
+.months svg { width: 18px; height: 18px; }
 .math { margin: 0; padding-block: 4px 12px; font-size: 14px; line-height: 21px; font-variant-numeric: tabular-nums; }
 .math div { display: flex; justify-content: space-between; gap: 12px; padding-block: 4px; }
 .math dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: end; }

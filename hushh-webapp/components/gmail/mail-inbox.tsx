@@ -26,6 +26,7 @@ import { MailInboxBanner } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
 import { MailReceiptMath } from "./mail-receipt-math";
+import { monthName } from "@/lib/mail/mail-receipt-month";
 import { MailReceiptTotal } from "./mail-receipt-total";
 import { MailSearchBox } from "./mail-search";
 import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
@@ -450,7 +451,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
           <MailSearchBox boxes={boxes} people={people} search={search} opened={searching} onOpenChange={setSearching}
             onSearch={find} onClear={() => find(null)} onOpenMail={open} />
         </MailControls>
-        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : inside ? null : (
+        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : inside ? null : (
           <div className={styles.bar}>
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
           </div>
@@ -525,7 +526,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         snooze(item, until);
       }} />
       {showMath && receipts.state?.status === "ready" ? (
-        <MailReceiptMath title={`${receipts.state.start.toLocaleDateString(undefined, { month: "long" })} spending`} month={receipts.state.month} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
+        <MailReceiptMath title={`${monthName(receipts.state.start)} spending`} month={receipts.state.month} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
       ) : null}
       <MailSnoozedDialog open={showSnoozed} rows={snoozed} onClose={() => setShowSnoozed(false)}
         onOpenMail={(item) => { setShowSnoozed(false); open(pages.flat().find((row) => row.source === item.source) ?? item); }}
