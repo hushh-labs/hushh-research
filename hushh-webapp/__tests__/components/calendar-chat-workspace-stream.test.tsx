@@ -1153,7 +1153,8 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         expect(screen.queryByTestId("memory-removal-line")).toBeNull();
         if (outcome === "refused as the chat closed") {
           view.unmount();
-          await waitFor(() => expect(toasts[0]).toHaveBeenCalledExactlyOnceWith("One couldn't update your memory. You can change it yourself in Memory."));
+          await waitFor(() => expect(toasts[0]).toHaveBeenCalledExactlyOnceWith("One couldn't update your memory.",
+            { action: { label: "Open Memory", onClick: expect.any(Function) } }));
           return;
         }
         await finishReply();
@@ -1161,14 +1162,15 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       const result = await screen.findByTestId("memory-removal-line");
       expect(result).toHaveAttribute("role", outcome === "stored" ? "status" : "alert");
       expect(result).toHaveTextContent(outcome === "stored" ? "Done, I've removed that from your memory."
-        : "I couldn't remove that. Your AI provider says your key is out of quota for now. I'll try again soon.");
+        : "I couldn't remove that. Your AI provider says your key is out of quota for now. I'll try again soon, or you can remove it yourself in Memory.");
       // One reply: the words, then the line, then the action icons.
       const bubble = said.closest("[data-message-role]")!;
       expect(bubble).toContainElement(result);
       expect(said.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       const icons = within(bubble as HTMLElement).getAllByRole("button", { name: "Copy response", hidden: true });
       for (const icon of icons) expect(result.compareDocumentPosition(icon) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(within(result).queryByRole("link")).toBeNull();
+      const links = within(result).queryAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]);
+      expect(links).toEqual(outcome === "stored" ? [] : [["Memory", "/one/files?folder=personal-wiki"]]);
       await waitFor(() => expect(header()).not.toHaveTextContent("Updating memory"));
       expect(memoryIcon()).toBeNull();
       expect(await screen.findByRole("button", { name: "Show my memory" })).toBeEnabled();
@@ -1181,6 +1183,24 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         await waitFor(() => expect(said).not.toBeInTheDocument());
         const kept = screen.getByTestId("memory-removal-line");
         expect(screen.getByText("Drop my address from what you know").compareDocumentPosition(kept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      } else if (outcome === "refused") {
+        // The result of an older request, after a newer message: it says what it is about.
+        const { reportMemoryRemoval } = await import("@/lib/agent/memory-removal-receipt");
+        await act(() => reportMemoryRemoval("owner", { conversationId: run.threadId, clear: true, request: "Forget my old job",
+          removalPages: [], previousMarkdown: before, markdown: null, failure: { code: "MEMORY_NOT_SAVED", retrying: false } }, () => true));
+        expect(screen.getAllByTestId("memory-removal-line").map(line => line.textContent)).toEqual([
+          expect.stringMatching(/^I couldn't remove that\./), expect.stringMatching(/^I couldn't remove what you asked me to forget\./)]);
+        // Written again, the reply keeps both lines.
+        fireEvent.click(within(bubble as HTMLElement).getAllByRole("button", { name: "Regenerate response", hidden: true })[0]!);
+        // The turn first gives the waiting removal its promised retry.
+        await waitFor(() => expect(memory.rewrite).toHaveBeenCalledTimes(2));
+        await act(async () => answer());
+        await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+        await finishReply();
+        await waitFor(() => {
+          const again = screen.getByText("I'm removing your address from memory.").closest("[data-message-role]") as HTMLElement;
+          expect(within(again).getAllByTestId("memory-removal-line")).toHaveLength(2);
+        });
       }
     } finally {
       view.unmount();
