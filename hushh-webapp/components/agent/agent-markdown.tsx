@@ -284,10 +284,11 @@ function headingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   // The answer's type scale tops out at 18px, below any page title.
   // Sizes and 4px-grid line boxes live in globals.css: the base layer locks
   // h2-h6 to the app title scale with !important, which no utility class can beat.
+  const sectionTitle = "mb-2 mt-6 border-b border-[color:var(--agent-md-rule)] pb-1 text-foreground";
   const styles = {
-    1: "mb-2 mt-5 flex items-stretch gap-2 tracking-[-0.02em]",
-    2: "mb-2 mt-5 flex items-stretch gap-2 tracking-[-0.015em]",
-    3: "mb-2 mt-4 text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] tracking-[-0.01em]",
+    1: sectionTitle,
+    2: sectionTitle,
+    3: "mb-2 mt-4 text-[color:var(--agent-md-link)]",
     4: "mb-1 mt-4 text-foreground",
     5: "mb-1 mt-3 text-[color:var(--agent-md-muted)]",
     6: "mb-1 mt-3 text-[color:var(--agent-md-muted)]",
@@ -307,16 +308,9 @@ function headingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
       <Tag
         dir="auto"
         data-md-heading-level={String(level)}
-        className={cn("text-foreground", styles[level], "first:mt-0")}
+        className={cn(styles[level], "first:mt-0 last:mb-0")}
       >
-        {level === 1 || level === 2 ? (
-          <span
-            aria-hidden="true"
-            data-md-heading-accent
-            className="my-1 block w-[3px] shrink-0 self-stretch rounded-full bg-[color:var(--app-accent)]"
-          />
-        ) : null}
-        <span className="min-w-0 flex-1">{children}</span>
+        {children}
       </Tag>
     );
   }
