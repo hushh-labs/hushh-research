@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import timezone as datetime_timezone
+from html import unescape
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -203,8 +204,8 @@ def _display_name(value: Any) -> str | None:
     """A sender's display name. An address, or a label holding one, is no name."""
     if not isinstance(value, str):
         return None
-    name = "" if _LINK.search(value) else _plain(value)[:160]
-    return None if not name or _ADDRESS.search(name) else name
+    name = _plain(value)[:160]
+    return None if not name or _LINK.search(name) or _ADDRESS.search(name) else name
 
 
 def _replace_bare_address(match: re.Match[str]) -> str:
@@ -270,16 +271,27 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
 
 
 _LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S+", re.IGNORECASE)
+_CODE = re.compile(r"&(?=#?\w+;)")
 _MARKDOWN = str.maketrans({"[": "(", "]": ")", "<": "", ">": "", "*": "", "`": "", "\\": ""})
 
 
 def _plain(text: str) -> str:
-    """Mail text as words only: a sender must not be able to put a link into One's own answer."""
-    return " ".join(_LINK.sub("a link", text).translate(_MARKDOWN).split())
+    """Mail text without Markdown. The app decodes codes like "&colon;", so decode them here first."""
+    text = text[:2_000]
+    while (decoded := unescape(text).translate(_MARKDOWN)) != text:
+        text = decoded
+    return " ".join(text.split())
 
 
 def _mail_text(value: Any, limit: int) -> str | None:
-    return _without_addresses(_plain(value), limit) if isinstance(value, str) else None
+    """Mail text as words only: a sender must not be able to put a link into One's own answer.
+
+    Links are looked for last, because removing an address or a space can join one up.
+    """
+    if not isinstance(value, str):
+        return None
+    words = _without_addresses(_plain(value), 2_000) or ""
+    return _CODE.sub("& ", _LINK.sub("a link", words))[:limit].strip() or None
 
 
 _ITEM_LABELS: dict[AnalysisCategory, str] = {
