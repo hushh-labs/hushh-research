@@ -165,13 +165,17 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
     baseline = legacy.list_feed(OWNER, limit=100)
     attention = FeedAttentionService(session(attention_db))
     page = attention.page(OWNER)
-    assert sorted(case["child_count"] for case in page["items"]) == [3, 10, 20]
-    location = next(case for case in page["items"] if case["agent"] == "location")
+    assert [case["child_count"] for case in page["items"]] == [3]
+    digest_page = attention.page(OWNER, view="digest")
+    assert sorted(case["child_count"] for case in digest_page["items"]) == [10, 20]
+    location = next(case for case in digest_page["items"] if case["agent"] == "location")
     assert len({child["source_id"] for child in location["children"]}) == 10
     with pytest.raises(AttentionUnavailable):
         attention.page(OTHER)
     attention.feedback(OWNER, location["id"], location["material_version"], "dismiss")
-    assert location["id"] not in {case["id"] for case in attention.page(OWNER)["items"]}
+    assert location["id"] not in {
+        case["id"] for case in attention.page(OWNER, view="digest")["items"]
+    }
     assert attention.detail(OWNER, location["id"])["child_count"] == 10
     assert len(attention.search_proof(OWNER, scope="location")["items"]) == 10
     with attention_db.connect() as connection:
@@ -189,7 +193,7 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
             ),
             {"id": grants[0]},
         )
-    assert location["id"] in {case["id"] for case in attention.page(OWNER)["items"]}
+    assert location["id"] in {case["id"] for case in attention.page(OWNER, view="digest")["items"]}
     assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
     proof = legacy.search_activity(OWNER, scope="location")["items"]
     assert len(proof) == 10
@@ -418,8 +422,8 @@ def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
     reader = session(attention_db)
     assert len(reader.list_feed(OWNER)["items"]) == 1
     service = FeedAttentionService(reader)
-    page = service.page(OWNER)
-    assert page["unread_count"] == 1
+    assert service.page(OWNER)["items"] == []
+    page = service.page(OWNER, view="digest")
     (case,) = page["items"]
     assert case["child_count"] == 10
     assert case["intent"] == "location_check_in"
@@ -438,6 +442,6 @@ def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
     assert {child["source_id"]: child["state"] for child in detail["children"]} == {
         grant: "active" if index < 9 else "revoked" for index, grant in enumerate(grants[:10])
     }
-    (updated,) = service.page(OWNER)["items"]
+    (updated,) = service.page(OWNER, view="digest")["items"]
     assert updated["id"] == case["id"]
     assert updated["material_version"] != case["material_version"]
