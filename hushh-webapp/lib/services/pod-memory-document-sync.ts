@@ -22,6 +22,8 @@ type Sync = {
   running: Promise<void> | null;
   wanted: Copy | null;
   stored: string | null;
+  /** The sandbox confirmed that the last text sent is what it now holds. */
+  confirmed: boolean;
   retryTimer: ReturnType<typeof setTimeout> | null;
   wakeSleep: (() => void) | null;
 };
@@ -108,17 +110,20 @@ async function drain(state: Sync): Promise<void> {
   while (state.wanted && state.current()) {
     const copy = state.wanted;
     state.wanted = null;
-    if (copy.markdown === state.stored) continue;
+    if (copy.markdown === state.stored) { state.confirmed = true; continue; }
+    state.confirmed = false;
     const { response, superseded } = await putWithRetry(state, copy, { stopOnSupersede: true });
     if (superseded) continue;
     if (response?.ok) {
       // A newer copy is already there: not this text, so a later save still sends it.
       const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
       if (answer?.stored !== false) state.stored = copy.markdown;
+      state.confirmed = answer?.stored === true;
     } else if (response?.status === 422 && state.current()) {
       // The sandbox refused this text (it looks like it holds a secret). An older
       // copy could still name something the owner has removed, so clear it with retries.
-      await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
+      const cleared = await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
+      state.confirmed = cleared.response?.ok === true;
     } else if (isRetryableFailure(response) && state.current()) {
       // Pod stayed unavailable across bounded retries (e.g. cold restart): re-enqueue
       // so the latest save or delete durably converges once the pod comes back.
@@ -132,9 +137,10 @@ async function drain(state: Sync): Promise<void> {
   }
 }
 
-export function syncMemoryDocumentToPod(input: { userId: string; markdown: string; updatedAt: string | null }): Promise<void> {
+/** Resolves true only when the sandbox confirmed it holds this text or a later one from this app. */
+export function syncMemoryDocumentToPod(input: { userId: string; markdown: string; updatedAt: string | null }): Promise<boolean> {
   const principal = snapshotValidatedAuthSessionPrincipal();
-  if (!principal || principal.ownerId !== input.userId) return Promise.resolve();
+  if (!principal || principal.ownerId !== input.userId) return Promise.resolve(false);
   if (sync?.userId !== input.userId || !sync.current()) {
     if (sync) {
       clearDeferredRetry(sync);
@@ -142,17 +148,17 @@ export function syncMemoryDocumentToPod(input: { userId: string; markdown: strin
     }
     const epoch = snapshotVaultSessionEpoch();
     sync = {
-      userId: input.userId, running: null, wanted: null, stored: null, retryTimer: null, wakeSleep: null,
+      userId: input.userId, running: null, wanted: null, stored: null, confirmed: false, retryTimer: null, wakeSleep: null,
       current: () => isFirebaseSessionOwnerCurrent(principal) && isVaultSessionEpochCurrent(epoch),
     };
   }
   const state = sync;
-  if (!state.current()) return Promise.resolve();
+  if (!state.current()) return Promise.resolve(false);
   clearDeferredRetry(state);
   // A memory never saved yet has no date: any later save must win over it.
   state.wanted = { markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString() };
   // Wake any in-flight retry backoff immediately so the newer save/delete takes over.
   state.wakeSleep?.();
   state.running ??= drain(state).finally(() => { state.running = null; });
-  return state.running;
+  return state.running.then(() => state.confirmed && state.current());
 }
