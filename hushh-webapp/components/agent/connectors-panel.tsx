@@ -142,7 +142,7 @@ const labels: Record<string, string> = {
   revoked: "Not connected",
   connected: "Connected",
   verifying: "Authorized · choose files to verify",
-  needs_reauth: "Sign-in needed",
+  needs_reauth: "Reconnect needed",
   error: "Connection unavailable",
   queued: "Waiting to process",
   fetching: "Reading",
@@ -227,12 +227,14 @@ function connectorAccountDetail(
   status: "connected" | "needs_reauth" | "verifying" = "connected",
 ): string {
   const label = account?.trim();
-  if (status === "needs_reauth") return `Sign-in needed · ${label || "account details unavailable"}`;
+  if (status === "needs_reauth") return `Reconnect needed · ${label || "account details unavailable"}`;
   if (status === "verifying") return `Authorized · ${label || "account details unavailable"}`;
   return label ? `Connected as ${label}` : "Account details unavailable";
 }
 
 /** The row's second line: in-flight and failed changes are always visible. */
+const DRIVE_SIGN_IN_OFF = "Google Drive sign-in isn’t available right now.";
+
 function connectorRowStatus(entry: ConnectorListEntry): string | undefined {
   if (entry.pending === "disconnect") return "Disconnecting…";
   if (entry.pending === "connect") return "Connecting…";
@@ -799,7 +801,7 @@ function OwnerConnectorsPanel({
         setStatusChecked(false);
         setCatalogLoadFailed(true);
         setDriveMessage(
-          "Could not check Drive. Retry before starting another connection.",
+          "Could not check Google Drive. Retry before starting another connection.",
         );
       }
       if (!signal?.aborted && currentToken.current === token && request === overviewRead.current) {
@@ -1037,7 +1039,7 @@ function OwnerConnectorsPanel({
       } catch {
         if (!signal.aborted)
           setDriveMessage(
-            "Drive could not finish this action. Check the connection and try again.",
+            "Google Drive could not finish this action. Check the connection and try again.",
           );
       } finally {
         // Closing/reopening gives a new visit its own locks and queues. A late
@@ -1115,7 +1117,7 @@ function OwnerConnectorsPanel({
         );
         if (finalized && !signal.aborted)
           setDriveMessage(
-            "Drive connected. Ask One to find a file.",
+            "Google Drive connected. Ask One to find a file.",
           );
       },
       { clearMessage: false },
@@ -1170,7 +1172,7 @@ function OwnerConnectorsPanel({
         // Do not use malformed candidates, even for display. The server keeps
         // its short-lived staged selection until its own expiry; no document
         // is selected or persisted from this path.
-        setDriveMessage("Drive could not verify the selected files. Choose them again.");
+        setDriveMessage("Google Drive could not verify the selected files. Choose them again.");
         return false;
       }
       const existing = pendingSelection.current;
@@ -1246,7 +1248,7 @@ function OwnerConnectorsPanel({
   const startDrive = (profile: "selected" | "live" = "live") => {
     if (!vaultOwnerToken || driveLock.current) return;
     if (!controller.current || controller.current.signal.aborted) {
-      setDriveMessage("Drive is still preparing. Try again.");
+      setDriveMessage("Google Drive is still preparing. Try again.");
       return;
     }
     if (Capacitor.isNativePlatform()) {
@@ -1283,7 +1285,7 @@ function OwnerConnectorsPanel({
           : "ready";
         if (readiness !== "ready") {
           setDriveMessage(readiness === "busy"
-            ? "Finish the current chat action before connecting Drive."
+            ? "Finish the current chat action before connecting Google Drive."
             : "Your draft could not be saved safely. Try again.");
           return;
         }
@@ -1308,7 +1310,7 @@ function OwnerConnectorsPanel({
           // operation. The exact current attempt remains recoverable through
           // the owner-only pending endpoint after this lock releases.
           queueNativeReconcile(start.attemptId);
-          setDriveMessage("Drive could not finish connecting. Try again.");
+          setDriveMessage("Google Drive could not finish connecting. Try again.");
           return;
         }
         if (result.outcome !== "ready") {
@@ -1320,8 +1322,8 @@ function OwnerConnectorsPanel({
           if (!signal.aborted) {
             setDriveMessage(
               result.outcome === "cancelled"
-                ? "Drive connection was cancelled. Your chat and draft stay here."
-                : "Drive could not finish connecting. Try again.",
+                ? "Google Drive connection was cancelled. Your chat and draft stay here."
+                : "Google Drive could not finish connecting. Try again.",
             );
           }
           return;
@@ -1336,8 +1338,8 @@ function OwnerConnectorsPanel({
             finalized
               ? profile === "live"
                 ? "Live Drive access connected. Ask One to find files."
-                : "Drive connected. Choose files for One to read."
-              : "Drive authorization is still settling. Reopen Connectors to check it.",
+                : "Google Drive connected. Choose files for One to read."
+              : "Google Drive authorization is still settling. Reopen Connectors to check it.",
           );
         }
       });
@@ -1370,7 +1372,7 @@ function OwnerConnectorsPanel({
           : "ready";
         if (readiness !== "ready") {
           setDriveMessage(readiness === "busy"
-            ? "Finish the current chat action or allow popups before connecting Drive."
+            ? "Finish the current chat action or allow popups before connecting Google Drive."
             : "Your draft could not be saved safely. Allow popups or try again.");
           return;
         }
@@ -1424,11 +1426,11 @@ function OwnerConnectorsPanel({
           });
         } catch {
           if (attemptCancel.signal.aborted) {
-            if (!signal.aborted) setDriveMessage("Drive connection cancelled.");
+            if (!signal.aborted) setDriveMessage("Google Drive connection cancelled.");
             return;
           }
           if (signal.aborted) return;
-          setDriveMessage("Drive sign-in could not start. Check the connection and try again.");
+          setDriveMessage("Google Drive sign-in could not start. Check the connection and try again.");
           return;
         }
         if (signal.aborted || attemptCancel.signal.aborted) return;
@@ -1438,7 +1440,7 @@ function OwnerConnectorsPanel({
         navigateDriveOAuthPopup(popup, attempt, start.authorizeUrl);
         await waitForDrivePopup(popup, attempt, signal, attemptCancel.signal);
         if (attemptCancel.signal.aborted) {
-          if (!signal.aborted) setDriveMessage("Drive connection cancelled.");
+          if (!signal.aborted) setDriveMessage("Google Drive connection cancelled.");
           return;
         }
         if (!signal.aborted && (await refresh(signal, true)))
@@ -1446,7 +1448,7 @@ function OwnerConnectorsPanel({
             profile === "live"
               ? latestOverview.current?.connectors.find((item) => item.connectorId === "google_drive")?.status === "connected"
                 ? "Live Drive access connected. Ask One to find files."
-                : "Drive sign-in was not confirmed. Retry Drive to check the connection."
+                : "Google Drive sign-in was not confirmed. Retry Google Drive to check the connection."
               : "Connection checked. Ask One to find a file.",
           );
       } finally {
@@ -1469,9 +1471,9 @@ function OwnerConnectorsPanel({
       if (result.outcome === "ready") queueNativeReconcile(result.attemptId);
       else if (result.outcome === "cancelled")
         setDriveMessage(
-          "Drive connection was cancelled. Your chat and draft stay here.",
+          "Google Drive connection was cancelled. Your chat and draft stay here.",
         );
-      else setDriveMessage("Drive could not finish connecting. Try again.");
+      else setDriveMessage("Google Drive could not finish connecting. Try again.");
     };
     window.addEventListener(NATIVE_CONNECTOR_RETURN_EVENT, handleReturn);
     queueNativeReconcile();
@@ -1493,7 +1495,7 @@ function OwnerConnectorsPanel({
           "Choosing Drive files was cancelled. Your chat and draft stay here.",
         );
       else if (result.outcome === "failed")
-        setDriveMessage("Drive could not finish choosing files. Try again.");
+        setDriveMessage("Google Drive could not finish choosing files. Try again.");
     };
     window.addEventListener(
       NATIVE_DRIVE_PICKER_RETURN_EVENT,
@@ -1558,7 +1560,7 @@ function OwnerConnectorsPanel({
           // A stale custom-scheme result never gets to select documents. Query
           // only the exact active attempt after the browser bridge releases.
           queueNativePickerReconcile(start.attemptId);
-          setDriveMessage("Drive could not finish choosing files. Try again.");
+          setDriveMessage("Google Drive could not finish choosing files. Try again.");
           return;
         }
         // Custom Tabs can surface RESULT_CANCELED just before the opaque
@@ -1571,7 +1573,7 @@ function OwnerConnectorsPanel({
             setDriveMessage(
               result.outcome === "cancelled"
                 ? "Choosing Drive files was cancelled. Your chat and draft stay here."
-                : "Drive could not finish choosing files. Try again.",
+                : "Google Drive could not finish choosing files. Try again.",
             );
         }
       });
@@ -1669,7 +1671,7 @@ function OwnerConnectorsPanel({
             return;
           }
           if (!result.serverAuthCode?.trim()) {
-            const error = new Error("Google did not return a Mail authorization code.");
+            const error = new Error("Google did not return a Gmail authorization code.");
             GmailReceiptsService.recordConsentFailure(error, applicationOwnerId);
             throw error;
           }
@@ -1718,7 +1720,7 @@ function OwnerConnectorsPanel({
             },
           });
           if (attemptCancel.signal.aborted) {
-            if (!signal.aborted) setMailMessage("Mail connection cancelled.");
+            if (!signal.aborted) setMailMessage("Gmail connection cancelled.");
             return;
           }
         }
@@ -1748,10 +1750,10 @@ function OwnerConnectorsPanel({
                       ? status.send_permission_granted &&
                         status.compose_permission_granted &&
                         status.modify_permission_granted
-                        ? "All Mail permissions enabled."
-                        : "Mail connected. You can enable remaining permissions anytime."
+                        ? "All Gmail permissions enabled."
+                        : "Gmail connected. You can enable remaining permissions anytime."
                       : ""
-                : "Mail is not connected yet. You can retry.",
+                : "Gmail is not connected yet. You can retry.",
             );
         }
       } catch {
@@ -1762,7 +1764,7 @@ function OwnerConnectorsPanel({
           webPopupFailureCode = null;
         }
         if (!signal.aborted)
-          setMailMessage("Could not finish Mail connection. Try again.");
+          setMailMessage("Could not finish Gmail connection. Try again.");
       } finally {
         if (mailPopupCancel.current === attemptCancel) mailPopupCancel.current = null;
         if (!signal.aborted) setMailPopupPending(false);
@@ -1836,12 +1838,12 @@ function OwnerConnectorsPanel({
         outcome === "window_blocked"
           ? OAUTH_WINDOW_BLOCKED_COPY
           : outcome === "phone_handoff"
-            ? "Finish connecting Calendar on your phone, then check its connection here."
+            ? "Finish connecting Google Calendar on your phone, then check its connection here."
             : outcome === "connected"
-          ? "Calendar connected."
+          ? "Google Calendar connected."
           : outcome === "failed"
             ? "Could not finish Calendar connection. Try again."
-            : calendar.connected ? "Calendar changes weren’t enabled." : "",
+            : calendar.connected ? "Google Calendar changes weren’t enabled." : "",
       );
     });
   };
@@ -2102,7 +2104,7 @@ function OwnerConnectorsPanel({
           if (!result || signal.aborted || applicationOwnerId !== ownerId || currentToken.current !== ownerToken) return;
           setCalendarMessage(
             targetAccountId === "default"
-              ? "Calendar disconnected."
+              ? "Google Calendar disconnected."
               : "Additional Google account disconnected.",
           );
           if (activeConnectorRef.current === "gmail" && targetAccountId !== "default") {
@@ -2114,7 +2116,7 @@ function OwnerConnectorsPanel({
         })
         .catch(() => {
           if (!signal.aborted && currentToken.current === ownerToken) {
-            setCalendarMessage("Could not disconnect Calendar. Try again.");
+            setCalendarMessage("Could not disconnect Google Calendar. Try again.");
             endDisconnect("calendar", DISCONNECT_FAILED);
           }
         })
@@ -2140,12 +2142,12 @@ function OwnerConnectorsPanel({
         .disconnectGmail()
         .then(() => {
           if (signal.aborted) return;
-          setMailMessage("Mail disconnected. Drive is unchanged.");
+          setMailMessage("Gmail disconnected. Other connections are unchanged.");
           endDisconnect("gmail");
         })
         .catch(() => {
           if (signal.aborted) return;
-          setMailMessage("Could not disconnect Mail. Check and retry.");
+          setMailMessage("Could not disconnect Gmail. Check and retry.");
           endDisconnect("gmail", DISCONNECT_FAILED);
         })
         .finally(() => {
@@ -2175,8 +2177,8 @@ function OwnerConnectorsPanel({
         setDocuments([]);
         setDriveMessage(
           result.revocationOutcome === "revoked"
-            ? "Drive disconnected. Mail is unchanged."
-            : "Drive is disabled in One. Google revocation was not confirmed; remove access in your Google account if needed.",
+            ? "Google Drive disconnected. Other connections are unchanged."
+            : "Google Drive is disabled in One. Google revocation was not confirmed; remove access in your Google account if needed.",
         );
         endDisconnect("google_drive");
         await refresh(signal);
@@ -2257,7 +2259,7 @@ function OwnerConnectorsPanel({
   const calendarStatusLabel = calendar.error
     ? "Status unavailable"
     : !calendar.loaded || calendar.loading
-      ? "Checking Calendar connection…"
+      ? "Checking Google Calendar connection…"
       : calendar.connected
         ? "Connected"
         : calendarNeedsReconnect
@@ -2275,8 +2277,8 @@ function OwnerConnectorsPanel({
           ? "Reconnect to check your schedule."
           : "Schedule & availability";
   const calendarConnectLabel = calendarNeedsReconnect
-    ? "Reconnect Calendar"
-    : "Connect Calendar";
+    ? "Reconnect Google Calendar"
+    : "Connect Google Calendar";
   const connectedCalendarAccounts = useMemo(() => {
     const raw = calendar.status?.accounts?.filter(
       (item) => item.connected || item.status === "needs_reauth",
@@ -2307,11 +2309,15 @@ function OwnerConnectorsPanel({
     setConfirm(null);
     setActiveConnector(id);
   };
+  // A row that cannot connect says why, beside the action that checks again.
+  const driveBlockedReason = driveConnected || canConnectDrive || loading
+    ? undefined
+    : statusChecked ? DRIVE_SIGN_IN_OFF : "We couldn’t check this connection.";
   const entries: ConnectorListEntry[] = [
     {
       id: "gmail",
       name: "Gmail",
-      detail: gmail.status?.needs_reauth ? "Sign-in needed" : undefined,
+      detail: gmail.status?.needs_reauth ? "Reconnect needed" : undefined,
       accountDetail:
         connectedMailAccountsCount > 1
           ? `${connectedMailAccountsCount} connected accounts`
@@ -2334,9 +2340,9 @@ function OwnerConnectorsPanel({
     {
       id: "google_drive",
       name: "Google Drive",
-      accountDetail: driveAccountDetail,
+      accountDetail: driveAccountDetail ?? driveBlockedReason,
       detail: drive?.status === "needs_reauth"
-        ? "Sign-in needed"
+        ? "Reconnect needed"
         : canConnectDrive && driveConnectionProfile === "selected"
           ? "Selected files only"
           : undefined,
@@ -2347,7 +2353,9 @@ function OwnerConnectorsPanel({
       action: driveConnected
         ? { label: "Disconnect Google Drive", onClick: () => askToDisconnect("google_drive", "drive", true), disabled: driveBusy }
         : !canConnectDrive
-          ? undefined
+          ? loading
+            ? undefined
+            : { label: "Check Google Drive again", buttonText: "Try again", onClick: () => retryDrive(), disabled: driveBusy }
         : {
             label: driveConnectionProfile === "live" ? "Review Google Drive access" : "Connect Google Drive",
             buttonText: "Connect",
@@ -2357,13 +2365,11 @@ function OwnerConnectorsPanel({
             },
             disabled: driveBusy || loading || !canConnectDrive,
           },
-      trailingText: !driveConnected && !canConnectDrive
-        ? loading ? "Checking…" : statusChecked ? "Unavailable" : "Check connection"
-        : undefined,
+      trailingText: !driveConnected && !canConnectDrive && loading ? "Checking…" : undefined,
     },
     {
       id: "calendar",
-      name: "Calendar",
+      name: "Google Calendar",
       accountDetail:
         connectedCalendarAccounts.length > 1
           ? `${connectedCalendarAccounts.length} connected accounts`
@@ -2382,7 +2388,7 @@ function OwnerConnectorsPanel({
               ? "Reconnect needed"
               : "Schedule & availability",
       action: !calendar.loaded || calendar.error ? undefined : {
-        label: calendar.connected ? "Disconnect Calendar" : calendarConnectLabel,
+        label: calendar.connected ? "Disconnect Google Calendar" : calendarConnectLabel,
         onClick: () => {
           if (calendar.connected) {
             askToDisconnect("calendar", "calendar", true);
@@ -2410,7 +2416,7 @@ function OwnerConnectorsPanel({
         : financial.loading
           ? "Checking connection…"
           : plaidConnections.some((item) => item.status === "needs_relink")
-            ? "Sign-in needed"
+            ? "Reconnect needed"
             : plaidConnections.length
               ? "Connected"
               : "Link bank & investment accounts",
@@ -2619,9 +2625,9 @@ function OwnerConnectorsPanel({
   const showGoogleClearanceNote = isProductionVisitorPostureEnabled();
   const driveDetail: Extract<ConnectorDetailPresentation, { kind: "drive" }> = {
     kind: "drive", account: drive?.accountLabel || "Search and read files",
-    status: loading ? "Checking Drive…" : !statusChecked ? "Connection status unavailable" : drive ?
+    status: loading ? "Checking Google Drive…" : !statusChecked ? "Connection status unavailable" : drive ?
       drive.status === "verifying" && drive.profile === "live" ? "Authorized · connection check needed" : labels[drive.status] ?? "Status unavailable" : "Not connected",
-    message: drivePopupPending ? "Preparing secure Google sign-in…" : driveBusy ? "Updating Drive…" : driveMessage,
+    message: drivePopupPending ? "Preparing secure Google sign-in…" : driveBusy ? "Updating Google Drive…" : driveMessage,
     connected: drive?.status === "connected", busy: driveBusy, mutationPending: () => driveLock.current || drivePublications.mutationPending(),
     notes: [
       ...(showGoogleClearanceNote ? [GOOGLE_APPS_CLEARANCE_NOTE] : []),
@@ -2629,13 +2635,13 @@ function OwnerConnectorsPanel({
         "Agent One prepares packets from your Drive automatically." : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."] : []),
       ...(canConnectDrive && driveConnectionProfile === "selected" && !hasDriveGrant ? ["You can choose files after connecting. One cannot search your entire Drive with this access."] : []),
       ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions."] : []),
-      ...(statusChecked && !canConnectDrive && !hasDriveGrant ? ["Drive sign-in is not configured here. Try again later."] : []),
+      ...(statusChecked && !canConnectDrive && !hasDriveGrant ? [DRIVE_SIGN_IN_OFF] : []),
     ],
     actions: [
-      ...(canConnectDrive && (!hasDriveGrant || drive?.status === "needs_reauth" || drive?.status === "error") ? [detailAction("Connect Drive", driveBusy || loading, () => { void startDrive(driveConnectionProfile); })] : []),
+      ...(canConnectDrive && (!hasDriveGrant || drive?.status === "needs_reauth" || drive?.status === "error") ? [detailAction("Connect Google Drive", driveBusy || loading, () => { void startDrive(driveConnectionProfile); })] : []),
       ...(canConnectDrive && drive?.status === "connected" && drive.profile !== "live" ? [detailAction("Enable full Drive access", driveBusy || loading, () => { void startDrive("live"); })] : []),
-      ...(!statusChecked || !canConnectDrive && drive?.status !== "connected" || drive?.status === "error" || drive?.status === "verifying" && drive.profile === "live" ? [detailAction("Retry Drive", driveBusy || loading, retryDrive)] : []),
-      ...(hasDriveGrant ? [detailAction("Disconnect Drive", driveBusy, () => setConfirm("drive"), true)] : []),
+      ...(!statusChecked || !canConnectDrive && drive?.status !== "connected" || drive?.status === "error" || drive?.status === "verifying" && drive.profile === "live" ? [detailAction("Retry Google Drive", driveBusy || loading, retryDrive)] : []),
+      ...(hasDriveGrant ? [detailAction("Disconnect Google Drive", driveBusy, () => setConfirm("drive"), true)] : []),
       ...(drivePopupPending ? [detailAction("Cancel sign-in", false, () => drivePopupCancel.current?.abort())] : []),
       ...(canPick ? [detailAction("Choose files", driveBusy || !!pending, () => { void chooseFiles(); })] : []),
       ...(documents.length ? [detailAction("Refresh files", driveBusy, refreshDriveFiles)] : []),
@@ -2671,27 +2677,27 @@ function OwnerConnectorsPanel({
     : 0;
   const mailDetail: Extract<ConnectorDetailPresentation, { kind: "gmail" }> = {
     kind: "gmail", account: gmail.status?.google_email || "Gmail",
-    status: gmail.loadingStatus ? "Checking Mail…" : gmail.statusError ? "Status unavailable" : gmail.status?.needs_reauth ? "Sign-in needed" : gmail.status?.connected ? "Connected" : "Not connected",
-    message: mailBusy ? "Updating Mail…" : mailMessage,
+    status: gmail.loadingStatus ? "Checking Gmail…" : gmail.statusError ? "Status unavailable" : gmail.status?.needs_reauth ? "Reconnect needed" : gmail.status?.connected ? "Connected" : "Not connected",
+    message: mailBusy ? "Updating Gmail…" : mailMessage,
     ...(showGoogleClearanceNote ? { note: GOOGLE_APPS_CLEARANCE_NOTE } : {}),
     connected: gmail.status?.connected === true,
     sendAllowed: gmail.status?.send_permission_granted === true,
     draftsAllowed: gmail.status?.compose_permission_granted === true,
     modifyAllowed: gmail.status?.modify_permission_granted === true,
-    ...(!gmail.status?.connected || gmail.status?.needs_reauth ? { connect: detailAction("Connect Mail", mailBusy || gmail.loadingStatus, () => { void connectMail(); }) } : {}),
-    ...(gmail.status?.connected || gmail.status?.needs_reauth ? { disconnect: detailAction("Disconnect Mail", mailBusy, () => setConfirm("mail"), true) } : {}),
-    ...(gmail.statusError ? { retry: detailAction("Retry Mail", mailBusy, () => { void gmail.refreshStatus({ force: true, reconcile: false }); }) } : {}),
+    ...(!gmail.status?.connected || gmail.status?.needs_reauth ? { connect: detailAction("Connect Gmail", mailBusy || gmail.loadingStatus, () => { void connectMail(); }) } : {}),
+    ...(gmail.status?.connected || gmail.status?.needs_reauth ? { disconnect: detailAction("Disconnect Gmail", mailBusy, () => setConfirm("mail"), true) } : {}),
+    ...(gmail.statusError ? { retry: detailAction("Retry Gmail", mailBusy, () => { void gmail.refreshStatus({ force: true, reconcile: false }); }) } : {}),
     ...(gmail.status?.connected && !gmail.status.send_permission_granted ? { enableSend: detailAction("Enable Gmail sending", mailBusy || gmail.loadingStatus, () => { void connectMail("send"); }) } : {}),
     ...(gmail.status?.connected && !gmail.status.compose_permission_granted ? { enableDrafts: detailAction("Enable Gmail drafts", mailBusy || gmail.loadingStatus, () => { void connectMail("compose"); }) } : {}),
     ...(gmail.status?.connected && !isNativeMailSurface && !gmail.status.modify_permission_granted ? { enableModify: detailAction("Enable Gmail organize", mailBusy || gmail.loadingStatus, () => { void connectMail("modify"); }) } : {}),
-    ...(gmail.status?.connected && !isNativeMailSurface && missingMailPermissionsCount >= 2 ? { enableAll: detailAction("Enable all Mail permissions", mailBusy || gmail.loadingStatus, () => { void connectMail("full"); }) } : {}),
+    ...(gmail.status?.connected && !isNativeMailSurface && missingMailPermissionsCount >= 2 ? { enableAll: detailAction("Enable all Gmail permissions", mailBusy || gmail.loadingStatus, () => { void connectMail("full"); }) } : {}),
     ...(mailPopupPending ? { cancelSignIn: detailAction("Cancel sign-in", false, () => mailPopupCancel.current?.abort()) } : {}),
   };
   const calendarDetail: Extract<ConnectorDetailPresentation, { kind: "calendar" }> = {
     kind: "calendar", description: calendarDescription, status: calendarStatusLabel,
-    message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Calendar…" : calendarMessage,
+    message: calendarPopupPending ? "Finish signing in with Google in the window that opened." : calendarBusy ? "Updating Google Calendar…" : calendarMessage,
     helper: showGoogleClearanceNote ? GOOGLE_APPS_CLEARANCE_NOTE : null,
-    connection: calendar.connected ? detailAction("Disconnect Calendar", calendarBusy, () => setConfirm("calendar"), true) :
+    connection: calendar.connected ? detailAction("Disconnect Google Calendar", calendarBusy, () => setConfirm("calendar"), true) :
       detailAction(calendarConnectLabel, calendarBusy, () => { void connectCalendar(); }),
     permissions: calendarGrant ? calendarPermissions.rows : [],
     ...(calendarGrant && !calendarPermissions.manage ? {
@@ -3073,7 +3079,7 @@ function OwnerConnectorsPanel({
                           disabled={mailBusy}
                           onClick={() => setConfirm("mail")}
                         >
-                          Disconnect Mail
+                          Disconnect Gmail
                         </Button>
                       </div>
                     ) : null}
@@ -3124,7 +3130,7 @@ function OwnerConnectorsPanel({
                   </div>
                 ) : gmail.status?.needs_reauth ? (
                   <p role="status" className="text-sm font-medium text-amber-600 dark:text-amber-400">
-                    {mailAccountDetail || "Sign-in needed"}
+                    {mailAccountDetail || "Reconnect needed"}
                   </p>
                 ) : signedInEmail ? (
                   <p className="truncate text-sm text-muted-foreground">
@@ -3144,7 +3150,7 @@ function OwnerConnectorsPanel({
                         disabled={mailBusy}
                         onClick={() => connectMail()}
                       >
-                        {gmail.status?.needs_reauth ? "Reconnect Mail" : "Connect Mail"}
+                        {gmail.status?.needs_reauth ? "Reconnect Gmail" : "Connect Gmail"}
                       </Button>
                       <Button
                         className={`${touch} rounded-full`}
@@ -3190,7 +3196,7 @@ function OwnerConnectorsPanel({
                       size="compact"
                       className={`${touch} rounded-full`}
                       disabled={mailDetail.enableAll.disabled}
-                      aria-label="Enable all Mail permissions"
+                      aria-label="Enable all Gmail permissions"
                       onClick={mailDetail.enableAll.run}
                     >
                       Enable all permissions
@@ -3204,7 +3210,7 @@ function OwnerConnectorsPanel({
                       disabled={mailBusy}
                       onClick={() => setConfirm("mail")}
                     >
-                      Disconnect Mail
+                      Disconnect Gmail
                     </Button>
                   )}
                   {gmail.statusError && (
@@ -3220,7 +3226,7 @@ function OwnerConnectorsPanel({
                         })
                       }
                     >
-                      Retry Mail
+                      Retry Gmail
                     </Button>
                   )}
                 </div>
@@ -3279,7 +3285,7 @@ function OwnerConnectorsPanel({
                   </p>
                   <p role="status" className="text-sm">
                     {loading
-                      ? "Checking Drive…"
+                      ? "Checking Google Drive…"
                       : !statusChecked
                         ? "Connection status unavailable"
                         : drive
@@ -3309,7 +3315,7 @@ function OwnerConnectorsPanel({
                     disabled={driveBusy || loading}
                     onClick={() => startDrive(driveConnectionProfile)}
                   >
-                    Connect Drive
+                    Connect Google Drive
                   </Button>
                 )}
                 {canConnectDrive &&
@@ -3329,7 +3335,7 @@ function OwnerConnectorsPanel({
                     disabled={driveBusy}
                     onClick={() => setConfirm("drive")}
                   >
-                    Disconnect Drive
+                    Disconnect Google Drive
                   </Button>
                 )}
                 {(!statusChecked || (!canConnectDrive && drive?.status !== "connected") || drive?.status === "error" ||
@@ -3340,7 +3346,7 @@ function OwnerConnectorsPanel({
                   disabled={driveBusy || loading}
                   onClick={retryDrive}
                 >
-                  Retry Drive
+                  Retry Google Drive
                 </Button>}
               </div>
               {drivePopupPending && <Button size="compact" variant="outline" onClick={() => drivePopupCancel.current?.abort()}>Cancel sign-in</Button>}
@@ -3379,11 +3385,11 @@ function OwnerConnectorsPanel({
               {groupsActive ? <DriveDataPacketsView model={driveGroups} /> : null}
               {hasDriveGrant && drive?.status === "connected" && (
                 <Button className={`${touch} self-start px-0 text-destructive`} variant="ghost" disabled={driveBusy}
-                  onClick={() => setConfirm("drive")}>Disconnect Drive</Button>
+                  onClick={() => setConfirm("drive")}>Disconnect Google Drive</Button>
               )}
               {statusChecked && !canConnectDrive && !hasDriveGrant && (
                 <p className="text-sm text-muted-foreground">
-                  Drive sign-in is not configured here. Try again later.
+                  {DRIVE_SIGN_IN_OFF}
                 </p>
               )}
               <p
@@ -3394,7 +3400,7 @@ function OwnerConnectorsPanel({
                 {drivePopupPending
                   ? "Preparing secure Google sign-in…"
                   : driveBusy
-                    ? "Updating Drive…"
+                    ? "Updating Google Drive…"
                     : driveMessage}
               </p>
               {pending && (
@@ -3573,7 +3579,7 @@ function OwnerConnectorsPanel({
                                 })
                               }
                             >
-                              Reconnect Calendar
+                              Reconnect Google Calendar
                             </Button>
                           ) : acct.account_id === "default" ? (
                             <Button
@@ -3583,7 +3589,7 @@ function OwnerConnectorsPanel({
                               disabled={calendarBusy}
                               onClick={() => setConfirm("calendar")}
                             >
-                              Disconnect Calendar
+                              Disconnect Google Calendar
                             </Button>
                           ) : (
                             <Button

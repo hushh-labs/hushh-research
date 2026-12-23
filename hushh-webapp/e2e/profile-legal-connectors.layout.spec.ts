@@ -534,7 +534,7 @@ for (const width of [320, 390, 768, 1440])
     await draft.fill("Keep this draft and conversation");
     const original = await draft.elementHandle();
     const receipt = page.getByRole("region", { name: "Mail read details" });
-    await expect(receipt).toHaveText(/Reconnect Mail to continue/);
+    await expect(receipt).toHaveText(/Reconnect Gmail to continue/);
     // The receipt names the connector and what the person will do there.
     const button = receipt.getByRole("button", { name: "Review Gmail access" });
     const bounds = (await button.boundingBox())!;

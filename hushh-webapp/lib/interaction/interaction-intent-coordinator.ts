@@ -577,6 +577,32 @@ export function useInteractionIntents(): readonly InteractionIntent[] {
   );
 }
 
+// Only the newest unresolved navigation can change the optimistic selection.
+// A stable target keeps action progress and accepted -> committing out of React.
+function getPendingNavigationTargetSnapshot(): string | null {
+  const intents = appInteractionCoordinator.getSnapshot();
+  for (let index = intents.length - 1; index >= 0; index -= 1) {
+    const intent = intents[index];
+    if (
+      intent &&
+      intent.kind === "navigation" &&
+      (intent.status === "accepted" || intent.status === "committing") &&
+      intent.target
+    ) {
+      return intent.target;
+    }
+  }
+  return null;
+}
+
+export function usePendingNavigationTarget(): string | null {
+  return useSyncExternalStore(
+    appInteractionCoordinator.subscribe,
+    getPendingNavigationTargetSnapshot,
+    getPendingNavigationTargetSnapshot,
+  );
+}
+
 export function useActionRuns(): readonly ActionRun[] {
   return useSyncExternalStore(
     appInteractionCoordinator.subscribe,
