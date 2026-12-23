@@ -21,7 +21,8 @@ from typing import Any
 
 from hushh_mcp.services import mail_card_copy
 
-_SORTED_AWAY = frozenset({"promotions", "social", "forums"})
+# Social and forum mail often carries the words of a person, so a rule never settles it.
+_FROM_PEOPLE = frozenset({"social", "forums"})
 _ROLE_ADDRESS = re.compile(
     r"(?:account|alert|billing|booking|care|confirm|customer|help|hello|info|invoice|mail|member|news"
     r"|notice|notif|offer|order|payment|receipt|reservation|sales|security|service|shipping|statement"
@@ -82,6 +83,7 @@ _MAY_NEED_OWNER = re.compile(
     r"|\b(?:clos(?:e|es|ing|ed)|ends?|shut|stops?)\b"
     r"|\b(?:fail\w*|declined|denied|rejected|unsuccessful|unable|cannot|can't|could not|couldn't|problem"
     r"|issue with|on hold|delay\w*|missed|missing|returned|tried|attempt\w*|nobody|depot|customs|wrong"
+    r"|bounced|frozen|froze|held|reversed|paused|lost|stolen|damaged|undeliver\w+|insufficient"
     r"|unavailable|out of stock|sorry|unfortunately|apolog\w+|refus\w+|incomplete)\b"
     r"|\b(?:new|changed?|different) (?:gate|time|date|price|terms|address|place|hours|device)\b"
     r"|\b(?:unusual|suspicious|unauthori[sz]ed|unrecogni[sz]ed|not recogni[sz]e|not you|blocked|locked"
@@ -191,9 +193,9 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 def machine_kind(headers: dict[str, str], category: str | None, address: str | None) -> str | None:
     """How a machine sent this email: "sorted_away", "bulk" or "notice". None when a person may have."""
-    if category in _SORTED_AWAY:
+    if category == "promotions":
         return "sorted_away"
-    if headers.get("list-post"):
+    if category in _FROM_PEOPLE or headers.get("list-post"):
         return None  # A discussion list: its mail is written by people.
     if (
         headers.get("list-unsubscribe")
@@ -252,11 +254,22 @@ def _said(message: Any) -> list[str]:
     return [s for s in sentences if s and not _HARMLESS.fullmatch(s.rstrip(".!"))]
 
 
+def _from_an_office(message: Any) -> bool:
+    """Health, legal, school, work and public offices, by who sent it and its subject."""
+    sender = f"{message.person} {message.from_address or ''} {message.subject or ''}"
+    return bool(_SENDER.search(re.sub(r"[-_.@]", " ", sender)))
+
+
 def _plain(sentence: str) -> bool:
     sentence = _GREETING.sub("", sentence)
     if _PLAIN.fullmatch(sentence.rstrip(".! ")):
         return True
-    return len(sentence.split()) <= 8 and not _SENTENCE_WORDS.search(sentence)
+    # A full stop makes even a few words a sentence, and the rules do not know this one.
+    return (
+        len(sentence.split()) <= 8
+        and not sentence.endswith(".")
+        and not _SENTENCE_WORDS.search(sentence)
+    )
 
 
 def _only_a_code(message: Any, said: list[str]) -> bool:
@@ -288,12 +301,13 @@ def settle(packet: Any) -> dict[str, Any] | None:
     newest = messages[0]
     alias = newest.thread
     if newest.machine == "sorted_away":
-        # The first check never lists this mail. What arrives later does come here, and a message
-        # through a social site or a voucher that runs out is sorted away like any advertisement.
+        # The first check never lists this mail. What arrives later does come here, and a voucher
+        # that runs out or a note from a clinic is sorted away like any advertisement.
         for message in messages:
             text = f"{message.subject or ''}\n{message.text}"
             if (
                 not _is_english(text)
+                or _from_an_office(message)
                 or any(map(_MAY_NEED_OWNER.search, _said(message)))
                 or _coming_dates(text, message.at.date(), packet.today)
             ):
@@ -306,8 +320,7 @@ def settle(packet: Any) -> dict[str, Any] | None:
         text = f"{subject}\n{message.text}"
         if not message.text.strip() or not _is_english(text):
             return None
-        sender = f"{message.person} {message.from_address or ''} {subject}"
-        if _SENDER.search(re.sub(r"[-_.@]", " ", sender)):
+        if _from_an_office(message):
             return None
         said = _said(message)
         if _only_a_code(message, said):
