@@ -9394,6 +9394,19 @@ final class AppUITests: XCTestCase {
                     continue
                 }
             }
+            // A physical iPhone can present iOS's "Low Battery" alert over the
+            // app, blocking oneTab.isHittable. Dismiss it cleanly without ever
+            // tapping Low Power Mode (which alters frame pacing and refresh rate).
+            let lowBatteryAlert = springboard.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Low Battery")).firstMatch
+            if lowBatteryAlert.exists {
+                let dismiss = lowBatteryAlert.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Dismiss", "OK"])).firstMatch
+                if dismiss.exists && dismiss.isHittable {
+                    dismiss.tap()
+                    NSLog("PERF_UNLOCK dismissed=low-battery-alert")
+                    perfSettle(0.8)
+                    continue
+                }
+            }
             let field = host.secureTextFields.matching(NSPredicate(format: "label == %@ OR placeholderValue == %@", "Vault password", "Enter password")).firstMatch
             if !field.exists && attempts == 0 && !passphrase.isEmpty {
                 let reveal = app.webViews.buttons.matching(NSPredicate(format: "label == %@", "Password")).firstMatch
