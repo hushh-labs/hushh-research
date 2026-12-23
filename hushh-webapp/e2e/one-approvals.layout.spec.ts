@@ -38,11 +38,18 @@ for (const width of [390, 1280]) {
       await page.getByRole("tab", { name: "Approvals" }).click();
       const group = page.getByTestId("one-approvals-group");
       await expect(group.getByText("This request couldn’t be displayed.")).toBeVisible();
+      const review = group.getByRole("button", { name: "Review shared information" });
+      const decision = group.getByRole("button", { name: /^Connection request from/ });
+      await expect(group.getByRole("link", { name: "Review" })).toHaveCount(0);
+      await review.click();
+      await decision.click();
+      await expect(review).toHaveAttribute("aria-expanded", "true");
+      await expect(decision).toHaveAttribute("aria-expanded", "true");
       await expect(group.getByRole("link", { name: "Review" })).toBeVisible();
       await expect(group.locator("select")).toHaveCount(0);
       await expect(group).not.toContainText("private provider error");
       const controls = group.locator("a,button");
-      await expect(controls).toHaveCount(5);
+      await expect(controls).toHaveCount(7);
       await expect.poll(() => controls.evaluateAll(nodes => nodes.every(node => {
         const box = node.getBoundingClientRect();
         return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&

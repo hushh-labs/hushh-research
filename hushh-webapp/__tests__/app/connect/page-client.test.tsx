@@ -521,6 +521,25 @@ beforeEach(() => {
   });
 });
 
+it("observes the Connect header border box without synchronous header reads", async () => {
+  const observe = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+  });
+  const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  try {
+    render(<ConnectPageClient />);
+    const header = await screen.findByTestId("connect-sticky-header");
+    expect(observe).toHaveBeenCalledWith(header, { box: "border-box" });
+    expect(measure.mock.contexts).not.toContain(header);
+  } finally {
+    measure.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("P0 connection reconciliation", () => {
   it("repairs idle connections without spending directory searches, but retains graph refreshes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

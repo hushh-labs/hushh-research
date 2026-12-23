@@ -77,12 +77,7 @@
 .workspace :global([data-row-layout="person-compact"]::after) {
   left: 0;
 }
-.workspace
-  :global([data-row-layout="person-compact"] > div:first-child > button),
-.workspace
-  :global(
-    [data-row-layout="person-compact"] > div:first-child > div:first-child
-  ) {
+.workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
   grid-template-columns: 36px minmax(0, 1fr);
   column-gap: 13px;
   min-height: 70px;
@@ -321,18 +316,16 @@
 @media (max-width: 620px) {
   .workspace {
     --page-inline-gutter-standard: 16px;
-    --type-input-value-size: 16px;
+  }
+  .workspace,
+  .circleCreateDetails {
+    --type-input-value-size: var(--one-type-input-mobile-floor);
   }
   .workspace :global([data-row-layout="person-compact"]) {
     min-height: 70px;
     column-gap: 7px;
   }
-  .workspace
-    :global([data-row-layout="person-compact"] > div:first-child > button),
-  .workspace
-    :global(
-      [data-row-layout="person-compact"] > div:first-child > div:first-child
-    ) {
+  .workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
     column-gap: 11px;
     padding-block: 8px;
   }
@@ -346,46 +339,12 @@
   .workspace {
     --page-inline-gutter-standard: 16px;
   }
-}
-
-.workspace
-  :global(
-    [data-row-layout="person-compact"]
-      > div:first-child
-      > div:last-child:not(:first-child)
-  ) {
-  padding-left: 49px;
-}
-@media (max-width: 620px) {
-  .workspace
-    :global(
-      [data-row-layout="person-compact"]
-        > div:first-child
-        > div:last-child:not(:first-child)
-    ) {
-    padding-left: 47px;
-  }
-}
-@media (max-width: 350px) {
-  .workspace
-    :global([data-row-layout="person-compact"] > div:first-child > button),
-  .workspace
-    :global(
-      [data-row-layout="person-compact"] > div:first-child > div:first-child
-    ) {
+  .workspace :global([data-row-layout="person-compact"] > [data-slot="person-row-identity"]) {
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 8px;
   }
   .workspace :global([data-row-layout="person-compact"] [data-slot="settings-row-leading"]) {
     width: 32px;
-  }
-  .workspace
-    :global(
-      [data-row-layout="person-compact"]
-        > div:first-child
-        > div:last-child:not(:first-child)
-    ) {
-    padding-left: 40px;
   }
 }
 .workspace :global([data-slot="settings-group-toolbar"]) {

@@ -44,7 +44,7 @@ import {
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
 } from "@/components/app-ui/app-page-shell";
@@ -443,7 +443,6 @@ export function AppTopShell(props: AppTopShellProps) {
 }
 
 const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }: AppTopShellProps) {
-  const router = useRouter();
   const rawSearchParams = useSearchParams();
   const overlayFreeSearchString = stripTransientOverlaySearchString(rawSearchParams);
   const searchParams = useMemo(
@@ -944,6 +943,15 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     null,
   );
 
+  const openPersonaRoute = useCallback((href: string) => {
+    requestInternalAppNavigation({
+      href,
+      scroll: true,
+      source: "tap",
+      feedback: "selection",
+    });
+  }, []);
+
   const handlePersonaSelect = useCallback(
     async (target: Persona) => {
       const nextRoute = routeForPersona({
@@ -975,7 +983,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
 
       if (target === activePersona) {
         if (pathname === ROUTES.RIA_ONBOARDING && target === "investor") {
-          router.push(nextRoute);
+          openPersonaRoute(nextRoute);
         }
         return;
       }
@@ -983,7 +991,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       if (target === "ria" && riaCapability !== "switch") {
         setSwitchingPersona(target);
         trackRiaExistingSessionEntry();
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
         return;
       }
 
@@ -997,7 +1005,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         if (target === "ria") {
           trackRiaExistingSessionEntry();
         }
-        router.push(nextRoute);
+        openPersonaRoute(nextRoute);
       } catch (error) {
         console.error("[TopAppBar] Failed to switch persona:", error);
         trackEvent("persona_switched", {
@@ -1013,10 +1021,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
       activePersona,
       lastKaiPath,
       lastRiaPath,
+      openPersonaRoute,
       pathname,
       riaCapability,
       riaEntryRoute,
-      router,
       switchPersona,
     ],
   );
