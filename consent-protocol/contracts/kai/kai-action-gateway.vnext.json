@@ -33135,6 +33135,109 @@
       }
     },
     {
+      "action_id": "route.one_chat",
+      "surface_id": "chat_model_runtime",
+      "label": "Open Chat",
+      "aliases": [
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "meaning": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.one_chat",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.one_chat",
+            "label": "Open Chat",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "chat.switch_to_puppy",
       "surface_id": "chat_model_runtime",
       "label": "Switch to Puppy One",
@@ -33190,7 +33293,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "The mounted action reports its browser-observed outcome."
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -33211,9 +33314,13 @@
         "workflow_steps": [
           {
             "type": "action",
-            "action_id": "chat.switch_to_puppy",
             "label": "Switch to Puppy One",
-            "failure_behavior": "stop"
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_puppy",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
           }
         ],
         "progress_contract": {
@@ -33292,7 +33399,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "The mounted action reports its browser-observed outcome."
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -33313,9 +33420,13 @@
         "workflow_steps": [
           {
             "type": "action",
-            "action_id": "chat.switch_to_one",
             "label": "Switch to One",
-            "failure_behavior": "stop"
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_to_one",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
           }
         ],
         "progress_contract": {
@@ -33395,7 +33506,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "The mounted action reports its browser-observed outcome."
+          "current route becomes /"
         ],
         "backend_effects": []
       },
@@ -33426,9 +33537,13 @@
         "workflow_steps": [
           {
             "type": "action",
-            "action_id": "chat.switch_model",
             "label": "Change cloud model",
-            "failure_behavior": "stop"
+            "failure_behavior": "stop",
+            "action_id": "chat.switch_model",
+            "settlement_target": {
+              "route": "/",
+              "screen": "chat"
+            }
           }
         ],
         "progress_contract": {

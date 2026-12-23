@@ -13,6 +13,25 @@
   },
   "actions": [
     {
+      "action_id": "route.one_chat",
+      "label": "Open Chat",
+      "meaning": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "aliases": ["open chat", "go to chat", "back to chat", "open one chat"],
+      "search_keywords": ["chat", "one", "conversation"],
+      "reachability": {
+        "routes": ["/"],
+        "screens": ["chat"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": { "status": "wired", "path": "route", "target": "/" },
+      "control_ids": [],
+      "state_exposure": []
+    },
+    {
       "action_id": "chat.switch_to_puppy",
       "label": "Switch to Puppy One",
       "meaning": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
@@ -23,7 +42,17 @@
       "execution_policy": "allow_direct",
       "execution_target": { "status": "wired", "path": "local_handler", "target": "chat.switch_to_puppy" },
       "control_ids": ["agent-chat-model-picker"],
-      "state_exposure": []
+      "state_exposure": [],
+      "goal": {
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "chat.switch_to_puppy",
+            "label": "Switch to Puppy One",
+            "settlement_target": { "route": "/", "screen": "chat" }
+          }
+        ]
+      }
     },
     {
       "action_id": "chat.switch_to_one",
@@ -36,7 +65,17 @@
       "execution_policy": "allow_direct",
       "execution_target": { "status": "wired", "path": "local_handler", "target": "chat.switch_to_one" },
       "control_ids": ["agent-chat-model-picker"],
-      "state_exposure": []
+      "state_exposure": [],
+      "goal": {
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "chat.switch_to_one",
+            "label": "Switch to One",
+            "settlement_target": { "route": "/", "screen": "chat" }
+          }
+        ]
+      }
     },
     {
       "action_id": "chat.switch_model",
@@ -54,6 +93,14 @@
         "slot_schema": { "model": "spoken_free_text" },
         "required_inputs": [
           { "name": "model", "slot": "model", "resolver": "spoken_free_text", "prompt": "Which cloud model should I use?", "required": true }
+        ],
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "chat.switch_model",
+            "label": "Change cloud model",
+            "settlement_target": { "route": "/", "screen": "chat" }
+          }
         ]
       }
     }

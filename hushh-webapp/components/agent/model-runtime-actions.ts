@@ -52,3 +52,22 @@ export function runModelRuntimeAction(
   onModelChange(choice.model_id);
   return { status: "started", summary: "Requested a cloud model change. Check the Chat header for the active model." };
 }
+
+const MODEL_LIST_WAIT_MS = 5_000;
+
+/**
+ * Change the model once Chat has loaded its list. Arriving from another screen
+ * runs this before the list is ready, which is not a connection problem.
+ */
+export async function runModelSwitchWhenReady(
+  slots: Record<string, unknown>,
+  getControls: () => RuntimeControls,
+  signal?: AbortSignal,
+): Promise<LocalOnboardingActionResult> {
+  const deadline = Date.now() + MODEL_LIST_WAIT_MS;
+  while (!getControls().preference && !signal?.aborted && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (signal?.aborted) return { status: "blocked", summary: "The model change was cancelled." };
+  return runModelRuntimeAction("chat.switch_model", slots, getControls());
+}
