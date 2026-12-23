@@ -2,6 +2,7 @@
 
 import { Info } from "@/components/icons";
 import { ConsentAgentIcon } from "@/components/icons/agents";
+import { CONSENT_DECISION_LABELS } from "@/lib/consent/consent-decision-contract";
 import type { OwnerConsentRequest } from "@/lib/consent/owner-consent-request";
 import type { FeedActionable, FeedActionButton } from "./use-feed-actionables";
 
@@ -24,7 +25,7 @@ export function ownerConsentRequestActionable(
           // (lib/consent/deferred-consent-decline.ts), which replaces the old
           // armed second tap, the same as the Consent Center's ✗.
           key: "deny",
-          label: "Don't allow",
+          label: CONSENT_DECISION_LABELS.decline,
           tone: "ghost",
           run: async () => {
             if (await handlers.deny(request)) handlers.onDecided(request.key);
@@ -32,7 +33,7 @@ export function ownerConsentRequestActionable(
         },
         {
           key: "allow",
-          label: "Allow",
+          label: CONSENT_DECISION_LABELS.allow,
           tone: "primary",
           run: async () => {
             if (await handlers.allow(request)) handlers.onDecided(request.key);
@@ -58,11 +59,11 @@ export function ownerConsentRequestActionable(
       ? reason || "Waiting for your answer"
       : "Still arriving. Open Details to review it.",
     onSelect: handlers.openDetails,
-    phoneActions: [{ key: "review", label: "Review", tone: "primary", run: handlers.openDetails }],
+    phoneActions: [{ key: "review", label: CONSENT_DECISION_LABELS.review, tone: "primary", run: handlers.openDetails }],
     actions: [
       {
         key: "details",
-        label: "Details",
+        label: CONSENT_DECISION_LABELS.details,
         tone: "ghost",
         phoneIcon: Info,
         run: handlers.openDetails,

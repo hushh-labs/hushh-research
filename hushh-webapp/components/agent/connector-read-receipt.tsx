@@ -6,6 +6,7 @@ import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
+import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
@@ -49,9 +50,9 @@ const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "one:private-mail-grants-changed";
 const STATUS_TEXT: Record<ConnectorReadExperience["status"], string> = {
   ok: "Mail metadata checked",
   input_required: "Mail needs more detail",
-  connect_required: "Connect Mail to continue",
-  reconnect_required: "Reconnect Mail to continue",
-  connection_changed: "Mail connection changed. Try again.",
+  connect_required: "Connect Gmail to continue",
+  reconnect_required: "Reconnect Gmail to continue",
+  connection_changed: "Gmail connection changed. Try again.",
   permission_denied: "Mail did not allow this read",
   source_changed: "Your inbox changed. Try again.",
   response_too_large: "Try a narrower inbox search",
@@ -69,8 +70,8 @@ const MAIL_TRUNCATION_TEXT: Record<NonNullable<ConnectorReadExperience["truncati
 const DRIVE_STATUS: Record<ConnectorReadExperience["status"], string> = {
   ok: "Drive files checked",
   input_required: "Drive needs more detail",
-  connect_required: "Connect Drive to continue",
-  reconnect_required: "Reconnect Drive to continue",
+  connect_required: "Connect Google Drive to continue",
+  reconnect_required: "Reconnect Google Drive to continue",
   connection_changed: "Drive connection changed. Try again.",
   permission_denied: "Google did not allow this read",
   source_changed: "A file or its access changed. Try again.",
@@ -79,8 +80,8 @@ const DRIVE_STATUS: Record<ConnectorReadExperience["status"], string> = {
   unavailable: "Drive is temporarily unavailable",
 };
 const COMPILATION_ERROR_TEXT: Record<NonNullable<DriveCompilationUiState["errorReason"]>, string> = {
-  connect_required: "Connect Drive, then try again.",
-  reconnect_required: "Reconnect Drive, then try again.",
+  connect_required: "Connect Google Drive, then try again.",
+  reconnect_required: "Reconnect Google Drive, then try again.",
   input_required: "This search is out of date or needs a more specific title. Search again in chat.",
   source_changed: "Drive changed during compilation. Try again.",
   interrupted: "Compilation stopped before it finished. Try again.",
@@ -225,7 +226,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
         </>
       ) : null}
       {needsConnection && onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
           {experience.status === "connect_required"
             ? `Connect ${drive ? "Drive" : "Gmail"}`
             : `Review ${drive ? "Drive" : "Gmail"} access`}
@@ -539,8 +540,9 @@ function useLiveConnection(provider: WorkspaceConnectorProvider): LiveConnection
   if (provider === "calendar") {
     if (!calendar.loaded) return user ? "checking" : "unknown";
     if (calendar.error || !calendar.status) return "unknown";
-    if (calendar.connected) return "connected";
-    return calendar.status.status === "needs_reauth" ? "reconnect" : "not_connected";
+    const connection = calendarConnection(calendar.status);
+    if (connection.connected) return "connected";
+    return connection.needsReconnect ? "reconnect" : "not_connected";
   }
   if (provider === "drive") {
     if (!vaultOwnerToken) return "unknown";
@@ -656,7 +658,7 @@ function CustomConnectorsCard({
       title="Your connectors"
       detail={experience.saved?.length ? undefined : "No custom connectors saved."}
       action={onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
           Open connectors
         </Button>
       ) : null}

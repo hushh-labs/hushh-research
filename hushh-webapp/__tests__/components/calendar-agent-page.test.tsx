@@ -230,7 +230,7 @@ describe("CalendarAgentPage", () => {
     });
     expect(chat).toBeTruthy();
     expect(chat.querySelector("svg")).toBeNull();
-    expect(screen.getByRole("button", { name: "Disconnect Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect Google Calendar" })).toBeTruthy();
 
     expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Enable scheduling" })).toBeNull();
@@ -374,7 +374,7 @@ describe("CalendarAgentPage", () => {
     mocks.disconnect.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
 
     render(<CalendarAgentPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google Calendar" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledOnce());
@@ -406,7 +406,7 @@ describe("CalendarAgentPage", () => {
     mocks.status.mockImplementation(async () => current);
 
     render(<CalendarAgentPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google Calendar" }));
     expect(await screen.findByText(/first@example\.com will be disconnected/)).toBeTruthy();
     // Before the owner confirms, the agent's primary becomes the second login. Nothing is removed.
     current = statusOf([login("default", "second@example.com", "c2"), login("a".repeat(32), "first@example.com", "c1")]);
@@ -440,7 +440,7 @@ describe("CalendarAgentPage", () => {
     expect(
       screen.getByRole("button", { name: "Try Calendar Agent with One" }),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect Google Calendar" })).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Try Calendar Agent with One" }),
@@ -517,7 +517,7 @@ describe("CalendarAgentPage", () => {
     expect(screen.getByTestId("calendar-connect-hero")).toBeTruthy();
     expect(screen.queryByText("Connected")).toBeNull();
     expect(screen.queryByRole("button", { name: "Try Calendar Agent with One" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Disconnect Calendar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Disconnect Google Calendar" })).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Connect your calendar" }),
@@ -531,6 +531,18 @@ describe("CalendarAgentPage", () => {
     );
   });
 
+  it("stays connected and names the lapsed account while another account works", async () => {
+    const account = (account_id: string, connected: boolean) => ({ account_id, google_email: `${account_id}@example.com`, connected,
+      status: connected ? "connected" : "needs_reauth", access_level: "manage", calendar_list_access: true });
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "needs_reauth", scope_csv: "",
+      google_email: "default@example.com", accounts: [account("default", false), account("second", true)] });
+    render(<CalendarAgentPage journeyVariant="onboarding" onFinishSetup={vi.fn()} onSkipSetup={vi.fn()} />);
+    expect(await screen.findByText("Connected")).toBeTruthy();
+    expect(screen.getByText("default@example.com needs reconnecting")).toBeTruthy();
+    expect(screen.queryByText("Reconnect needed")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reconnect|^Connect/ })).toBeNull();
+  });
+
   it.each([["workspace", false], ["onboarding", false], ["workspace", true], ["onboarding", true]] as const)("shows disconnected %s with correct native audit (native=%s)", async (journeyVariant, native) => {
     const routePresentation = vi.spyOn(calendarPresentation, "NativeCalendarRoute");
     mocks.native = native;
@@ -541,7 +553,7 @@ describe("CalendarAgentPage", () => {
     expect(screen.getByTestId("calendar-connect-hero")).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText(/Optional\. Setup asks/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Disconnect Calendar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Disconnect Google Calendar" })).toBeNull();
     expect(connect.getAttribute("data-voice-control-id")).toBe("open_calendar_connector");
     expect(connect.getAttribute("data-voice-action-id")).toBe(journeyVariant === "onboarding" ? "setup.connect_calendar" : null);
     if (journeyVariant === "onboarding") {
@@ -715,7 +727,7 @@ describe("CalendarAgentPage", () => {
     expect(screen.queryByRole("button", { name: "Allow Mail" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Google Calendar" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try Calendar Agent with One" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect Calendar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Disconnect Google Calendar" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Finish Calendar setup" }));
     expect(finish).toHaveBeenCalledOnce();
     expect(skip).toHaveBeenCalledOnce();
@@ -727,7 +739,7 @@ describe("CalendarAgentPage", () => {
     mocks.disconnect.mockImplementationOnce(() => new Promise((resolve) => { settleDisconnect = resolve; }));
     mocks.startConnect.mockRejectedValue(new Error("stop after request"));
     render(<CalendarAgentPage journeyVariant={journeyVariant} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google Calendar" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user", "default", { credentialId: null, email: "owner@example.com", legacy: false }));
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();

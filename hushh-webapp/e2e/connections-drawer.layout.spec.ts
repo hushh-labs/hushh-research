@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { HUSHH_MARK_PATH } from "../lib/brand/hushh-mark";
+import { touchHeight } from "./helpers/touch-target";
 import {
   productFontStyle,
   stripAppFontFaces,
@@ -78,6 +79,10 @@ test.beforeAll(async () => {
             "e2e/fixtures/connections-boundaries.tsx",
           ),
         })),
+        {
+          find: /^@\/lib\/one\/connector-custody$/,
+          replacement: path.join(root, "e2e/fixtures/connector-custody-boundary.ts"),
+        },
         // PKM imports these same providers as siblings. Keep their boundary
         // synthetic for both import spellings instead of loading Firebase.
         {
@@ -140,6 +145,9 @@ test.beforeAll(async () => {
       .map(name => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
 });
 
+/** Both encodings of a pose: keyed H.264, and Safari's HEVC with real transparency. */
+const PRESENCE_VIDEO = /^http:\/\/localhost\/one-presence\/video\/(?:alpha\/)?[a-z-]+\.(?:mp4|mov)$/;
+
 test.beforeEach(async ({ page }) => {
   const fixtureErrors: string[] = [];
   page.on("pageerror", (error) => fixtureErrors.push(error.message));
@@ -156,7 +164,7 @@ test.beforeEach(async ({ page }) => {
       body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)),
     }),
   );
-  await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+  await page.route(PRESENCE_VIDEO, servePresenceFile);
   await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
   let status = "connected";
   let documents: { documentId: string; name: string; status: string; backgroundProcessing: boolean }[] = [];
@@ -754,7 +762,9 @@ for (const { width, safeLeft } of [
       for (const dx of [24, 48, 72, 96, 120]) {
         finger("touchmove", dx);
         await new Promise(requestAnimationFrame);
-        samples.push({ offset: panel.getBoundingClientRect().x, expected: closed + dx,
+        // The 16px that identify an opening pull are not replayed as a jump;
+        // from there the drawer moves exactly as far as the finger.
+        samples.push({ offset: panel.getBoundingClientRect().x, expected: closed + dx - 16,
           opacity: Number(getComputedStyle(scrim).opacity), visible: getComputedStyle(scrim).visibility === "visible",
           headerInset: header.getBoundingClientRect().x - panel.getBoundingClientRect().x });
       }
@@ -816,7 +826,8 @@ for (const { width, safeLeft } of [
       for (const dx of [-24, -48, -72, -96, -120]) {
         finger("touchmove", dx);
         await new Promise(requestAnimationFrame);
-        samples.push({ offset: panel.getBoundingClientRect().x, expected: before.panel + dx,
+        // A closing pull is identified in 10px, then tracks one to one.
+        samples.push({ offset: panel.getBoundingClientRect().x, expected: before.panel + dx + 10,
           opacity: Number(getComputedStyle(scrim).opacity), inert: panel.inert });
       }
       const stationary = body.getBoundingClientRect().x === before.body && bar.getBoundingClientRect().x === before.bar;
@@ -1016,11 +1027,14 @@ test("History keyboard focus follows connector detail and returns to its origin"
   await expect(row).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(openConnectors).toBeFocused();
+  // While Connectors fades out it is still the top layer, so it owns Escape.
+  await expect(drawer).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
 });
 
-for (const width of [320, 390, 768, 1440])
+for (const width of [320, 390, 768, 1440]) test.describe(() => {
+  test.use({ hasTouch: width < 1024 });
   test(`mounted drawer retains chat and wraps controls at ${width}px`, async ({
     page,
   }, testInfo) => {
@@ -1063,7 +1077,7 @@ for (const width of [320, 390, 768, 1440])
     expect(await overlay.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain("blur(");
     await expect(drawer.getByRole("heading", { name: "Google Workspace", exact: true })).toBeVisible();
     for (const [connector, label, status, names] of [
-      ["gmail", "Gmail", "Connected", ["Add another account", "Disconnect"]],
+      ["gmail", "Gmail", "Connected", ["Add another account", "Disconnect mail-owner@synthetic.invalid"]],
       ["drive", "Google Drive", "Not connected", ["Connect"]],
     ] as const) {
       const row = drawer.getByTestId(`private-connector-row-${connector}`).getByRole("button", { name: new RegExp(`^${label}\\b`) });
@@ -1075,7 +1089,7 @@ for (const width of [320, 390, 768, 1440])
       await expect(detail.getByText("Connection", { exact: true })).toBeVisible();
       if (connector === "drive") {
         await expect(detail.getByText("Not connected", { exact: true })).toBeVisible();
-        await expect(drawer.getByRole("button", { name: "Retry Drive" })).toHaveCount(0);
+        await expect(drawer.getByRole("button", { name: "Retry Google Drive" })).toHaveCount(0);
         await expect(drawer.getByRole("button", { name: "Choose files" })).toHaveCount(0);
       }
       if (connector === "drive" && width === 1440) {
@@ -1088,7 +1102,8 @@ for (const width of [320, 390, 768, 1440])
         const button = drawer.getByRole("button", { name, exact: true });
         await button.scrollIntoViewIfNeeded();
         const bounds = (await button.boundingBox())!;
-        expect(bounds.height + 0.0001).toBeGreaterThanOrEqual(44);
+        // A finger gets 44px even where the button is drawn smaller.
+        expect(await touchHeight(button)).toBeGreaterThanOrEqual(width < 1024 ? 44 : 28);
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
       }
@@ -1139,6 +1154,7 @@ for (const width of [320, 390, 768, 1440])
       .click();
     await expect(page.getByTestId("stream")).toHaveText("Streaming turn 2");
   });
+});
 
 for (const width of [320, 390, 1440])
   test(`connectors remain scrollable with a short ${width}px viewport`, async ({ page }) => {
@@ -1214,9 +1230,14 @@ for (const width of [390, 768, 1024]) {
   });
 }
 
+/** Opts one page into the retired shared connector flows; see connector-custody-boundary. */
+const openLegacySharedConnectors = (page: import("@playwright/test").Page) =>
+  page.evaluate(() => { document.documentElement.dataset.legacySharedConnectors = "true"; });
+
 test("Picker focus, explicit admission, and removal", async ({
   page,
 }) => {
+  await openLegacySharedConnectors(page);
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
@@ -1263,10 +1284,11 @@ test("Picker focus, explicit admission, and removal", async ({
 });
 
 test("failed Drive revocation preserves the independent Mail connection", async ({ page }) => {
+  await openLegacySharedConnectors(page);
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await expect(page.getByText(/Existing Google sharing stays active until you revoke it/)).toBeVisible();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   await expect(
@@ -1275,11 +1297,12 @@ test("failed Drive revocation preserves the independent Mail connection", async 
   await page.getByRole("button", { name: "Back to connectors" }).click();
   await page.getByTestId("profile-connector-row-gmail").getByRole("button").first().click();
   await expect(
-    page.getByRole("button", { name: "Disconnect Mail" }),
+    page.getByRole("button", { name: "Disconnect Gmail" }),
   ).toBeEnabled();
 });
 
 test("background processing needs explicit consent and can be paused without removing files", async ({ page }) => {
+  await openLegacySharedConnectors(page);
   const writes: { url: string; body: Record<string, unknown> }[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && /documents\/(select|[^/]+\/processing)/.test(request.url()))
@@ -1312,6 +1335,8 @@ test("background processing needs explicit consent and can be paused without rem
   await page.setViewportSize({ width: 1440, height: 440 });
   const dialog = page.getByRole("dialog", { name: "Connectors", exact: true });
   const remove = dialog.getByRole("button", { name: /^Remove .+$/ });
+  // The resize moves the dialog. Scroll and measure once it rests inside the shorter window.
+  await expect.poll(async () => { const box = (await dialog.boundingBox())!; return [box.y, box.y + box.height]; }).toEqual([16, 424]);
   await remove.scrollIntoViewIfNeeded();
   const removeBox = (await remove.boundingBox())!;
   const dialogBox = (await dialog.boundingBox())!;
@@ -1334,6 +1359,7 @@ test("background processing needs explicit consent and can be paused without rem
 
 for (const readiness of ["busy", "unavailable"] as const)
 test(`blocked Drive popup fails closed when chat recovery is ${readiness}`, async ({ page }) => {
+  await openLegacySharedConnectors(page);
   const attemptId = "synthetic-blocked-popup-attempt";
   let starts = 0;
   page.on("request", (request) => {
@@ -1354,7 +1380,7 @@ test(`blocked Drive popup fails closed when chat recovery is ${readiness}`, asyn
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   await page.evaluate(() => {
     window.open = () => null;
@@ -1363,10 +1389,10 @@ test(`blocked Drive popup fails closed when chat recovery is ${readiness}`, asyn
     (window as Window & { __driveRecoveryReadiness?: string }).__driveRecoveryReadiness = value;
   }, readiness);
   await page
-    .getByRole("button", { name: "Connect Drive", exact: true })
+    .getByRole("button", { name: "Connect Google Drive", exact: true })
     .click();
   await expect(page.getByText(readiness === "busy"
-    ? "Finish the current chat action or allow popups before connecting Drive."
+    ? "Finish the current chat action or allow popups before connecting Google Drive."
     : "Your draft could not be saved safely. Allow popups or try again.")).toBeVisible();
   expect(starts).toBe(1);
   expect(await page.evaluate(() =>
@@ -1383,6 +1409,7 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
   page,
   context,
 }) => {
+  await openLegacySharedConnectors(page);
   const attemptId = "synthetic-oauth-attempt";
   const serverExpiresAt = Date.now() + 10 * 60_000 + 30_000;
   let statusReads = 0;
@@ -1414,11 +1441,11 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await page.getByLabel("Open Connectors", { exact: true }).click();
   await page.getByTestId("profile-connector-row-google_drive").getByRole("button").first().click();
-  await page.getByRole("button", { name: "Disconnect Drive" }).click();
+  await page.getByRole("button", { name: "Disconnect Google Drive" }).click();
   await page.getByRole("alertdialog", { name: "Disconnect Google Drive?" }).getByRole("button", { name: "Disconnect" }).click();
   const popupEvent = page.waitForEvent("popup");
   await page
-    .getByRole("button", { name: "Connect Drive", exact: true })
+    .getByRole("button", { name: "Connect Google Drive", exact: true })
     .click();
   const popup = await popupEvent;
   await popup.waitForURL(
@@ -1456,15 +1483,15 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
   // person cancels it explicitly.
   await popup.close();
   await page.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
-  await expect(page.getByText("Drive connection cancelled.")).toBeVisible();
+  await expect(page.getByText("Google Drive connection cancelled.")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Connect Drive", exact: true }),
+    page.getByRole("button", { name: "Connect Google Drive", exact: true }),
   ).toBeEnabled();
   expect(statusReads).toBe(before);
   // Neither the forged message nor the cancelled window implied authorization;
   // the server still says revoked.
   await expect(
-    page.getByRole("button", { name: "Disconnect Drive", exact: true }),
+    page.getByRole("button", { name: "Disconnect Google Drive", exact: true }),
   ).toHaveCount(0);
 });
 
@@ -1472,6 +1499,7 @@ test("Drive popup reaches Google with server clock skew and ignores forged settl
 // The vault key is memory-only, so a reload would drop it; a JS-heap sentinel
 // stands in for it and proves the window was never reloaded or navigated.
 async function armCalendarConnect(page: import("@playwright/test").Page) {
+  await openLegacySharedConnectors(page);
   const calendar = { connected: false, statusReads: 0, starts: 0 };
   await page.route("**/api/one/calendar/connect/start", (route) => {
     calendar.starts++;
@@ -1568,9 +1596,12 @@ async function expectChatStateIntact(
 test("Calendar connects in a popup and the drawer updates in place", async ({ page }) => {
   const { calendar, navigations } = await armCalendarConnect(page);
   const popupEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const consent = await popupEvent;
   await expect(page.getByText("Finish signing in with Google in the window that opened.")).toBeVisible();
+  // One read before consent decides the scopes, so a renewal never widens a grant.
+  await consent.waitForURL(/^https:\/\/accounts\.google\.com\//);
+  expect(calendar.statusReads).toBe(1);
   // A forged same-window message never settles the attempt.
   await page.evaluate(() =>
     window.dispatchEvent(new MessageEvent("message", {
@@ -1579,16 +1610,13 @@ test("Calendar connects in a popup and the drawer updates in place", async ({ pa
       data: { schemaVersion: 1, type: "google_oauth_settlement", attemptId: "forged-attempt-id", service: "calendar", outcome: "succeeded" },
     })),
   );
-  expect(calendar.statusReads).toBe(0);
+  expect(calendar.statusReads).toBe(1);
   calendar.connected = true;
   const closed = consent.waitForEvent("close");
   expect(await finishCallback(consent)).toBe(true);
   await closed;
-  await expect(page.getByText("Calendar connected.")).toBeVisible();
-  await expect(
-    page.getByRole("region", { name: "Calendar details" }).getByText("Connected", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Disconnect Calendar" }).first()).toBeVisible();
+  await expect(page.getByText("Google Calendar connected.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disconnect Google Calendar" }).first()).toBeVisible();
   await expect(page.getByRole("region", { name: "Calendar details" }).getByText("Connected as calendar-owner@synthetic.invalid", { exact: true })).toBeVisible();
   expect(calendar.starts).toBe(1);
   await expectChatStateIntact(page, navigations);
@@ -1605,11 +1633,11 @@ test("Calendar falls back to a new tab and settles through storage when the open
     window.open = (url, target, features) => (features ? null : original(url, target));
   });
   const tabEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const tab = await tabEvent;
   calendar.connected = true;
   expect(await finishCallback(tab, { severOpener: true })).toBe(true);
-  await expect(page.getByText("Calendar connected.")).toBeVisible();
+  await expect(page.getByText("Google Calendar connected.")).toBeVisible();
   await expectChatStateIntact(page, navigations);
 });
 
@@ -1618,7 +1646,7 @@ test("Calendar stays in place when both popup and tab are refused", async ({ pag
   await page.evaluate(() => {
     window.open = () => null;
   });
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   await expect(page.getByText("Allow pop-ups for One, then try again. Your chat and draft stay here.")).toBeVisible();
   expect(calendar.starts).toBe(0);
   await expectChatStateIntact(page, navigations);
@@ -1627,22 +1655,25 @@ test("Calendar stays in place when both popup and tab are refused", async ({ pag
 test("closing Calendar consent without finishing ends quietly as not connected", async ({ page }) => {
   const { calendar, navigations } = await armCalendarConnect(page);
   const popupEvent = page.waitForEvent("popup");
-  await page.getByRole("button", { name: "Connect Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google Calendar", exact: true }).click();
   const consent = await popupEvent;
   await consent.waitForURL("https://accounts.google.com/o/oauth2/v2/auth?synthetic=calendar&redirect_uri=http%3A%2F%2Flocalhost%2Fone%2Fprofile%2Fgoogle%2Foauth%2Freturn");
   await consent.close();
   await page.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
-  await expect(page.getByText("Not connected", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Disconnect Google Calendar" })).toHaveCount(0);
+  await expect(page.getByText(/^Connected\b/)).toHaveCount(0);
   await expect(page.getByText("Calendar not connected.")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Connect Calendar", exact: true }).last()).toBeEnabled();
-  expect(calendar.statusReads).toBe(0);
+  await expect(page.getByRole("button", { name: "Connect Google Calendar", exact: true }).last()).toBeEnabled();
+  // Only the read before consent; closing the window confirms nothing.
+  expect(calendar.statusReads).toBe(1);
   await expectChatStateIntact(page, navigations);
 });
 
 // In-chat connect cards: Gmail send upgrade and the Calendar card One shows.
 // Real cards, real connector and hook; only Google's pages are synthetic.
 async function armChatConnect(page: import("@playwright/test").Page) {
+  await openLegacySharedConnectors(page);
   const server = { gmailSend: false, calendarManage: false, calendarStarts: 0, gmailReads: 0, calendarReads: 0 };
   await page.route("**/api/gmail/status/**", (route) => {
     server.gmailReads++;
@@ -1733,7 +1764,7 @@ test("legacy Gmail reconnect stays in place and reopens the reviewed draft", asy
   const history = page.getByTestId("one-email-history-failed");
   await history.getByText("Mail activity").click();
   const popupEvent = page.waitForEvent("popup");
-  await history.getByRole("button", { name: "Reconnect Mail" }).click();
+  await history.getByRole("button", { name: "Reconnect Gmail" }).click();
   const consent = await popupEvent;
   await expect(history.getByRole("button", { name: "Waiting for Google…" })).toBeDisabled();
   await expect(page.getByText("Draft reopened for review")).toHaveCount(0);
@@ -1812,7 +1843,7 @@ test("in-chat connects stay in place when pop-ups and tabs are refused", async (
   );
   const history = page.getByTestId("one-email-history-failed");
   await history.getByText("Mail activity").click();
-  await history.getByRole("button", { name: "Reconnect Mail" }).click();
+  await history.getByRole("button", { name: "Reconnect Gmail" }).click();
   await expect(page.getByTestId("chat-connect-notice")).toHaveText(
     "Allow pop-ups for One, then try again. Your chat and draft stay here.",
   );
@@ -1840,7 +1871,17 @@ async function setPresencePose(page: import("@playwright/test").Page, pose: Pres
 }
 
 async function canPlayPresenceVideo(page: import("@playwright/test").Page) {
-  return page.evaluate(() => document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"') !== "");
+  return page.evaluate(() => {
+    const codec = document.querySelector('[data-one-presence-alpha="hevc"]') ? "hvc1" : "avc1.42E01E";
+    return document.createElement("video").canPlayType(`video/mp4; codecs="${codec}"`) !== "";
+  });
+}
+
+/** Safari ignores the white key on video, so it must get the transparent files and no filter. */
+function expectTransparentPresence(read: Awaited<ReturnType<typeof readPresence>>, browserName: string) {
+  expect(read.alpha).toBe(browserName === "webkit" ? "hevc" : "svg-key");
+  if (browserName === "webkit") expect(read.filter, "no white key over real transparency").toBe("none");
+  else expect(read.filter, "white is keyed to transparent").toContain("one-presence-white-key");
 }
 
 /** Serves public/one-presence files, answering byte ranges the way a real host does. */
@@ -1848,7 +1889,7 @@ async function servePresenceFile(route: import("@playwright/test").Route) {
   const file = path.join(process.cwd(), "public", new URL(route.request().url()).pathname);
   if (!file.startsWith(path.join(process.cwd(), "public", "one-presence")) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
   const body = fs.readFileSync(file);
-  const contentType = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".png") ? "image/png" : "image/webp";
+  const contentType = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".mov") ? "video/quicktime" : file.endsWith(".png") ? "image/png" : "image/webp";
   const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()["range"] ?? "");
   if (!range) return route.fulfill({ status: 200, contentType, headers: { "Accept-Ranges": "bytes" }, body });
   const start = Number(range[1]);
@@ -1870,6 +1911,7 @@ async function readPresence(surface: Locator) {
     const box = root.getBoundingClientRect();
     return {
       state: root.getAttribute("data-one-presence-state"),
+      alpha: root.getAttribute("data-one-presence-alpha"),
       shown: current?.getAttribute("data-one-presence-artwork") ?? null,
       currentCount: root.querySelectorAll('[data-one-presence-layer="current"]').length,
       videoCount: videos.length,
@@ -1891,18 +1933,20 @@ async function readPresence(surface: Locator) {
 test.describe("One profile artwork and animated presence", () => {
   test.use({ deviceScaleFactor: 3 });
   for (const width of [390, 1440]) for (const reducedMotion of [false, true]) {
-    test(`shows four distinct activity portraits ${reducedMotion ? "as static images with reduced motion" : "as persistent video layers"} at ${width}px`, async ({ page }) => {
+    test(`shows four distinct activity portraits ${reducedMotion ? "as static images with reduced motion" : "as persistent video layers"} at ${width}px`, async ({ page, browserName }) => {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.emulateMedia({ reducedMotion: reducedMotion ? "reduce" : "no-preference" });
       const requested: string[] = [];
-      await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, route => {
+      await page.route(PRESENCE_VIDEO, route => {
         requested.push(new URL(route.request().url()).pathname);
         return servePresenceFile(route);
       });
       await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
       await page.setViewportSize({ width, height: 850 });
       await page.goto("http://localhost/connections-fixture?one-profile=1");
+      // The previous page may still finish a request; the app under test starts here.
+      requested.length = 0;
       await page.addScriptTag({ content: script });
       await page.bringToFront();
       await page.getByRole("button", { name: "Open One profile", exact: true }).click();
@@ -1943,14 +1987,17 @@ test.describe("One profile artwork and animated presence", () => {
             // of the clips is keyed out of the finished frame.
             expect(read.background, "no tile behind the mascot").toBe("rgba(0, 0, 0, 0)");
             expect(read.radius).toBe("0px");
-            expect(read.filter, "white is keyed to transparent").toContain("one-presence-white-key");
+            expectTransparentPresence(read, browserName);
             const shown = read.layers.find(layer => layer.pose === pose)!;
             // The shown pose is a real file, silent, inline and without controls.
             expect(shown).toMatchObject({
               muted: true, playsInline: true, preload: "auto", controls: false, autoplay: false,
-              loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1", background: "rgb(255, 255, 255)",
+              loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1",
+              // The white key needs a white backdrop; real transparency must not have one.
+              background: browserName === "webkit" ? "rgba(0, 0, 0, 0)" : "rgb(255, 255, 255)",
             });
-            expect(shown.src).toBe(`/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
+            expect(shown.src).toBe(browserName === "webkit"
+              ? `/one-presence/video/alpha/${PRESENCE_FILE[pose]}.mov` : `/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
           }
         }
       }
@@ -2016,14 +2063,14 @@ test.describe("One profile artwork and animated presence", () => {
       });
       // Resizing and changing pose never remount a layer. This is the contract
       // PR #10590 fixed: a video that is swapped or unmounted flashes blank.
-      test("keeps the same seven videos mounted across a resize and every pose", async ({ page }) => {
+      test("keeps the same seven videos mounted across a resize and every pose", async ({ page, browserName }) => {
         test.setTimeout(60_000);
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", message => {
           if (["warning", "error"].includes(message.type())) errors.push(message.text());
         });
-        await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+        await page.route(PRESENCE_VIDEO, servePresenceFile);
         await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto("http://localhost/connections-fixture?one-profile=1&initial-presence=working");
@@ -2057,7 +2104,7 @@ test.describe("One profile artwork and animated presence", () => {
           expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
           expect(after.currentCount).toBe(1);
           expect(after.background).toBe("rgba(0, 0, 0, 0)");
-          expect(after.filter).toContain("one-presence-white-key");
+          expectTransparentPresence(after, browserName);
           for (const layer of after.layers) expect(layer.display).not.toBe("none");
           await stillMounted();
         }
@@ -2067,7 +2114,7 @@ test.describe("One profile artwork and animated presence", () => {
   }
   test("plays the opening clip once, then hands over to the resting pose", async ({ page }, info) => {
     test.setTimeout(45_000);
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route(PRESENCE_VIDEO, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("http://localhost/connections-fixture?one-profile=1&initial-presence=connecting");
@@ -2087,6 +2134,8 @@ test.describe("One profile artwork and animated presence", () => {
       info.annotations.push({ type: "skipped-playback", description: "This browser cannot decode H.264, so the clip never ends here." });
       return;
     }
+    // The resting pose also shows before the clip has data, so see it start first.
+    await expect.poll(async () => (await readPresence(header)).shown, { timeout: 20_000 }).toBe("connecting");
     // The clip ends on its own and the resting pose takes over while the
     // caller still reports Connecting. It never loops back to the start.
     await expect.poll(async () => (await readPresence(header)).shown, { timeout: 20_000 }).toBe("connected");
@@ -2096,7 +2145,7 @@ test.describe("One profile artwork and animated presence", () => {
   });
   test("rests 1.5 seconds facing front before and after each slower turn of the idle clip", async ({ page }, info) => {
     test.setTimeout(60_000);
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route(PRESENCE_VIDEO, servePresenceFile);
     await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
@@ -2145,7 +2194,7 @@ test.describe("One profile artwork and animated presence", () => {
       if (pathname.startsWith("/one-presence/")) requested.push(pathname);
     });
     // A slow network: the idle clip arrives late, so the poster is all there is to show.
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, async route => {
+    await page.route(PRESENCE_VIDEO, async route => {
       await new Promise(resolve => setTimeout(resolve, 2500));
       return servePresenceFile(route);
     });
@@ -2193,7 +2242,7 @@ test.describe("One profile artwork and animated presence", () => {
       test.setTimeout(60_000);
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
-      await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+      await page.route(PRESENCE_VIDEO, servePresenceFile);
       await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
       await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
       await page.setViewportSize({ width, height: 844 });
@@ -2260,8 +2309,8 @@ test.describe("One profile artwork and animated presence", () => {
     test.setTimeout(45_000);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, route =>
-      route.request().url().endsWith("/milestone.mp4") ? route.fulfill({ status: 404 }) : servePresenceFile(route));
+    await page.route(PRESENCE_VIDEO, route =>
+      /\/milestone\.(?:mp4|mov)$/.test(route.request().url()) ? route.fulfill({ status: 404 }) : servePresenceFile(route));
     await page.route(/^http:\/\/localhost\/one-presence\/poster\/(?:compact\/)?[a-z]+\.png$/, servePresenceFile);
     await page.setViewportSize({ width: 375, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
@@ -2279,7 +2328,7 @@ test.describe("One profile artwork and animated presence", () => {
   });
   test("keeps header and profile presence in sync through the broad states", async ({ page }) => {
     test.setTimeout(60_000);
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route(PRESENCE_VIDEO, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
@@ -2308,7 +2357,7 @@ test.describe("One profile artwork and animated presence", () => {
   test("keeps reduced-motion artwork still and pauses video for app lifecycle changes", async ({ page }, info) => {
     test.setTimeout(45_000);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route(PRESENCE_VIDEO, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
@@ -2363,15 +2412,7 @@ test.describe("One profile artwork and animated presence", () => {
       // the dedicated native cases above verify movement, fades and lifecycle.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.setViewportSize(viewport);
-      await page.route("**/api/one/feed**", route => route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({ items: Array.from({ length: 20 }, (_, i) => ({
-          id: String(i + 100), event_type: "connection_accepted", source_domain: "connections",
-          actor_label: `Synthetic person ${i + 1}`, metadata: {}, read: false,
-          created_at: "2026-10-12T08:00:00Z",
-        })), next_cursor: null, unread_count: 20 }),
-      }));
-      await page.goto("http://localhost/connections-fixture?one-profile=1");
+      await page.goto("http://localhost/connections-fixture?one-profile=1&session-steps=40");
       await page.addScriptTag({ content: script });
       await page.bringToFront();
       await expect.poll(() => page.evaluate(() => document.hidden)).toBe(false);
@@ -2391,7 +2432,10 @@ test.describe("One profile artwork and animated presence", () => {
       await trigger.click();
       const panel = page.getByRole("dialog", { name: "One", exact: true });
       await expect(panel).toBeVisible();
-      await expect(panel.getByTestId("feed-row").first()).toBeVisible();
+      const run = panel.getByRole("button", { name: /Current session · 40 steps/ });
+      await expect(run).toBeVisible();
+      await run.click();
+      await expect(panel.getByTestId("action-log-substeps-live-session")).toBeVisible();
       // Geometry is measured after the sheet's entrance motion settles.
       await expect.poll(() => panel.evaluate(element =>
         new DOMMatrix(getComputedStyle(element).transform).m41)).toBeCloseTo(0, 1);
@@ -2405,16 +2449,16 @@ test.describe("One profile artwork and animated presence", () => {
           image.naturalWidth >= Math.ceil(bounds.width * devicePixelRatio) &&
           image.naturalHeight >= Math.ceil(bounds.height * devicePixelRatio);
       })).toBe(true);
-      const profileSize = Math.min(224, Math.max(208, viewport.width - 112));
-      expect((await avatar.boundingBox())!.width).toBe(profileSize);
-      expect((await avatar.boundingBox())!.height).toBe(profileSize);
-      const rail = panel.getByRole("tablist", { name: "One profile sections" });
+      // The mascot sits in the compact header row at every width.
+      expect((await avatar.boundingBox())!.width).toBe(30);
+      expect((await avatar.boundingBox())!.height).toBe(30);
+      const rail = panel.getByRole("tablist", { name: "One agent sections" });
       const initial = (await rail.boundingBox())!;
       const frame = (await panel.boundingBox())!;
       const expectAlignedProfileContent = async () => {
         const geometry = await panel.evaluate(element => {
           const rail = element.querySelector('[role="tablist"]')!;
-          const group = element.querySelector('[role="tabpanel"][data-state="active"] [data-slot="settings-group-shell"]')!;
+          const group = element.querySelector('[role="tabpanel"][data-state="active"] [data-testid="action-log-run-live-session"]')!.parentElement!;
           const railBox = rail.getBoundingClientRect();
           const groupBox = group.getBoundingClientRect();
           const frameBox = element.getBoundingClientRect();
@@ -2422,19 +2466,16 @@ test.describe("One profile artwork and animated presence", () => {
           const surface = rail.closest('[data-slot="tabs"]')!;
           const surfaceBox = surface.getBoundingClientRect();
           const surfaceStyle = getComputedStyle(surface);
-          const rowStyle = getComputedStyle(group.querySelector('[data-testid="feed-row"] [data-person-row-action]')!.parentElement!);
           return {
             left: Math.abs(railBox.left - groupBox.left),
             right: Math.abs(railBox.right - groupBox.right),
             centered: Math.abs((railBox.left - frameBox.left) - (frameBox.right - railBox.right)),
-            separation: scrollBox.top - railBox.bottom,
+            separation: scrollBox.top - rail.parentElement!.getBoundingClientRect().bottom,
             viewportEdges: Math.max(Math.abs(scrollBox.left - surfaceBox.left),
               Math.abs(scrollBox.right - surfaceBox.right), Math.abs(scrollBox.bottom - surfaceBox.bottom)),
-            continuousSurface: surfaceStyle.backgroundColor === rowStyle.backgroundColor &&
-              !['transparent', 'rgba(0, 0, 0, 0)'].includes(surfaceStyle.backgroundColor),
-            roundedFrame: [surfaceStyle.borderTopLeftRadius, surfaceStyle.borderTopRightRadius,
-              surfaceStyle.borderBottomLeftRadius, surfaceStyle.borderBottomRightRadius]
-              .every(radius => parseFloat(radius) > 0) && surfaceStyle.overflow === 'hidden',
+            // One flat canvas: no second card behind the tabs and rows.
+            flatCanvas: surfaceStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(surfaceStyle.borderTopLeftRadius) === 0 &&
+              surfaceStyle.overflow === 'hidden' && getComputedStyle(element).backgroundColor !== 'rgba(0, 0, 0, 0)',
             labelsFit: Array.from(rail.querySelectorAll('[role="tab"]')).every(tab => {
               const box = tab.getBoundingClientRect();
               const span = tab.querySelector('span')!;
@@ -2449,18 +2490,16 @@ test.describe("One profile artwork and animated presence", () => {
         expect(geometry.centered).toBeLessThanOrEqual(1);
         expect(geometry.separation).toBeCloseTo(0, 1);
         expect(geometry.viewportEdges).toBeLessThanOrEqual(1);
-        expect(geometry.continuousSurface).toBe(true);
-        expect(geometry.roundedFrame).toBe(true);
+        expect(geometry.flatCanvas).toBe(true);
         expect(geometry.labelsFit).toBe(true);
       };
       await expectAlignedProfileContent();
-      // One filled rounded frame must continue behind the stationary tabs and
-      // scrolling rows, including at an arbitrary middle position.
+      // The rows scroll under stationary tabs, including at a middle position.
       await panel.locator('[data-one-profile-scroll]').evaluate(element => { element.scrollTop = 137; });
       await expectAlignedProfileContent();
       expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
       await page.screenshot({ path: test.info().outputPath("one-profile-mid-scroll.png") });
-      const scroll = await panel.getByRole("tabpanel", { name: "Feed" }).evaluate(element => {
+      const scroll = await panel.getByRole("tabpanel", { name: "Activity" }).evaluate(element => {
         let node = element.parentElement;
         while (node && !["auto", "scroll"].includes(getComputedStyle(node).overflowY)) node = node.parentElement;
         if (!node) throw new Error("Missing active-panel scroller");
@@ -2472,22 +2511,25 @@ test.describe("One profile artwork and animated presence", () => {
       await expectAlignedProfileContent();
       for (let i = 0; i < 3; i += 1) {
         if (i === 2) await page.evaluate(() => document.documentElement.classList.add("dark"));
-        await panel.getByRole("tab", { name: "To-do", exact: true }).click();
-        await expect(panel.getByRole("tabpanel", { name: "To-do", exact: true })).toBeVisible();
+        await panel.getByRole("tab", { name: "Tasks", exact: true }).click();
+        await expect(panel.getByRole("tabpanel", { name: "Tasks", exact: true })).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
         expect(await panel.locator('[data-one-profile-scroll]').evaluate(element => element.scrollTop)).toBe(0);
-        await panel.getByRole("tab", { name: "Profile", exact: true }).click();
-        // This read-only fixture has a locked vault. Live Mirror replaces the
-        // former static card and must not expose an unlocked Memory link.
-        await expect(panel.getByTestId("live-mirror-status")).toContainText("Memory locked");
+        await panel.getByRole("tab", { name: "Approvals", exact: true }).click();
+        await expect(panel.getByTestId("one-approvals-workspace")).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
-        await panel.getByRole("tab", { name: "Feed", exact: true }).click();
-        await expect(panel.getByTestId("feed-row").first()).toBeVisible();
+        // The fixture's vault is locked. Live Mirror must say so and must not
+        // expose an unlocked Memory link.
+        await expect(panel.getByTestId("live-mirror-status")).toContainText("Memory locked");
+        await panel.getByRole("tab", { name: "Activity", exact: true }).click();
+        await expect(run).toBeVisible();
         expect((await rail.boundingBox())!.y).toBeCloseTo(initial.y, 1);
         await expectAlignedProfileContent();
       }
-      expect(frame.x).toBeGreaterThan(0);
-      expect(frame.x + frame.width).toBeLessThanOrEqual(viewport.width);
+      // Full width on a phone, the shared 460px side pane above that; always
+      // against the right edge.
+      expect(frame.width).toBeCloseTo(Math.min(viewport.width, 460), 0);
+      expect(frame.x + frame.width).toBeCloseTo(viewport.width, 0);
       expect(frame.y + frame.height).toBeLessThanOrEqual(viewport.height);
       expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await page.screenshot({ path: test.info().outputPath("one-profile-atd.png") });
@@ -2495,9 +2537,10 @@ test.describe("One profile artwork and animated presence", () => {
   }
 });
 
-// The account pane's legacy 24-unit stroke overrides must not distort
+// Reset is one destructive red (the head takes the row's ink), and the
+// account pane's legacy 24-unit stroke overrides must not distort
 // Phosphor's filled 256-unit reset glyph. Mount the real row and pane styles.
-test("Reset icon colors only its arrowhead and keeps native geometry in the account pane", async ({ page }) => {
+test("Reset icon is one destructive red and keeps native geometry in the account pane", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("http://localhost/connections-fixture?reset-icon=1");
   await page.addScriptTag({ content: script });
@@ -2515,8 +2558,9 @@ test("Reset icon colors only its arrowhead and keeps native geometry in the acco
         viewBox: element.getAttribute("viewBox") };
     });
     expect(geometry.viewBox).toBe("0 0 256 256");
-    expect(geometry.width).toBe(24);
-    expect(geometry.height).toBe(24);
+    // The account pane draws capability glyphs at the /one list-row size.
+    expect(geometry.width).toBe(28);
+    expect(geometry.height).toBe(28);
     expect(geometry.stroke).toBe("none");
     expect(geometry.fill).not.toBe("none");
     const pixels = await icon.evaluate(async element => {
@@ -2547,19 +2591,15 @@ test("Reset icon colors only its arrowhead and keeps native geometry in the acco
       return {
         verticalHead: sample(24, 64), horizontalHead: sample(60, 104),
         diagonal: sample(48, 84), arc: sample(216, 128), bottom: sample(128, 216),
-        accent: color(getComputedStyle(svg).getPropertyValue("--account-accent")),
         ink: color(getComputedStyle(svg).color),
       };
     });
-    expect(pixels.accent).toEqual([0, 122, 255, 255]);
-    expect(pixels.verticalHead).toEqual(pixels.accent);
-    expect(pixels.horizontalHead).toEqual(pixels.accent);
-    for (const sample of [pixels.diagonal, pixels.arc, pixels.bottom]) {
+    for (const sample of [pixels.verticalHead, pixels.horizontalHead, pixels.diagonal, pixels.arc, pixels.bottom]) {
       expect(sample).toEqual(pixels.ink);
     }
-    const inkChannels = pixels.ink.slice(0, 3);
-    if (theme === "light") expect(Math.max(...inkChannels)).toBeLessThan(64);
-    else expect(Math.min(...inkChannels)).toBeGreaterThan(220);
+    const [red, green, blue] = pixels.ink;
+    expect(red).toBeGreaterThan(180);
+    expect(Math.max(green, blue)).toBeLessThan(red - 80);
     await expect(row.getByText("Clears saved details")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`reset-icon-${theme}.png`) });
   }
@@ -2652,6 +2692,7 @@ for (const dark of [false, true])
 for (const width of [320, 390, 1440]) test(`Drive data packets list and page without overflow at ${width}px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   await page.goto("http://localhost/connections-fixture?data-packets=1");
+  await openLegacySharedConnectors(page);
   await page.addScriptTag({ content: script });
   await page.getByRole("button", { name: "Open drawer", exact: true }).click();
   await expect(page.getByLabel("Open Connectors", { exact: true })).toBeFocused();

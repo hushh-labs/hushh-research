@@ -1264,7 +1264,7 @@ function OneMarketplacePageImpl() {
                           </div>
                           <div className="text-right text-lg font-semibold tracking-tight">
                             {typeof req.priceCents === "number" ? formatCents(req.priceCents, req.currency ?? "USD") : "Review price"}{" "}
-                            <span className="text-sm font-medium text-muted-foreground">on this request · confirm exact terms in Consent</span>
+                            <span className="text-sm font-medium text-muted-foreground">on this request · confirm exact terms in Access</span>
                           </div>
                         </div>
 

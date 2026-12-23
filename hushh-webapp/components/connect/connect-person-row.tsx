@@ -87,14 +87,14 @@ export function ConnectPersonRow({
       </span>
       <span data-slot="settings-row-identity" className="min-w-0">
         <span className="flex min-w-0 items-center gap-x-1.5">
-          <span data-slot="settings-row-title" className="min-w-0 truncate group-hover/connect-person:text-[color:var(--app-accent)]">
+          <span data-slot="settings-row-title" className="min-w-0 whitespace-normal [overflow-wrap:anywhere] group-hover/connect-person:text-[color:var(--app-accent)]">
             {title}
           </span>
         </span>
         {description || supplement ? (
           <span className="flex min-w-0 items-center gap-x-1.5">
             {description ? (
-              <span data-slot="settings-row-description" className="min-w-0 truncate">
+              <span data-slot="settings-row-description" className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
                 {description}
               </span>
             ) : null}

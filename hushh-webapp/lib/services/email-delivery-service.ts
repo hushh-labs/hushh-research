@@ -29,6 +29,11 @@ export type EmailDraft = {
    * and send; only the body here is the person's.
    */
   sourceMailRef?: string;
+  /**
+   * The draft One prepared with this card. Typing "Confirm and send" sends the
+   * same draft, so the private agent uses this to send only one copy.
+   */
+  proposalId?: string;
   /** The explicit Mail selection. An unavailable account must never fall back to the default. */
   senderMailbox?: FollowupMailbox;
 };
@@ -245,10 +250,10 @@ function emailHeaders(auth: EmailDeliveryAuth): HeadersInit {
 
 function safeErrorMessage(code: string | null, status: number): string {
   if (code === "GMAIL_SEND_PERMISSION_REQUIRED") {
-    return "Reconnect Mail to grant mail sending permission.";
+    return "Reconnect Gmail to grant mail sending permission.";
   }
   if (code === "GMAIL_SEND_DISABLED" || code === "GMAIL_REAUTH_REQUIRED") {
-    return "Reconnect Mail to continue. Your draft is still here.";
+    return "Reconnect Gmail to continue. Your draft is still here.";
   }
   if (code === "GMAIL_COMPOSE_PERMISSION_REQUIRED") {
     return "Enable Gmail drafts to save drafts directly to Gmail.";
@@ -297,7 +302,7 @@ function safeErrorMessage(code: string | null, status: number): string {
     return "Gmail may have applied some or all of this change. Check Gmail before preparing another change.";
   }
   if (code === "REPLY_SOURCE_CHANGED" || code === "REPLY_ACCOUNT_CHANGED") {
-    return "The original email or your Mail connection changed. Ask One to prepare the reply again.";
+    return "The original email or your Gmail connection changed. Ask One to prepare the reply again.";
   }
   if (code === "REPLY_SOURCE_REF_EXPIRED" || code === "REPLY_SOURCE_REF_INVALID") {
     return "This reply expired. Ask One to prepare it again.";
@@ -320,13 +325,13 @@ function safeErrorMessage(code: string | null, status: number): string {
     return "Replying from One is switched off right now. Nothing was sent.";
   }
   if (code === "GMAIL_READ_PERMISSION_REQUIRED") {
-    return "Reconnect Mail to continue. Nothing was sent.";
+    return "Reconnect Gmail to continue. Nothing was sent.";
   }
   if (code === "SOURCE_BOUND_ATTACHMENT_UNSUPPORTED") {
     return "A reply can't include an attachment. Nothing was sent.";
   }
   if (gmailAuthorizationFailed(code, status)) {
-    return "Reconnect Mail to continue.";
+    return "Reconnect Gmail to continue.";
   }
   if (status === 401 || status === 403) {
     return "Unlock your vault and try again.";
@@ -371,13 +376,18 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
-  const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
+  const draftKey = action === 'send_email' && !draft.sourceMailRef ? draft.proposalId : undefined;
+  const propose = (key?: string) => ApiService.ownerPodRequest('actions/gmail/proposals', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       action, draft: body,
       ...sourceBinding(draft),
+      ...(key ? { draft_key: key } : {}),
       ...(draft.senderMailbox ? { mailbox: { ...draft.senderMailbox, owner } } : {}),
     }),
   });
+  let response = await propose(draftKey);
+  // An agent that is not updated yet refuses the field before it prepares anything.
+  if (response.status === 422 && draftKey) response = await propose();
   if (!response.ok) throw await readFailure(response);
   const value = asRecord(await response.json());
   const preview = asRecord(value?.preview);

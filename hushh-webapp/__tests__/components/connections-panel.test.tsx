@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
@@ -221,7 +222,7 @@ describe("Connectors owner and mutation fences", () => {
     await openDriveDetail();
     if (!native) {
       expect(await screen.findByText("Authorized · connection check needed")).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "Retry Drive" }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry Google Drive" }));
     }
     await waitFor(() => expect(state.verifyLiveDrive).toHaveBeenCalledWith(expect.objectContaining({ vaultOwnerToken: "vault-a" })));
     expect(await screen.findByText("Connected", { selector: '[role="status"]' })).toBeVisible();
@@ -235,9 +236,9 @@ describe("Connectors owner and mutation fences", () => {
     state.verifyLiveDrive.mockRejectedValue(new Error("provider_unavailable"));
     render(<ConnectorsPanel {...props()} />);
     await openDriveDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Drive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry Google Drive" }));
     await waitFor(() => expect(state.verifyLiveDrive).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getByRole("button", { name: "Retry Drive" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry Google Drive" })).toBeEnabled());
     expect(screen.getByText("Authorized · connection check needed")).toBeVisible();
     expect(screen.queryByText("Connected", { selector: '[role="status"]' })).toBeNull();
     expect(state.nativeStart).not.toHaveBeenCalled();
@@ -251,7 +252,7 @@ describe("Connectors owner and mutation fences", () => {
     await openDriveDetail();
     expect(await screen.findByText("Authorized · choose files to verify")).toBeVisible();
     expect(state.verifyLiveDrive).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Retry Drive" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry Google Drive" })).toBeNull();
   });
 
   it("shows sign-in recovery when the provider rejects the saved grant during verification", async () => {
@@ -264,9 +265,9 @@ describe("Connectors owner and mutation fences", () => {
     });
     render(<ConnectorsPanel {...props()} />);
     await openDriveDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Retry Drive" }));
-    expect(await screen.findByText("Sign-in needed", { selector: '[role="status"]' })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Connect Drive" })).toBeEnabled();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry Google Drive" }));
+    expect(await screen.findByText("Reconnect needed", { selector: '[role="status"]' })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect Google Drive" })).toBeEnabled();
     expect(screen.queryByText("Authorized · connection check needed")).toBeNull();
   });
   it("does not carry a Mail disconnect confirmation into Drive details", async () => {
@@ -274,14 +275,30 @@ describe("Connectors owner and mutation fences", () => {
     // dialog's own Cancel; the question must not follow the person.
     const p = { ...props(), surface: "profile" as const, onActiveConnectorChange: vi.fn() };
     const view = render(<ConnectorsPanel {...p} activeConnector="gmail" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Mail" }));
-    expect(await screen.findByRole("alertdialog", { name: "Disconnect Mail?" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Gmail" }));
+    expect(await screen.findByRole("alertdialog", { name: "Disconnect Gmail?" })).toBeInTheDocument();
     view.rerender(<ConnectorsPanel {...p} activeConnector="google_drive" />);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(state.disconnectMail).not.toHaveBeenCalled();
   });
+  it("does not claim Google Drive is connected after Gmail is disconnected without it", async () => {
+    state.overview.mockResolvedValue({
+      ...overview(),
+      connectors: [{
+        connectorId: "google_drive", status: "not_connected", available: true,
+        configured: true, connectionProfile: "live", processingMode: "standard",
+      }],
+    });
+    state.disconnectMail.mockResolvedValue(undefined);
+    render(<ConnectorsPanel {...props()} surface="profile" activeConnector="gmail" onActiveConnectorChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Gmail" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Disconnect Gmail?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByText("Gmail disconnected. Other connections are unchanged.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Drive stays connected/i);
+  });
   it.each([
-    ["busy", "Finish the current chat action or allow popups before connecting Drive."],
+    ["busy", "Finish the current chat action or allow popups before connecting Google Drive."],
     ["unavailable", "Your draft could not be saved safely. Allow popups or try again."],
   ])("keeps chat mounted when popup is blocked and recovery is %s", async (readiness, message) => {
     state.overview.mockResolvedValue({
@@ -302,7 +319,7 @@ describe("Connectors owner and mutation fences", () => {
     p.onPrepareRecovery.mockResolvedValue(readiness);
     render(<ConnectorsPanel {...p} />);
     await openDriveDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Drive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
     await screen.findByText(message);
     expect(state.nativeStart).toHaveBeenCalledWith(expect.objectContaining({ profile: "live" }));
     expect(p.onPrepareRecovery).toHaveBeenCalledWith({
@@ -330,7 +347,7 @@ describe("Connectors owner and mutation fences", () => {
     p.onPrepareRecovery.mockResolvedValue("busy");
     render(<ConnectorsPanel {...p} />);
     await openDriveDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Drive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google Drive" }));
     await waitFor(() => expect(state.nativeStart).toHaveBeenCalledWith(
       expect.objectContaining({ profile: "selected" }),
     ));
@@ -402,7 +419,7 @@ describe("Connectors owner and mutation fences", () => {
       await screen.findByRole("button", { name: "Choose files" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Disconnect Drive" }),
+      screen.getByRole("button", { name: "Disconnect Google Drive" }),
     ).toBeEnabled();
   });
   it("an old Picker cannot release the new owner's modal protection", async () => {
@@ -518,7 +535,7 @@ describe("Connectors owner and mutation fences", () => {
     const view = render(<ConnectorsPanel {...p} />);
     await openDriveDetail();
     const connect = await screen.findByRole("button", {
-      name: "Connect Drive",
+      name: "Connect Google Drive",
     });
     await waitFor(() => expect(connect).toBeEnabled());
     fireEvent.click(connect);
@@ -774,12 +791,12 @@ describe("Connectors owner and mutation fences", () => {
     render(<ConnectorsPanel {...props()} />);
     await openDriveDetail();
     const connect = await screen.findByRole("button", {
-      name: "Connect Drive",
+      name: "Connect Google Drive",
     });
     await waitFor(() => expect(connect).toBeEnabled());
     fireEvent.click(connect);
     await screen.findByText(
-      "Drive connection was cancelled. Your chat and draft stay here.",
+      "Google Drive connection was cancelled. Your chat and draft stay here.",
     );
     await waitFor(() => expect(state.nativePending).toHaveBeenCalled());
     expect(state.nativeFinalize).not.toHaveBeenCalled();

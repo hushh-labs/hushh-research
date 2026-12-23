@@ -13,7 +13,7 @@
  * steps are skipped for them.
  */
 import { loadWikiPages } from "@/lib/files/wiki/load-pages";
-import { searchWords } from "@/lib/files/wiki/word-search";
+import { meaningfulWords } from "@/lib/files/wiki/word-search";
 import { FilesService, type WikiPageDetail } from "@/lib/files/service";
 import {
   loadMarkdownMemory,
@@ -67,7 +67,6 @@ const DEFAULT_SECTION = "Facts";
 const CONVERSATION_ID = "personal-wiki-edit";
 const HEADING_RE = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/;
 const BULLET_RE = /^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/;
-const FILLER = new Set(["a", "an", "the", "is", "are", "was", "and", "of", "to", "in", "on", "at", "my", "i"]);
 
 type Fact = { text: string; section: string; page?: MemoryEditPage };
 const PAGE_RE = /^<!--\s*PAGE:\s*([a-z0-9-]+)(?:.*?\|\s*folder:\s*([a-z-]+))?/i;
@@ -203,10 +202,6 @@ export function patchPagedMemory(markdown: string, changes: readonly MemoryEditC
   if (pages.length > MEMORY_V2_MAX_PAGES)
     throw new MemoryEditError("Your memory already has 30 pages. Merge or remove some first.");
   return stampMemoryV2(markdown, serializeMemoryV2(pages));
-}
-
-function meaningfulWords(text: string): string[] {
-  return searchWords(text).filter((word) => !FILLER.has(word));
 }
 
 function similarity(left: string, right: string): number {

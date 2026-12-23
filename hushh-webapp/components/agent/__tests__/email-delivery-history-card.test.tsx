@@ -67,12 +67,23 @@ describe("EmailDeliveryHistoryCard", () => {
 
     fireEvent.click(screen.getByText("Mail activity"));
     expect(onEnableGmailSend).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Reconnect Mail" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Gmail" }));
     expect(onEnableGmailSend).toHaveBeenCalledTimes(1);
     // The failed item travels with the request so its draft can reopen.
     expect(onEnableGmailSend).toHaveBeenCalledWith(
       expect.objectContaining({ id: item.id, errorCode }),
     );
+  });
+
+  it("offers no retry when the draft had already gone out another way", () => {
+    render(
+      <EmailDeliveryHistoryCard
+        item={{ ...item, status: "failed", errorCode: "EMAIL_ACTION_ALREADY_USED" }}
+        onRetry={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("Mail activity"));
+    expect(screen.queryByRole("button", { name: "Edit and retry" })).toBeNull();
   });
 
   it("offers a first Gmail connection in place when the mailbox was never connected", () => {
@@ -92,7 +103,7 @@ describe("EmailDeliveryHistoryCard", () => {
         onRetry={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Reconnect Mail" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reconnect Gmail" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
     expect(onEnableGmailSend).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: item.id, errorCode: "GMAIL_NOT_CONNECTED" }),
