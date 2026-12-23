@@ -174,7 +174,7 @@ vi.mock("@/components/feed/feed-row", async (importOriginal) => {
     await importOriginal<typeof import("@/components/feed/feed-row")>();
   return {
     FeedRow: (props: Parameters<typeof RealFeedRow>[0]) => {
-      mocks.feedRowRender(props.item.id);
+      mocks.feedRowRender(props.item.id, props.onKeep);
       return mocks.useRealFeedRow ? (
         <FeedRow {...props} />
       ) : mocks.useActionTestRow ? (

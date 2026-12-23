@@ -6845,14 +6845,16 @@
         "device_cache": false,
         "secure_cache": false,
         "cache_sync": false,
-        "resource_wrapper": true,
+        "resource_wrapper": false,
         "direct_fetch": false,
         "api_service": false,
         "hushh_loader": false,
         "sse_or_streaming": false,
         "native_beacon": false
       },
-      "findings": []
+      "findings": [
+        "no local cache primitive detected in page/contract source"
+      ]
     },
     {
       "route": "/one/todos",
@@ -8242,5 +8244,5 @@
       ]
     }
   ],
-  "content_sha256": "2682a6ff6be6a3bd0abf4270c569d4548c0baa1cab76862081b4f2c85a84e777"
+  "content_sha256": "5656401d7acacf816614f7dd32b3c43e2305cbac95b7a9c0822cb91afb469180"
 }

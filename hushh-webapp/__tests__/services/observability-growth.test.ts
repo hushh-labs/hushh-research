@@ -8,7 +8,10 @@ vi.mock("@capacitor/core", () => ({
 }));
 
 import {
+  CAMPAIGN_ATTRIBUTION_COOKIE_NAME,
   captureGrowthAttribution,
+  markCampaignAttributionBound,
+  readPendingCampaignAttribution,
   rememberLocationInviteSource,
   resolveGrowthJourneyForPath,
   trackGrowthFunnelStepCompleted,
@@ -16,6 +19,7 @@ import {
   trackLocationActivationCompleted,
   trackLocationFunnelStepCompleted,
 } from "@/lib/observability/growth";
+import { clearBrowserCookie } from "@/lib/referral/pending-attribution";
 
 declare global {
   interface Window {
@@ -32,6 +36,8 @@ describe("growth observability contract", () => {
     window.dataLayer = [];
     window.localStorage.clear();
     window.sessionStorage.clear();
+    clearBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
+    clearBrowserCookie("hussh_attribution");
     window.history.replaceState({}, "", "/login?redirect=%2Fkai&utm_source=growth");
   });
 
@@ -93,6 +99,8 @@ describe("one location growth funnel", () => {
     window.dataLayer = [];
     window.localStorage.clear();
     window.sessionStorage.clear();
+    clearBrowserCookie(CAMPAIGN_ATTRIBUTION_COOKIE_NAME);
+    clearBrowserCookie("hussh_attribution");
     window.history.replaceState({}, "", "/one/location");
   });
 
@@ -198,5 +206,41 @@ describe("one location growth funnel", () => {
     expect(stored.attribution.utmSource).toBe("reddit");
     expect(stored.attribution.utmMedium).toBe("social");
     expect(stored.attribution.utmCampaign).toBe("privacy_launch");
+  });
+
+  it("captures utm_term, cross-subdomain cookie UTMs, and nested login redirect UTMs into server-bindable state", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/login?redirect=%2Fone%3Futm_source%3Dinstagram%26utm_medium%3Dbio%26utm_campaign%3Dlaunch%26utm_term%3Dprivate_ai",
+    );
+    captureGrowthAttribution("/login");
+
+    const pending = readPendingCampaignAttribution("user-1");
+    expect(pending).toMatchObject({
+      utmSource: "instagram",
+      utmMedium: "bio",
+      utmCampaign: "launch",
+      utmTerm: "private_ai",
+      landingPath: "/login",
+    });
+
+    markCampaignAttributionBound("user-1");
+    expect(readPendingCampaignAttribution("user-1")).toBeNull();
+  });
+
+  it("reads cross-subdomain hussh_attribution cookie when landing URL has no UTMs", () => {
+    document.cookie = `hussh_attribution=${encodeURIComponent(
+      "utm_source=youtube&utm_medium=bio&utm_campaign=launch_video",
+    )}; Path=/`;
+    window.history.replaceState({}, "", "/");
+    captureGrowthAttribution("/");
+
+    const pending = readPendingCampaignAttribution("user-2");
+    expect(pending).toMatchObject({
+      utmSource: "youtube",
+      utmMedium: "bio",
+      utmCampaign: "launch_video",
+    });
   });
 });
