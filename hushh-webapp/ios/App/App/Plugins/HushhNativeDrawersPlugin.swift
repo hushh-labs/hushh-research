@@ -288,6 +288,7 @@ final class HushhNativeDrawersPlugin: CAPPlugin, CAPBridgedPlugin {
                 "privateFeedback": self?.supported == true && NativeDrawerQualificationPolicy.coherentShell && UIDevice.current.userInterfaceIdiom == .phone,
                 "historyActions": self?.supported == true,
                 "historyMessageSearch": self?.supported == true,
+                "historyClearMain": self?.supported == true,
                 "profileMenuRows": self?.supported == true,
                 "profilePortrait": self?.supported == true,
                 "profileNetWorthScore": self?.supported == true,
