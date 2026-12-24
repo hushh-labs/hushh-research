@@ -33,6 +33,11 @@ export async function revokeVaultBanksBeforeErasure(params: {
   if (!params.vaultKey) {
     return { revoked: 0, failed: 0, skipped: true, reason: "no_vault_key" };
   }
+  // Fence late worker writes (such as recoverPendingSeals.writePending) once
+  // the deadline expires or this call returns, even when reset keeps the
+  // signed-in owner active and params.isCurrent stays true.
+  let active = true;
+  const workerIsCurrent = () => active && !isCancelled(params.isCurrent);
   try {
     const { revokeAllVaultPlaidAtPlaid } = await import("@/lib/finance/plaid-vault/vault-sync");
     if (isCancelled(params.isCurrent)) {
@@ -43,7 +48,7 @@ export async function revokeVaultBanksBeforeErasure(params: {
         userId: params.userId,
         vaultKey: params.vaultKey,
         vaultOwnerToken: params.vaultOwnerToken,
-        isCurrent: params.isCurrent,
+        isCurrent: workerIsCurrent,
       }),
       Date.now() + BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS,
     );
@@ -78,5 +83,7 @@ export async function revokeVaultBanksBeforeErasure(params: {
       skipped: true,
       reason: timedOut ? "timeout" : "unavailable",
     };
+  } finally {
+    active = false;
   }
 }
