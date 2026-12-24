@@ -1,5 +1,4 @@
 import { ROUTES, buildKaiMarketRoute } from "@/lib/navigation/routes";
-import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { buildProfilePaneHref } from "@/lib/navigation/profile-pane";
 
 export const AGENT_OUTCOME_COPY: Record<string, readonly [string, string, string]> = {
@@ -160,20 +159,5 @@ export const AGENT_OUTCOME_COPY: Record<string, readonly [string, string, string
     "Statement import canceled",
     "The import ended before completion.",
     ROUTES.KAI_IMPORT,
-  ],
-  consent_denied: [
-    "Requested information declined",
-    "",
-    buildConsentCenterHref("previous"),
-  ],
-  consent_cancelled: [
-    "Requested access withdrawn",
-    "",
-    buildConsentCenterHref("previous"),
-  ],
-  consent_timed_out: [
-    "Requested access expired",
-    "An unanswered part of this request expired.",
-    buildConsentCenterHref("previous"),
   ],
 };

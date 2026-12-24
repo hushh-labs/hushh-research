@@ -1,0 +1,183 @@
+.intro {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-height: clamp(500px, calc(100dvh - 172px), 680px);
+  padding: 4px 0 24px;
+  color: var(--foreground);
+  isolation: isolate;
+}
+
+.intro::before {
+  content: "";
+  position: absolute;
+  inset: -24px -16px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse min(54vw, 280px) 30% at 35% 39%, rgba(255, 224, 238, 0.55), transparent 72%),
+    radial-gradient(ellipse min(60vw, 310px) 32% at 64% 41%, rgba(255, 229, 204, 0.55), transparent 72%),
+    radial-gradient(ellipse 46% 40% at 50% 44%, rgba(214, 235, 255, 0.6), transparent 72%);
+}
+
+:global(.dark) .intro::before {
+  background:
+    radial-gradient(ellipse min(54vw, 280px) 30% at 35% 39%, color-mix(in oklab, var(--app-accent) 12%, transparent), transparent 72%),
+    radial-gradient(ellipse min(60vw, 310px) 32% at 64% 41%, rgba(255, 168, 112, 0.08), transparent 72%),
+    radial-gradient(ellipse 46% 40% at 50% 44%, color-mix(in oklab, var(--app-accent) 16%, transparent), transparent 72%);
+}
+
+.topLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 560px;
+  min-height: 44px;
+}
+
+.brandLabel {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: normal;
+  color: var(--foreground);
+}
+
+.skipButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--app-accent);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  transition: opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.skipButton:hover {
+  opacity: 0.78;
+}
+
+.skipButton:active {
+  opacity: 0.62;
+}
+
+.skipButton:focus-visible {
+  outline: 2px solid var(--app-accent-ring);
+  outline-offset: 2px;
+}
+
+.artStage {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 100%;
+  min-height: 164px;
+  margin-top: auto;
+}
+
+.artwork {
+  width: min(70%, 34dvh, 270px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  user-select: none;
+  filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.08));
+}
+
+:global(.dark) .artwork {
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.45));
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 460px);
+  margin: clamp(12px, 2.3vh, 24px) 0 auto;
+  text-align: center;
+}
+
+.intro .title {
+  min-height: 2.8em;
+  margin: 0;
+  color: var(--foreground);
+  font-size: clamp(16px, 4.4vw, 24px);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.35px;
+  text-wrap: balance;
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 24px auto 0;
+}
+
+.stepDot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+
+.stepDotActive {
+  width: 21px;
+  background: var(--app-accent);
+}
+
+.continueButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: clamp(26px, 5dvh, 46px);
+  padding: 0 24px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  box-shadow: 0 5px 14px var(--app-accent-border);
+  cursor: pointer;
+  transition:
+    background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease),
+    opacity var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.continueButton:hover {
+  background: var(--app-accent-hover);
+}
+
+.continueButton:active {
+  opacity: 0.9;
+}
+
+.continueButton:focus-visible {
+  outline: 2px solid var(--app-accent-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skipButton,
+  .continueButton {
+    transition: none;
+  }
+}
