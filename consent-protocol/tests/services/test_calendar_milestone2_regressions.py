@@ -456,6 +456,326 @@ async def test_concurrent_cancel_and_approve_race_leaves_zero_orphaned_google_ev
 
 
 @pytest.mark.asyncio
+async def test_booking_move_429_and_503_recover_using_original_provider_id_with_zero_duplicate_create() -> (
+    None
+):
+    from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
+    from hushh_mcp.services.calendar_booking_store import capability
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+    now = datetime.now(UTC)
+    orig_start = (now + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
+    while orig_start.weekday() >= 5:
+        orig_start += timedelta(days=1)
+    new_start = orig_start + timedelta(hours=2)
+    schedule = AvailabilitySchedule(
+        time_zone="UTC",
+        weekly={d: [{"start": "09:00", "end": "17:00"}] for d in range(5)},
+    ).model_dump()
+
+    def _make_state(*, requires_owner_confirmation: bool):
+        link = {
+            "id": "linkmove",
+            "revision": "rev-1",
+            "uses": 1,
+            "grants": {"default": "gen-1"},
+            "event": {
+                "title": "Coffee",
+                "description": "",
+                "duration_minutes": 30,
+                "location_config": {"kind": "in_person", "value": "Cafe"},
+                "destination_account_id": "default",
+                "conflict_account_ids": ["default"],
+                "requires_owner_confirmation": requires_owner_confirmation,
+                "custom_questions": [],
+                "schedule_id": "default",
+                "max_uses": 1,
+                "expires_at": None,
+                "before_buffer_minutes": 0,
+                "after_buffer_minutes": 0,
+                "minimum_notice_minutes": 0,
+                "booking_window_days": 30,
+                "daily_booking_limit": None,
+                "slot_interval_minutes": None,
+                "is_active": True,
+            },
+        }
+        orig_manage = capability("owner-1", "linkmove", "origres1")
+        source_row = {
+            "id": "origres1",
+            "status": "confirmed",
+            "version": "ver-orig-1",
+            "link": "linkmove",
+            "revision": "rev-1",
+            "start_at": orig_start.isoformat(),
+            "end_at": (orig_start + timedelta(minutes=30)).isoformat(),
+            "snapshot": link,
+            "time_zone": "UTC",
+            "manage_token": orig_manage,
+            "provider": {"id": "orig-provider-evt-1", "etag": '"etag-1"', "meet": None},
+            "guest": {
+                "guest_name": "Alex",
+                "guest_email": "alex@example.test",
+                "guest_notes": "",
+                "custom_answers": [],
+            },
+        }
+        move_row = {
+            "id": "moveres1",
+            "status": "pending" if requires_owner_confirmation else "held",
+            "link": "linkmove",
+            "revision": "rev-1",
+            "original": "origres1",
+            "source_version": "ver-orig-1",
+            "start_at": new_start.isoformat(),
+            "end_at": (new_start + timedelta(minutes=30)).isoformat(),
+            "until": (now + timedelta(minutes=10)).isoformat(),
+            "snapshot": link,
+            "time_zone": "UTC",
+            "manage_token": capability("owner-1", "linkmove", "moveres1"),
+            "guest": source_row["guest"],
+        }
+        return link, orig_manage, source_row, move_row
+
+    # Case 1: Definite 429 on owner-approved move restores `pending`; retry patches original event ID
+    # with zero duplicate creation.
+    link1, orig_manage1, source1, move1 = _make_state(requires_owner_confirmation=True)
+    store1 = _TrackingBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "linkmove"): dict(link1),
+            ("reservation", "origres1"): dict(source1),
+            ("reservation", "moveres1"): dict(move1),
+        }
+    )
+    writes1: list[tuple[str, str]] = []
+
+    class Move429ThenOkProvider:
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        async def admit(self, owner: str) -> None:
+            return None
+
+        async def busy(self, owner, link, start, end):
+            return []
+
+        async def write(self, owner, snapshot, row, action):
+            writes1.append((action, row["provider"]["id"]))
+            self.attempts += 1
+            if self.attempts == 1:
+                raise GoogleConnectionError("Rate limit exceeded", status_code=429)
+            return {"id": row["provider"]["id"], "etag": '"etag-2"', "meet": None}
+
+    svc1 = booking_mod.BookingLinks(store=store1, provider=Move429ThenOkProvider())
+    with pytest.raises(GoogleConnectionError) as exc_429:
+        await svc1.decide("owner-1", "moveres1", approve=True)
+    assert exc_429.value.status_code == 429
+    assert store1._data[("reservation", "moveres1")]["status"] == "pending"
+    assert "creating_at" not in store1._data[("reservation", "moveres1")]
+
+    settled1 = await svc1.decide("owner-1", "moveres1", approve=True)
+    assert settled1["status"] == "confirmed"
+    assert settled1["start_at"] == new_start.isoformat()
+    assert settled1["manage_token"] == orig_manage1
+    assert store1._data[("reservation", "moveres1")]["status"] == "moved"
+    assert store1._data[("reservation", "origres1")]["start_at"] == new_start.isoformat()
+    assert writes1 == [("move", "orig-provider-evt-1"), ("move", "orig-provider-evt-1")]
+
+    # Case 2: Uncertain 503 on move where PATCH landed before 503 and immediate probe also hits 503
+    # -> row stays `creating`, then retry reconciles via the ORIGINAL provider event ID (never a
+    # new-start create key) and settles with zero duplicate creation or second write.
+    link2, orig_manage2, source2, move2 = _make_state(requires_owner_confirmation=True)
+    store2 = _TrackingBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "linkmove"): dict(link2),
+            ("reservation", "origres1"): dict(source2),
+            ("reservation", "moveres1"): dict(move2),
+        }
+    )
+    writes2: list[str] = []
+    probed_keys2: list[str] = []
+
+    class Move503DeferredRecoverProvider:
+        def __init__(self) -> None:
+            self.probe_calls = 0
+
+        async def admit(self, owner: str) -> None:
+            return None
+
+        async def busy(self, owner, link, start, end):
+            return []
+
+        async def write(self, owner, snapshot, row, action):
+            writes2.append(action)
+            raise GoogleConnectionError("Backend 503 after patch", status_code=503)
+
+        async def find_created(self, owner, record, key):
+            probed_keys2.append(key)
+            self.probe_calls += 1
+            if self.probe_calls == 1:
+                raise GoogleConnectionError("Transient probe 503", status_code=503)
+            return {"id": key, "etag": '"etag-3"', "meet": None}
+
+        async def recover_move(self, owner, record, provider_event_id: str):
+            return await self.find_created(owner, record, provider_event_id)
+
+        async def recover_create(self, owner, record):
+            raise AssertionError("recover_create must not be called for a move")
+
+    svc2 = booking_mod.BookingLinks(store=store2, provider=Move503DeferredRecoverProvider())
+    with pytest.raises(GoogleConnectionError) as exc_503:
+        await svc2.decide("owner-1", "moveres1", approve=True)
+    assert exc_503.value.status_code == 503
+    assert store2._data[("reservation", "moveres1")]["status"] == "creating"
+
+    recovered2 = await svc2.decide("owner-1", "moveres1", approve=True)
+    assert recovered2["status"] == "confirmed"
+    assert recovered2["start_at"] == new_start.isoformat()
+    assert recovered2["manage_token"] == orig_manage2
+    assert store2._data[("reservation", "moveres1")]["status"] == "moved"
+    assert store2._data[("reservation", "origres1")]["provider"]["etag"] == '"etag-3"'
+    assert writes2 == ["move"]
+    assert probed_keys2 == ["orig-provider-evt-1", "orig-provider-evt-1"]
+
+    # Case 3: Uncertain 503 on move where PATCH did NOT apply -> find_created(original_id) returns
+    # None -> restores `pending`, and subsequent retry patches original event with zero create.
+    link3, orig_manage3, source3, move3 = _make_state(requires_owner_confirmation=True)
+    store3 = _TrackingBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "linkmove"): dict(link3),
+            ("reservation", "origres1"): dict(source3),
+            ("reservation", "moveres1"): dict(move3),
+        }
+    )
+    writes3: list[str] = []
+    probed_keys3: list[str] = []
+
+    class Move503NotAppliedProvider:
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        async def admit(self, owner: str) -> None:
+            return None
+
+        async def busy(self, owner, link, start, end):
+            return []
+
+        async def write(self, owner, snapshot, row, action):
+            writes3.append(action)
+            self.attempts += 1
+            if self.attempts == 1:
+                raise GoogleConnectionError("Transient 503", status_code=503)
+            return {"id": row["provider"]["id"], "etag": '"etag-4"', "meet": None}
+
+        async def find_created(self, owner, record, key):
+            probed_keys3.append(key)
+            return None
+
+    svc3 = booking_mod.BookingLinks(store=store3, provider=Move503NotAppliedProvider())
+    with pytest.raises(GoogleConnectionError) as exc_503_none:
+        await svc3.decide("owner-1", "moveres1", approve=True)
+    assert exc_503_none.value.status_code == 503
+    assert store3._data[("reservation", "moveres1")]["status"] == "pending"
+    assert probed_keys3 == ["orig-provider-evt-1"]
+
+    retried3 = await svc3.decide("owner-1", "moveres1", approve=True)
+    assert retried3["status"] == "confirmed"
+    assert retried3["manage_token"] == orig_manage3
+    assert writes3 == ["move", "move"]
+
+    # Case 4: Direct guest move (`requires_owner_confirmation=False`) hitting 429 restores `held`
+    # without altering link uses, and guest submit retry succeeds via `move` with zero `create`.
+    link4, orig_manage4, source4, move4 = _make_state(requires_owner_confirmation=False)
+    store4 = _TrackingBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "linkmove"): dict(link4),
+            ("reservation", "origres1"): dict(source4),
+            ("reservation", "moveres1"): dict(move4),
+        }
+    )
+    writes4: list[str] = []
+
+    class DirectMove429Provider:
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        async def admit(self, owner: str) -> None:
+            return None
+
+        async def busy(self, owner, link, start, end):
+            return []
+
+        async def write(self, owner, snapshot, row, action):
+            writes4.append(action)
+            self.attempts += 1
+            if self.attempts == 1:
+                raise GoogleConnectionError("Rate limit", status_code=429)
+            return {"id": row["provider"]["id"], "etag": '"etag-5"', "meet": None}
+
+    svc4 = booking_mod.BookingLinks(store=store4, provider=DirectMove429Provider())
+    with pytest.raises(GoogleConnectionError) as exc_direct_429:
+        await svc4.act(orig_manage4, booking_mod.PublicAction(action="submit", hold_id="moveres1"))
+    assert exc_direct_429.value.status_code == 429
+    assert store4._data[("reservation", "moveres1")]["status"] == "held"
+    assert store4._data[("link", "linkmove")]["uses"] == 1
+
+    retried4 = await svc4.act(
+        orig_manage4, booking_mod.PublicAction(action="submit", hold_id="moveres1")
+    )
+    assert retried4["status"] == "confirmed"
+    assert retried4["start_at"] == new_start.isoformat()
+    assert retried4["manage_token"] == orig_manage4
+    assert writes4 == ["move", "move"]
+
+    # Case 5: Deferred reconcile_create on a `creating` move when original provider event proves
+    # PATCH never landed (`recover_move` returns None) rolls back `creating -> pending` cleanly.
+    link5, orig_manage5, source5, move5 = _make_state(requires_owner_confirmation=True)
+    move5["status"] = "creating"
+    move5["creating_at"] = now.isoformat()
+    store5 = _TrackingBookingStore(
+        {
+            ("schedule", "default"): dict(schedule),
+            ("link", "linkmove"): dict(link5),
+            ("reservation", "origres1"): dict(source5),
+            ("reservation", "moveres1"): dict(move5),
+        }
+    )
+    writes5: list[str] = []
+    probed5: list[str] = []
+
+    class DeferredMoveNotAppliedProvider:
+        async def admit(self, owner: str) -> None:
+            return None
+
+        async def busy(self, owner, link, start, end):
+            return []
+
+        async def recover_move(self, owner, record, provider_event_id: str):
+            probed5.append(provider_event_id)
+            return None
+
+        async def write(self, owner, snapshot, row, action):
+            writes5.append(action)
+            return {"id": row["provider"]["id"], "etag": '"etag-6"', "meet": None}
+
+    svc5 = booking_mod.BookingLinks(store=store5, provider=DeferredMoveNotAppliedProvider())
+    with pytest.raises(GoogleConnectionError) as exc_deferred_none:
+        await svc5.decide("owner-1", "moveres1", approve=True)
+    assert exc_deferred_none.value.status_code == 503
+    assert probed5 == ["orig-provider-evt-1"]
+    assert store5._data[("reservation", "moveres1")]["status"] == "pending"
+
+    retried5 = await svc5.decide("owner-1", "moveres1", approve=True)
+    assert retried5["status"] == "confirmed"
+    assert retried5["manage_token"] == orig_manage5
+    assert writes5 == ["move"]
+
+
+@pytest.mark.asyncio
 async def test_inspect_token_uses_pooled_httpx_client_not_sync_https(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

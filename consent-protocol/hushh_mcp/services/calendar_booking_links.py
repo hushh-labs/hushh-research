@@ -27,7 +27,7 @@ from hushh_mcp.services.calendar_booking_store import (
     refusal,
     short_code,
 )
-from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, resolve
+from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, incomplete, resolve
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 logger = logging.getLogger(__name__)
@@ -1276,6 +1276,13 @@ class BookingLinks:
                         cur_row["status"] = "pending"
                         cur_row.pop("creating_at", None)
                         await db.put("reservation", cur_row)
+                    elif cur_row.get("original"):
+                        if cur_row.get("until") and instant(cur_row["until"]) > datetime.now(UTC):
+                            cur_row["status"] = "held"
+                            cur_row.pop("creating_at", None)
+                            await db.put("reservation", cur_row)
+                        else:
+                            await db.remove("reservation", cur_row["id"])
                     else:
                         await self.release_use(db, cur_link, cur_row)
                         await db.remove("reservation", cur_row["id"])
@@ -1284,15 +1291,47 @@ class BookingLinks:
 
     async def reconcile_create(self, owner, row):
         snapshot = row["snapshot"]
+        original = row.get("original")
         retry = False
-        if snapshot.get("private_booking"):
+        original_provider_id: str | None = None
+        source_manage_token: str | None = None
+        if original:
+            async with self.store.session(owner) as db:
+                current_row = await db.get("reservation", row["id"])
+                current_link = await db.get("link", row["link"])
+                if current_row["status"] == "moved":
+                    return receipt(await db.get("reservation", original))
+                source = await self.managed(db, current_link, original)
+                if source["status"] != "confirmed" or source["version"] != row.get(
+                    "source_version"
+                ):
+                    raise refusal()
+                original_provider_id = source["provider"]["id"]
+                source_manage_token = source["manage_token"]
+        elif snapshot.get("private_booking"):
             async with self.store.session(owner) as db:
                 current = await db.get("link", row["link"])
                 retry = current["revision"] == row[
                     "revision"
                 ] and await self.private_schedule_current(db, current)
+
+        found_none = False
         try:
-            if snapshot.get("private_booking"):
+            if original:
+                recover_move_fn = getattr(self.provider, "recover_move", None)
+                find_fn = getattr(self.provider, "find_created", None)
+                if callable(recover_move_fn) and original_provider_id:
+                    found = await recover_move_fn(owner, row, original_provider_id)
+                elif callable(find_fn) and original_provider_id:
+                    found = await find_fn(owner, row, original_provider_id)
+                else:
+                    raise incomplete()
+                if found is None:
+                    found_none = True
+                    provider_result = None
+                else:
+                    provider_result = found
+            elif snapshot.get("private_booking"):
                 provider_result = await self.private_relay().recover_create(
                     owner, row, retry_create=retry
                 )
@@ -1301,27 +1340,53 @@ class BookingLinks:
         except GoogleConnectionError as exc:
             raise confirmation_pending() from exc
 
+        if found_none:
+            await self._rollback_creating(
+                owner,
+                row["link"],
+                row["id"],
+                approval=bool(snapshot["event"].get("requires_owner_confirmation")),
+            )
+            raise incomplete()
+
         compensate = False
         try:
             async with self.store.session(owner, write=True) as db:
                 current_row = await db.get("reservation", row["id"])
+                if original and current_row["status"] == "moved":
+                    return receipt(await db.get("reservation", original))
                 if current_row["status"] == "confirmed":
                     return receipt(current_row)
                 if current_row["status"] != "creating":
-                    compensate = True
+                    compensate = not original
                 else:
                     current_row["provider"] = provider_result
+                    if original:
+                        current_row["manage_token"] = source_manage_token
                     if snapshot.get("private_booking") and provider_result.get("expired_unclaimed"):
                         return await self.expire_unclaimed(db, current_row)
                     current_row.update(status="confirmed", version=identifier())
+                    if original:
+                        await db.put(
+                            "reservation",
+                            {
+                                "id": current_row["id"],
+                                "status": "moved",
+                                "link": current_row["link"],
+                                "original": original,
+                            },
+                        )
+                        current_row = {**current_row, "id": original, "original": None}
                     await db.put("reservation", current_row)
                     return receipt(current_row)
         except Exception:
-            await self._compensate_orphaned_create(owner, snapshot, row, provider_result)
+            if not original:
+                await self._compensate_orphaned_create(owner, snapshot, row, provider_result)
             raise
         if compensate:
             await self._compensate_orphaned_create(owner, snapshot, row, provider_result)
             raise refusal()
+        raise refusal()
 
     async def dispatch_first_create(self, owner, link_id, hold_id, *, approval=False):
         # Phase 1: short DB tx to verify reservation & link and snapshot inputs, then release lock.
@@ -1366,38 +1431,37 @@ class BookingLinks:
                 owner, write_row["snapshot"], write_row, action
             )
         except GoogleConnectionError as exc:
-            if not original:
-                # Definite non-creation errors (including 429 rate limits) roll back cleanly so
-                # the reservation is never stranded permanently in `creating`.
-                definite_non_create = {400, 401, 403, 404, 409, 410, 422, 429}
-                if exc.status_code in definite_non_create:
-                    await self._rollback_creating(owner, link_id, hold_id, approval=approval)
-                    raise
-                if exc.status_code == 503 and not link.get("private_booking"):
-                    # Check whether Google created the event before returning 503.
-                    find_fn = getattr(self.provider, "find_created", None)
-                    key_fn = getattr(self.provider, "_create_key", None)
-                    if callable(find_fn) and callable(key_fn):
-                        try:
-                            found = await find_fn(
-                                owner, write_row, key_fn(write_row["snapshot"], write_row)
-                            )
-                        except GoogleConnectionError:
-                            found = _UNCERTAIN_CREATE
-                        if isinstance(found, dict):
-                            provider_result = found
-                        elif found is None:
-                            await self._rollback_creating(
-                                owner, link_id, hold_id, approval=approval
-                            )
-                            raise
-                        else:
-                            raise confirmation_pending() from exc
-                    elif link["event"].get("max_uses") != 1:
+            # Definite non-write errors (including 429 rate limits) roll back cleanly so
+            # neither creates nor moves are ever stranded permanently in `creating`.
+            definite_non_write = {400, 401, 403, 404, 409, 410, 422, 429}
+            if exc.status_code in definite_non_write:
+                await self._rollback_creating(owner, link_id, hold_id, approval=approval)
+                raise
+            if exc.status_code == 503 and not link.get("private_booking"):
+                # Probe Google using the original provider event ID for moves, or the
+                # deterministic create key for new bookings.
+                find_fn = getattr(self.provider, "find_created", None)
+                key_fn = getattr(self.provider, "_create_key", None)
+                probe_key = (
+                    write_row["provider"]["id"]
+                    if original
+                    else (key_fn(write_row["snapshot"], write_row) if callable(key_fn) else None)
+                )
+                if callable(find_fn) and probe_key:
+                    try:
+                        found = await find_fn(owner, write_row, probe_key)
+                    except GoogleConnectionError:
+                        found = _UNCERTAIN_CREATE
+                    if isinstance(found, dict):
+                        provider_result = found
+                    elif found is None:
                         await self._rollback_creating(owner, link_id, hold_id, approval=approval)
                         raise
                     else:
                         raise confirmation_pending() from exc
+                elif not original and link["event"].get("max_uses") != 1:
+                    await self._rollback_creating(owner, link_id, hold_id, approval=approval)
+                    raise
                 else:
                     raise confirmation_pending() from exc
             else:
@@ -1409,6 +1473,8 @@ class BookingLinks:
         try:
             async with self.store.session(owner, write=True) as db:
                 settled = await db.get("reservation", hold_id)
+                if original and settled["status"] == "moved":
+                    return receipt(await db.get("reservation", original))
                 if settled["status"] == "confirmed":
                     return receipt(settled)
                 if settled["status"] != "creating":
