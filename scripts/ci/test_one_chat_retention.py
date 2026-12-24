@@ -153,34 +153,83 @@ class OneChatRetentionTest(unittest.TestCase):
                             with self.assertRaises(maintenance.retention.UnsafeState):
                                 self.load(report)
 
-    def test_latest_one_chat_source_wins_over_older_standard_release(self):
+    def test_automatic_scan_uses_active_workflow_and_explicit_history_keeps_both_owners(self):
         standard = {
             **self.run,
             "id": 200,
             "path": ".github/workflows/deploy-uat.yml",
         }
+        release = {
+            "status": "healthy",
+            "scope": "all",
+            "sha": self.frontend_sha,
+            "final": {
+                "backend_revision": self.old_backend,
+                "frontend_revision": self.frontend,
+                "frontend_sha": self.frontend_sha,
+            },
+            "verification": {
+                "frontend_provenance": "success",
+                "parity_success": "true",
+                "semantic_success": "true",
+                "blocking_classifications": "",
+            },
+        }
 
+        # Only the active workflow is discoverable. The retired run is addressable by ID.
         def api(_repo, endpoint):
-            if "deploy-uat-one-chat.yml/runs?" in endpoint:
-                return {"workflow_runs": [self.run]}
-            if "deploy-uat.yml/runs?" in endpoint:
-                return {"workflow_runs": [standard]}
+            if endpoint == "workflows/deploy-uat.yml/runs?status=completed&per_page=100&page=1":
+                return {"workflow_runs": [{**standard, "id": 100}, standard]}
+            if endpoint == "runs/300":
+                return self.run
+            if endpoint == "runs/300/artifacts?per_page=100":
+                return {"artifacts": [{"name": "uat-one-chat-backend-release", "expired": False}]}
+            if endpoint == "runs/200/artifacts?per_page=100":
+                return {"artifacts": [{"name": "uat-release-200", "expired": False}]}
             raise AssertionError(endpoint)
+
+        def download(_repo, run_id, name, directory):
+            filename, payload = {
+                (200, "uat-release-200"): ("uat-release-status.json", release),
+                (300, "uat-one-chat-backend-release"): ("uat-one-chat-release.json", self.report),
+            }[run_id, name]
+            directory.mkdir(parents=True)
+            (directory / filename).write_text(json.dumps(payload))
 
         with (
             tempfile.TemporaryDirectory() as temporary,
             mock.patch.object(maintenance, "api", side_effect=api),
-            mock.patch.object(maintenance, "load_one_chat_release", return_value=self.load(self.report)),
+            mock.patch.object(maintenance, "download", side_effect=download),
             mock.patch.object(
                 maintenance.retention,
                 "service_state",
                 side_effect=AssertionError("pre-auth source selection cannot access Cloud Run"),
             ),
         ):
-            source = maintenance.find_release(
-                "org/repo", "", pathlib.Path(temporary), require_live=False
-            )
-        self.assertEqual(source[0], 300)
+            directory = pathlib.Path(temporary)
+            automatic = maintenance.find_release("org/repo", "", directory, require_live=False)
+            self.assertEqual(automatic, (200, release))
+            historical = maintenance.find_release("org/repo", "300", directory, require_live=False)
+            self.assertEqual(historical[0], 300)
+            self.assertEqual(historical[1]["final"]["backend_revision"], self.backend)
+            owners = historical[1]["_maintenance_lane_provenance"]
+            self.assertEqual(owners["backend"]["run_id"], 300)
+            self.assertEqual(owners["frontend"]["run_id"], 200)
+
+    def test_explicit_one_chat_source_without_receipt_refuses_fallback(self):
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            mock.patch.object(maintenance, "api", side_effect=[self.run, {"artifacts": []}]) as api,
+            self.assertRaisesRegex(maintenance.retention.UnsafeState, "no release receipt"),
+        ):
+            maintenance.find_release("org/repo", "300", pathlib.Path(temporary), require_live=False)
+        self.assertEqual(
+            api.call_args_list,
+            [
+                mock.call("org/repo", "runs/300"),
+                mock.call("org/repo", "runs/300/artifacts?per_page=100"),
+            ],
+        )
 
     def test_automatic_uat_source_scan_reaches_live_run_past_first_page(self):
         standard_path = ".github/workflows/deploy-uat.yml"
@@ -215,8 +264,6 @@ class OneChatRetentionTest(unittest.TestCase):
         }
 
         def api(_repo, endpoint):
-            if "workflows/deploy-uat-one-chat.yml/runs?" in endpoint:
-                return {"workflow_runs": []}
             if "workflows/deploy-uat.yml/runs?" in endpoint:
                 page = int(endpoint.rsplit("page=", 1)[1])
                 return {"workflow_runs": ordered[(page - 1) * 100 : page * 100]}
