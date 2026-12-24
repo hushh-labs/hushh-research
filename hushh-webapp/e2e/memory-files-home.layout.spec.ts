@@ -11,6 +11,7 @@ let css: string;
 test.beforeAll(async () => {
   const root = process.cwd();
   const ports = path.join(root, "e2e/fixtures/memory-files-home-ports.ts");
+  const secrets = path.join(root, "e2e/fixtures/memory-files-home-secrets.ts");
   const { build } = await import("vite");
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
@@ -32,7 +33,9 @@ test.beforeAll(async () => {
       { find: /^@\/lib\/vault\/vault-context$/, replacement: ports },
       { find: /^@\/lib\/pkm\/use-memory-format$/, replacement: ports },
       { find: /^@\/lib\/pkm\/use-memory-pages$/, replacement: ports },
-      { find: /^@\/components\/secrets\/secrets-list-group$/, replacement: ports },
+      { find: /^@\/hooks\/use-auth$/, replacement: ports },
+      { find: /^@\/lib\/pkm\/secrets-vault-service$/, replacement: secrets },
+      { find: /^@\/lib\/services\/wallet-service$/, replacement: secrets },
       { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": JSON.stringify({
@@ -78,8 +81,8 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
 }
 
-// iPhone, iPad and MacBook widths.
-for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180], ["macbook", 1440, 900]] as const) {
+// iPhone, iPad and desktop widths.
+for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180], ["desktop", 1280, 800], ["macbook", 1440, 900]] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`Memory Files home works on ${device} (${width}px), ${theme}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height });
@@ -99,33 +102,36 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       const strip = page.getByRole("radiogroup", { name: "Memory sections" });
       expect((await strip.boundingBox())!.height).toBeGreaterThanOrEqual(35.5);
       for (const tab of [files, vault]) await expectInsideViewport(page, tab);
-      const folderRows = page.getByRole("button", { name: /^Open folder / });
-      await expect(folderRows).toHaveCount(12);
-      for (const row of await folderRows.all()) {
+      // The first screen is the owner's real memory: core files, then only the
+      // folders that hold a page. No placeholder folder may come back.
+      const rows = page.getByTestId("memory-files-list").getByRole("button");
+      expect(await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")))).toEqual([
+        "Open memory.md", "Open identity.md", "Open soul.md", "Open folder career", "Open folder preferences",
+      ]);
+      for (const row of await rows.all()) {
         expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await expectInsideViewport(page, row);
       }
-      await expectInsideViewport(page, folderRows.first());
+      await expect(page.getByText(/One adds files|Nothing here yet/)).toHaveCount(0);
+      const memoryFile = page.getByRole("button", { name: "Open memory.md" });
+      await expect(memoryFile).toContainText(/Markdown · [\d.]+ (B|KB) · Updated/);
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`1-files-${device}-${theme}.png`), fullPage: true });
 
-      // An empty folder keeps its structure and says so.
-      await page.getByRole("button", { name: "Open folder people" }).click();
-      await page.getByRole("button", { name: "Open folder family" }).click();
-      await expect(page.getByText("Nothing here yet")).toBeVisible();
+      // Every folder shown opens onto a file.
+      await page.getByRole("button", { name: "Open folder career" }).click();
+      await expect(page.getByRole("button", { name: "Open career.md" })).toBeVisible();
       // Back and the folder path meet the 44px touch target.
       expect((await page.getByTestId("memory-files-back").boundingBox())!.height).toBeGreaterThanOrEqual(44);
       for (const crumb of await page.getByRole("navigation", { name: "Folder path" }).getByRole("button").all()) {
         expect((await crumb.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
       await page.getByRole("button", { name: "Files", exact: true }).click();
-      await expect(folderRows).toHaveCount(12);
+      await expect(memoryFile).toBeVisible();
 
-      // The memory folder lists the real files; a long name stays on one line.
-      await page.getByRole("button", { name: "Open folder memory" }).click();
-      const memoryFile = page.getByRole("button", { name: "Open memory.md" });
-      await expect(memoryFile).toContainText(/Markdown · [\d.]+ (B|KB) · Updated/);
-      await page.screenshot({ path: testInfo.outputPath(`2-memory-folder-${device}-${theme}.png`), fullPage: true });
+      // A long name stays on one line.
       await page.getByRole("button", { name: "Open folder preferences" }).click();
+      await page.screenshot({ path: testInfo.outputPath(`2-memory-folder-${device}-${theme}.png`), fullPage: true });
       const longRow = page.getByRole("button", { name: /^Open a-very-long-synthetic-page-name/ });
       await expectInsideViewport(page, longRow);
       expect((await longRow.boundingBox())!.height).toBeLessThan(110);
@@ -133,7 +139,7 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await longRow.click();
       await expect(page.locator("body")).toHaveAttribute("data-last-push", /\/one\/files\?folder=personal-wiki&doc=a-very-long/);
       await page.getByTestId("memory-files-back").click();
-      await page.getByTestId("memory-files-back").click();
+      await expect(memoryFile).toBeVisible();
 
       // The options menu sits in the top bar, holds only More, and stays on screen.
       const trigger = page.getByRole("button", { name: "Memory options" });
@@ -151,12 +157,26 @@ for (const [device, width, height] of [["iphone", 390, 844], ["ipad", 820, 1180]
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`4-more-${device}-${theme}.png`), fullPage: true });
 
-      // Vault & Secrets hosts the existing Vault list.
+      // Vault & Secrets hosts the real Vault list under this one tab strip.
       await page.goto("http://localhost/one/pkm");
       await mountBrowserFixtureModule(page, script);
       await page.getByRole("radio", { name: "Vault & Secrets" }).click();
-      await expect(page.getByTestId("synthetic-secrets")).toBeVisible();
+      const vaultList = page.getByTestId("unified-pkm-vault");
+      for (const text of ["example.test", "Synthetic card ····0000", "Synthetic API key"]) {
+        await expect(vaultList.getByText(text, { exact: true }).first()).toBeVisible();
+      }
       await expect(page.getByTestId("memory-files-tab")).toHaveCount(0);
+      await expect(page.locator('[role="tablist"], [role="radiogroup"]')).toHaveCount(1);
+      await expect(page.getByRole("tab")).toHaveCount(0);
+      const search = page.getByTestId("vault-search-input");
+      const [stripBox, searchBox, addBox] = await Promise.all([
+        strip.boundingBox(), search.boundingBox(), page.getByTestId("vault-add-secret-button").boundingBox(),
+      ]);
+      expect(searchBox!.y).toBeGreaterThanOrEqual(stripBox!.y + stripBox!.height);
+      // The strip and the search row share the same left and right edges.
+      expect(Math.abs(searchBox!.x - stripBox!.x)).toBeLessThanOrEqual(2);
+      expect(Math.abs(addBox!.x + addBox!.width - stripBox!.x - stripBox!.width)).toBeLessThanOrEqual(2);
+      for (const button of await vaultList.getByRole("button").all()) await expectInsideViewport(page, button);
       await expectNoSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`5-vault-${device}-${theme}.png`), fullPage: true });
 

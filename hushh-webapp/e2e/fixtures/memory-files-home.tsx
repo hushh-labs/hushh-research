@@ -3,6 +3,9 @@ import { SettingsGroup, SettingsRow } from "../../components/app-ui/settings-ui"
 import { TopBarRouteAccessoryHost } from "../../components/app-ui/top-bar-route-accessory";
 import { MemoryFilesHome } from "../../components/profile/memory-files-home";
 import { PkmSettingsShell } from "../../components/profile/pkm-settings-shell";
+import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
+
+publishValidatedAuthSessionPrincipal({ firebaseUid: "synthetic-owner", ownerId: "synthetic-owner", accountGeneration: 0 });
 
 // Synthetic More content: the real More is the existing Memory panel, covered
 // by its own suites. This keeps the same grouped-row grammar.

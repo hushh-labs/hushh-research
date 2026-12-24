@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  MEMORY_FOLDER_TREE,
   MemoryFilesHome,
   memoryFileEntries,
   rememberMemoryMoreView,
@@ -33,8 +32,12 @@ vi.mock("@/lib/pkm/use-memory-pages", () => ({
   useMemoryPages: () => ({ pages: memoryState.pages, loading: memoryState.loading, failed: memoryState.failed, retry: vi.fn() }),
 }));
 
+const secretsProps = vi.hoisted(() => ({ singleList: undefined as boolean | undefined }));
 vi.mock("@/components/secrets/secrets-list-group", () => ({
-  SecretsListGroup: () => <div data-testid="mock-secrets-list">Secrets list</div>,
+  SecretsListGroup: ({ singleList }: { singleList?: boolean }) => {
+    secretsProps.singleList = singleList;
+    return <div data-testid="mock-secrets-list">Secrets list</div>;
+  },
 }));
 
 function page(slug: string, folder: MemoryV2Page["folder"], body: string, updated = "2026-12-22"): MemoryV2Page {
@@ -80,65 +83,72 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("memoryFileEntries", () => {
-  it("lists every top-level folder, with memory described as what One remembers", () => {
+  it("opens on the owner's real files, then one folder per group that holds pages", () => {
     const entries = memoryFileEntries([], PAGES, CORE);
-    expect(entries.map((entry) => entry.name)).toEqual(MEMORY_FOLDER_TREE.map((node) => node.name));
-    expect(entries.every((entry) => entry.kind === "folder")).toBe(true);
-    expect(entries.find((entry) => entry.name === "memory")?.detail).toBe("Folder · What One remembers");
-  });
-
-  it("shows the real memory files and page folders inside memory", () => {
-    const entries = memoryFileEntries(["memory"], PAGES, CORE);
     expect(entries.map((entry) => `${entry.kind}:${entry.name}`)).toEqual([
-      "folder:career", "file:memory.md", "file:identity.md", "file:soul.md",
+      "file:memory.md", "file:identity.md", "file:soul.md", "folder:career",
     ]);
-    expect(entries[1]!.detail).toMatch(/^Markdown · \d+ B · Updated /);
-    expect(memoryFileEntries(["memory", "career"], PAGES, CORE)).toEqual([
+    expect(entries[0]!.detail).toMatch(/^Markdown · \d+ B · Updated /);
+    expect(entries[3]!.detail).toBe("Folder · 1 file");
+    expect(memoryFileEntries(["career"], PAGES, CORE)).toEqual([
       expect.objectContaining({ kind: "file", name: "career.md", doc: "career.md" }),
     ]);
   });
 
-  it("keeps the other folders as an empty structure", () => {
-    expect(memoryFileEntries(["people"], PAGES, CORE).map((entry) => entry.name)).toEqual(["family", "friends", "work"]);
-    expect(memoryFileEntries(["people", "family"], PAGES, CORE)).toEqual([]);
+  it("never lists a folder that holds nothing", () => {
+    const pages = [...PAGES, page("sleep", "health", "# Sleep\n\n- Eight hours.")];
+    const folders = memoryFileEntries([], pages, CORE).filter((entry) => entry.kind === "folder");
+    expect(folders.map((entry) => entry.name)).toEqual(["career", "health"]);
+    for (const folder of folders) expect(memoryFileEntries([folder.name], pages, CORE).length).toBeGreaterThan(0);
+    expect(memoryFileEntries([], [], CORE).some((entry) => entry.kind === "folder")).toBe(false);
+  });
+
+  it("returns nothing for a folder that is gone or too deep", () => {
     expect(memoryFileEntries(["unknown"], PAGES, CORE)).toEqual([]);
-    expect(memoryFileEntries(["memory", "career", "deeper"], PAGES, CORE)).toEqual([]);
+    expect(memoryFileEntries(["career", "deeper"], PAGES, CORE)).toEqual([]);
   });
 
   it("still lists the core files before memory has loaded", () => {
-    expect(memoryFileEntries(["memory"], [], CORE).map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
+    expect(memoryFileEntries([], [], CORE).map((entry) => `${entry.name}:${entry.detail}`)).toEqual([
       "memory.md:Markdown", "identity.md:Markdown", "soul.md:Markdown",
     ]);
   });
 });
 
 describe("MemoryFilesHome", () => {
-  it("opens on Files and switches to Vault & Secrets", () => {
+  it("opens on Files and switches to one Vault & Secrets list without a second tab strip", () => {
     renderHome();
     expect(screen.getByRole("radio", { name: "Files" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "Vault & Secrets" }));
     expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
+    expect(secretsProps.singleList).toBe(true);
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
   });
 
-  it("walks into folders, shows an empty state, and steps back with the app's back button", () => {
+  it("walks into a folder and steps back with the app's back button", () => {
     renderHome();
-    openFolder("people");
-    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("people");
-    openFolder("family");
-    expect(screen.getByTestId("memory-folder-empty").textContent).toContain("Nothing here yet");
+    openFolder("career");
+    expect(screen.getByRole("navigation", { name: "Folder path" }).textContent).toContain("career");
     expect(topBarBack()).toBe(true);
-    expect(screen.getByTestId("memory-entry-folder-friends")).toBeTruthy();
+    openFolder("career");
     fireEvent.click(screen.getByTestId("memory-files-back"));
-    expect(screen.getByTestId("memory-entry-folder-agents")).toBeTruthy();
+    expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
     // At the top level the back button belongs to the route again.
     expect(topBarBack()).toBe(false);
   });
 
+  it("says a folder is empty, and promises nothing, when its last page was removed", () => {
+    const ownerId = renderHome();
+    openFolder("career");
+    cleanup();
+    memoryState.pages = PAGES.filter((entry) => entry.folder !== "career");
+    render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
+    expect(screen.getByTestId("memory-folder-empty").textContent).toBe("This folder is empty");
+  });
+
   it("opens memory files in the existing Personal wiki viewer", () => {
     renderHome();
-    openFolder("memory");
     fireEvent.click(within(screen.getByTestId("memory-entry-file-memory.md")).getByRole("button"));
     expect(push).toHaveBeenCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=memory.md`);
     openFolder("career");
@@ -146,25 +156,25 @@ describe("MemoryFilesHome", () => {
     expect(push).toHaveBeenLastCalledWith(`${ROUTES.ONE_FILES}?folder=personal-wiki&doc=career.md`);
   });
 
-  it("shows loading and retry states for the memory folder only", () => {
+  it("shows the core files at once while the rest loads, and offers a retry", () => {
     memoryState.loading = true;
+    memoryState.pages = [];
     renderHome();
-    expect(screen.getByTestId("memory-entry-folder-memory")).toBeTruthy();
-    openFolder("memory");
+    expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
     expect(screen.getByText("Opening your memory…")).toBeTruthy();
+    expect(screen.queryByTestId("memory-folder-empty")).toBeNull();
     cleanup();
     memoryState.loading = false;
     memoryState.failed = true;
     renderHome();
-    openFolder("memory");
     expect(screen.getByText("Your memory couldn’t be opened.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("lists classic core files for owners without the single memory file", () => {
     memoryState.format = "v1";
     memoryState.pages = [];
     renderHome();
-    openFolder("memory");
     expect(screen.getByTestId("memory-entry-file-style.md")).toBeTruthy();
     expect(screen.getByTestId("memory-entry-file-memory.md")).toBeTruthy();
   });
@@ -192,9 +202,9 @@ describe("MemoryFilesHome", () => {
 
   it("remembers the open folder when the owner comes back", () => {
     const ownerId = renderHome();
-    openFolder("memory");
+    openFolder("career");
     cleanup();
     render(<MemoryFilesHome ownerId={ownerId} more={<div />} />);
-    expect(screen.getByTestId("memory-entry-file-soul.md")).toBeTruthy();
+    expect(screen.getByTestId("memory-entry-file-career.md")).toBeTruthy();
   });
 });
