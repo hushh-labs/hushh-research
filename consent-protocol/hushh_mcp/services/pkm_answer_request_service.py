@@ -2100,6 +2100,21 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 "requesterKeyReady": bool(row["requester_key_ready"]),
                 "deliveryRecipientKeyId": row["delivery_recipient_key_id"],
                 "deliveryRecipientKeyActive": bool(row["delivery_recipient_key_active"]),
+                # The same proof checkout and settlement require, for memory
+                # answers, sealed files and combined replies alike.
+                "answerPrepared": bool(
+                    row.get("staged_has_content")
+                    and row["delivery_recipient_key_active"]
+                    and PkmAnswerPaymentService._has_prepared_stage(
+                        {
+                            "has_content": row["staged_has_content"],
+                            "source_revisions": row["staged_revisions"],
+                            "source_kind": row.get("delivery_source_kind"),
+                            "vault_blob_ref": row["staged_vault_blob_ref"],
+                        },
+                        row,
+                    )
+                ),
             }
             # Before approval, the proposed selectors are for the owner's
             # review only. After approval, both people may see the exact

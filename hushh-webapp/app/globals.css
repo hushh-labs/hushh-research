@@ -7409,6 +7409,10 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   );
   --ambient-chrome-tail-wash: 0%;
   background-color: var(--background);
+  /* The solid part ends with the bar and its tabs. The fade skirt below stays clear, so it
+     never cuts the top off a page that starts there. */
+  padding-block-end: var(--top-fade-active);
+  background-clip: content-box;
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -8092,7 +8096,7 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
 
 @media (min-width: 768px) and (pointer: fine) {
   [data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
-    --type-input-value-size: 12px;
+    --type-input-value-size: var(--one-type-caption-size);
   }
 }
 

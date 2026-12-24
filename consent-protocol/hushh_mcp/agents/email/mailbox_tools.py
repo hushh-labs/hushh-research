@@ -176,6 +176,20 @@ def _resolve_offered_message_ids(
                     ),
                 },
             )
+        if offer.account_id_at(ordinal) not in {None, "default"}:
+            return (
+                None,
+                None,
+                None,
+                {
+                    "status": "invalid_argument",
+                    "message": (
+                        f"Email {ordinal} is in another connected mailbox. Only email in the main "
+                        "mailbox can be changed or added to To-dos from chat. Nothing was changed. Say which emails "
+                        "those are, and offer to change the rest."
+                    ),
+                },
+            )
         if msg_id not in resolved:
             resolved.append(msg_id)
     return tuple(resolved), offer.account, offer.mailbox, None
