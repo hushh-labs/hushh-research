@@ -168,7 +168,8 @@ async def _store_owner_receipts(request: Request, repo: Any, row: dict, verified
         async with asyncio.timeout(_RECEIPTS_SECONDS):
             if await resolve_serving_owner_hushh_id(owner, registry=repo) != verified.hushh_id:
                 return []
-            return await store_owner_receipts(owner, receipts)
+            stored: list[str] = await store_owner_receipts(owner, receipts)
+            return stored
     except Exception as exc:  # noqa: BLE001 - a beat never fails on a receipt
         logger.warning("pod_heartbeat.receipts_not_stored err=%s", type(exc).__name__)
         return []
