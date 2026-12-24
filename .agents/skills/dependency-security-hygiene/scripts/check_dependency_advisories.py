@@ -4,17 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import operator
 import os
 import re
 import subprocess
+import time
 import tomllib
 from functools import cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+CHECK_BUDGET_SECONDS = 30
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_REPO = "hushh-labs/hushh-research"
 UAT_SIGNING_LOCKFILES = frozenset(
@@ -26,7 +29,7 @@ UAT_SIGNING_LOCKFILES = frozenset(
 )
 
 
-def _run_capture(argv: list[str], *, timeout: int = 8) -> tuple[int, str, str]:
+def _run_capture(argv: list[str], *, timeout: float = 8) -> tuple[int, str, str]:
     env = os.environ.copy()
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"):
         env.pop(key, None)
@@ -102,22 +105,30 @@ def _manifest_index(path: str, content: str) -> dict[str, set[str]]:
     return versions
 
 
-def _version_lookup(base_sha: str):
+def _resolved_pin(manifest: str, package: str):
+    path = Path(manifest)
+    if path.name == "package.json":
+        path = path.with_name("package-lock.json")
+    elif path.name == "pyproject.toml":
+        path = path.with_name("uv.lock")
+    if path.name == "uv.lock" or path.name.startswith("requirements"):
+        package = _python_name(package)
+    return path, package
+
+
+def _version_lookup(base_sha: str, capture=None):
+    if capture is None:
+        capture = _run_capture
+
     @cache
     def read(path: str):
-        code, stdout, _ = _run_capture(["git", "show", f"{base_sha}:{path}"], timeout=5)
+        code, stdout, _ = capture(["git", "show", f"{base_sha}:{path}"], timeout=5)
         if code or not stdout:
             raise ValueError("manifest unavailable at selected commit")
         return _manifest_index(path, stdout)
 
     def lookup(manifest: str, package: str):
-        path = Path(manifest)
-        if path.name == "package.json":
-            path = path.with_name("package-lock.json")
-        elif path.name == "pyproject.toml":
-            path = path.with_name("uv.lock")
-        if path.name == "uv.lock" or path.name.startswith("requirements"):
-            package = _python_name(package)
+        path, package = _resolved_pin(manifest, package)
         if path.name not in {"package-lock.json", "uv.lock", "go.mod"} and not path.name.startswith("requirements"):
             return ()
         return tuple(sorted(read(str(path)).get(package, ())))
@@ -193,14 +204,98 @@ def _required_text(value):
     return value.strip()
 
 
-def _claims(pr, package, patch):
-    # A branch called security/* or a substring such as tar in tar-stream is not a claim.
-    return re.search(
-        rf"(?<![\w./@-]){re.escape(package)}"
-        rf"(?:@|\s+(?:from\s+v?[0-9.]+\s+)?(?:to\s+)?)"
-        rf"v?{re.escape(patch)}(?![\w./@+-])",
-        pr["title"], re.I,
-    ) is not None
+PR_INVENTORY_QUERY = """query($owner:String!,$name:String!,$base:String!,$endCursor:String){
+repository(owner:$owner,name:$name){pullRequests(first:50,after:$endCursor,states:OPEN,baseRefName:$base){
+pageInfo{hasNextPage endCursor} nodes{number headRefOid files(first:100){totalCount nodes{path}}}}}}"""
+
+
+def _pr_inventory(repo, base_ref, capture):
+    """Map each open PR to its head and changed paths, or None when the path list is cut short.
+
+    One query keeps the scan inside its budget: listing files per PR took longer
+    than 30 seconds at 65 open PRs. The base SHA GitHub records on a PR is not
+    compared, because it stays at an older Dev tip until that PR is updated.
+    """
+    owner, name = repo.split("/")
+    code, stdout, _ = capture(
+        ["gh", "api", "graphql", "--paginate", "--slurp", "-f", f"query={PR_INVENTORY_QUERY}",
+         "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"base={base_ref}"], timeout=30
+    )
+    if code:
+        raise ValueError("GitHub query failed")
+    pages = [page["data"]["repository"]["pullRequests"] for page in json.loads(stdout)]
+    if not pages or pages[-1]["pageInfo"]["hasNextPage"] is not False:
+        raise ValueError("incomplete PR inventory")
+    inventory = {}
+    for pr in (node for page in pages for node in page["nodes"]):
+        number, head, files = pr["number"], pr["headRefOid"], pr["files"]
+        if (type(number) is not int or number <= 0 or number in inventory
+                or not re.fullmatch("[a-f0-9]{40}", head) or type(files["totalCount"]) is not int):
+            raise ValueError("invalid PR inventory")
+        paths = frozenset(_required_text(row["path"]) for row in files["nodes"])
+        inventory[number] = head, paths if len(paths) == files["totalCount"] else None
+    return inventory
+
+
+def _claim_lookup(repo, base_ref, capture):
+    # Only a compatible outstanding fix needs a PR inventory. Titles are not evidence.
+    claimed = {}
+
+    @cache
+    def inventory():
+        return _pr_inventory(repo, base_ref, capture)
+
+    @cache
+    def files(number):
+        rows = _pages(repo, capture, f"pulls/{number}/files")
+        paths = {_required_text(row["filename"]): row for row in rows}
+        if len(paths) != len(rows) or len(rows) >= 3000:  # GitHub caps the files endpoint.
+            raise ValueError("incomplete PR file inventory")
+        return paths
+
+    @cache
+    def read(head, path, blob):
+        if not re.fullmatch("[a-f0-9]{40}", blob):
+            raise ValueError("invalid PR blob")
+        endpoint = f"repos/{repo}/contents/{quote(path)}?ref={head}"
+        code, out, _ = capture(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", endpoint])
+        data = out.encode()
+        if code or not data or hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != blob:
+            raise ValueError("PR file does not match pinned head")
+        return _manifest_index(path, out)
+
+    def find(manifest, package, fixes):
+        path, name = _resolved_pin(manifest, package)
+        for number, (head, paths) in inventory().items():
+            if paths is not None and str(path) not in paths:
+                continue
+            row = files(number).get(str(path))
+            if row is None:
+                continue
+            if row["status"] not in {"added", "modified", "renamed", "copied"}:
+                raise ValueError("unresolved PR manifest")
+            versions = sorted(read(head, str(path), row["sha"]).get(name, ()))
+            parsed, target, reason = _triage(versions, {fix for fix, _ in fixes})
+            if reason:
+                raise ValueError("ambiguous proposed dependency")
+            affected = {_affected(v, parse_semver(fix), constraint)
+                        for v in parsed.values() for fix, constraint in fixes}
+            if None in affected:
+                raise ValueError("ambiguous proposed range")
+            if affected == {False} and max(parsed.values()) >= parse_semver(target):
+                claimed[number] = head
+                return number, head, versions
+        return None
+
+    def verify():
+        # Only the PRs used as evidence must still be open at the same head.
+        if not claimed:
+            return
+        latest = _pr_inventory(repo, base_ref, capture)
+        if any(latest.get(number, (None,))[0] != head for number, head in claimed.items()):
+            raise ValueError("claiming PR changed during verification")
+
+    return find, verify
 
 
 def evaluate_alerts(
@@ -208,7 +303,7 @@ def evaluate_alerts(
     *,
     base_ref: str,
     version_lookup: Any,
-    open_security_prs: list[dict[str, Any]] | None = None,
+    claim_lookup=None,
 ) -> dict[str, Any]:
     grouped = {}
     seen_numbers = set()
@@ -264,20 +359,22 @@ def evaluate_alerts(
         }
         if reason:
             record["reason"] = reason
-        if decision == "non_breaking_companion_pr":
-            match = next((p for p in open_security_prs or [] if _claims(p, pkg, patch)), None)
+        if decision == "non_breaking_companion_pr" and claim_lookup is not None:
+            match = claim_lookup(manifest, pkg, fixes)
             if match:
                 decision = "claimed_by_open_pr"
-                record["claimed_by_pr"] = match.get("url") or match["number"]
+                number, head, proposed = match
+                record.update(claimed_by_pr=number, claimed_head=head, proposed_versions=proposed)
         report[decision].append(record)
     if report["non_breaking_companion_pr"] or report["breaking_project_79_issue"]:
         report["status"] = "action_recommended"
     return report
 
 
-def _pages(repo: str, endpoint: str):
-    code, stdout, _ = _run_capture(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{endpoint}&per_page=100"], timeout=30
+def _pages(repo: str, capture, endpoint: str):
+    separator = "&" if "?" in endpoint else "?"
+    code, stdout, _ = capture(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{endpoint}{separator}per_page=100"], timeout=30
     )
     if code:
         raise ValueError("GitHub query failed")
@@ -289,31 +386,45 @@ def _pages(repo: str, endpoint: str):
 
 def run_check(*, repo: str, base_ref: str, base_sha: str | None = None) -> dict[str, Any]:
     clean_ref = base_ref.removeprefix("refs/heads/").removeprefix("origin/")
+    # Bound the whole snapshot, including all PRs and the final freshness check.
+    deadline = time.monotonic() + CHECK_BUDGET_SECONDS
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    def capture(argv, *, timeout=8):
+        result = _run_capture(argv, timeout=min(timeout, remaining()))
+        remaining()  # Discard a late response even if the command succeeded.
+        return result
+
     try:
         if base_sha and not re.fullmatch("[a-f0-9]{40}", base_sha):
             raise ValueError("expected full SHA")
         ref = base_sha or f"origin/{clean_ref}"
-        code, out, _ = _run_capture(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
+        code, out, _ = capture(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
         sha = out.strip()
         if code or not re.fullmatch("[a-f0-9]{40}", sha) or (base_sha and sha != base_sha):
             raise ValueError("unresolved target")
-        alerts = _pages(repo, "dependabot/alerts?state=open")
-        prs = _pages(repo, f"pulls?state=open&base={quote(clean_ref, safe='')}") if alerts else []
-        for pr in prs:
-            _required_text(pr["title"])
-            if type(pr["number"]) is not int or pr["number"] <= 0:
-                raise ValueError("invalid PR number")
-            pr["url"] = _required_text(pr["html_url"])
-        report = evaluate_alerts(alerts, base_ref=clean_ref, version_lookup=_version_lookup(sha), open_security_prs=prs)
+        alerts = _pages(repo, capture, "dependabot/alerts?state=open")
+        find, verify = _claim_lookup(repo, clean_ref, capture)
+        report = evaluate_alerts(alerts, base_ref=clean_ref, version_lookup=_version_lookup(sha, capture), claim_lookup=find)
+        verify()
+        remaining()
         return {**report, "base_sha": sha}
+    except TimeoutError:
+        reason = f"Advisory check exceeded its {CHECK_BUDGET_SECONDS}s total time budget."
     except (ValueError, TypeError, KeyError, AttributeError):
-        return {
-            "status": "unavailable",
-            "base_ref": clean_ref,
-            "reason": "Target commit, advisory pages, PR inventory or dependency manifest unavailable or malformed.",
-            "non_breaking_companion_pr": [],
-            "breaking_project_79_issue": [],
-        }
+        reason = "Target commit, advisory pages, PR inventory or dependency manifest unavailable or malformed."
+    return {
+        "status": "unavailable",
+        "base_ref": clean_ref,
+        "reason": reason,
+        "non_breaking_companion_pr": [],
+        "breaking_project_79_issue": [],
+    }
 
 
 def _format_text(report: dict[str, Any]) -> str:
