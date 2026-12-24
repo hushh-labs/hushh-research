@@ -3,13 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
+  aliasPersistedChatGoalCardServerId,
+  clearAllPersistedChatGoalCards,
   clearPersistedChatGoalCardsForOwner,
   findLatestPreparedChatGoalCard,
+  findLatestPreparedChatGoalCardAsync,
   persistChatGoalCard,
   readPersistedChatGoalCards,
   updatePersistedChatGoalCardState,
 } from "@/lib/goals/chat-goal-card-persistence";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
+import { resetEncryptedOwnerUiCacheForTests } from "@/lib/storage/encrypted-owner-ui-cache";
 
 const SAMPLE_PROPOSAL: GoalChatProposal = {
   plan: {
@@ -21,23 +25,30 @@ const SAMPLE_PROPOSAL: GoalChatProposal = {
   },
 };
 
+const TEST_VAULT_KEY = "a".repeat(64);
+
 describe("chat goal card persistence (BUG-009)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    clearPersistedChatGoalCardsForOwner("user-1");
-    clearPersistedChatGoalCardsForOwner("user-2");
+    clearAllPersistedChatGoalCards();
+    resetEncryptedOwnerUiCacheForTests();
     window.sessionStorage.clear();
   });
 
-  it("persists and restores a prepared goal card across reload for the same owner and conversation", () => {
-    persistChatGoalCard({
-      ownerId: "user-1",
-      conversationId: "conv-1",
-      assistantId: "msg-1",
-      draftId: "draft-1",
-      proposal: SAMPLE_PROPOSAL,
-      state: "prepared",
-    });
+  it("keeps plaintext out of sessionStorage and restores prepared goal cards for the same owner and conversation", () => {
+    persistChatGoalCard(
+      {
+        ownerId: "user-1",
+        conversationId: "conv-1",
+        assistantId: "msg-1",
+        draftId: "draft-1",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+
+    expect(window.sessionStorage.length).toBe(0);
 
     const restored = findLatestPreparedChatGoalCard(
       "user-1",
@@ -48,6 +59,48 @@ describe("chat goal card persistence (BUG-009)", () => {
     expect(restored?.assistantId).toBe("msg-1");
     expect(restored?.draftId).toBe("draft-1");
     expect(restored?.state).toBe("prepared");
+  });
+
+  it("returns null when validAssistantIds is empty and rejects malformed proposals or non-finite updatedAt", () => {
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-1",
+      draftId: "draft-1",
+      proposal: SAMPLE_PROPOSAL,
+      state: "prepared",
+    });
+
+    // Must never bypass filtering when validAssistantIds is an empty Set
+    expect(findLatestPreparedChatGoalCard("user-1", "conv-1", new Set())).toBeNull();
+
+    // Malformed proposal shapes are rejected
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-bad",
+      draftId: "draft-bad",
+      proposal: {} as GoalChatProposal,
+      state: "prepared",
+    });
+    expect(
+      readPersistedChatGoalCards("user-1", "conv-1").some((c) => c.assistantId === "msg-bad"),
+    ).toBe(false);
+
+    // Non-finite updatedAt is rejected on read
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Number.NaN);
+    persistChatGoalCard({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "msg-nan",
+      draftId: "draft-nan",
+      proposal: SAMPLE_PROPOSAL,
+      state: "prepared",
+    });
+    nowSpy.mockRestore();
+    expect(
+      readPersistedChatGoalCards("user-1", "conv-1").some((c) => c.assistantId === "msg-nan"),
+    ).toBe(false);
   });
 
   it("isolates persisted goal cards by owner and conversation", () => {
@@ -65,6 +118,51 @@ describe("chat goal card persistence (BUG-009)", () => {
     ).toBeNull();
     expect(
       findLatestPreparedChatGoalCard("user-1", "conv-2", new Set(["msg-1"])),
+    ).toBeNull();
+  });
+
+  it("aliases ephemeral assistant IDs to serverMessageId for reload restore", async () => {
+    persistChatGoalCard(
+      {
+        ownerId: "user-1",
+        conversationId: "conv-1",
+        assistantId: "local-msg-1",
+        draftId: "draft-1",
+        proposal: SAMPLE_PROPOSAL,
+        state: "prepared",
+      },
+      { vaultKey: TEST_VAULT_KEY },
+    );
+
+    aliasPersistedChatGoalCardServerId({
+      ownerId: "user-1",
+      conversationId: "conv-1",
+      assistantId: "local-msg-1",
+      serverMessageId: "srv-uuid-1",
+      vaultKey: TEST_VAULT_KEY,
+    });
+
+    expect(
+      findLatestPreparedChatGoalCard("user-1", "conv-1", new Set(["local-msg-1"])),
+    ).toBeNull();
+    expect(
+      findLatestPreparedChatGoalCard("user-1", "conv-1", new Set(["srv-uuid-1"]))?.draftId,
+    ).toBe("draft-1");
+    expect(
+      await findLatestPreparedChatGoalCardAsync(
+        "user-1",
+        "conv-1",
+        null,
+        new Set(["srv-uuid-1"]),
+      ),
+    ).toBeNull();
+    expect(
+      await findLatestPreparedChatGoalCardAsync(
+        "user-1",
+        "conv-1",
+        TEST_VAULT_KEY,
+        new Set(),
+      ),
     ).toBeNull();
   });
 
@@ -113,7 +211,10 @@ describe("chat goal card persistence (BUG-009)", () => {
     expect(stored.find((entry) => entry.assistantId === "msg-2")?.receiptGoalId).toBe("goal-42");
   });
 
-  it("clears only the signed-out or locked owner's persisted goal cards", () => {
+  it("clears owner-scoped cards and sweeps legacy sessionStorage keys on sign-out without userId", () => {
+    window.sessionStorage.setItem("hushh:one:chat-goal-cards:v1:user-1", "legacy-plaintext");
+    window.sessionStorage.setItem("hushh:one:chat-goal-cards:v1:user-2", "legacy-plaintext-2");
+
     persistChatGoalCard({
       ownerId: "user-1",
       conversationId: "conv-1",
@@ -133,21 +234,13 @@ describe("chat goal card persistence (BUG-009)", () => {
 
     clearPersistedChatGoalCardsForOwner("user-1");
     expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
+    expect(window.sessionStorage.getItem("hushh:one:chat-goal-cards:v1:user-1")).toBeNull();
     expect(readPersistedChatGoalCards("user-2", "conv-1")).toHaveLength(1);
 
-    persistChatGoalCard({
-      ownerId: "user-1",
-      conversationId: "conv-1",
-      assistantId: "msg-3",
-      draftId: "draft-3",
-      proposal: SAMPLE_PROPOSAL,
-      state: "prepared",
-    });
-
-    CacheSyncService.onAuthSignedOut("user-1");
-    expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
-    expect(readPersistedChatGoalCards("user-2", "conv-1")).toHaveLength(1);
-    expect(readPersistedChatGoalCards("user-2", "conv-1")[0]?.assistantId).toBe("msg-2");
+    // Fallback sign-out without userId clears all owners and legacy keys
+    CacheSyncService.onAuthSignedOut();
+    expect(readPersistedChatGoalCards("user-2", "conv-1")).toEqual([]);
+    expect(window.sessionStorage.getItem("hushh:one:chat-goal-cards:v1:user-2")).toBeNull();
   });
 
   it("does not throw when sessionStorage getter is restricted", () => {
@@ -160,6 +253,7 @@ describe("chat goal card persistence (BUG-009)", () => {
     });
     try {
       expect(() => clearPersistedChatGoalCardsForOwner("user-1")).not.toThrow();
+      expect(() => clearAllPersistedChatGoalCards()).not.toThrow();
       expect(() =>
         persistChatGoalCard({
           ownerId: "user-1",
@@ -170,7 +264,7 @@ describe("chat goal card persistence (BUG-009)", () => {
           state: "prepared",
         }),
       ).not.toThrow();
-      expect(readPersistedChatGoalCards("user-1", "conv-1")).toEqual([]);
+      expect(readPersistedChatGoalCards("user-1", "conv-1")).toHaveLength(1);
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(window, "sessionStorage", originalDescriptor);

@@ -565,15 +565,17 @@ export function WorkspaceConnectorSetupCard({
   if (experience.provider === "custom") return <CustomConnectorsCard experience={experience} onOpenConnections={openConnections} />;
   if (experience.provider === "plaid") return <PlaidConnectorChatCard onOpenConnections={openConnections} allowAction={allowAction} />;
   if (experience.provider === "stripe") return <StripeConnectorChatCard onOpenConnections={openConnections} allowAction={allowAction} />;
-  return <GoogleConnectorSetupCard experience={experience} onOpenConnections={openConnections} />;
+  return <GoogleConnectorSetupCard experience={experience} onOpenConnections={openConnections} allowAction={allowAction} />;
 }
 
 function GoogleConnectorSetupCard({
   experience,
   onOpenConnections,
+  allowAction = true,
 }: {
   experience: WorkspaceConnectorSetupExperience;
   onOpenConnections?: (provider: WorkspaceConnectorProvider, trigger: HTMLButtonElement) => void;
+  allowAction?: boolean;
 }) {
   const label = getConnectorAdapter(experience.provider).label;
   const live = useLiveConnection(experience.provider);
@@ -603,7 +605,7 @@ function GoogleConnectorSetupCard({
               {`Signing in to ${label}…`}
             </p>
           </div>
-          {connectingCtx?.cancelConnect ? (
+          {allowAction && connectingCtx?.cancelConnect ? (
             <Button
               type="button"
               variant="muted"
@@ -655,8 +657,9 @@ function GoogleConnectorSetupCard({
                 data-connector-action="continue"
                 onClick={(event) => {
                   if (continuation) {
+                    const base = getConnectorAdapter(experience.provider).buildContinuation();
                     continuation.continueAfterConnectorSync(
-                      getConnectorAdapter(experience.provider).buildContinuation(),
+                      isGmail || isCalendar ? { ...base, prompt: connectedActionLabel } : base,
                     );
                   } else {
                     onOpenConnections(experience.provider, event.currentTarget);
@@ -1231,7 +1234,17 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
   return <ConnectorCardShell
     ariaLabel="Gmail connection"
     brand="gmail"
-    title={connected ? `Gmail connected${accounts[0]?.email ? ` · ${accounts[0].email}` : ""}` : `Gmail · ${gmailState}`}
+    title={
+      connected
+        ? `Gmail connected${
+            accounts[0]?.email
+              ? ` · ${accounts[0].email}${accounts.length > 1 ? ` +${accounts.length - 1}` : ""}`
+              : accounts.length > 1
+                ? ` · ${accounts.length} accounts`
+                : ""
+          }`
+        : `Gmail · ${gmailState}`
+    }
     detail={
       accountMessage ||
       (!connected
@@ -1249,9 +1262,10 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
                 disabled={busy || addingAccount || !user}
                 onClick={(event) => {
                   if (continuation) {
-                    continuation.continueAfterConnectorSync(
-                      getConnectorAdapter("gmail").buildContinuation(),
-                    );
+                    continuation.continueAfterConnectorSync({
+                      ...getConnectorAdapter("gmail").buildContinuation(),
+                      prompt: "What mails need me?",
+                    });
                   } else {
                     onOpenConnections?.("gmail", event.currentTarget);
                   }

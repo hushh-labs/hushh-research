@@ -131,6 +131,7 @@ export function getPostSetupCuratedPrompts(
     "Share my location with family",
   ];
   for (const fallback of defaults) {
+    if (normalized.has("gmail") && fallback === "Connect my mail") continue;
     pushUnique(fallback);
   }
   return selected;

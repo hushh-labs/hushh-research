@@ -202,8 +202,10 @@ describe("ChatListExportBar and AgentBubble integration", () => {
 
   it("hides export bar on scope answers and when previousUserPrompt did not ask to export (BUG-005)", () => {
     expect(isExportExplicitlyRequested("Where can you help me?")).toBe(false);
+    expect(isExportExplicitlyRequested("Find my PDF receipts")).toBe(false);
     expect(isExportExplicitlyRequested("Export this list as PDF")).toBe(true);
     expect(isExportExplicitlyRequested("Give me a CSV sheet of these")).toBe(true);
+    expect(isExportExplicitlyRequested("Download as CSV")).toBe(true);
 
     const scopeAnswer = `I am One, your personal assistant. Everything below is included in your subscription.
 

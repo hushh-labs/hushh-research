@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALL_WELCOME_PROMPTS,
+  getPostSetupCuratedPrompts,
   getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
@@ -49,5 +50,11 @@ describe("agent welcome prompts", () => {
       expect(text).not.toContain(unsupported);
     }
     expect(ALL_WELCOME_PROMPTS.join("\n")).not.toMatch(/[—–]/);
+  });
+
+  it("does not suggest Connect my mail when Gmail is already connected", () => {
+    const prompts = getPostSetupCuratedPrompts(["gmail"]);
+    expect(prompts).toContain("Which emails need a reply?");
+    expect(prompts).not.toContain("Connect my mail");
   });
 });
