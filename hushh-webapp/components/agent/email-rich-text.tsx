@@ -17,7 +17,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EMAIL_BLOCK_STYLES, emailHtmlToText } from "@/lib/mail/email-html";
+import { deliverableEmailHtml, EMAIL_BLOCK_STYLES, emailHtmlToText } from "@/lib/mail/email-html";
 import { cn } from "@/lib/utils";
 
 type RichEmailComposerProps = {
@@ -484,7 +484,7 @@ export function EmailRichTextComposer({
     const targetHtml = initialVerbatimValueRef.current !== null && value === initialVerbatimValueRef.current
       ? verbatimEmailHtmlFromText(value)
       : value.trim().startsWith("<") && value.includes(">")
-        ? value
+        ? deliverableEmailHtml(value) // Shown as it will be sent, with only the markup email allows.
         : richEmailHtmlFromMarkdown(value);
 
     if (editorRef.current.innerHTML !== targetHtml) {
