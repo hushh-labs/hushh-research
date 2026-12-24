@@ -151,6 +151,8 @@ export default defineConfig({
         /mobile-overlay-safe-area\.layout\.spec\.ts/,
         // The shared voice/text dock and keyboard clearance ship in WKWebView.
         /bottom-chrome-width\.layout\.spec\.ts/,
+        // workspace-column: header, page and dock edges on every One screen.
+        /workspace-column\.layout\.spec\.ts/,
         /connect-page-grid\.layout\.spec\.ts/,
         /first-connect-insights\.layout\.spec\.ts/,
         /chat-onboarding\.layout\.spec\.ts/,
