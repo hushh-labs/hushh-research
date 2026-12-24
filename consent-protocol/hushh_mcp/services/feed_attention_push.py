@@ -93,6 +93,8 @@ def feed_attention_enabled() -> bool:
         return False
     if os.getenv("HUSHH_DARK_STAGE_REVISION", "").strip().lower() in {"1", "true", "yes", "on"}:
         return False
+    if os.getenv("HUSHH_TRAFFIC_POSTURE", "").strip().lower() == "stage_dark":
+        return False
     return os.getenv(ENABLE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 

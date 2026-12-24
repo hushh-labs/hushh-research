@@ -409,8 +409,8 @@ def _deliver(db, event: dict) -> str:
     )
 
     user = event["recipient_user_id"]
-    if event["source_kind"] == NOTICE_KIND and background_push_disabled():
-        return "suppressed"
+    if background_push_disabled():
+        return "deferred"
     if event["source_kind"] == "calendar_email_followup":
         freshness = _followup_freshness(event)
         if freshness != "ready":
@@ -597,6 +597,11 @@ def _followup_freshness(event: dict) -> str:
 
 
 def dispatch_system_pushes(db=None) -> int:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    # Short-circuit before leasing or modifying any shared-DB outbox rows on dark-stage revisions.
+    if background_push_disabled():
+        return 0
     db = db or get_db()
     processed = 0
     with db.engine.begin() as conn:
@@ -663,6 +668,11 @@ def wake_system_push_worker() -> None:
 
 
 async def run_system_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("system_push.worker_disabled dark_stage_or_disabled=true")
+        return
     global _wakeup
     _wakeup = asyncio.Event()
     while True:

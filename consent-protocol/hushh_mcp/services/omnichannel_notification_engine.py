@@ -210,8 +210,10 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
 
 
 def background_push_disabled() -> bool:
-    return _env_truthy("ONE_BACKGROUND_PUSH_DISABLED", default=False) or _env_truthy(
-        "HUSHH_DARK_STAGE_REVISION", default=False
+    return (
+        _env_truthy("ONE_BACKGROUND_PUSH_DISABLED", default=False)
+        or _env_truthy("HUSHH_DARK_STAGE_REVISION", default=False)
+        or str(os.getenv("HUSHH_TRAFFIC_POSTURE") or "").strip().lower() == "stage_dark"
     )
 
 
