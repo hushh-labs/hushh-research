@@ -52,6 +52,11 @@ from hushh_mcp.one_adk.multimodal_attachments import CHAT_MESSAGE_MAX_CHARS
 from hushh_mcp.runtime_settings import pod_mode, pod_turn_enabled
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
+from hushh_mcp.services.pod_subject_work import (
+    SubjectRevoked,
+    ends_on_revoke,
+    run_until_revoked,
+)
 from hushh_mcp.services.puppy_placement import puppy_runtime_matches
 
 logger = logging.getLogger(__name__)
@@ -956,7 +961,14 @@ async def pod_turn_route(
 
         if bearer(authorization):
             authority, claims = _direct_turn_session(authorization)
-            return await _run_direct_turn(payload, authorization, authority, claims)
+            try:
+                answer: dict = await run_until_revoked(
+                    str(claims.get("subject_id") or ""),
+                    _run_direct_turn(payload, authorization, authority, claims),
+                )
+                return answer
+            except SubjectRevoked:
+                raise HTTPException(status_code=403, detail="pod session ended") from None
     from hushh_mcp.services.pod_files.library import FilesRefused  # noqa: PLC0415
     from hushh_mcp.services.pod_files.runtime import files_access  # noqa: PLC0415
     from hushh_mcp.services.pod_role import require_serving_role  # noqa: PLC0415
@@ -1138,14 +1150,15 @@ async def pod_turn_stream_route(
         payload = payload.model_copy(update={"history": saved.history()})
 
     async def turn(on_token: Callable[[str], Awaitable[None]]) -> dict[str, Any]:
-        return await _run_direct_turn(
-            payload,
-            authorization,
-            authority,
-            claims,
-            on_token=on_token,
-            **({"saved": saved} if saved is not None else {}),
-        )
+        with ends_on_revoke(str(claims.get("subject_id") or "")):
+            return await _run_direct_turn(
+                payload,
+                authorization,
+                authority,
+                claims,
+                on_token=on_token,
+                **({"saved": saved} if saved is not None else {}),
+            )
 
     return StreamingResponse(
         stream_turn_events(

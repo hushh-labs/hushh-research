@@ -18,7 +18,10 @@ import { OneLocationStateResource } from "@/lib/one-location/one-location-state-
 import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { runMarketplaceDeliverySweep } from "@/lib/one-marketplace/delivery-sweep";
 import { warmAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
-import { warmAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import {
+  pendingAgentChatHistoryWarmup,
+  warmAgentChatHistoryCache,
+} from "@/lib/agent/agent-chat-history-cache";
 import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
 import { ensureSharedToAceMigration } from "@/lib/services/shared-to-ace-migration-service";
 import { warmGeminiRuntimeConnection } from "@/lib/connections/gemini-runtime-configuration";
@@ -227,6 +230,77 @@ export async function settleWithConcurrency<
   return results as {
     [K in keyof T]: PromiseSettledResult<Awaited<ReturnType<T[K]>>>;
   };
+}
+
+// VaultProvider already reserved the chat list. Give it a bounded head start,
+// then space out launches even on browsers that suspend animation frames.
+const CHAT_HISTORY_HEAD_START_MS = 2_000;
+const CHAT_WARM_STEP_MS = 200;
+
+function waitForChatWarmStep(delayMs: number, pending?: Promise<unknown>) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      release();
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    const release = subscribeVaultSessionEpoch(finish);
+    pending?.then(finish, finish);
+  });
+}
+
+async function warmAgentResources(
+  owner: { userId: string; vaultKey: string; vaultOwnerToken: string },
+  priority: WarmPriority,
+  epoch: number,
+): Promise<boolean> {
+  const chat = priority === "chat";
+  if (chat) {
+    const history = pendingAgentChatHistoryWarmup(owner.userId);
+    if (history) await waitForChatWarmStep(CHAT_HISTORY_HEAD_START_MS, history);
+    if (!isVaultSessionEpochCurrent(epoch)) return false;
+    await waitForChatWarmStep(CHAT_WARM_STEP_MS);
+    if (!isVaultSessionEpochCurrent(epoch)) return false;
+  }
+
+  const context = warmAgentPkmContext(owner)
+    .then(() => true)
+    .catch((error) => {
+      console.warn("[UnlockWarmOrchestrator] Agent context warm-up failed:", error);
+      return false;
+    });
+  if (chat) {
+    await waitForChatWarmStep(CHAT_WARM_STEP_MS);
+    if (!isVaultSessionEpochCurrent(epoch)) return false;
+  }
+  const runtime = priority === "pkm"
+    ? undefined
+    : warmGeminiRuntimeConnection(owner).catch((error) => {
+        console.warn("[UnlockWarmOrchestrator] Runtime configuration warm-up failed:", error);
+      });
+  if (chat) {
+    await waitForChatWarmStep(CHAT_WARM_STEP_MS);
+    if (!isVaultSessionEpochCurrent(epoch)) return false;
+  }
+  const migration = ensureSharedToAceMigration(owner).catch(() => undefined);
+  if (chat) {
+    await waitForChatWarmStep(CHAT_WARM_STEP_MS);
+    if (!isVaultSessionEpochCurrent(epoch)) return false;
+  }
+  if (priority !== "pkm") {
+    void prewarmPrivateGoogleConnectorStatuses(owner.userId, epoch);
+  }
+  // A successful chat import already invalidates the workspace's history.
+  if (priority !== "pkm" && !chat) {
+    await migration.then(() => warmAgentChatHistoryCache(owner)).catch((error) => {
+      console.warn("[UnlockWarmOrchestrator] Agent history warm-up failed:", error);
+    });
+  } else if (chat) {
+    await migration;
+  }
+  await runtime;
+  return context;
 }
 
 export class UnlockWarmOrchestrator {
@@ -446,7 +520,9 @@ export class UnlockWarmOrchestrator {
     this.queueLocationRecipientKeyBootstrap(params);
     const warmPriority = resolveWarmPriority(params.routePath);
     const tokenSignature = params.vaultOwnerToken.slice(0, 24);
-    const signature = `${params.userId}:${tokenSignature}:${warmPriority}`;
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const signature = `${params.userId}:${tokenSignature}:${warmPriority}` +
+      (warmPriority === "chat" ? `:${vaultEpoch}` : "");
     const now = Date.now();
 
     const recent = this.recentResultBySignature.get(signature);
@@ -459,8 +535,9 @@ export class UnlockWarmOrchestrator {
       return existing;
     }
 
-    const promise = this.runInternal(params)
+    const promise = this.runInternal(params, vaultEpoch)
       .then((result) => {
+        if (warmPriority === "chat" && !isVaultSessionEpochCurrent(vaultEpoch)) return result;
         this.recentResultBySignature.set(signature, {
           completedAt: Date.now(),
           result,
@@ -486,7 +563,7 @@ export class UnlockWarmOrchestrator {
     vaultOwnerToken: string;
     routePath?: string;
     firebaseIdToken?: string;
-  }): Promise<UnlockWarmResult> {
+  }, vaultEpoch: number): Promise<UnlockWarmResult> {
     const startedAtMs = nowMs();
     const cache = CacheService.getInstance();
     const warmPriority = resolveWarmPriority(params.routePath);
@@ -530,7 +607,8 @@ export class UnlockWarmOrchestrator {
         ? "Refreshing advisor workspace summaries"
         : null,
     ].filter((item): item is string => typeof item === "string");
-    const taskId = `${UNLOCK_WARM_TASK_KIND}_${params.userId}_${warmPriority}`;
+    const taskId = `${UNLOCK_WARM_TASK_KIND}_${params.userId}_${warmPriority}` +
+      (warmPriority === "chat" ? `_${vaultEpoch}` : "");
     AppBackgroundTaskService.startTask({
       taskId,
       userId: params.userId,
@@ -559,63 +637,15 @@ export class UnlockWarmOrchestrator {
         locationStateWarmed: false,
         agentContextWarmed: false,
       };
-      // This entire orchestrator is already detached from the unlock UI. Start
-      // One's redacted, process-memory-only working set immediately and let the
-      // remaining route warmups continue in parallel.
-      const agentContextWarmPromise = warmAgentPkmContext({
-        userId: params.userId,
-        vaultKey: params.vaultKey,
-        vaultOwnerToken: params.vaultOwnerToken,
-      })
-        .then(() => true)
-        .catch((error) => {
-          console.warn(
-            "[UnlockWarmOrchestrator] Agent context warm-up failed:",
-            error,
-          );
-          return false;
-        });
-      const runtimeConfigurationWarmPromise =
-        warmPriority === "pkm"
-          ? Promise.resolve()
-          : warmGeminiRuntimeConnection({
-              userId: params.userId,
-              vaultKey: params.vaultKey,
-              vaultOwnerToken: params.vaultOwnerToken,
-            }).catch((error) => {
-              console.warn(
-                "[UnlockWarmOrchestrator] Runtime configuration warm-up failed:",
-                error,
-              );
-            });
-      const sharedToAceMigrationPromise = ensureSharedToAceMigration({
-        userId: params.userId,
-        vaultKey: params.vaultKey,
-        vaultOwnerToken: params.vaultOwnerToken,
-      }).catch(() => undefined);
-      // Quietly prewarm non-secret private Google connector status metadata so
-      // opening Profile > Connectors renders immediately without "Checking connection…".
-      if (warmPriority !== "pkm") {
-        void prewarmPrivateGoogleConnectorStatuses(
-          params.userId,
-          snapshotVaultSessionEpoch(),
-        );
-      }
-      const agentHistoryWarmPromise =
-        warmPriority === "pkm"
-          ? Promise.resolve()
-          : sharedToAceMigrationPromise.then(() =>
-              warmAgentChatHistoryCache({
-                userId: params.userId,
-                vaultOwnerToken: params.vaultOwnerToken,
-                vaultKey: params.vaultKey,
-              }),
-            ).catch((error) => {
-              console.warn(
-                "[UnlockWarmOrchestrator] Agent history warm-up failed:",
-                error,
-              );
-            });
+      const agentWarmup = warmAgentResources(
+        {
+          userId: params.userId,
+          vaultKey: params.vaultKey,
+          vaultOwnerToken: params.vaultOwnerToken,
+        },
+        warmPriority,
+        vaultEpoch,
+      );
       let symbols: string[] = [];
       let prewarmedFinancialDomain: Record<string, unknown> | null = null;
       let financialHydrated = false;
@@ -955,11 +985,11 @@ export class UnlockWarmOrchestrator {
         this.queueConsentExportRefresh(params);
       }
 
-      [result.agentContextWarmed] = await Promise.all([
-        agentContextWarmPromise,
-        runtimeConfigurationWarmPromise.then(() => undefined),
-        agentHistoryWarmPromise.then(() => undefined),
-      ]);
+      result.agentContextWarmed = await agentWarmup;
+      if (warmPriority === "chat" && !isVaultSessionEpochCurrent(vaultEpoch)) {
+        AppBackgroundTaskService.dismissTask(taskId);
+        return result;
+      }
 
       const durationMs = Math.max(0, Math.round(nowMs() - startedAtMs));
       trackEvent("startup_readiness_warmup_completed", {

@@ -1250,7 +1250,7 @@ export default function RiaOnboardingPage({
           errorCode={null}
           errorMessage={null}
         />
-        <FullscreenFlowShell width="reading" className="px-0">
+        <FullscreenFlowShell width="agent" className="px-0">
           <div
             className="flex min-h-[40vh] items-center justify-center"
             data-ria-onboarding-gate="pending"
@@ -1272,7 +1272,7 @@ export default function RiaOnboardingPage({
         errorCode={error ? "ria_onboarding" : null}
         errorMessage={error}
       />
-      <FullscreenFlowShell width="reading" className="px-0">
+      <FullscreenFlowShell width="agent" className="px-0">
         <RiaOnboardingJourney showIntro={currentStep.id === "welcome"}>
           <OnboardingShell
             currentStepIndex={currentStepIndex}

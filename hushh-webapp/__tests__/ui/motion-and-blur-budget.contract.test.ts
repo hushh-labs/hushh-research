@@ -15,7 +15,7 @@ describe("120fps blur budget, unified motion physics, dock symmetry, and icon co
     expect(css).toContain("--motion-curve-exit: cubic-bezier(0.32, 0.72, 0, 1);");
     expect(css).toContain("--motion-popover-enter-duration: 150ms;");
     expect(css).toContain("--motion-popover-exit-duration: 110ms;");
-    expect(css).toContain("--motion-stack-duration: 220ms;");
+    expect(css).not.toContain("--motion-stack-");
     expect(css).toContain("--motion-sheet-enter-duration: 240ms;");
     expect(css).toContain("--motion-sheet-exit-duration: 190ms;");
     expect(css).toContain("--motion-side-pane-enter-duration: 240ms;");
@@ -52,7 +52,13 @@ describe("120fps blur budget, unified motion physics, dock symmetry, and icon co
       expect(read(file), file).toContain("--morphy-spring-route-pop-duration");
       expect(read(file), file).not.toContain("cubic-bezier(");
     }
-    expect(read("components/agent/agent-chat-workspace.tsx")).toContain("--motion-stack-duration");
+    const chat = read("components/agent/agent-chat-workspace.tsx");
+    expect(chat).not.toContain("--motion-stack-");
+    for (const token of ["push-duration", "push-ease", "pop-duration", "pop-ease"]) {
+      expect(chat).toContain(`--morphy-spring-route-${token}`);
+    }
+    // Both the One and the Puppy One layer read the shared entry.
+    expect(chat.match(/AGENT_SURFACE_MOTION\[agentSurface\]/g)).toHaveLength(2);
   });
 
   it("keeps the voice wave orb on the left across OneVoiceControl, CommandAgentBar, and Chat composer", () => {

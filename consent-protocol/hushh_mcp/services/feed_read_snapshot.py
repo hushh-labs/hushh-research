@@ -39,7 +39,8 @@ def guarded_acknowledgment_sql(*, clear: bool, protected_incident: str = "FALSE"
     update = f"""UPDATE feed_events item SET {assignment} FROM observed,valid
       WHERE valid.matches AND item.user_id=:user_id AND item.id=observed.id
         AND {row_version_sql("item")}=observed.version
-        AND (CAST(:through_time AS timestamptz) IS NULL OR item.created_at<=:through_time)"""  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
+        AND (CAST(:through_time AS timestamptz) IS NULL OR item.created_at<=:through_time
+          OR item.id=ANY(CAST(:surfacing_ids AS BIGINT[])))"""  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
     if clear and protected_incident != "FALSE":
         return (
             prefix

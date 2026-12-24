@@ -808,16 +808,6 @@ function FeedPageSession({
         setActivityDetail({ owner: userId, generation: sessionGeneration, item });
         return;
       }
-      const destination=presentFeedItem(item);
-      if(destination.exactDestination && destination.href) {
-        if(searchingActivityRef.current)armFeedSearchReturn(feedResultHref(destination.href));
-        router.push(searchingActivityRef.current ? feedResultHref(destination.href) : destination.href);return;
-      }
-      if (item.event_type === "location_circle_message") {
-        const view = presentFeedItem(item);
-        if (view.exactDestination === "conversation" && view.href) router.push(view.href);
-        return;
-      }
       const requestId = item.metadata?.request_id;
       if (item.event_type === "document_share_files_sent" && typeof requestId === "string") {
         const label = item.metadata?.counterpart_label;
@@ -827,6 +817,16 @@ function FeedPageSession({
           recipientLabel: typeof label === "string" && label.trim() ? label : null,
           sharedCount: Number.isSafeInteger(count) && count > 0 ? count : 0,
         });
+        return;
+      }
+      const destination=presentFeedItem(item);
+      if(destination.exactDestination && destination.href) {
+        if(searchingActivityRef.current)armFeedSearchReturn(feedResultHref(destination.href));
+        router.push(searchingActivityRef.current ? feedResultHref(destination.href) : destination.href);return;
+      }
+      if (item.event_type === "location_circle_message") {
+        const view = presentFeedItem(item);
+        if (view.exactDestination === "conversation" && view.href) router.push(view.href);
         return;
       }
       if (userId) setActivityDetail({ owner: userId, generation: sessionGeneration, item });
@@ -994,15 +994,6 @@ function FeedPageSession({
   const historyItems = useMemo(() => items.filter(item =>
     !serverLive.some(live => (live.activity_group_id || live.id) === (item.activity_group_id || item.id)) && (!item.activity_group_id || !actionableOperations.has(item.activity_group_id))
   ), [items, actionableOperations, serverLive]);
-  const dayGroups = useMemo(() => {
-    const timeline = [
-      ...historyItems.map(item=>({kind:"history" as const,item,created_at:feedItemPresentationTime(item)})),
-      ...currentActionables.filter(item=>item.emphasis!=="emergency"&&!item.smsEmergency).map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
-    ].sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
-    const groups:Array<{label:string;items:typeof timeline}>=[];
-    for(const row of timeline){const label=dayLabel(row.created_at)||"Pending";const last=groups[groups.length-1];if(last?.label===label)last.items.push(row);else groups.push({label,items:[row]});}
-    return groups;
-  }, [historyItems,currentActionables]);
   // Each live incident remains separate; ended incidents use dated source receipts.
   const allActionables = currentActionables;
   const serverLiveKeys = new Set(serverLive.map(item => item.activity_group_id || item.id));
@@ -1010,9 +1001,31 @@ function FeedPageSession({
     (item, index, entries) => entries.findIndex(candidate => (candidate.operationKey || candidate.id) === (item.operationKey || item.id)) === index,
   );
   const liveOperations = new Set([...serverLiveKeys, ...liveActionables.map(item => item.operationKey || item.id)]);
-  const regularActionables = allActionables.filter(
-    (item) => item.emphasis !== "emergency" && !item.smsEmergency,
-  ).filter((item, index, entries) => entries.findIndex(candidate => (candidate.operationKey || candidate.id) === (item.operationKey || item.id)) === index);
+  const regularActionables = useMemo(
+    () =>
+      allActionables
+        .filter((item) => item.emphasis !== "emergency" && !item.smsEmergency)
+        .filter(
+          (item, index, entries) =>
+            entries.findIndex((candidate) => (candidate.operationKey || candidate.id) === (item.operationKey || item.id)) === index,
+        ),
+    [allActionables],
+  );
+  const dayGroups = useMemo(() => {
+    const timeline = [
+      ...historyItems.map(item=>({kind:"history" as const,item,created_at:feedItemPresentationTime(item)})),
+      ...regularActionables.map(item=>({kind:"action" as const,item,created_at:item.displayTimestamp ? new Date(item.displayTimestamp).toISOString() : ""})),
+    ].sort((a,b)=>{
+      const aPending = a.kind === "action" && !a.created_at;
+      const bPending = b.kind === "action" && !b.created_at;
+      if (aPending !== bPending) return aPending ? -1 : 1;
+      if (aPending && bPending) return b.item.sortAt - a.item.sortAt;
+      return (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0);
+    });
+    const groups:Array<{label:string;items:typeof timeline}>=[];
+    for(const row of timeline){const label=dayLabel(row.created_at)||"Pending";const last=groups[groups.length-1];if(last?.label===label)last.items.push(row);else groups.push({label,items:[row]});}
+    return groups;
+  }, [historyItems,regularActionables]);
   const hasLiveActionables = liveActionables.length > 0 || serverLive.length > 0;
   const hasRegularActionables = regularActionables.length > 0;
   const hasActionables = hasLiveActionables || hasRegularActionables;
@@ -1102,7 +1115,14 @@ function FeedPageSession({
             ) : null}
 
             {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
-            {!searchingActivity && attention.mode !== "attention" ? <>
+            {!searchingActivity && attention.mode === "checking" ? <>
+              {!hasUsableContent && contentLoading && hasRefreshError ? <div role="status" className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                <span>Some activity could not load. Other updates are still loading.</span>
+                <Button type="button" variant="none" className="min-h-11 px-4" onClick={() => void retryFeed()}>Retry</Button>
+              </div> : null}
+              <FeedRowsSkeleton />
+            </> : null}
+            {!searchingActivity && attention.mode === "legacy" ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />

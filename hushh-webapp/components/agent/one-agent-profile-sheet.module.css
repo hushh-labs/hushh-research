@@ -210,6 +210,19 @@
   transition: color 150ms ease;
 }
 
+@media (max-width: 639px), (pointer: coarse) {
+  .renameRow button,
+  .tabTrigger {
+    min-height: 44px;
+  }
+
+  .tabList {
+    /* Keep the two-pixel inset around a full-height touch target. */
+    height: 48px;
+    min-height: 48px;
+  }
+}
+
 /* "Approvals" needs the full third of the rail on a 320px phone. */
 @media (max-width: 359px) {
   .tabTrigger {
