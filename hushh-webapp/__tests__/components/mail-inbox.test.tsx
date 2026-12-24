@@ -977,6 +977,8 @@ describe("Reading and the view", () => {
     };
     expect(await compact()).not.toBeChecked();
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Compact view" }));
+    // The menu stays open, like for the mailboxes.
+    expect(screen.getByRole("menuitemcheckbox", { name: "Compact view" })).toBeChecked();
     first.unmount();
     show();
     await screen.findByText("1 to 50 of 120");

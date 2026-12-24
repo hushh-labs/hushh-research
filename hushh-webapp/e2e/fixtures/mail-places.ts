@@ -30,5 +30,8 @@ export async function atMail(page: Page, name: string) {
 export async function toggleCompact(page: Page) {
   await mailMenu(page).click();
   await page.getByRole("menuitemcheckbox", { name: "Compact view" }).click();
+  // The menu stays, so the rows can be seen changing behind it.
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 }

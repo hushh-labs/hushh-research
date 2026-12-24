@@ -39,7 +39,7 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
   everything in the Inbox, and the Inbox tab opens it. The banner names any other list.
 - The menu counts unread mail and saved drafts. The open list
   has a check, so color is not the only sign, and a screen reader says each count in full.
-  Under the lists it has a switch for each mailbox, with several, and **Compact view**.
+  Under the lists it has a switch for each mailbox, with several, and **Compact view**. Switches leave it open.
 - With several mailboxes, Overview and Follow-ups name the one on screen in a small line under
   their heading (**All mailboxes**, **2 mailboxes** or an address). It opens the same switches. Any mix can be
   on and one always is. Mail follows each switch at once and the menu stays open. What was already read
