@@ -96,6 +96,8 @@ export async function recoverPendingSeals(params: {
   vaultOwnerToken: string;
   sealedItemIds: ReadonlySet<string>;
   isCurrent?: () => boolean;
+  /** False during account reset/deletion so late work can never recreate erased cache records. */
+  persist?: boolean;
 }): Promise<PendingSealRecovery> {
   const assertCurrent = () => {
     if (params.isCurrent?.() === false) throw new Error("Account deletion cancelled before submission.");
@@ -120,6 +122,7 @@ export async function recoverPendingSeals(params: {
       keep.push(seal);
     }
   }
+  if (params.persist === false) return outcome;
   assertCurrent();
   await writePending(params.userId, params.vaultKey, keep);
   return outcome;

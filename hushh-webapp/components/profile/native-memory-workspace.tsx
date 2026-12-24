@@ -13,7 +13,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
-import { memoryNativeOverviewEnabled } from "@/lib/capacitor/native-presentation-policy";
+import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { useMemoryCommerceSummary, type MemoryCommerceSummaryModel } from "./memory-commerce-summary";
 import { usePkmSharingExpansion, type PkmSharingExpansion } from "./pkm-saved-sharing";
 import { nativeMemorySaved, type NativeMemorySavedHandoff } from "./native-memory-saved";
@@ -91,7 +91,7 @@ export function NativeMemoryWorkspace({ model, renderFallback }: {
     }
     else if (!childOpen && child.seen) setChild(null);
   }, [child, childOpen, pathname, intent, routeCurrent]);
-  const nativeRequested = memoryNativeOverviewEnabled();
+  const nativeRequested = customNativePresentationEnabled();
   const nativePrivateReady = nativeRequested && model.canOpen && nativePrivacyCanInteract(nativePrivacyObservation().state);
   const saved = nativePrivateReady ? nativeMemorySaved({ model, commerce, handle: handles, handoff,
     openSharing: () => sharing.setSection("sharing"),

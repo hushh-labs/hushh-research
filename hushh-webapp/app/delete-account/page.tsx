@@ -100,8 +100,8 @@ export default function DeleteAccountPage() {
           <li>
             When your vault is open, we try to disconnect banks linked through
             Plaid before deletion. If a bank can’t be disconnected, deletion
-            still continues—remove One or Plaid access in your bank’s or
-            Plaid’s settings.
+            still continues. You can then remove One or Plaid access in your
+            bank’s or Plaid’s settings.
           </li>
           <li>
             After deletion, we ask Google to revoke One’s access to your Google

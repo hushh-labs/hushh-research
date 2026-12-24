@@ -64,6 +64,11 @@ export interface SecretsListGroupProps {
   model?: SecretsListModel;
   syncWithUrl?: boolean;
   useTopBarExtension?: boolean;
+  /**
+   * Shows every section as one searchable list, without the section tabs. For
+   * hosts that already have their own tab strip.
+   */
+  singleList?: boolean;
 }
 
 /** The Vault & Secrets surface supports both URL-backed `/one/vault` and standalone tests. */
@@ -72,6 +77,7 @@ export function SecretsListGroup({
   model,
   syncWithUrl = false,
   useTopBarExtension = false,
+  singleList = false,
 }: SecretsListGroupProps) {
   if (syncWithUrl) {
     return (
@@ -87,6 +93,7 @@ export function SecretsListGroup({
       onUnlock={onUnlock}
       model={model}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -95,10 +102,12 @@ function LocalSecretsListGroup({
   onUnlock,
   model,
   useTopBarExtension,
+  singleList,
 }: {
   onUnlock?: () => void;
   model?: SecretsListModel;
   useTopBarExtension: boolean;
+  singleList: boolean;
 }) {
   const [section, setSection] = useState<SecretsSectionTab>("all");
   return model ? (
@@ -108,6 +117,7 @@ function LocalSecretsListGroup({
       section={section}
       onSectionChange={setSection}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   ) : (
     <OwnedSecretsList
@@ -115,6 +125,7 @@ function LocalSecretsListGroup({
       section={section}
       onSectionChange={setSection}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -180,11 +191,13 @@ function OwnedSecretsList({
   section,
   onSectionChange,
   useTopBarExtension,
+  singleList = false,
 }: {
   onUnlock?: () => void;
   section: SecretsSectionTab;
   onSectionChange: (next: SecretsSectionTab) => void;
   useTopBarExtension: boolean;
+  singleList?: boolean;
 }) {
   const model = useSecretsListModel({
     active: true,
@@ -198,6 +211,7 @@ function OwnedSecretsList({
       section={section}
       onSectionChange={onSectionChange}
       useTopBarExtension={useTopBarExtension}
+      singleList={singleList}
     />
   );
 }
@@ -208,12 +222,14 @@ function SecretsListBody({
   section,
   onSectionChange,
   useTopBarExtension,
+  singleList = false,
 }: {
   onUnlock?: () => void;
   model: SecretsListModel;
   section: SecretsSectionTab;
   onSectionChange: (next: SecretsSectionTab) => void;
   useTopBarExtension: boolean;
+  singleList?: boolean;
 }) {
   const router = useRouter();
   const { userId } = useAuth();
@@ -508,9 +524,19 @@ function SecretsListBody({
     </div>
   );
 
+  const allSections = (
+    <div className="space-y-4" data-testid="vault-tab-panel-all">
+      <WebsiteLoginsWorkspace searchQuery={searchQuery} secondaryAddAction={hasFilingAction} />
+      <VaultWalletCardsSection searchQuery={searchQuery} onCountChange={setWalletCount} />
+      {renderKeysSection(section === "all")}
+    </div>
+  );
+
   return (
     <div className="space-y-4" aria-label="Secrets vault" data-testid="unified-pkm-vault">
-      {useTopBarExtension ? (
+      {singleList ? (
+        searchAndAddRow
+      ) : useTopBarExtension ? (
         <TopBarRouteExtension width="agent">
           <div
             data-testid="vault-section-switcher"
@@ -555,36 +581,31 @@ function SecretsListBody({
         </>
       )}
 
-      <SwipeViews
-        options={tabOptions}
-        tabSetId="vault"
-        activeValue={section}
-        onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
-        viewportMinHeight="0px"
-        heightMode="active"
-        holdHeightDuringTransition={false}
-      >
-        <div className="space-y-4" data-testid="vault-tab-panel-all">
-          <WebsiteLoginsWorkspace searchQuery={searchQuery} secondaryAddAction={hasFilingAction} />
-          <VaultWalletCardsSection
-            searchQuery={searchQuery}
-            onCountChange={setWalletCount}
-          />
-          {renderKeysSection(section === "all")}
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-logins">
-          <WebsiteLoginsWorkspace searchQuery={searchQuery} />
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-cards">
-          <VaultWalletCardsSection
-            searchQuery={searchQuery}
-            onCountChange={setWalletCount}
-          />
-        </div>
-        <div className="space-y-4" data-testid="vault-tab-panel-keys">
-          {renderKeysSection(section === "keys")}
-        </div>
-      </SwipeViews>
+      {singleList ? allSections : (
+        <SwipeViews
+          options={tabOptions}
+          tabSetId="vault"
+          activeValue={section}
+          onSelectionChange={(next) => handleTabChange(next as SecretsSectionTab)}
+          viewportMinHeight="0px"
+          heightMode="active"
+          holdHeightDuringTransition={false}
+        >
+          {allSections}
+          <div className="space-y-4" data-testid="vault-tab-panel-logins">
+            <WebsiteLoginsWorkspace searchQuery={searchQuery} />
+          </div>
+          <div className="space-y-4" data-testid="vault-tab-panel-cards">
+            <VaultWalletCardsSection
+              searchQuery={searchQuery}
+              onCountChange={setWalletCount}
+            />
+          </div>
+          <div className="space-y-4" data-testid="vault-tab-panel-keys">
+            {renderKeysSection(section === "keys")}
+          </div>
+        </SwipeViews>
+      )}
 
       <VaultManualSecretDialog
         open={editorOpen}

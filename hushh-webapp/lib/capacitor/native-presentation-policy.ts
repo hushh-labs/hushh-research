@@ -22,15 +22,6 @@ export function customNativePresentationEnabled(): boolean {
   return interfacePresentationSnapshot() >= 0 && boot?.contractVersion === 1 && (appliedMode ?? (boot.enabled && boot.coherentShell === true));
 }
 
-/** Memory's Files / Vault & Secrets home is one authored web surface on every
- * platform, so the experimental native interface draws no separate Memory
- * overview. The native projection is kept for a later native port. */
-export const MEMORY_NATIVE_OVERVIEW = false;
-
-export function memoryNativeOverviewEnabled(): boolean {
-  return MEMORY_NATIVE_OVERVIEW && customNativePresentationEnabled();
-}
-
 export function nativeInterfacePreferenceAvailable(): boolean {
   const boot = bootstrap();
   return boot?.contractVersion === 1 && boot.nativeInterfacePreference === true;
