@@ -133,8 +133,9 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
 )
 
 SPENDING_GROUNDING_RULE: str = (
-    "\nSPENDING: Live Gmail receipts and invoices use gmail_scan_receipts or ask_email_agent; "
-    "use saved receipts only for requested receipt records, purchases or spending. "
+    "\nSPENDING: Purchases, receipts and spending totals use the receipt functions, whose figures "
+    "match the Inbox. Use gmail_scan_receipts only for what they cannot cover, such as unpaid "
+    "invoices or over a year ago, and never mix the two totals. "
     "For bank or card cash flow, "
     "income, or recurring bills, use precomputed summaries in Financial > Derived V1. Never "
     "add up individual transactions from the packet to produce a total when Coverage notes "

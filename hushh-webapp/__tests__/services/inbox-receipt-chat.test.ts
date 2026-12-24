@@ -146,4 +146,32 @@ describe("Inbox receipt chat", () => {
     mocks.answers.mockImplementation(async () => { mocks.guard.mockReturnValue(false); return {}; });
     expect(await run("receipt_spending", query)).toMatchObject({ status: "unavailable" });
   });
+
+  it("names the mailbox of each receipt and what each adds up to, when there are several", async () => {
+    const run = setup();
+    mocks.inventory.mockResolvedValue([
+      account,
+      { ...account, accountId: "home", credentialId: "home", email: "home@example.com" },
+      { ...account, accountId: "old", credentialId: "old", email: "old@example.com", status: "needs_reauth" },
+    ]);
+    const only = (source: string, amount: string, shop: string) => ({ ...month, counted: 1, not_counted: 0, net: [{ currency: "USD", amount }], rows: [{ ...row(source, amount), shop }] });
+    mocks.read.mockImplementation(async (box: { connection: string }) => box.connection === "home" ? only("b", "31.00", "Lyft") : only("a", "20.00", "Uber"));
+    expect(await run("receipt_spending", { ...query, limit: 10 })).toMatchObject({ partial: true, currency_totals: [{ net_amount: "51.00" }], mailboxes: [
+      { mailbox: "private@example.com", read: true, currency_totals: [{ net_amount: "20.00" }] },
+      { mailbox: "home@example.com", read: true, currency_totals: [{ net_amount: "31.00" }] },
+      { mailbox: "old@example.com", read: false, currency_totals: [] },
+    ] });
+    expect(await run("list_recent_receipts", { ...query, group_by: undefined, limit: 10 })).toMatchObject({ results: expect.arrayContaining([
+      expect.objectContaining({ merchant: "Uber", mailbox: "private@example.com" }),
+      expect.objectContaining({ merchant: "Lyft", mailbox: "home@example.com" }),
+    ]) });
+
+    // One address connected twice cannot be told apart. The total still stands.
+    const twice = setup();
+    mocks.inventory.mockResolvedValue([account, { ...account, accountId: "again", credentialId: "again" }]);
+    mocks.read.mockImplementation(async () => only("a", "20.00", "Uber"));
+    const result = await twice("receipt_spending", query);
+    expect(result).toMatchObject({ status: "ok" });
+    expect(result).not.toHaveProperty("mailboxes");
+  });
 });

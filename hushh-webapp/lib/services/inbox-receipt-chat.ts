@@ -15,7 +15,10 @@ const base = (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => ({
   schema: "inbox_receipt_analysis.v1", operation, requested_range: range(request),
 });
 
-export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptAnalysisRequest, month: ReceiptMonthTotal, today: string) {
+/** One of the owner's mailboxes. One that could not be read has no connection. */
+export type ReceiptMailbox = { address: string; connection: string | null };
+
+export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptAnalysisRequest, month: ReceiptMonthTotal, today: string, mailboxes: readonly ReceiptMailbox[] = []) {
   const date = calendar(request.timezone);
   const rows = month.rows.map(row => ({ row, day: date.format(new Date(row.received_at)) }))
     .filter(({ day }) => day >= request.from_date && day < request.to_date && day <= today);
@@ -45,13 +48,18 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
   }
   const common = { ...base(operation, request), status: "ok", partial: month.partial, still_reading: Boolean(month.pending), through: today,
     counted: counted.length, unclear: rows.filter(({ row }) => row.not_counted && row.answer !== "left_out").length,
-    excluded: rows.filter(({ row }) => row.answer === "left_out").length, currency_totals: totals };
+    excluded: rows.filter(({ row }) => row.answer === "left_out").length, currency_totals: totals,
+    // Said only when there are several. A purchase that reached two of them is in the first one's sum.
+    ...(mailboxes.length > 1 && { mailboxes: mailboxes.map(({ address, connection }) => ({
+      mailbox: address, read: connection !== null, currency_totals: sum(counted.filter(({ row }) => row.box.connection === connection)),
+    })) }) };
   if (operation === "list_recent_receipts") {
     const ordered = [...rows].sort((a, b) => Date.parse(b.row.received_at) - Date.parse(a.row.received_at));
     return { ...common, truncated: ordered.length > limit, results: ordered.slice(0, limit).map(({ row, day }) => ({
       merchant: label(row.shop), date: day, status: row.answer === "left_out" ? "excluded" : row.not_counted || !row.money ? "unclear" : row.money.minor < 0 ? "refunded" : "paid",
       currency: !row.not_counted && row.money ? row.money.currency : null,
       amount: !row.not_counted && row.money ? formatMinorBigInt(BigInt(row.money.minor), row.money.currency) : null,
+      ...(mailboxes.length > 1 && { mailbox: row.box.address }),
     })) };
   }
   const groups = new Map<string, typeof counted>();
@@ -115,7 +123,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
   const date = calendar(zone);
   const oldest = monthStart(start, -12);
   oldest.setDate(Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
-  const cache = new Map<string, Promise<ReceiptMonthTotal>>();
+  const cache = new Map<string, Promise<ReceiptMonthTotal & { mailboxes: ReceiptMailbox[] }>>();
   let deadline = 0;
 
   async function inventory(abort: AbortSignal) {
@@ -125,7 +133,12 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
     if (!guard() || !boxes.length) throw new Error("No readable mailbox.");
     const store = receiptAnswerStore({ ...session, isCurrent: guard });
     const answers = await Promise.all(boxes.map(box => store.read(box, abort)));
-    return { boxes, answers: Object.assign({}, ...answers), partial: boxes.length !== accounts.length };
+    const mailboxes = accounts.flatMap(({ email, credentialId }) => email
+      ? [{ address: email, connection: boxes.some(box => box.connection === credentialId) ? credentialId : null }] : []);
+    // Mailboxes without a name of their own cannot be told apart, so then none is named.
+    const named = new Set(mailboxes.map(({ address }) => address)).size === accounts.length;
+    return { boxes, answers: Object.assign({}, ...answers), partial: boxes.length !== accounts.length,
+      mailboxes: named ? mailboxes : [] };
   }
   let mail: ReturnType<typeof inventory> | undefined;
 
@@ -133,7 +146,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
     const timeout = createTimeoutSignal(deadline - Date.now());
     const budget = combineAbortSignals([signal, timeout.signal]);
     try {
-      const { boxes, answers, partial } = await (mail ??= inventory(budget.signal));
+      const { boxes, answers, partial, mailboxes } = await (mail ??= inventory(budget.signal));
       const read = [];
       for (const box of boxes) {
         budget.signal.throwIfAborted();
@@ -145,7 +158,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
       budget.signal.throwIfAborted();
       if (!guard()) throw new Error("Receipt authority changed.");
       const month = applyAnswers(addMailboxes(read), answers);
-      return { ...month, partial: month.partial || partial };
+      return { ...month, partial: month.partial || partial, mailboxes };
     } finally {
       budget.cleanup();
       timeout.cleanup();
@@ -170,7 +183,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
       cache.set(key, month);
       const total = await month;
       if (!guard() || signal.aborted) throw new Error("Receipt authority changed.");
-      return inboxReceiptResult(operation, request, total, date.format(now));
+      return inboxReceiptResult(operation, request, total, date.format(now), total.mailboxes);
     } catch {
       return { ...base(operation, request), status: "unavailable", reason: "mail_unavailable" };
     }

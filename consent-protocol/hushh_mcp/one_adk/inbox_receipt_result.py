@@ -16,6 +16,9 @@ _FORBIDDEN = re.compile(
 )
 
 
+_ADDRESS = re.compile(r"[^\s@<>\",;:()\[\]\\]+@[A-Za-z0-9.-]+")
+
+
 def _require(condition):
     if not condition:
         raise ValueError("Invalid Inbox receipt result.")
@@ -63,6 +66,27 @@ def _total(value, extra=""):
     return currency, paid, refund, value["transaction_count"]
 
 
+def _mailboxes(value, by_currency):
+    """Which mailboxes were read, and what each adds to the total. Sent when there are several."""
+    _require(isinstance(value, list) and 2 <= len(value) <= 20)
+    names = set()
+    added: dict[str, tuple] = {}
+    for item in value:
+        _shape(item, "mailbox read currency_totals")
+        name = item["mailbox"]
+        _require(isinstance(name, str) and len(name) <= 320 and _ADDRESS.fullmatch(name))
+        _require(name not in names and type(item["read"]) is bool)
+        names.add(name)
+        totals = item["currency_totals"]
+        _require(isinstance(totals, list) and len(totals) <= 200 and (item["read"] or not totals))
+        for total in totals:
+            currency, *amounts = _total(total)
+            held = added.get(currency, (0, 0, 0))
+            added[currency] = tuple(a + b for a, b in zip(held, amounts, strict=True))
+    _require(added == by_currency)
+    return names
+
+
 def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict:
     """Only bounded, normalized amounts and merchant labels may reach the model."""
     _require(len(json.dumps(value, allow_nan=False).encode()) <= 65536)
@@ -90,7 +114,8 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
     _shape(
         value,
         base
-        + " partial still_reading through counted unclear excluded currency_totals truncated results",
+        + " partial still_reading through counted unclear excluded currency_totals truncated results"
+        + (" mailboxes" if "mailboxes" in value else ""),
     )
     _require(
         value["status"] == "ok"
@@ -114,6 +139,7 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
         _require(currency not in by_currency)
         by_currency[currency] = (paid, refund, count)
     _require(sum(total[2] for total in by_currency.values()) == value["counted"])
+    names = _mailboxes(value["mailboxes"], by_currency) if "mailboxes" in value else None
     results = value["results"]
     limit = request.get("limit", 10)
     _require(isinstance(results, list) and len(results) <= min(matched, 200 * limit))
@@ -121,7 +147,8 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
         _require(len(results) == min(matched, limit) and value["truncated"] == (matched > limit))
         last = None
         for row in results:
-            _shape(row, "merchant date status currency amount")
+            _shape(row, "merchant date status currency amount" + (" mailbox" if names else ""))
+            _require(not names or row["mailbox"] in names)
             _merchant(row["merchant"])
             day = _day(row["date"])
             _require(request["from_date"] <= day < request["to_date"] and day <= through)
