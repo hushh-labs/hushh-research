@@ -60,11 +60,18 @@ def test_commit_pinned_proactive_push_gates_are_strictly_dev_only() -> None:
     assert uat_vals == ("false", "6", "120", "true", "22-08", "false", "false")
     assert prod_vals == ("false", "6", "120", "true", "22-08", "false", "false")
 
+    # Confirm lower bound 0 is accepted (aligned with omnichannel_notification_engine.py:225).
+    zero_slots = json.loads(raw)
+    zero_slots["dev"]["ONE_PROACTIVE_DAILY_SLOTS"] = "0"
+    assert reader.parse_proactive_push_gates(json.dumps(zero_slots), "dev")[1] == "0"
+
 
 @pytest.mark.parametrize(
     ("field", "bad_value"),
     [
         ("ONE_PROACTIVE_PUSH_ENABLED", "yes"),
+        ("ONE_PROACTIVE_DAILY_SLOTS", "-1"),
+        ("ONE_PROACTIVE_DAILY_SLOTS", "7"),
         ("ONE_PROACTIVE_DAILY_SLOTS", "9"),
         ("ONE_PROACTIVE_MIN_SPACING_MINUTES", "15"),
         ("ONE_PROACTIVE_MIN_SPACING_MINUTES", "400"),
@@ -282,3 +289,34 @@ def test_scheduler_script_dry_run_validates_and_rejects_over_200_limit() -> None
         check=False,
     )
     assert too_big.returncode != 0
+
+    with_path = subprocess.run(  # noqa: S603 - dry-run origin-only URL validation
+        ["bash", script],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "DRY_RUN": "1",
+            "BACKEND_URL": "https://consent-protocol-621416509462.us-central1.run.app/extra/path",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert with_path.returncode != 0
+    assert "origin without a path" in with_path.stderr
+
+    trailing_slash = subprocess.run(  # noqa: S603 - dry-run trailing-slash normalization check
+        ["bash", script],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "DRY_RUN": "1",
+            "BACKEND_URL": "https://consent-protocol-621416509462.us-central1.run.app/",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert trailing_slash.returncode == 0, trailing_slash.stderr
+    assert (
+        "audience=https://consent-protocol-621416509462.us-central1.run.app"
+        in trailing_slash.stdout
+    )
