@@ -33,7 +33,7 @@ CLASSIFIER = "scripts/ci/account-deletion-fence-decision.py"
 FLOOR = "deploy/account-deletion/release_source.py"
 CONSUMERS = "deploy/phone/consumer_compatibility.py"
 TOOLS = {
-    CLASSIFIER: "8f61906be79db6d7f978032d563693ec6df38df6d28526f5b52bd30ab3ae58dd",
+    CLASSIFIER: "1c66e86e4f16adee3d8ea13838cbb5179c100354ce5714ae3e1250128ff9890e",
     FLOOR: "d7c871fd06f09821bb44725ffb60c0029866c6cee4c9100d195fdcae7be6920d",
     CONSUMERS: "a7045cad34111c3ad1b5330a518c0f9d4f0a9e157454a58d74ddba31a922a507",
 }

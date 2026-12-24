@@ -23,14 +23,24 @@ from hushh_mcp.consent.kyc_reply_authorization import issue_kyc_reply_authorizat
 from hushh_mcp.services.gmail_personal_information_request_service import (
     PersonalGmailInformationRequestError,
     get_personal_gmail_information_request_service,
+    require_gmail_request_monitor_available,
 )
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.owner_placement_guard import hub_content_inline, hub_content_owner
 
+
+async def _require_monitor_available() -> None:
+    # Reject before streaming headers or a background scan can start.
+    try:
+        require_gmail_request_monitor_available()
+    except PersonalGmailInformationRequestError as exc:
+        raise _as_http_error(exc) from exc
+
+
 router = APIRouter(
     prefix="/api/one/email/information-requests",
     tags=["Email Agent"],
-    dependencies=[Depends(require_one_mail_enabled)],
+    dependencies=[Depends(require_one_mail_enabled), Depends(_require_monitor_available)],
 )
 logger = logging.getLogger(__name__)
 
