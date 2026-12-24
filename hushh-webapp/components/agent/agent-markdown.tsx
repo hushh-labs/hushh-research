@@ -423,7 +423,7 @@ function cellClassName(
   if (raw.length <= SHORT_LABEL_CHARACTERS) {
     return cn("whitespace-nowrap", alignClass);
   }
-  return cn("min-w-[8rem] max-w-[16rem] whitespace-normal leading-5", alignClass);
+  return cn("min-w-[5.5rem] max-w-[14rem] whitespace-normal break-words leading-5", alignClass);
 }
 
 // Module scope on purpose: a components map rebuilt per render gives every
@@ -555,7 +555,7 @@ const components: Components = {
         dir="auto"
         style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
         className={cn(
-          "whitespace-nowrap bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          "max-w-[14rem] whitespace-normal bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
           explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
         )}
       >

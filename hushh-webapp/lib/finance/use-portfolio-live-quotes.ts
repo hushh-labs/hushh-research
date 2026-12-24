@@ -304,9 +304,9 @@ export function usePortfolioLiveQuotesStatus(
       .join(",");
   }, [enabled, holdings]);
 
-  const hasAnyCachedForSymbols = useMemo(() => {
+  const hasAllCachedForSymbols = useMemo(() => {
     if (!symbolsKey) return false;
-    return symbolsKey.split(",").some((sym) => {
+    return symbolsKey.split(",").every((sym) => {
       const q = quotes[sym];
       return Boolean(q && Number.isFinite(q.price) && q.price > 0);
     });
@@ -379,7 +379,7 @@ export function usePortfolioLiveQuotesStatus(
   }, [enabled, symbolsKey]);
 
   const isSettling = Boolean(
-    enabled && symbolsKey && !hasAnyCachedForSymbols && settledKey !== symbolsKey,
+    enabled && symbolsKey && !hasAllCachedForSymbols && settledKey !== symbolsKey,
   );
   return { quotes, isSettling };
 }
