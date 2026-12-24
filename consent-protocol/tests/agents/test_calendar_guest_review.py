@@ -15,7 +15,7 @@ from hushh_mcp.one_adk import email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
-from tests.agents.calendar_participants import Reader
+from tests.agents.calendar_participants import Reader, ones_question, spoken
 
 PENDING = "hussh:pending_calendar_proposal"
 CARD = "hussh:pending_directive:calendar"
@@ -38,6 +38,7 @@ class Chat:
         self.reader = Reader()
         monkeypatch.setattr(participant_intake, "_ask", self.reader)
         self.events: list = []
+        self.result = None
         self.state = {
             "hussh:user_id": "owner",
             "hussh:conversation_id": "chat",
@@ -74,6 +75,12 @@ class Chat:
         monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _o: self.rows)
 
     def context(self, text):
+        # One asked what the last call told it to, unless the test says what it said instead.
+        last = f"turn-{self.turn}"
+        if question := ones_question(self.result):
+            if not any(e.author != "user" and e.invocation_id == last for e in self.events):
+                self.events.append(spoken(question, last))
+        self.result = None
         self.turn += 1
         content = types.Content(role="user", parts=[types.Part(text=text)])
         invocation = f"turn-{self.turn}"
@@ -96,13 +103,14 @@ class Chat:
         return await self.call(self.context(text), hour=hour, title=title, **args)
 
     async def call(self, context, *, hour=17, title="Planning", **args):
-        return await tools.propose_calendar_event(
+        self.result = await tools.propose_calendar_event(
             context,
             title=title,
             start_at=f"2099-11-06T{hour:02d}:00:00Z",
             end_at=f"2099-11-06T{hour:02d}:30:00Z",
             **args,
         )
+        return self.result
 
     def invited(self):
         return sorted(self.service.propose.await_args.kwargs["payload"]["attendees"])

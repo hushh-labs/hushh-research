@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from hushh_mcp.agents.calendar import guest_review, owner_answer, tools
+from hushh_mcp.agents.calendar.last_question import asked_about
 from hushh_mcp.agents.calendar.read_offer import STATE_EVENT_OFFER
 from hushh_mcp.one_adk import contacts_tool, person_lookup, request_secrets
 from hushh_mcp.one_adk.chat_task_state import (
@@ -32,7 +33,7 @@ from hushh_mcp.one_adk.person_history import (
 )
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
-from tests.agents.calendar_participants import use_contacts_grant
+from tests.agents.calendar_participants import spoken, use_contacts_grant
 from tests.agents.test_calendar_guest_review import CARD, PENDING, Chat, _Log
 
 BINDING = ("credential", "subject", "1", "contacts.readonly")
@@ -45,14 +46,7 @@ def chat(monkeypatch):
 
 def reply(chat, text):
     """One's visible answer to the latest turn."""
-    chat.events.append(
-        SimpleNamespace(
-            author="one",
-            content=SimpleNamespace(parts=[SimpleNamespace(text=text, thought=False)]),
-            invocation_id=f"turn-{chat.turn}",
-            partial=False,
-        )
-    )
+    chat.events.append(spoken(text, f"turn-{chat.turn}"))
 
 
 def blocked(chat, result):
@@ -810,6 +804,136 @@ async def test_a_yes_counts_after_one_asks_again_in_words(history, said, booked)
     reply(history, said)
     done = await history.say("yes", hour=18, attendee_names=["Ari", "Jhumma"])
     assert (done["status"] == "confirmation_required") is booked
+
+
+SHOWN = "I found Jhumma (`j… (past.example)`) in a past meeting."
+OTHER_QUESTIONS = ["Got it. 30 minutes?", f"{SHOWN} 30 minutes?", f"{SHOWN} Add a Meet link?", ""]
+
+
+@pytest.mark.parametrize("source", ["past_meeting", "past_email", "google_contacts"])
+@pytest.mark.parametrize("said", OTHER_QUESTIONS)
+@pytest.mark.parametrize("answer", ["yes", "ok", "haan", "use that", "1"])
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_a_yes_to_another_question_takes_no_address(
+    history, grant, source, said, answer, fields
+):
+    """The tool told One to ask about the address. One asked something else, so "yes" is to that."""
+    history.history = [{**history.history[0], "source": source}]
+    await history.say("meet Ari and Jhumma", **fields)
+    reply(history, said)
+    history.reader.chosen[answer] = [answer]
+    assert blocked(history, await history.say(answer, **fields))
+    assert OLD not in json.dumps(history.state)
+    # Asked properly, the same word does take it.
+    done = await history.say(answer, attendee_names=["Ari", "Jhumma"])
+    assert done["status"] == "confirmation_required"
+
+
+@pytest.mark.parametrize(("said", "taken"), [("30 minutes?", False), ("", False), (None, True)])
+@pytest.mark.parametrize(
+    ("text", "fields"),
+    [
+        ("meet Ari", {"attendee_names": ["Ari", "Dev"]}),  # Nobody asked for Dev.
+        ("meet Ari and Drew", {"attendee_names": ["Ari"], "removed_guests": ["Drew"]}),
+    ],
+)
+async def test_a_yes_to_another_question_changes_no_guest(chat, text, fields, said, taken):
+    """It invites nobody the owner never named, and leaves out nobody they did."""
+    chat.rows = [*chat.rows, {"displayName": "Dev", "email": "dev@example.com"}]
+    asked = await chat.say(text, **fields)
+    assert asked["status"] == "input_required"
+    if said is not None:
+        reply(chat, said)
+    done = await chat.say("yes", **fields)
+    assert (done["status"] == "confirmation_required") is taken, done
+
+
+NEITHER_ASKED = [("30 minutes?", False), (None, True)]
+
+
+@pytest.mark.parametrize(("said", "taken"), NEITHER_ASKED)
+@pytest.mark.parametrize("passed", [{"attendees": ["bo@studio.example"]}, {"attendees": []}])
+async def test_a_yes_to_another_question_takes_no_mailbox_one_passed(chat, said, taken, passed):
+    """The address One guessed for Bo, whether it passes it again after the "yes" or not."""
+    await chat.say("book Bo", attendees=["bo@studio.example"])
+    await chat.say("the usual one", attendees=["bo@studio.example"])
+    if said is not None:
+        reply(chat, said)
+    done = await chat.say("yes", **passed)
+    if passed["attendees"] or not taken:
+        assert (done["status"] == "confirmation_required") is taken, done
+
+
+@pytest.mark.parametrize(("said", "taken"), NEITHER_ASKED)
+async def test_a_yes_to_another_question_takes_no_address_one_made_up(chat, said, taken):
+    made_up = {"attendee_names": ["Ari"], "attendees": ["zed@new.example"]}
+    await chat.say("meet Ari", **made_up)
+    if said is not None:
+        reply(chat, said)
+    done = await chat.say("yes", attendee_names=["Ari"])
+    assert done["status"] == "confirmation_required"
+    assert ("zed@new.example" in chat.invited()) is taken
+
+
+@pytest.mark.parametrize(("said", "taken"), NEITHER_ASKED)
+async def test_a_yes_to_another_question_corrects_no_spelling(chat, said, taken):
+    chat.reader.people["meet Arri"] = ["Arri"]
+    asked = await chat.say("meet Arri", attendee_names=["Arri"])
+    assert [row["name"] for row in asked["people"][0]["suggestions"]] == ["Ari Vale"]
+    reply(chat, said or "Did you mean Ari Vale?")
+    done = await chat.say("yes", attendee_names=["Ari Vale"])
+    assert (done["status"] == "confirmation_required") is taken, done
+
+
+HINT = "`j… (past.example)`"
+
+
+@pytest.mark.parametrize(
+    ("said", "purpose", "expected"),
+    [
+        (f"Use {HINT} for Jhumma?", "take", True),
+        ("Use j***@past.example for Jhumma?", "take", True),
+        ("Use j... (past.example) for Jhumma?", "take", True),
+        (f"Jhumma: {HINT}, from a past meeting.\n\nIs that the right address?", "take", True),
+        (f"Is 30 minutes fine? And should I use {HINT} for Jhumma?", "take", True),
+        (f"Use {HINT} for Jhumma? And b… (bo.example) for Bo?", "take", True),
+        (f"Want me to use {HINT}, or skip Jhumma?", "take", True),
+        (f"Found {HINT}. Type yes to use it.", "take", True),
+        # Wording both real models used.
+        (f"{SHOWN} Would you like to use that address for the 6:00 PM meeting?", "take", True),
+        (f"{SHOWN} Should I invite Jhumma from 3:00 PM to 3:30 PM? It isn't booked.", "take", True),
+        (f"{SHOWN} Book it for 3 PM? Reply yes to use that address, or say skip.", "take", True),
+        ("1. **Jhumma** (j… at past.example)\n\nReply **1** to use that address.", "take", True),
+        (f"{SHOWN} Reply **1** to use that address. Nothing is booked yet.", "take", True),
+        (
+            f"Would you like to:\n1. Use {HINT}\n2. Skip Jhumma\n\nReply with a number.",
+            "take",
+            True,
+        ),
+        (f"{SHOWN} You could use that. Say yes if 30 minutes is fine.", "take", False),
+        (f"{SHOWN} Please share the full address?", "take", False),
+        (f"{SHOWN} Use that? Or do you have a different address?", "take", False),
+        (f"{SHOWN} 30 minutes? Nothing is booked yet.", "take", False),
+        (f"Reply 1 to use Jhumma Roy ({HINT}) from a meeting.", "take", True),
+        ("Use **Jhumma Roy** (`j…oy (past.example)`)?", "take", True),
+        (f"Should I use {HINT} for Jhumma? And is 30 minutes fine?", "take", False),
+        (f"{SHOWN} Is that right for 30 minutes?", "take", False),
+        (f"{SHOWN} Tell me if 30 minutes is fine.", "take", False),
+        (f"I found {HINT}. Should I skip Jhumma?", "take", False),
+        (f"Should I leave out Jhumma ({HINT})?", "take", False),
+        ("Should I use the past address for Jhumma?", "take", False),  # Which one was not shown.
+        ("Use b… (past.example) for Bo?", "take", False),
+        ("Use j… (past.example.net) for Jhumma?", "take", False),
+        ("Should I leave Jhumma out?", "leave_out", True),
+        ("Jhumma is still open. Skip them?", "leave_out", True),
+        ("Jhumma is still open. 30 minutes?", "leave_out", False),
+        ("Should I keep Jhumma?", "leave_out", False),
+        ("", "take", False),
+    ],
+)
+def test_what_one_last_asked(said, purpose, expected):
+    address = OLD if purpose == "take" else ""
+    assert asked_about(said, ["Jhumma"], address, purpose=purpose) is expected
 
 
 async def test_a_new_hour_is_not_a_numbered_choice(history):

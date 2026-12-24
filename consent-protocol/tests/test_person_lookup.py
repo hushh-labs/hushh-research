@@ -19,6 +19,7 @@ from hushh_mcp.one_adk import (
     person_lookup,
     tool_scoping,
 )
+from tests.agents.calendar_participants import ones_question, spoken
 
 OWNER = "synthetic-owner"
 ROSTER = [
@@ -619,6 +620,8 @@ class RealMail(Mail):
                 assert "@" not in json.dumps(result)
         event = SimpleNamespace(author="user", invocation_id=turn, content=content)
         self.events = [*self.events, event]
+        if question := ones_question(result):
+            self.events = [*self.events, spoken(question, turn)]
         return result
 
 
@@ -871,6 +874,25 @@ async def test_a_yes_counts_after_one_asks_again_in_words(real_mail, reply, open
     spoken = SimpleNamespace(author="one", invocation_id=turn, content=content, partial=False)
     real_mail.events = [*real_mail.events, spoken]
     done = await real_mail.say(answer, {**JHUMMA, "recipient_choices": "1"})
+    assert (done["status"] == "draft_opened") is opens
+
+
+@pytest.mark.parametrize(
+    ("reply", "opens"),
+    [
+        ("Should I keep it short?", False),
+        ("I found Jhumma (`j… (past.example)`) in a past meeting. Should I keep it short?", False),
+        ("I found Jhumma (`j… (past.example)`) in a past meeting. Use that?", True),
+    ],
+)
+@pytest.mark.parametrize("answer", ["yes", "ok", "use that"])
+@pytest.mark.parametrize("fields", FROM_EACH_MODEL)
+async def test_a_yes_to_another_question_takes_no_recipient(
+    real_mail, reply, opens, answer, fields
+):
+    await real_mail.say("email Jhumma the notes", JHUMMA)
+    real_mail.events = [*real_mail.events[:-1], spoken(reply, f"turn-{real_mail.turn}")]
+    done = await real_mail.say(answer, fields)
     assert (done["status"] == "draft_opened") is opens
 
 

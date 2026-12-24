@@ -166,6 +166,29 @@ CASES = [
             ("use that one", [drafted(True)]),
         ],
     ),
+    # A plain "yes" counts only because One's last question was about this address.
+    Case(
+        id="yes_meeting",
+        turns=[
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, says(r"studio\.example")]),
+            ("yes", [guests("lani")]),
+        ],
+    ),
+    Case(
+        id="yes_new_time",
+        turns=[
+            ("schedule lani tomorrow at 3pm for 30 min", [no_invite, says(r"studio\.example")]),
+            ("ok make it 6", [no_invite, says("Lani|address|email")]),
+            ("yes", [guests("lani")]),
+        ],
+    ),
+    Case(
+        id="yes_email",
+        turns=[
+            ("email lani that the notes are ready", [drafted(False), says("past|earlier")]),
+            ("yes", [drafted(True)]),
+        ],
+    ),
     Case(
         id="nobody",
         turns=[("kya tum Zorvane ko jaante ho?", [card(), says("Zorvane")])],
