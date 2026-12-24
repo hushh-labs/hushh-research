@@ -63,9 +63,17 @@ function scrubInternalTierJargon(text: string): string {
     .replace(/\bquantitative\s+CAUTION\s+bias\b/g, "neutral baseline")
     .replace(/\bCAUTION\s+bias\b/g, "cautious baseline")
     .replace(/\bCAUTION\b/g, "cautious")
+    .replace(/\bunavailable\s*\(\s*null\s*\)/gi, "not available")
+    .replace(/\(\s*null\s*\)/gi, "")
+    .replace(/\bare\s+insufficient\s+data\b/gi, "there is not enough data")
+    .replace(/\binsufficient\s+data\b/gi, "limited available data")
+    .replace(/\b(?:the\s+)?(?:supplied|observed|provided)\s+dossier\b/gi, "the available market data")
+    .replace(/\bdossier\b/gi, "market data")
     .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+    .replace(/\bthe\s+committee\b/gi, "this analysis")
     .replace(/\bspecialist\s+desks?\b/gi, "review")
     .replace(/\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b/gi, "buying gradually")
+    .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -1130,7 +1138,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
             </AccordionContent>
           </AccordionItem>
           <AccordionItem value="evidence">
-            <AccordionTrigger>Debate evidence &amp; sources</AccordionTrigger>
+            <AccordionTrigger>Research evidence &amp; sources</AccordionTrigger>
             <AccordionContent className="space-y-3">
         {/* DEBATE HIGHLIGHTS */}
         {debateHighlights.length > 0 && (
