@@ -54,7 +54,9 @@ DARK_STAGE_503_BASE = "8ad5c7d4e86d38f8876633a4213a88c0e4abba63"
 # After reviewing the frozen train, run this script with
 # --print-dark-stage-503-digest <full-main-sha> and review a one-line pin change.
 # No runtime input may set this pin. Empty keeps the exception disabled.
-REVIEWED_DARK_STAGE_503_SHA256 = ""
+REVIEWED_DARK_STAGE_503_SHA256 = (
+    "fd4410080aa1d50e4fd9e45c42966908afa1f8d219a0afd9ab97aab92c8e0916"
+)
 DARK_STAGE_503_MIGRATIONS = (
     "495_gmail_mailbox_portrait",
     "496_calendar_booking_short_links",
