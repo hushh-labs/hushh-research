@@ -114,6 +114,23 @@ describe("AgentMarkdown", () => {
     expect(cells[2]).toHaveStyle({ textAlign: "right" });
   });
 
+  it("removes temporary emphasis when the same text settles", () => {
+    const text = "__unfinished";
+    const { container, rerender } = render(<AgentMarkdown text={text} isStreaming />);
+    expect(container.querySelector("strong")?.textContent).toBe("unfinished");
+    rerender(<AgentMarkdown text={text} />);
+    expect(container.querySelector("strong")).toBeNull();
+    expect(container.textContent).toBe(text);
+  });
+
+  it("never makes a partial destination clickable during a stream", () => {
+    const { container, rerender } = render(<AgentMarkdown text="[docs](https://example.org" isStreaming />);
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toBe("docs");
+    rerender(<AgentMarkdown text="[docs](https://example.org)" />);
+    expect(container.querySelector("a")?.hostname).toBe("example.org");
+  });
+
   it("renders callouts, collapsible details safely, currency without math misparse, and streaming mermaid placeholder", () => {
     const md = [
       "> [!NOTE]",
@@ -133,7 +150,7 @@ describe("AgentMarkdown", () => {
       "  A[Start] --> B[Finish]",
     ].join("\n");
 
-    const { container } = render(<AgentMarkdown text={md} />);
+    const { container } = render(<AgentMarkdown text={md} isStreaming />);
     expect(container.querySelector('[data-agent-callout="note"]')).not.toBeNull();
     expect(container.querySelector('[data-agent-callout="warning"]')).not.toBeNull();
     expect(container.textContent).toContain("$842.60");
