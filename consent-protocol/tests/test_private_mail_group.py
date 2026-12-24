@@ -26,11 +26,13 @@ joined = pytest.mark.skipif(
     not hasattr(batches._Run, "read_together"), reason="needs the one-request read"
 )
 
-# Noon UTC, so a few hours either way stays inside one day. Taken from the mailbox's own clock:
-# its mail is dated from now, and against a fixed day the order of events flips a day later.
-_TODAY = datetime.fromtimestamp(_NOW, timezone.utc).replace(hour=12, minute=0, second=0)
-NOON = _TODAY.replace(microsecond=0).timestamp()
-DAY = _TODAY.date().isoformat()
+# Noon UTC on the simulated clock's day, so a few hours either way stays inside
+# one day and stays ahead of questions(box, ...) placed 1 day before _NOW.
+_NOON_DT = datetime.fromtimestamp(_NOW, tz=timezone.utc).replace(
+    hour=12, minute=0, second=0, microsecond=0
+)
+NOON = _NOON_DT.timestamp()
+DAY = _NOON_DT.strftime("%Y-%m-%d")
 GAP = policy.GROUP_GAP_SECONDS
 
 
