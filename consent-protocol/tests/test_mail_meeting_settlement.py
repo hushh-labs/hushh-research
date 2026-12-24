@@ -1,0 +1,311 @@
+"""A request to meet leaves the brief once the calendar shows that meeting."""
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+
+from hushh_mcp.services import mail_meeting_settlement as settlement
+
+NOW = datetime(2026, 12, 24, 12, tzinfo=timezone.utc).timestamp()
+ASKED = "2026-12-14T09:00:00+00:00"
+
+
+def request(obligation_id="obl_meet", title="Reschedule exit interview with Parth", **extra):
+    return {
+        "id": obligation_id,
+        "kind": "reply",
+        "title": title,
+        "reason": "Parth asked to reschedule.",
+        "summary": "Parth asks you to reschedule the exit interview.",
+        "status": "open",
+        "request_type": "meeting_request",
+        "due": None,
+        "term": None,
+        "evidence": [
+            {
+                "source_id": "source-" + obligation_id,
+                "from": "Parth Mawai",
+                "sender_address": "parth@example.com",
+                "at": ASKED,
+                "on": ASKED[:10],
+                "direction": "received",
+                "quote": "Can we move the exit interview?",
+            }
+        ],
+        **extra,
+    }
+
+
+def brief(*obligations):
+    lead = obligations[0]
+    return {
+        "account": "default",
+        "attention": [
+            {
+                "id": "att_1",
+                "person": "Parth Mawai",
+                "kind": lead["kind"],
+                "title": lead["title"],
+                "reason": lead["reason"],
+                "summary": lead["summary"],
+                "due": None,
+                "term": None,
+                "evidence": lead["evidence"],
+                "action": {"kind": "draft_reply", "source_id": "source", "draft": "Sure."},
+                "obligations": list(obligations),
+            }
+        ],
+    }
+
+
+def event(start="2026-12-16T14:30:00+00:00", end="2026-12-16T15:25:00+00:00", **extra):
+    return {
+        "title": "HUSSH | Exit Interview & Clearance - Parth Mawai",
+        "status": "confirmed",
+        "start": {"dateTime": start},
+        "end": {"dateTime": end},
+        "created": "2026-12-10T09:00:00+00:00",
+        "organizer": {"email": "owner@example.com"},
+        "attendees": [
+            {"email": "owner@example.com", "response_status": "accepted"},
+            {"email": "Parth@example.com", "response_status": "accepted"},
+        ],
+        **extra,
+    }
+
+
+def settle(frame, *events):
+    asked = []
+
+    async def lookup(sender, since):
+        asked.append((sender, since.isoformat()))
+        return list(events)
+
+    return asyncio.run(settlement.settle(frame, lookup, now=NOW)), asked
+
+
+def test_a_meeting_held_since_the_request_closes_it():
+    result, asked = settle(brief(request()), event())
+
+    assert result["attention"] == []
+    assert asked == [("parth@example.com", ASKED)]
+
+
+def later(**extra):
+    """A meeting with the same person, booked after they asked and not held yet."""
+    return event(
+        start="2026-12-29T10:00:00+00:00",
+        end="2026-12-29T10:30:00+00:00",
+        created="2026-12-20T09:00:00+00:00",
+        **extra,
+    )
+
+
+@pytest.mark.parametrize(
+    ("asked", "booked"),
+    [
+        # Booked about what they asked.
+        (request(), later(title="Exit interview, new time")),
+        # The topic is in the invite's description.
+        (request(), later(title="Parth x Jhumma", description="Exit interview handover")),
+        # They only asked to meet, and a one-to-one was booked.
+        (request(title="Meet with Parth next week"), later(title="Parth x Jhumma")),
+        # A one-to-one on the day they named.
+        (
+            request(due={"date": "2026-12-29", "role": "event", "label": "29 Dec"}),
+            later(title="Parth x Jhumma"),
+        ),
+    ],
+)
+def test_a_meeting_that_answers_the_request_closes_it(asked, booked):
+    assert settle(brief(asked), booked)[0]["attention"] == []
+
+
+@pytest.mark.parametrize(
+    ("asked", "unrelated"),
+    [
+        (request(), later(title="Parth x Jhumma")),
+        (request(), later(title="Salary discussion")),
+        # One shared word of a two-word topic is not enough.
+        (request(), later(title="Interview panel for hiring")),
+        # A small group meeting about something else, even with no topic asked.
+        (
+            request(title="Meet with Parth"),
+            later(
+                title="Sprint planning",
+                attendees=[
+                    {"email": "owner@example.com"},
+                    {"email": "parth@example.com"},
+                    {"email": "lee@example.com"},
+                ],
+            ),
+        ),
+        # A one-to-one on another day than the one they named.
+        (
+            request(due={"date": "2026-12-30", "role": "event", "label": "30 Dec"}),
+            later(title="Parth x Jhumma"),
+        ),
+    ],
+)
+def test_an_unrelated_meeting_with_the_same_person_keeps_the_request(asked, unrelated):
+    frame = brief(asked)
+
+    assert settle(frame, unrelated)[0] == frame
+
+
+@pytest.mark.parametrize(
+    "still_open",
+    [
+        # Booked before they asked and not held yet: this is the meeting they want moved.
+        event(start="2026-12-29T10:00:00+00:00", end="2026-12-29T10:30:00+00:00"),
+        # Held before they asked.
+        event(start="2026-12-12T10:00:00+00:00", end="2026-12-12T10:30:00+00:00"),
+        event(status="cancelled"),
+        event(self_response_status="declined"),
+        event(is_recurring=True),
+        event(attendees=[{"email": "parth@example.com", "response_status": "declined"}]),
+        event(attendees=[{"email": "someone@example.com", "response_status": "accepted"}]),
+        # They were in a meeting about something else that was already booked.
+        event(title="Team standup"),
+    ],
+)
+def test_other_meetings_leave_the_request_open(still_open):
+    frame = brief(request())
+
+    assert settle(frame, still_open)[0] == frame
+
+
+def test_a_large_unrelated_meeting_does_not_close_it():
+    crowd = [{"email": f"person{index}@example.com"} for index in range(8)]
+    all_hands = event(
+        title="All hands",
+        created="2026-12-15T09:00:00+00:00",
+        attendees=[{"email": "parth@example.com"}, *crowd],
+    )
+    frame = brief(request())
+
+    assert settle(frame, all_hands)[0] == frame
+
+
+def test_the_next_open_request_leads_the_card():
+    documents = request(
+        "obl_docs",
+        title="Send Parth the clearance form",
+        request_type="document_or_information",
+        summary="Parth asks for the clearance form.",
+    )
+
+    card = settle(brief(request(), documents), event())[0]["attention"][0]
+
+    assert [item["id"] for item in card["obligations"]] == ["obl_docs"]
+    assert card["title"] == "Send Parth the clearance form"
+    assert card["action"] == {
+        "kind": "draft_reply",
+        "source_id": "source-obl_docs",
+        "draft": None,
+    }
+
+
+def test_calendar_is_not_read_without_a_request_to_meet():
+    frame = brief(request(request_type="document_or_information"))
+
+    result, asked = settle(frame, event())
+
+    assert result == frame
+    assert asked == []
+
+
+def test_an_unreadable_calendar_keeps_the_request():
+    async def lookup(sender, since):
+        raise RuntimeError("calendar unavailable")
+
+    frame = brief(request())
+
+    assert asyncio.run(settlement.settle(frame, lookup, now=NOW)) == frame
+
+
+def test_reopening_mail_reads_the_calendar_once(monkeypatch):
+    reads = []
+
+    async def read(owner, mailbox, sender, since):
+        reads.append(sender)
+        return [event()]
+
+    monkeypatch.setattr(settlement, "_read", read)
+    settlement.forget()
+
+    async def twice():
+        for _ in range(2):
+            lookup = settlement.calendar_lookup("owner", "Owner@example.com")
+            result = await settlement.settle(brief(request()), lookup, now=NOW)
+            assert result["attention"] == []
+
+    asyncio.run(twice())
+    settlement.forget()
+
+    assert reads == ["parth@example.com"]
+
+
+def test_every_streamed_frame_is_checked_and_the_stream_is_closed():
+    closed = []
+
+    async def frames():
+        try:
+            yield brief(request())
+            yield brief(request())
+        finally:
+            closed.append(True)
+
+    async def lookup(sender, since):
+        return [event()]
+
+    async def read():
+        return [item async for item in settlement.settle_frames(frames(), lookup)]
+
+    result = asyncio.run(read())
+
+    assert [frame["attention"] for frame in result] == [[], []]
+    assert closed == [True]
+
+
+def test_the_calendar_of_the_mailbox_is_read_for_that_person(monkeypatch):
+    from hushh_mcp.services import pod_google_connections
+
+    reads = []
+
+    class Connections:
+        async def calendar_accounts_status(self, *, user_id):
+            return {
+                "accounts": [
+                    {"account_id": "default", "google_email": "me@example.com", "connected": True},
+                    {"account_id": "work", "google_email": "Owner@work.example", "connected": True},
+                ]
+            }
+
+    class Calendar:
+        connections = Connections()
+
+        def __init__(self, account_id):
+            self.account_id = account_id
+
+        async def list_events(self, **params):
+            reads.append((self.account_id, params["query"], params["user_id"]))
+            return {"events": [event()]}
+
+    monkeypatch.setattr(
+        pod_google_connections,
+        "pod_calendar_service",
+        lambda account_id="default": Calendar(account_id),
+    )
+    settlement.forget()
+
+    async def read():
+        lookup = settlement.calendar_lookup("owner", "owner@work.example")
+        return await settlement.settle(brief(request()), lookup, now=NOW)
+
+    result = asyncio.run(read())
+    settlement.forget()
+
+    assert result["attention"] == []
+    assert reads == [("work", "parth@example.com", "owner")]
