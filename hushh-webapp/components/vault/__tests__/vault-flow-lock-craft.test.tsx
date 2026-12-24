@@ -79,7 +79,7 @@ vi.mock("@/lib/observability/client", () => ({
   trackEvent: vi.fn(),
 }));
 
-describe("VaultFlow Set a lock visual & copy craft", () => {
+describe("VaultFlow Create your vault visual & copy craft", () => {
   const user = {
     uid: "user-lock-craft",
     email: "owner@hussh.si",
@@ -94,7 +94,7 @@ describe("VaultFlow Set a lock visual & copy craft", () => {
     });
   });
 
-  it("renders Set a lock with refined copy, neutral Morphy passkey surface, biometric icon, and zero premature recovery-key jargon", async () => {
+  it("renders Create your vault with refined copy, neutral Morphy passkey surface, biometric icon, and zero premature recovery-key jargon", async () => {
     render(
       <VaultFlow
         user={user}
@@ -104,7 +104,7 @@ describe("VaultFlow Set a lock visual & copy craft", () => {
       />,
     );
 
-    expect(await screen.findByText("Set a lock")).toBeVisible();
+    expect(await screen.findByText("Create your vault")).toBeVisible();
     expect(
       screen.getByText("This password keeps your private information locked. Only you can open it."),
     ).toBeVisible();

@@ -135,7 +135,7 @@ export function GuestPreview({
   return (
     <FullscreenFlowShell
       width="expanded"
-      className={step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
+      className={useAgentOneIntro || step === 0 ? welcomeStyles.shell : introStyles["intro-shell"]}
       style={{ maxWidth: "none" }}
       data-testid="guest-preview"
       data-location-type-scale={locationTypography ? "connect" : undefined}

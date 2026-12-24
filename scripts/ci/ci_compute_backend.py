@@ -21,7 +21,9 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -32,12 +34,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gha_workflow as gha  # noqa: E402
+from cloudbuild_lane_runner import decode_facts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_PATH = ROOT / "config" / "ci-governance.json"
@@ -49,6 +53,10 @@ MODES = ("github", "cloudbuild", "auto", "shadow")
 OFFLOAD_EVENTS = ("pull_request", "merge_group")
 ACTIVE = frozenset({"QUEUED", "PENDING", "WORKING"})
 INFRA_FAILURE = frozenset({"TIMEOUT", "CANCELLED", "INTERNAL_ERROR", "EXPIRED"})
+# Google's limits: https://docs.cloud.google.com/build/docs/configuring-builds/substitute-variable-values
+MAX_SUBSTITUTION_CHARS = 4000
+FACTS_KEY = "_FACTS_B64"
+FACTS_KEY_RE = re.compile(rf"{FACTS_KEY}(?:_(\d+))?")
 TAG_RE = re.compile(r"^[\w][\w.-]{0,127}$")
 NEEDS_REF = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.outputs(?:\.([\w-]+)|\['([\w-]+)'\])")
 
@@ -73,6 +81,7 @@ class Policy:
     lane_image: str
     queued_jobs_threshold: int
     oldest_queued_seconds_threshold: int
+    running_plus_planned_threshold: int
     runner_label_prefix: str
     max_runs_inspected: int
     max_ongoing_builds: int
@@ -104,6 +113,7 @@ class Policy:
             lane_image=raw["lane_image"],
             queued_jobs_threshold=int(auto["queued_jobs_threshold"]),
             oldest_queued_seconds_threshold=int(auto["oldest_queued_seconds_threshold"]),
+            running_plus_planned_threshold=int(auto["running_plus_planned_threshold"]),
             runner_label_prefix=auto["runner_label_prefix"],
             max_runs_inspected=int(auto["max_runs_inspected"]),
             max_ongoing_builds=int(raw["quota"]["max_ongoing_builds"]),
@@ -250,6 +260,35 @@ class Facts:
         }
 
 
+def facts_keys(substitutions: Mapping[str, Any]) -> list[str]:
+    """The facts substitutions, in the order the lane step joins them."""
+    keys = [key for key in substitutions if FACTS_KEY_RE.fullmatch(key)]
+    return sorted(keys, key=lambda key: int(FACTS_KEY_RE.fullmatch(key).group(1) or 0))
+
+
+def facts_substitutions(payload: Mapping[str, Any], declared: Mapping[str, Any]) -> dict[str, str]:
+    """Facts spread over the substitutions the build config declares.
+
+    Facts that fit one value stay plain base64. Larger ones (a long
+    ``backend_test_files``) are gzipped and split. Every declared key is always
+    sent because MUST_MATCH rejects a build that leaves one out.
+    """
+    keys = facts_keys(declared) or [FACTS_KEY]
+    raw = json.dumps(payload, sort_keys=True).encode()
+    blob = base64.b64encode(raw).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS and len(keys) > 1:
+        blob = base64.b64encode(gzip.compress(raw, mtime=0)).decode()
+    if len(blob) > MAX_SUBSTITUTION_CHARS * len(keys):
+        raise ValueError(
+            f"{payload['job']}: lane facts need {len(blob)} characters; "
+            f"deploy/ci.cloudbuild.yaml holds {MAX_SUBSTITUTION_CHARS * len(keys)}"
+        )
+    return {
+        key: blob[index * MAX_SUBSTITUTION_CHARS : (index + 1) * MAX_SUBSTITUTION_CHARS]
+        for index, key in enumerate(keys)
+    }
+
+
 KEY_FIELDS = ("event", "sha", "base_sha", "base_ref", "repository", "job", "shard", "needs")
 
 
@@ -287,6 +326,7 @@ def lane_tags(lane: Lane, payload: Mapping[str, Any], key: str) -> list[str]:
 class QueueStats:
     queued_jobs: int
     oldest_queued_seconds: float
+    in_progress_jobs: int = 0
 
 
 @dataclass(frozen=True)
@@ -340,9 +380,15 @@ def decide_backend(
             "cloudbuild",
             f"auto: {queue.queued_jobs} queued Linux jobs >= {policy.queued_jobs_threshold}",
         )
-    if queue.oldest_queued_seconds > policy.oldest_queued_seconds_threshold:
+    if queue.oldest_queued_seconds >= policy.oldest_queued_seconds_threshold:
         return Decision(
             "cloudbuild", f"auto: oldest queued job waited {int(queue.oldest_queued_seconds)}s"
+        )
+    projected = queue.in_progress_jobs + queue.queued_jobs + lanes_needed
+    if projected > policy.running_plus_planned_threshold:
+        return Decision(
+            "cloudbuild",
+            f"auto: projected Linux jobs {projected} > {policy.running_plus_planned_threshold}",
         )
     return Decision(
         "github",
@@ -422,6 +468,36 @@ def aggregate(results: Mapping[str, str]) -> dict[str, str]:
 Opener = Callable[[urllib.request.Request], Any]
 
 
+def _http_diagnostic(error: urllib.error.HTTPError, token: str) -> str:
+    """Keep only Google's status and a bounded, single-line public diagnostic."""
+    try:
+        with error:
+            body = json.loads(error.read(16384))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        return "unreadable or truncated error body"
+    detail = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        return "unrecognized error body"
+    status = detail.get("status")
+    message = detail.get("message")
+    # Discard nested details and suppress messages containing credential markers.
+    if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,48}", status):
+        status = "UNKNOWN"
+    if not isinstance(message, str):
+        message = ""
+    if token:
+        message = message.replace(token, "[redacted]")
+        status = status.replace(token, "[redacted]")
+    message = " ".join(message.split())
+    if not message.isprintable() or re.search(
+        r"(?i)bearer|authorization|credential|token|password|secret|private.key|api.?key|"
+        r"signature|cookie|https?://|ya29\.|gh[pousr]_|github_pat_|AIza|eyJ|[a-z0-9_+=-]{40,}",
+        message,
+    ):
+        message = "[sensitive message withheld]"
+    return f"{status} {message[:512]}".strip()
+
+
 class CloudBuildApi:
     def __init__(
         self, project: str, region: str, token: Callable[[], str], opener: Opener | None = None
@@ -435,18 +511,24 @@ class CloudBuildApi:
         )
 
     def _call(self, method: str, url: str, body: Any = None) -> Any:
+        token = self._token()
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(
             url,
             data=data,
             method=method,
             headers={
-                "Authorization": f"Bearer {self._token()}",
+                "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             },
         )
-        with self._open(request) as response:
-            raw = response.read()
+        try:
+            with self._open(request) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as error:
+            diagnostic = _http_diagnostic(error, token)
+            print(f"Cloud Build {method} HTTP {error.code}: {diagnostic}", file=sys.stderr)
+            raise
         return json.loads(raw) if raw else {}
 
     def create(self, build: Mapping[str, Any]) -> str:
@@ -564,7 +646,9 @@ def build_trust_problems(
     if subs.get("_LANE_IMAGE") != policy.lane_image:
         problems.append("lane image differs")
     try:
-        facts = json.loads(base64.b64decode(subs.get("_FACTS_B64", ""), validate=True))
+        # Only the keys the trusted config joins; the worker never sees any other.
+        keys = facts_keys(config.get("substitutions") or {}) or [FACTS_KEY]
+        facts = decode_facts("".join(subs.get(key, "") for key in keys))
     except (ValueError, TypeError):
         return problems + ["lane facts unreadable"]
     if facts.get("event") != payload["event"]:
@@ -630,7 +714,6 @@ def build_body(
         options.pop("machineType", None)
     else:
         options["machineType"] = policy.fallback_machine_type
-    facts = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
     return {
         "steps": config["steps"],
         "timeout": f"{(timeout_minutes + policy.bootstrap_slack_minutes) * 60}s",
@@ -639,7 +722,7 @@ def build_body(
             "_SHA": payload["sha"],
             "_BASE_SHA": payload["base_sha"],
             "_PR": payload.get("pr", ""),
-            "_FACTS_B64": facts,
+            **facts_substitutions(payload, config.get("substitutions") or {}),
             "_LANE_IMAGE": policy.lane_image,
             "_RESULTS_BUCKET": policy.logs_bucket,
         },
@@ -670,7 +753,7 @@ def github_get(path: str, token: str) -> Any:
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=8) as response:
         return json.loads(response.read())
 
 
@@ -679,29 +762,43 @@ def _parse_time(value: str) -> dt.datetime:
 
 
 def queue_stats(jobs: Iterable[Mapping[str, Any]], prefix: str, now: dt.datetime) -> QueueStats:
-    queued = [
-        job
-        for job in jobs
-        if job.get("status") == "queued"
-        and any(str(label).startswith(prefix) for label in job.get("labels", []))
-    ]
-    oldest = max(
-        ((now - _parse_time(job["created_at"])).total_seconds() for job in queued), default=0.0
-    )
-    return QueueStats(len(queued), oldest)
+    queued = running = 0
+    oldest = 0.0
+    for job in jobs:
+        if job["status"] not in ("queued", "in_progress"):
+            continue
+        if not any(label.startswith(prefix) for label in job["labels"]):
+            continue
+        if job["status"] == "in_progress":
+            running += 1
+        else:
+            queued += 1
+            oldest = max(oldest, (now - _parse_time(job["created_at"])).total_seconds())
+    return QueueStats(queued, oldest, running)
 
 
 def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
-    runs: list[Mapping[str, Any]] = []
-    for status in ("queued", "in_progress"):
-        runs += github_get(
-            f"repos/{repository}/actions/runs?status={status}&per_page=50", token
-        ).get("workflow_runs", [])
-    jobs: list[Mapping[str, Any]] = []
-    for run in runs[: policy.max_runs_inspected]:
-        jobs += github_get(
-            f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", token
-        ).get("jobs", [])
+    """Bound requests and preserve API order. Any failed read aborts the sample."""
+    root = f"repos/{repository}/actions/runs"
+
+    def fetch(path: str, key: str) -> list[Mapping[str, Any]]:
+        records = github_get(root + path, token)[key]
+        if not isinstance(records, list):
+            raise ValueError(f"invalid GitHub {key} response")
+        return records
+
+    def active_runs(status: str) -> list[Mapping[str, Any]]:
+        return fetch(f"?status={status}&per_page=50", "workflow_runs")
+
+    def latest_jobs(run_id: int) -> list[Mapping[str, Any]]:
+        return fetch(f"/{run_id}/jobs?filter=latest&per_page=100", "jobs")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        runs = pool.map(active_runs, ("queued", "in_progress"))
+        # A run can transition between the two reads. Count it only once.
+        ids = dict.fromkeys(run["id"] for page in runs for run in page)
+        pages = pool.map(latest_jobs, list(ids)[: policy.max_runs_inspected])
+        jobs = [job for page in pages for job in page]
     return queue_stats(jobs, policy.runner_label_prefix, dt.datetime.now(dt.timezone.utc))
 
 
@@ -920,25 +1017,42 @@ def is_fork(env: Mapping[str, str]) -> bool:
 def cmd_plan(_: argparse.Namespace) -> int:
     """GitHub step: decide github | cloudbuild | shadow. Never fails the job."""
     env = os.environ
-    decision = Decision("github", "planner error")
+    queue = None
     try:
         policy = load_policy()
         workflow = tested_workflow()
         facts = facts_from_github(env, workflow)
         lanes = select_lanes(workflow, policy, facts.needs, facts.event)
-        mode = env.get("CI_COMPUTE_BACKEND", "github")
+        mode = env.get("CI_COMPUTE_BACKEND", "github").strip().lower()
         auth_ok = env.get("CI_COMPUTE_AUTH_OUTCOME") == "success"
         ongoing = None
-        if auth_ok and mode in ("cloudbuild", "auto", "shadow"):
+        fork = is_fork(env)
+        exact_source = bool(env.get("CI_COMPUTE_EXACT_SOURCE"))
+        if (
+            auth_ok
+            and mode in ("cloudbuild", "auto", "shadow")
+            and facts.event in OFFLOAD_EVENTS
+            and lanes
+            and not fork
+            and not exact_source
+        ):
             ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
-        queue = None
-        if mode == "auto":
+        if ongoing is not None:
+            # Facts that cannot be sent keep the run on GitHub instead of failing it.
+            declared = gha.load_yaml(CLOUDBUILD_CONFIG).get("substitutions") or {}
+            for run in prepare(lanes, facts, workflow, policy, "", origin="github"):
+                facts_substitutions(run.payload, declared)
+        if (
+            mode == "auto"
+            and ongoing is not None
+            and ongoing + len(lanes) <= policy.max_ongoing_builds
+        ):
             queue = read_queue(env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""), policy)
         decision = decide_backend(
             mode,
             event=facts.event,
-            fork=is_fork(env),
-            exact_source=bool(env.get("CI_COMPUTE_EXACT_SOURCE")),
+            fork=fork,
+            exact_source=exact_source,
             lanes_needed=len(lanes),
             auth_ok=auth_ok,
             ongoing_builds=ongoing,
@@ -952,7 +1066,14 @@ def cmd_plan(_: argparse.Namespace) -> int:
         "GITHUB_STEP_SUMMARY",
         f"### Linux lane compute\n\n**{decision.backend}**: {decision.reason}\n",
     )
-    print(f"compute={decision.backend} ({decision.reason})")
+    if queue is not None:
+        print(
+            f"in_progress={queue.in_progress_jobs} queued={queue.queued_jobs} "
+            f"planned={len(lanes)} oldest={int(queue.oldest_queued_seconds)}s "
+            f"-> compute={decision.backend}"
+        )
+    else:
+        print(f"compute={decision.backend} ({decision.reason})")
     return 0
 
 
