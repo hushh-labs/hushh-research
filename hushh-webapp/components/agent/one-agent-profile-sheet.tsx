@@ -9,11 +9,14 @@ import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { humanizeToolBadge } from "@/components/app-ui/stream-progress-panel";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
-import { useFeedActionables, type FeedActionable } from "@/lib/feed/use-feed-actionables";
-import { ROUTES } from "@/lib/navigation/routes";
+import { ChatAuxiliarySectionErrorBoundary } from "@/components/agent/chat-render-error-boundary";
+import { useArmedAction } from "@/lib/ui/use-armed-action";
+import { useFeedActionables, type FeedActionButton, type FeedActionable } from "@/lib/feed/use-feed-actionables";
+import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
 import {
   AccountProfileIcon,
   Activity,
@@ -910,6 +913,40 @@ function WebOneAgentProfile({
 
 const ONE_PROFILE_TAB_ORDER = ["activity", "todo", "approvals"] as const;
 
+function ApprovalButton({ action, locked, run }: {
+  action: FeedActionButton;
+  locked: boolean;
+  run: () => void;
+}) {
+  const { activate, disarm, ariaLabel, label } = useArmedAction();
+  useEffect(() => {
+    if (locked || action.disabled) disarm();
+  }, [locked, action.disabled, disarm]);
+
+  return (
+    <button
+      type="button"
+      disabled={action.disabled || locked}
+      aria-label={action.confirm ? ariaLabel(action.label) : action.label}
+      onClick={() => action.confirm ? activate(run) : run()}
+      className={cn(
+        "inline-flex min-h-11 min-w-11 max-w-full items-center justify-center rounded-full px-3 py-1 text-[12px] font-medium [overflow-wrap:anywhere] active:opacity-75 disabled:opacity-50",
+        action.tone === "success" || action.tone === "primary"
+          ? "bg-[color:var(--app-accent)] text-white"
+          : action.tone === "danger"
+            ? "bg-destructive/10 text-destructive"
+            : "bg-[color:var(--app-neutral-fill)] text-foreground",
+      )}
+    >
+      {action.confirm ? label(action.label) : action.label}
+    </button>
+  );
+}
+
+function ApprovalUnavailable() {
+  return <p role="status" className="px-4 py-3 text-sm text-muted-foreground">This request couldn’t be displayed.</p>;
+}
+
 function ApprovalActionRow({
   item,
   onNavigate,
@@ -917,71 +954,99 @@ function ApprovalActionRow({
   item: FeedActionable;
   onNavigate: () => void;
 }) {
+  const [status, setStatus] = useState<"ready" | "busy" | "uncertain">("ready");
+  const pending = useRef(false);
   const Icon = item.icon;
-  const primaryActions = (item.phoneActions ?? item.actions).slice(0, 2);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const actions = item.phoneActions ?? item.actions;
+  if (!Icon || typeof item.title !== "string" || !item.title.trim() ||
+      typeof item.description !== "string" ||
+      (item.sourceLabel != null && typeof item.sourceLabel !== "string") ||
+      (item.href != null && (typeof item.href !== "string" || !normalizeInternalRouteHref(item.href))) ||
+      !Array.isArray(actions) || actions.some(action =>
+        typeof action?.key !== "string" || !action.key.trim() ||
+        typeof action.label !== "string" || !action.label.trim() ||
+        typeof action.run !== "function" ||
+        (action.confirm !== undefined && typeof action.confirm !== "boolean") ||
+        (action.disabled !== undefined && typeof action.disabled !== "boolean")
+      )) return <ApprovalUnavailable />;
+  const primaryActions = actions.slice(0, 2);
+  const run = async (action: FeedActionButton) => {
+    if (pending.current || status !== "ready" || action.disabled) return;
+    pending.current = true;
+    setStatus("busy");
+    try {
+      await action.run();
+      pending.current = false;
+      setStatus("ready");
+    } catch {
+      // A failed response cannot tell us whether the decision was applied.
+      setStatus("uncertain");
+    }
+  };
+
+  const canExpand = Boolean(item.description || item.href || primaryActions.length);
+  const summary = (
+    <>
+      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="block text-[13.5px] font-medium leading-[1.3] text-foreground">
+          {item.title}
+        </span>
+        {item.sourceLabel ? (
+          <span className="mt-0.5 block text-[11px] font-medium text-muted-foreground">
+            {item.sourceLabel}
+          </span>
+        ) : null}
+      </span>
+      {canExpand && <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+    </>
+  );
 
   return (
-    <div
-      data-testid={`one-approval-row-${item.id}`}
-      className="flex flex-col gap-2 px-3.5 py-3 text-left"
-    >
-      <div className="flex items-start gap-3">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
-          <Icon className="size-4 shrink-0" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium leading-[1.3] text-foreground">
-            {item.title}
-          </p>
+    <Collapsible data-testid={`one-approval-row-${item.id}`} className="min-w-0 px-3">
+      {canExpand ? (
+        <CollapsibleTrigger className={styles.approvalSummary}>{summary}</CollapsibleTrigger>
+      ) : (
+        <div className={styles.approvalSummary}>{summary}</div>
+      )}
+      <CollapsibleContent className={styles.approvalDetails}>
+        <div className="flex min-w-0 flex-col gap-3 pb-3">
           {item.description ? (
-            <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.35] text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {item.description}
             </p>
           ) : null}
-          {item.sourceLabel ? (
-            <p className="mt-1 text-[11px] font-medium text-muted-foreground/80">
-              {item.sourceLabel}
+          {item.href && primaryActions.length === 0 ? (
+            <Link
+              href={item.href}
+              onClick={onNavigate}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-full bg-[color:var(--app-neutral-fill)] px-3 text-xs font-medium"
+            >
+              Review
+              <ChevronRight className="size-3.5" aria-hidden />
+            </Link>
+          ) : null}
+          {status === "uncertain" ? (
+            <p role="alert" className="text-sm text-muted-foreground">
+              We couldn’t confirm the result. Reopen Approvals to check the request.
             </p>
+          ) : primaryActions.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {primaryActions.map((action) => (
+                <ApprovalButton
+                  key={action.key}
+                  action={action}
+                  locked={status === "busy"}
+                  run={() => void run(action)}
+                />
+              ))}
+            </div>
           ) : null}
         </div>
-        {item.href && primaryActions.length === 0 ? (
-          <Link
-            href={item.href}
-            onClick={onNavigate}
-            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-[12px] font-medium text-[color:var(--app-accent-deep)] hover:bg-foreground/[0.04] dark:text-[color:var(--app-accent-bright)]"
-          >
-            Review
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        ) : null}
-      </div>
-      {primaryActions.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-11">
-          {primaryActions.map((action) => (
-            <button
-              key={action.key}
-              type="button"
-              disabled={action.disabled || busyKey !== null}
-              onClick={() => {
-                setBusyKey(action.key);
-                void Promise.resolve(action.run()).finally(() => setBusyKey(null));
-              }}
-              className={cn(
-                "inline-flex h-8 items-center justify-center rounded-full px-3 text-[12px] font-medium transition-opacity duration-[120ms] disabled:opacity-50",
-                action.tone === "success" || action.tone === "primary"
-                  ? "bg-[color:var(--app-accent)] text-white"
-                  : action.tone === "danger"
-                    ? "bg-destructive/10 text-destructive"
-                    : "bg-[color:var(--app-neutral-fill)] text-foreground",
-              )}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -992,16 +1057,27 @@ function OneApprovalsWorkspace({
   active: boolean;
   onNavigate: () => void;
 }) {
-  const { actionables, loading } = useFeedActionables({
+  const { actionables, loading, error, retry, inventoryIncomplete } = useFeedActionables({
     enabled: active,
     allPending: true,
   });
+  const [retrying, setRetrying] = useState(false);
+  const refresh = async () => {
+    setRetrying(true);
+    try {
+      await retry();
+    } catch {
+      // The failed source still owns the warning. Never replay a decision.
+    } finally {
+      setRetrying(false);
+    }
+  };
   const pendingApprovals = useMemo(
     () =>
       actionables.filter(
         (entry) =>
-          entry.feedVisibility !== "routine" &&
-          (entry.feedVisibility === "decision" ||
+          entry?.feedVisibility !== "routine" &&
+          (!Array.isArray(entry?.actions) || entry.feedVisibility === "decision" ||
             entry.actions.length > 0 ||
             Boolean(entry.href)),
       ),
@@ -1030,15 +1106,43 @@ function OneApprovalsWorkspace({
           }
           testId="one-approvals-group"
         >
-          {loading && pendingApprovals.length === 0 ? (
+          {error ? (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm">
+              <span>Some requests couldn’t be refreshed.</span>
+              <button
+                type="button"
+                className="min-h-11 rounded-md px-2 font-medium text-[color:var(--app-accent-deep)] active:opacity-75 dark:text-[color:var(--app-accent-bright)]"
+                disabled={loading || retrying}
+                onClick={() => void refresh()}
+              >
+                Retry
+              </button>
+            </div>
+          ) : inventoryIncomplete ? (
+            <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+              Open Access to check for other requests.
+            </p>
+          ) : null}
+          {pendingApprovals.length > 0 ? (
+            pendingApprovals.map((entry, index) =>
+              typeof entry?.id !== "string" || !entry.id.trim() || !Array.isArray(entry.actions) ? (
+                <ApprovalUnavailable key={index} />
+              ) : (
+                <ChatAuxiliarySectionErrorBoundary
+                  key={entry.id}
+                  section="approval"
+                  resetKey={entry.sortAt}
+                  fallback={<ApprovalUnavailable />}
+                >
+                  <ApprovalActionRow item={entry} onNavigate={onNavigate} />
+                </ChatAuxiliarySectionErrorBoundary>
+              ),
+            )
+          ) : loading ? (
             <div className="px-4 py-4 text-[13px] text-muted-foreground">
               Checking pending approvals…
             </div>
-          ) : pendingApprovals.length > 0 ? (
-            pendingApprovals.map((entry) => (
-              <ApprovalActionRow key={entry.id} item={entry} onNavigate={onNavigate} />
-            ))
-          ) : (
+          ) : !error && !inventoryIncomplete ? (
             <div className="px-4 py-5 text-center">
               <p className="text-[13.5px] font-medium text-foreground">
                 No approvals waiting.
@@ -1047,7 +1151,7 @@ function OneApprovalsWorkspace({
                 Background agent actions and access requests needing your sign-off appear here.
               </p>
             </div>
-          )}
+          ) : null}
         </SettingsGroup>
       </section>
 
@@ -1130,6 +1234,7 @@ function OneProfileContent({
   if (open && tab === "approvals" && user && userId) {
     approvals = (
       <OneApprovalsWorkspace
+        key={userId}
         active={open && tab === "approvals"}
         onNavigate={() => onOpenChange(false)}
       />

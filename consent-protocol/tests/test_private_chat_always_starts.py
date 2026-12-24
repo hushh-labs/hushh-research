@@ -89,7 +89,12 @@ def test_a_second_main_chat_still_gets_its_reply_and_only_one_main_remains(chat)
     assert _answered(chat("chat-main", main=True))
     assert _answered(chat("chat-second", main=True))
     assert _answered(chat("chat-second", main=True))
-    assert chat.roles() == {"chat-main": True, "chat-second": False}
+    # Subsequent mainChat=True turns with a fresh client UUID continue the canonical
+    # Main thread instead of spawning an orphaned secondary chat.
+    assert chat.roles() == {"chat-main": True}
+    main_history = chat.history("chat-main")
+    assert main_history.count("search for a phone") == 3
+    assert main_history.count("Here you go.") == 3
 
 
 def test_an_older_chat_this_key_cannot_open_does_not_block_a_new_one(chat):

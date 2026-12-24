@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from types import SimpleNamespace
 
@@ -227,11 +228,16 @@ def test_an_account_read_counts_only_when_the_facts_arrived():
 
 
 def test_the_turn_trace_never_shows_part_of_a_caller_chosen_id(caplog):
-    state = _state(**{"hussh:conversation_id": "ada@example.com"})
+    state = _state(**{"hussh:conversation_id": "zora@example.com"})
     with caplog.at_level(logging.INFO, logger=chat_task_state.__name__):
-        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="ada.private"))
+        chat_task_state.log_turn_trace(SimpleNamespace(state=state, invocation_id="zora.private"))
     [line] = [r.getMessage() for r in caplog.records if "one.chat_turn_trace" in r.getMessage()]
-    assert "ada" not in line and "example" not in line
+    labels = dict(re.findall(r"\b(conversation|turn)=(\S+)", line))
+    assert set(labels) == {"conversation", "turn"}
+    assert all(re.fullmatch(r"[0-9a-f]{12}", label) for label in labels.values())
+    # The labels are random hex, so each word here needs a letter that hex cannot spell.
+    for private in ("zora", "example", "private"):
+        assert private not in line
 
 
 def test_the_turn_trace_holds_counts_and_codes_but_no_personal_data(caplog):

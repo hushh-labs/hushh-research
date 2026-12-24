@@ -3,9 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { lastMailSlot, registerReceiptSyncAuth, startBackgroundReceiptSync, syncReceiptsOnDevice, warmHydrateReceiptsOnUnlock } from "@/lib/mail/receipt-device-sync";
+import { registerReceiptSyncAuth, syncReceiptsOnDevice } from "@/lib/mail/receipt-device-sync";
 import { loadReceiptSnapshot } from "@/lib/mail/receipt-store";
-import { SecureDurableResourceService as Durable } from "@/lib/services/secure-durable-resource-service";
 import { ApiService } from "@/lib/services/api-service";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { GmailReceiptsService, type GmailConnectionStatus, type GmailLiveReceiptScanResponse } from "@/lib/services/gmail-receipts-service";
@@ -29,15 +28,11 @@ beforeEach(() => {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
 });
 
-describe("receipt sync on by default", () => {
-  it("syncs a device with no saved receipts once per owner vault session, and skips a fresh one", async () => {
+describe("the receipt sync a chat question starts", () => {
+  it("syncs when chat asks, and only while the owner's token and Mail are there", async () => {
     const release = registerReceiptSyncAuth("owner", async () => "id-token");
     const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValue(emptyPage());
-    await expect(startBackgroundReceiptSync(session)).resolves.toBe("synced");
-    // Negative control: a remount or second trigger in the same vault session must not scan again.
-    await expect(startBackgroundReceiptSync(session)).resolves.toBe("skipped");
-    advanceVaultSessionEpoch();
-    await expect(startBackgroundReceiptSync(session)).resolves.toBe("skipped");
+    await expect(syncReceiptsOnDevice(session)).resolves.toBe("synced");
     expect(scan).toHaveBeenCalledOnce();
     expect(scan.mock.calls[0][0]).toMatchObject({ idToken: "id-token", userId: "owner", accountKey: "account" });
     release();
@@ -54,7 +49,7 @@ describe("receipt sync on by default", () => {
     vi.spyOn(GmailReceiptsService, "scanReceipts").mockImplementationOnce(
       () => new Promise(resolve => { finish = resolve; }),
     );
-    const pending = startBackgroundReceiptSync(session);
+    const pending = syncReceiptsOnDevice(session);
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     connector.status = change === "switch"
       ? { ...connector.status, google_sub: "other-account" }
@@ -65,47 +60,16 @@ describe("receipt sync on by default", () => {
     expect(await loadReceiptSnapshot(session, "other-account")).toBeNull();
   });
 
-  it("leaves the vault session free when a credential renewal ends a run before it finished", async () => {
-    registerReceiptSyncAuth("owner", async () => "id-token");
-    let active = true;
-    let finish!: (page: GmailLiveReceiptScanResponse) => void;
-    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts")
-      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-      .mockResolvedValue(emptyPage());
-    const first = startBackgroundReceiptSync({ ...session, isCurrent: () => active });
-    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-    active = false; // The bridge re-ran for a renewed owner token.
-    finish(emptyPage());
-    await first;
-    await expect(startBackgroundReceiptSync(session)).resolves.toBe("synced");
-    expect(scan).toHaveBeenCalledTimes(2);
-  });
-
   it("discards a sync the vault locked under and never reports it as synced", async () => {
     registerReceiptSyncAuth("owner", async () => "id-token");
     let finish!: (page: GmailLiveReceiptScanResponse) => void;
     vi.spyOn(GmailReceiptsService, "scanReceipts").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const pending = startBackgroundReceiptSync(session);
+    const pending = syncReceiptsOnDevice(session);
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     advanceVaultSessionEpoch();
     finish(emptyPage());
     await expect(pending).resolves.toBe("failed");
     await expect(loadReceiptSnapshot(session, "account")).resolves.toBeNull();
-  });
-
-  it("resumes an interrupted sync from its saved page in the next vault session instead of treating it as fresh", async () => {
-    registerReceiptSyncAuth("owner", async () => "id-token");
-    let active = true;
-    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts")
-      .mockResolvedValueOnce({ ...emptyPage(), has_more: true, next_cursor: "page-2-cursor" }).mockImplementationOnce(() => new Promise(() => undefined));
-    const first = startBackgroundReceiptSync({ ...session, isCurrent: () => active });
-    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
-    active = false; Resource.retireObsolete("owner"); advanceVaultSessionEpoch();
-    await expect(first).resolves.toBe("failed");
-    scan.mockResolvedValueOnce(emptyPage());
-    // Negative control: the first test shows a finished snapshot under a day old still skips.
-    await expect(startBackgroundReceiptSync(session)).resolves.toBe("synced");
-    expect(scan.mock.calls[2]![0]).toMatchObject({ cursor: "page-2-cursor", page: 2 });
   });
 
   it("stops a running receipt sync before Mail disconnects, so its late page never saves", async () => {
@@ -114,7 +78,7 @@ describe("receipt sync on by default", () => {
     vi.spyOn(GmailReceiptsService, "scanReceipts").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const connected = { configured: true, connected: true, status: "connected", revoked: false, scope_csv: "", auto_sync_enabled: false } as GmailConnectionStatus;
     vi.spyOn(GmailReceiptsService, "getStatus").mockResolvedValue(connected);
-    const pending = startBackgroundReceiptSync(session);
+    const pending = syncReceiptsOnDevice(session);
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     let outcome: unknown;
     vi.spyOn(GmailReceiptsService, "disconnect").mockImplementation(async () => {
@@ -126,32 +90,6 @@ describe("receipt sync on by default", () => {
     await act(async () => { await result.current.disconnectGmail(); });
     expect(outcome).toBe("failed");
     await expect(loadReceiptSnapshot(session, "account")).resolves.toBeNull();
-  });
-
-  it("warms local encrypted IndexedDB for lastSlot(owner) immediately on unlock so opening Receipts hits memory", async () => {
-    const slot = "a".repeat(32);
-    const privateMailbox = { accountId: slot, credentialId: "cred-warm-1" };
-    localStorage.setItem(`one.mail.slot.v1:${encodeURIComponent("owner")}`, slot);
-    expect(lastMailSlot("owner")).toBe(slot);
-
-    // Seed an encrypted v3 snapshot on device, then clear in-memory cache to simulate fresh unlock.
-    const scan = vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(emptyPage());
-    await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
-    scan.mockClear();
-    Resource.clear("owner");
-    expect(Resource.peek("owner", slot).hydrated).toBe(false);
-
-    // Warm hydration runs immediately on unlock without any network call.
-    const warmed = await warmHydrateReceiptsOnUnlock(session);
-    expect(warmed).not.toBeNull();
-    expect(Resource.peek("owner", slot).hydrated).toBe(true);
-    expect(scan).not.toHaveBeenCalled();
-
-    // Navigating to /one/gmail hits memory directly with zero IndexedDB round trips.
-    const idbRead = vi.spyOn(window.indexedDB, "open");
-    const cached = await Resource.hydrate(session, slot);
-    expect(cached).toEqual(warmed);
-    expect(idbRead).not.toHaveBeenCalled();
   });
 
   it("short-circuits private mailbox refresh only when sync-hint is authoritative and matches scanned history_id, handles chaos states, and preserves concurrent deep resolves", async () => {
@@ -313,49 +251,4 @@ describe("receipt sync on by default", () => {
     expect(getIdToken).not.toHaveBeenCalled();
   });
 
-  it("never poisons MailReceiptResourceService.hydrate when warmHydrateReceiptsOnUnlock aborts on slot transition", async () => {
-    const slot = "c".repeat(32);
-    const privateMailbox = { accountId: slot, credentialId: "cred-race-1" };
-    localStorage.setItem(`one.mail.slot.v1:${encodeURIComponent("owner")}`, slot);
-
-    vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(emptyPage());
-    const seeded = await Resource.refresh(session, slot, async () => "id-token", { privateMailbox });
-    Resource.clear("owner");
-
-    // Case A: warm hydration starts, page hydrate joins, then warm hydration's effect cleans up (active1=false).
-    const origRead = Durable.read.bind(Durable);
-    let releaseRead!: () => void;
-    const readSpy = vi.spyOn(Durable, "read").mockImplementationOnce(async (...args) => {
-      await new Promise<void>((resolve) => { releaseRead = resolve; });
-      return origRead(...args);
-    });
-    let warmActive = true;
-    const pageActive = true;
-    const warmPromise = warmHydrateReceiptsOnUnlock({ ...session, isCurrent: () => warmActive }, null);
-    await vi.waitFor(() => expect(releaseRead).toBeTypeOf("function"));
-    const pagePromise = Resource.hydrate({ ...session, isCurrent: () => pageActive }, slot);
-    warmActive = false; // Bridge effect cleaned up mid-flight
-    releaseRead();
-    await warmPromise;
-    await expect(pagePromise).resolves.toEqual(seeded.snapshot);
-    expect(Resource.peek("owner", slot).hydrated).toBe(true);
-    expect(Resource.peek("owner", slot).error).toBeNull();
-
-    // Case B: warm hydration starts and goes obsolete BEFORE page hydrate is called -> page hydrate replaces it cleanly.
-    Resource.clear("owner");
-    let releaseDoomed!: () => void;
-    readSpy.mockImplementationOnce(async (...args) => {
-      await new Promise<void>((resolve) => { releaseDoomed = resolve; });
-      return origRead(...args);
-    });
-    let doomedActive = true;
-    const doomedWarm = warmHydrateReceiptsOnUnlock({ ...session, isCurrent: () => doomedActive }, slot);
-    await vi.waitFor(() => expect(releaseDoomed).toBeTypeOf("function"));
-    doomedActive = false;
-    const freshPage = Resource.hydrate({ ...session, isCurrent: () => true }, slot);
-    releaseDoomed();
-    await doomedWarm;
-    await expect(freshPage).resolves.toEqual(seeded.snapshot);
-    expect(Resource.peek("owner", slot).error).toBeNull();
-  });
 });

@@ -46,8 +46,8 @@ UPDATE_RETENTION_SECONDS = 14 * 86400
 # A conversation whose finding could not be verified is assessed again after a pause that grows with
 # each failed attempt, not on every check: a model that missed once usually gets it right on the next
 # read, so the first two pauses are short (the card the owner is waiting for appears within a minute
-# or four of the mail, not after ten); a conversation that keeps failing waits six hours, and the
-# owner is told it could not be verified. This was (10 minutes, 1 hour, 6 hours): the mails whose
+# or four of the mail, not after ten); a conversation that keeps failing is left, and the owner
+# is told it could not be verified. This was (10 minutes, 1 hour, 6 hours): the mails whose
 # first reading was rejected (the ones with several people or several requests) took 12+ minutes.
 UNVERIFIED_RETRY_STEPS = (45, 3 * 60, 6 * 3600)
 UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
@@ -55,7 +55,8 @@ UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
 # going to read differently soon: it waits the longest pause at once.
 _PATIENT_REASONS = frozenset({"need_earlier"})
 # How many failed attempts a finding gets before the owner is told it could not be verified. Until
-# then the screen says it is being checked again.
+# then the screen says it is being checked again. After that the same words are not paid for again:
+# the conversation is read when something in it changes, or when the instructions do.
 UNVERIFIED_RECOVERY_ATTEMPTS = 3
 # Bump when the Overview instructions or what verification accepts change: every saved finding
 # was produced under the old rules, so it is assessed again.
@@ -180,6 +181,15 @@ def _history_state() -> dict[str, Any]:
     return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
 
 
+def _retry_due(retry: dict[str, Any] | None, now: float) -> bool:
+    """A failed reading is tried again until its attempts are used, then only when its mail changes."""
+    return (
+        retry is not None
+        and int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS
+        and now >= retry["at"]
+    )
+
+
 def _needs_qualification(entry: list[Any]) -> bool:
     """Re-read only legacy open requests whose eligibility was never recorded.
 
@@ -237,6 +247,12 @@ class MailboxLedger:
         # When the rules or the model changed, what was found before is still shown, and every
         # conversation assessed before this moment is looked at again. 0: nothing is pending.
         self.invalidated_at = 0.0
+        # With one-request reading on: conversations not read yet, thread -> [priority, since, emails].
+        self.waiting: dict[str, list] = {}
+        self.read_after = 0.0  # no automatic AI read before this
+        self.first_read = False  # the whole-window read has not succeeded yet
+        # The group-read record when nothing durable holds it (`update_group`); never dumped.
+        self.group: dict[str, Any] = {}
         self.dirty = False
 
     # -- the first scan's window ---------------------------------------------------------------
@@ -362,7 +378,7 @@ class MailboxLedger:
         if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
             return False
         retry = entry[4]
-        return not (retry and now >= retry["at"]) and not _needs_qualification(entry)
+        return not _retry_due(retry, now) and not _needs_qualification(entry)
 
     def _parts(self) -> dict[str, mail_related.Part]:
         return {
@@ -443,7 +459,7 @@ class MailboxLedger:
         return [
             thread
             for thread, entry in self.threads.items()
-            if (entry[4] and now >= entry[4]["at"]) or _needs_qualification(entry)
+            if _retry_due(entry[4], now) or _needs_qualification(entry)
         ]
 
     def contacts(self) -> dict[str, dict[str, Any]]:
@@ -609,6 +625,7 @@ class MailboxLedger:
         links: list[dict] | None = None,
         closings: list[dict] | None = None,
     ) -> None:
+        self.waiting.pop(thread, None)
         held = self.threads.get(thread)
         # The same conversation failing again counts as another attempt; a conversation that changed
         # starts over.
@@ -637,8 +654,28 @@ class MailboxLedger:
         ]
         self.dirty = True
 
+    def answered(self, thread: str, signature: str, now: float) -> None:
+        """The owner replied: what waited on their reply is over. What others owe them stays."""
+        entry = self.threads[thread]
+        cards = []
+        for card in entry[2]:
+            if card.get("kind") == "reply":
+                continue
+            if asks := card.get("obligations"):
+                card = {**card, "obligations": [a for a in asks if a.get("kind") != "reply"]}
+            cards.append(card)
+        entry[0], entry[1], entry[2], entry[4] = signature, now, cards, None
+        getattr(self, "waiting", {}).pop(thread, None)
+        self.dirty = True
+
+    def hold(self, thread: str, priority: int, since: float, emails: int = 1) -> None:
+        """Keep a conversation as not read yet. A higher priority is read first."""
+        self.waiting[thread] = [priority, self.waiting.get(thread, [0, since])[1], emails]
+        self.dirty = True
+
     def drop(self, thread: str) -> None:
-        if self.threads.pop(thread, None) is not None:
+        waited = self.waiting.pop(thread, None)
+        if self.threads.pop(thread, None) is not None or waited:
             self.dirty = True
 
     def settle_scan(self, **changes: Any) -> None:
@@ -719,6 +756,9 @@ class MailboxLedger:
             "banner": self.banner,
             "threads": self.threads,
             "invalidatedAt": self.invalidated_at,
+            **({"waiting": self.waiting} if self.waiting else {}),
+            **({"readAfter": self.read_after} if self.read_after else {}),
+            **({"firstRead": True} if self.first_read else {}),
         }
 
     @classmethod
@@ -817,6 +857,15 @@ class MailboxLedger:
         # Old date fallback derived an unsafe upper bound from an entire thread.
         if ledger.scan["state"] == "first" and ledger.scan["before"] is not None:
             ledger.settle_scan(before=None, page=None)
+        if isinstance(raw.get("waiting"), dict):
+            ledger.waiting = {
+                str(thread): list(entry)
+                for thread, entry in raw["waiting"].items()
+                if isinstance(entry, list) and len(entry) == 3
+            }
+        if isinstance(raw.get("readAfter"), (int, float)):
+            ledger.read_after = float(raw["readAfter"])
+        ledger.first_read = raw.get("firstRead") is True
         pending = raw.get("invalidatedAt")
         ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
         if raw.get("fingerprint") != signature:
@@ -965,6 +1014,23 @@ class VolatileStore:
         ledger.dirty = False
         return True
 
+    async def update_group(self, credential: str, subject: str, change: Any) -> Any:
+        """`SealedStore.update_group`, held on this runtime's ledger."""
+        own: dict[str, Any] = {}
+        others = []
+        for key, ledger in self._ledgers.items():
+            if key == (credential, subject):
+                own = copy.deepcopy(ledger.group)
+            elif ledger.group:
+                others.append(ledger.group)
+        new, result = change(own, others)
+        if new is not None:
+            held = self._ledgers.get((credential, subject))
+            if held is None:
+                held = self._ledgers[(credential, subject)] = MailboxLedger(credential, subject, "")
+            held.group = new
+        return result
+
     async def forget(self, credential: str) -> None:
         for key in [key for key in self._ledgers if key[0] == credential]:
             del self._ledgers[key]
@@ -1026,14 +1092,23 @@ class SealedStore:
                 if saved.window["days"] is not None:
                     # A concurrent request initialized this mailbox. Its choice wins.
                     return False
-            mailboxes[ledger.credential] = ledger.dump()
+            prior = mailboxes.get(ledger.credential)
+            # The group-read record is only ever changed by `update_group`; a save carries it on.
+            group = (
+                {"group": prior["group"]}
+                if isinstance(prior, dict)
+                and prior.get("subject") == ledger.subject
+                and "group" in prior
+                else {}
+            )
+            mailboxes[ledger.credential] = {**ledger.dump(), **group}
             for stale in list(mailboxes)[:-_MAX_MAILBOXES]:
                 del mailboxes[stale]
             blob = self._seal(mailboxes)
             while len(blob) > MAX_OBJECT_BYTES:
                 if not ledger.shrink():
                     return False
-                mailboxes[ledger.credential] = ledger.dump()
+                mailboxes[ledger.credential] = {**ledger.dump(), **group}
                 blob = self._seal(mailboxes)
             try:
                 written = await self._log._store.put_if_generation(LEDGER_KEY, blob, generation)
@@ -1045,6 +1120,34 @@ class SealedStore:
                 ledger.dirty = False
                 return True
         return False
+
+    async def update_group(self, credential: str, subject: str, change: Any) -> Any:
+        """Change one mailbox's group-read record with a compare-and-swap.
+
+        `change(record, records_of_other_mailboxes)` returns (new record or None, result). It is
+        asked again when another writer got there first, so two devices cannot both claim a read.
+        """
+        for _ in range(4):
+            mailboxes, generation = await self._read()
+            held = mailboxes.get(credential)
+            if not isinstance(held, dict) or held.get("subject") != subject:
+                held = {"subject": subject}
+            others = [
+                value["group"]
+                for key, value in mailboxes.items()
+                if key != credential and isinstance(value.get("group"), dict)
+            ]
+            new, result = change(copy.deepcopy(held.get("group") or {}), others)
+            if new is None:
+                return result
+            mailboxes[credential] = {**held, "group": new}
+            written = await self._log._store.put_if_generation(
+                LEDGER_KEY, self._seal(mailboxes), generation
+            )
+            await self._log.require_open()
+            if written is not None:
+                return result
+        raise RuntimeError("MAIL_SYNC_GROUP_NOT_STORED")
 
     def _seal(self, mailboxes: dict[str, Any]) -> bytes:
         return self._log._seal(
