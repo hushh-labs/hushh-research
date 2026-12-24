@@ -1215,6 +1215,8 @@ def test_delete_message_syncs_unread_badges_and_emits_utc_action_event(monkeypat
         "[wallet-request:",
         "[location-share:",
         "[wallet-access:",
+        "[advisor-review:",
+        "[finance-share:",
         "[wallet-card:",
         "hushh-wallet-card:v1:",
         "hushh-advisor-review:v1:",

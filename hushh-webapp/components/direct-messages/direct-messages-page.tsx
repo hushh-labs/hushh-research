@@ -2681,10 +2681,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const saveEdit = () => {
-    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    const trimmedEdit = editingContent.trim();
+    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !trimmedEdit) return;
     const latest = messagesRef.current.find(message => message.id === editingMessage.id && message.conversationId === editingMessage.conversationId);
-    if (!latest || !canEditDirectMessage(latest) || !canEditDirectMessage({ ...editingMessage, content: editingContent })) return;
-    if (editingContent.trim() === editingMessage.content.trim()) return;
+    if (!latest || !canEditDirectMessage(latest) || !canEditDirectMessage({ ...editingMessage, content: trimmedEdit })) return;
+    if (trimmedEdit === editingMessage.content.trim()) return;
     if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
@@ -4166,13 +4167,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         saveEdit();
                       }
                     }} />
-                  <p id="message-edit-length-feedback" className={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
-                    {editLimitError ?? messageLengthLabel(editingContent.length)}
-                  </p>
-                  <div className={styles.messageEditActions}>
-                    <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={savingEdit || !editingContent.trim() || editingContent.trim() === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
-                  </div>
+                  {(() => {
+                    const trimmedEdit = editingContent.trim();
+                    const editingDisallowed = Boolean(
+                      editingMessage &&
+                      trimmedEdit &&
+                      !canEditDirectMessage({ ...editingMessage, content: trimmedEdit }),
+                    );
+                    const feedbackText = editingDisallowed
+                      ? "Documents and shared request cards cannot be edited in Messages."
+                      : editLimitError ?? messageLengthLabel(editingContent.length);
+                    const showAlert = Boolean(editingDisallowed || editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH);
+                    return <>
+                      <p id="message-edit-length-feedback" className={showAlert ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={showAlert ? "status" : undefined} aria-live="polite">
+                        {feedbackText}
+                      </p>
+                      <div className={styles.messageEditActions}>
+                        <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                        <Button variant="blue-gradient" disabled={savingEdit || !trimmedEdit || trimmedEdit === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH || editingDisallowed} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
+                      </div>
+                    </>;
+                  })()}
                   </div>
                 </DialogContent>
               </Dialog>
