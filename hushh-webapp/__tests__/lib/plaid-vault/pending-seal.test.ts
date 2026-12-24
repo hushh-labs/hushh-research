@@ -86,6 +86,24 @@ describe("orphan guard for sealed Plaid connections", () => {
     expect(store.size).toBe(1);
   });
 
+  it("never writes back or clears records when persist is false during erasure", async () => {
+    await recordPendingSeal({ ...OWNER, itemId: "item_1", accessToken: TOKEN });
+    vi.mocked(SecureResourceCacheService.writeRequired).mockClear();
+    vi.mocked(SecureResourceCacheService.invalidateResource).mockClear();
+    client.removeVaultItem.mockRejectedValueOnce(new Error("offline"));
+
+    const outcome = await recoverPendingSeals({
+      ...OWNER,
+      vaultOwnerToken: "vot",
+      sealedItemIds: new Set(),
+      persist: false,
+    });
+
+    expect(outcome.failed).toBe(1);
+    expect(SecureResourceCacheService.writeRequired).not.toHaveBeenCalled();
+    expect(SecureResourceCacheService.invalidateResource).not.toHaveBeenCalled();
+  });
+
   it("does nothing when no link is pending", async () => {
     const outcome = await recoverPendingSeals({ ...OWNER, vaultOwnerToken: "vot", sealedItemIds: new Set() });
 
