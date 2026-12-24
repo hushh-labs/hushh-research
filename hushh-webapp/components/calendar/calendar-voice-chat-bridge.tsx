@@ -30,7 +30,7 @@ export function CalendarVoiceChatBridge() {
     const opened = continueRequest(slots.request, context?.operationId || crypto.randomUUID());
     return { status: opened ? "started" : "blocked", summary: opened ? "Continue this Calendar review in One Chat. Nothing has been changed or sent." : "Sign in, unlock and state the invitation request again." };
   }, { prepare: slots => {
-    if (!userId || !isVaultUnlocked || !vaultOwnerToken) return { status: "blocked", gate: "permission", summary: "Sign in and unlock to continue this invitation review." };
+    if (!userId || !isVaultUnlocked || !vaultOwnerToken) return { status: "blocked", gate: "permission", summary: "Sign in and unlock your vault to continue this invitation review." };
     if (typeof slots.request !== "string" || !slots.request.trim() || slots.request.length > 2000) return { status: "blocked", gate: "input", summary: "State the Calendar request again." };
     return { status: "ready", binding: { ownerId: userId, request: slots.request }, summary: "Continue this Calendar review in the existing One Chat conversation." };
   } });
