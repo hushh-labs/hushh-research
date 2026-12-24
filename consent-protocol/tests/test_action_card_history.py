@@ -5,18 +5,24 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from google.adk.events import Event, EventActions
+from google.adk.sessions import Session
 from google.genai import types
 
 from hushh_mcp.one_adk.action_card_history import turn_action_cards
+from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
 from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
-from hushh_mcp.one_adk.history_projection import project_conversation_history
+from hushh_mcp.one_adk.history_descriptors import _safe_agent_history_metadata
+from hushh_mcp.one_adk.history_projection import _call_providers, project_conversation_history
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.one_adk.people_offers import CONNECT_DIRECTIVE
 from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.text_runtime import _event_text
 
 PERSON = {
     "personRef": f"cp1.{'n' * 80}",
@@ -226,3 +232,101 @@ def test_a_partial_event_never_makes_a_card() -> None:
     event = _tool("t1", "propose_goal_plan", _goal("Run 5 km"))
     event.partial = True
     assert turn_action_cards([event], latest=True) == []
+
+
+# The chat screen test opens exactly these bytes, so it can never invent its own card id.
+CONNECTOR_CARD = (
+    Path(__file__).resolve().parents[2]
+    / "hushh-webapp/__tests__/fixtures/connector-card-from-server.json"
+)
+
+
+def _offered_gmail(call_id: str = "adk-gmail-1") -> Event:
+    return _tool(
+        "one",
+        "manage_connector",
+        {"status": "connect_required", "provider": "gmail"},
+        call_id,
+    )
+
+
+def _saved(events: list[Event]) -> list[Event]:
+    session = Session(id="conv-1", app_name="one", user_id="owner", events=events)
+    return durable_external_read_projection(session).events
+
+
+def _opened(events: list[Event]) -> list[dict]:
+    """The rows the chat history route returns."""
+    providers = _call_providers(events)
+    return project_conversation_history(
+        events,
+        "conv-1",
+        50,
+        project_event=lambda event: (
+            _event_text(event),
+            _safe_agent_history_metadata(event, set(), providers),
+        ),
+    )["messages"]
+
+
+def _card_ids(value) -> set[str]:
+    return set(re.findall(r'"surfaceId": "([^"]+)"', json.dumps(value)))
+
+
+def test_a_connector_card_has_the_same_id_live_saved_and_saved_again() -> None:
+    offered = _offered_gmail()
+    live = encode_native_chat_output(offered).decode()
+    saved = _saved([_user("one", "connect gmail"), offered, _answer("one", "Connect Gmail here.")])
+    again = _saved(saved)
+
+    ids = _card_ids(_live(offered))
+    assert len(ids) == 1
+    assert _card_ids(_opened(saved)) == _card_ids(_opened(again)) == ids
+    assert len(again[1].custom_metadata["a2uiHistorySurfaces"]) == 1
+    # The id reaches this device, so it must not say which account the card is about.
+    assert not any("gmail" in card for card in ids)
+
+    rows = [
+        {key: row.get(key) for key in ("id", "role", "content", "metadata")}
+        for row in _opened(again)
+    ]
+    assert json.loads(CONNECTOR_CARD.read_text()) == {"live": live, "messages": rows}
+
+
+def test_two_connector_offers_never_share_an_id() -> None:
+    first, second = (_card_ids(_live(_offered_gmail(call))) for call in ("adk-1", "adk-2"))
+    assert first and second and not first & second
+
+
+def test_a_chat_saved_before_stable_ids_keeps_one_connector_card() -> None:
+    offered = _offered_gmail()
+    [current] = _saved([offered])[0].custom_metadata["a2uiHistorySurfaces"]
+    old = json.loads(json.dumps(current))
+    old["createSurface"]["surfaceId"] = "connector_gmail_abcdefabcdef"
+    offered.custom_metadata = {"a2uiHistorySurfaces": [old]}
+    assert _saved([offered])[0].custom_metadata["a2uiHistorySurfaces"] == [current]
+
+
+def test_a_settled_card_never_leaves_an_empty_reply_behind() -> None:
+    """A goal saved in a turn with no words has a receipt already, not a blank row."""
+    saved = _tool(
+        "t1",
+        "propose_goal_plan",
+        {
+            **_goal("Run 5 km"),
+            "status": "save_requested",
+            "type": "goals.direct_save",
+            "draft_id": str(uuid5(NAMESPACE_URL, "hussh:goal:owner:t1")),
+        },
+    )
+    drafted = _tool("t1", "propose_goal_plan", _goal("Run 5 km"), call_id="draft")
+    rows = _project([_user("t1", "save it"), drafted, saved])
+    assert [row["content"] for row in rows] == ["save it"]
+    # A card nobody can use any more leaves no blank reply either.
+    replaced = [
+        _user("t1", "connect"),
+        _connect("t1"),
+        _user("t2", "leave it"),
+        _answer("t2", "Ok."),
+    ]
+    assert [row["content"] for row in _project(replaced)] == ["connect", "leave it", "Ok."]

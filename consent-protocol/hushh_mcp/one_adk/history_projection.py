@@ -660,7 +660,12 @@ def project_conversation_history(
         turn = event.invocation_id
         if metadata and _HOLDS_ACTION_CARD in metadata:
             # Only the turn's anchor carries the card; other card events stay hidden.
-            metadata = {"kind": "action_card"} if index == last_card.get(turn) else None
+            # So does a card the turn settled itself, unless the row still marks shared access.
+            keeps_row = index == last_card.get(turn) and (
+                turn in by_invocation
+                or turn_action_cards(turn_events.get(turn, []), latest=turn == newest_turn)
+            )
+            metadata = {"kind": "action_card"} if keeps_row else None
         browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
         if turn in browser_receipts and index == browser_anchor:
             metadata = {**(metadata or {}), "compactActivityReceipts": browser_receipts[turn]}

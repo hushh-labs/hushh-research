@@ -1646,6 +1646,23 @@ def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
         return []
 
 
+def with_connector_card_id(
+    surfaces: list[dict[str, Any]], response: Any, event_id: Any
+) -> list[dict[str, Any]]:
+    """Give a connector card one id, the same in the live reply and in saved history.
+
+    The app remembers a card it settled by this id. Each projection builds its own surface,
+    so an id made there would leave a reloaded card asking to connect again.
+    """
+    from hushh_mcp.one_adk.action_card_history import action_card_id
+
+    for surface in surfaces:
+        create = surface.get("createSurface") or {}
+        if (create.get("dataModel") or {}).get("surfaceKind") == "connector_status":
+            create["surfaceId"] = action_card_id(response.id, event_id, response.name)
+    return surfaces
+
+
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
     """Return validated post-tool Morphy-One A2UI v1.0 surfaces for live SSE projection."""
     if not tool_name or tool_name == A2UI_TOOL_NAME:
@@ -2072,7 +2089,9 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name and response.name != A2UI_TOOL_NAME:
-            enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
+            enriched = with_connector_card_id(
+                _enriched_tool_a2ui_surfaces(response.name, response.response), response, event.id
+            )
             if enriched:
                 parts.append(
                     {
