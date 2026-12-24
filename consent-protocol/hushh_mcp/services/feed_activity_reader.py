@@ -44,6 +44,42 @@ class FeedActivityReader:
     ) -> dict[str, Any] | None:
         """The exact owner's operation and its recorded milestones, without action authority."""
         cte = self._cte
+        # Group ranking, not a new interpretation of source prose, owns the headline.
+        current = (
+            self._db.execute_raw(
+                cte
+                # Closed source/schema fragments only; values remain in execute_raw parameters.
+                + """
+            SELECT current.* FROM keyed target JOIN grouped current ON current.thread_key = target.thread_key
+            WHERE target.id = :item_id AND target.dismissed_at IS NULL
+              AND (current.last_dismissed_id IS NULL OR target.id > current.last_dismissed_id)
+        """,  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
+                {"user_id": user_id, "item_id": item_id},
+            ).data
+            or []
+        )
+        if not current:
+            return None
+        if before_id is not None:
+            anchor = (
+                self._db.execute_raw(
+                    cte
+                    # Closed source/schema fragments only; values remain in execute_raw parameters.
+                    + """
+                SELECT anchor.id FROM keyed target
+                JOIN grouped current ON current.thread_key = target.thread_key
+                JOIN keyed anchor ON anchor.thread_key = current.thread_key
+                WHERE target.id = :item_id AND target.dismissed_at IS NULL
+                  AND anchor.id = :before_id AND anchor.dismissed_at IS NULL
+                  AND (current.last_dismissed_id IS NULL OR
+                    (target.id > current.last_dismissed_id AND anchor.id > current.last_dismissed_id))
+            """,  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
+                    {"user_id": user_id, "item_id": item_id, "before_id": before_id},
+                ).data
+                or []
+            )
+            if not anchor:
+                return None
         rows = (
             self._db.execute_raw(
                 cte
@@ -65,23 +101,7 @@ class FeedActivityReader:
             ).data
             or []
         )
-        if not rows:
-            return None
-        # Group ranking, not a new interpretation of source prose, owns the headline.
-        current = (
-            self._db.execute_raw(
-                cte
-                # Closed source/schema fragments only; values remain in execute_raw parameters.
-                + """
-            SELECT current.* FROM keyed target JOIN grouped current ON current.thread_key = target.thread_key
-            WHERE target.id = :item_id AND target.dismissed_at IS NULL
-              AND (current.last_dismissed_id IS NULL OR target.id > current.last_dismissed_id)
-        """,  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
-                {"user_id": user_id, "item_id": item_id},
-            ).data
-            or []
-        )
-        if not current:
+        if not rows and before_id is None:
             return None
         shown = self._present(user_id, current)[0]
         milestones = [self._item(row, user_id) for row in self._photos(user_id, rows[:100])]
@@ -128,7 +148,8 @@ class FeedActivityReader:
             JOIN grouped shown ON shown.thread_key=target.thread_key
             JOIN keyed member ON member.thread_key=target.thread_key
             WHERE target.id=:item_id AND target.dismissed_at IS NULL
-              AND member.dismissed_at IS NULL AND member.id<=:item_id
+              AND member.dismissed_at IS NULL
+              AND member.id<=CASE WHEN target.id=shown.id THEN shown.thread_revision ELSE :item_id END
         """,  # nosec B608 -- authored SQL fragments; all request values use bind parameters.
                 {"user_id": user_id, "item_id": item_id},
             ).data
