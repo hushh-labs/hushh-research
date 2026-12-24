@@ -875,6 +875,7 @@ type BusyState =
   | "refer"
   | "revoke"
   | "sos"
+    | "stopAllShares"
   | "locationSettings"
   | "selfLocation"
   | "driveTo"
@@ -8017,6 +8018,57 @@ export function OneLocationAgentPageContent({
       if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) setBusy((current) => current === "sos" ? null : current);
     }
   }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, vaultOwnerToken]);
+
+  const handleStopAllShares = useCallback(async () => {
+    const owner = auth.userId;
+    if (!owner) {
+      toast.error("Sign in to stop active shares.");
+      return false;
+    }
+    if (!vaultOwnerToken) {
+      toast.error(vaultUnlockPrompt("to stop active shares."));
+      return false;
+    }
+    const operation = sosOperations.current.begin(owner);
+    if (!operation) {
+      toast.error("An SMS operation is still finishing. Review its result before stopping all shares.");
+      return false;
+    }
+    setBusy("stopAllShares");
+    try {
+      const result = await OneLocationService.revokeAllOwnerGrants({
+        vaultOwnerToken, includeSos: true, includePublicLinks: false,
+      });
+      if (sosOwnerRef.current !== owner) return false;
+      const current = sosIncidentRef.current;
+      const revoked = new Set(result.revokedGrantIds);
+      // A newer incident survives unless this receipt actually covers it.
+      const sosStillActive = Boolean(current && !current.grantIds.every(id => revoked.has(id)));
+      if (current && !sosStillActive) {
+        clearSosIncident();
+        setSosIncident(null);
+        setSosDispatch(null);
+        setSosSentRecipientNames([]);
+      }
+      scheduleOneLocationStateRefresh("location_share_revoked");
+      if (sosStillActive) {
+        toast.warning("Earlier shares stopped; a new SMS alert is still active.");
+      } else {
+        toast.success("All location and SMS shares stopped.");
+      }
+      return true;
+    } catch (error) {
+      if (sosOwnerRef.current === owner) {
+        scheduleOneLocationStateRefresh("location_share_revoked");
+        toast.error(oneLocationErrorMessage(error, "Could not confirm all shares stopped. Review active shares before trying again."));
+      }
+      return false;
+    } finally {
+      if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) {
+        setBusy(current => current === "stopAllShares" ? null : current);
+      }
+    }
+  }, [auth.userId, vaultOwnerToken, scheduleOneLocationStateRefresh, setSosIncident]);
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
@@ -15345,6 +15397,7 @@ export function OneLocationAgentPageContent({
     onWithdrawRequest: (requestId) => void handleWithdrawRequest(requestId),
     onViewGrant: (grant) => void handleView(grant),
     onStopGrant: (grantId) => void handleRevoke(grantId),
+    onStopAllShares: handleStopAllShares,
     onAskReshare: (grant) => void handleAskReshare(grant),
     editingGrantId,
     requestingMoreTimeKey,

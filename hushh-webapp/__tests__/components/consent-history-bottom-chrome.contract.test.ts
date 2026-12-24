@@ -47,22 +47,24 @@ describe("Consent list pagination clears the bottom chrome (C12)", () => {
   });
 
   it("keeps the pager the list's last child, after the rows it pages", () => {
-    const rowsEnd = listSection.indexOf('data-consent-list-scroll="true"');
+    const rowsEnd = listSection.indexOf('data-consent-list-rows="true"');
     const pager = listSection.indexOf('data-consent-pagination="sticky"');
     expect(rowsEnd).toBeGreaterThan(-1);
     expect(pager).toBeGreaterThan(rowsEnd);
     expect(listSection.slice(pager)).toContain("<PaginatedListFooter");
   });
 
-  it("clips the manager card instead of hiding overflow, so the card is not the pager's scroll container", () => {
-    const managerStart = consent.indexOf('<section data-testid="consent-manager-list">');
-    const manager = consent.slice(managerStart, managerStart + 800);
-    const shell = manager.match(/shellClassName="([^"]+)"/)?.[1] ?? "";
-    expect(shell.split(/\s+/)).toContain("supports-[overflow:clip]:overflow-clip");
-    // The shared group shell still rounds and clips by default.
-    expect(read("components/app-ui/settings-ui.tsx")).toContain(
-      '"relative isolate overflow-hidden rounded-[var(--settings-group-radius)]"',
-    );
+  it("leaves the page as the only scroller, so neither a card nor the list holds the pager", () => {
+    // A list that scrolls itself traps the swipe and the scroll that start on
+    // it, and becomes the box the pager sticks to.
+    expect(listSection).not.toMatch(/overflow-y-(?:auto|scroll)|overscroll-contain/);
+    const pager = listSection.indexOf('data-consent-pagination="sticky"');
+    expect(listSection.lastIndexOf("</SettingsGroup>", pager)).toBeGreaterThan(-1);
+    expect(listSection.slice(pager)).not.toContain("</SettingsGroup>");
+    const managerStart = consent.indexOf('data-testid="consent-manager-list"');
+    const manager = consent.slice(managerStart, consent.indexOf("</section>", managerStart));
+    expect(manager).toContain('viewportMinHeight="fill"');
+    expect(manager.slice(0, manager.indexOf("<SwipeViews"))).not.toContain("<SettingsGroup");
   });
 
   it("resolves the sticky inset from the same chrome the scroll root reserves", () => {

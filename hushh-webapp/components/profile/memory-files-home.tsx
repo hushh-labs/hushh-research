@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -30,6 +31,10 @@ export type MemoryFileEntry =
   | { kind: "file"; name: string; detail: string; doc: string };
 
 type HomeState = { tab: "files" | "vault"; view: "home" | "more"; path: readonly string[] };
+const MEMORY_TABS = [
+  { value: "files", label: "Files" },
+  { value: "vault", label: "Vault & Secrets" },
+];
 const INITIAL_STATE: HomeState = { tab: "files", view: "home", path: [] };
 
 /*
@@ -192,104 +197,120 @@ export function MemoryFilesHome({ ownerId, more }: { ownerId: string | null | un
 
   const pagesPending = memoryFormat === "v2" && loading;
   const pagesFailed = memoryFormat === "v2" && failed;
+  const selectTab = (value: string) => {
+    if (value !== "files" && value !== "vault") return;
+    update((current) => current.tab === value ? current : { ...current, tab: value });
+  };
+
   return (
     <div className="space-y-4" data-testid="memory-files-home">
       {menu}
-      <SegmentedControl
-        variant="sliding"
-        className="w-full"
+      <SegmentedTabs
         ariaLabel="Memory sections"
+        tabSetId="memory-home"
         value={tab}
-        onValueChange={(next) => update((current) => ({ ...current, tab: next === "vault" ? "vault" : "files" }))}
-        options={[
-          { value: "files", label: "Files" },
-          { value: "vault", label: "Vault & Secrets" },
-        ]}
+        onValueChange={selectTab}
+        options={MEMORY_TABS}
       />
+      <SwipeViews
+        className="-mx-[var(--app-bottom-shell-inline-inset)] w-auto"
+        tabSetId="memory-home"
+        activeValue={tab}
+        onSelectionChange={selectTab}
+        options={MEMORY_TABS}
+        viewportMinHeight="fill"
+        heightMode="active"
+      >
+        <div className="px-[var(--app-bottom-shell-inline-inset)]">
+          {tab === "files" ? (
+            <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
+              {path.length > 0 ? (
+                <div className="flex min-h-11 items-center gap-2 px-1">
+                  <button
+                    type="button"
+                    onClick={() => update((current) => ({ ...current, path: current.path.slice(0, -1) }))}
+                    aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
+                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
+                    data-testid="memory-files-back"
+                  >
+                    <ArrowLeft className="size-4" />
+                  </button>
+                  <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
+                    {["Files", ...path].map((segment, index, all) => {
+                      const last = index === all.length - 1;
+                      return (
+                        <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
+                          {index > 0 ? <span aria-hidden>/</span> : null}
+                          {last ? (
+                            <span className="font-medium text-foreground" aria-current="page">{segment}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
+                              onClick={() => update((current) => ({ ...current, path: current.path.slice(0, index) }))}
+                            >
+                              {segment}
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </nav>
+                </div>
+              ) : null}
 
-      {tab === "vault" ? (
-        <div data-testid="memory-vault-tab">
-          <SecretsListGroup singleList onUnlock={() => router.push(ROUTES.PROFILE_SECURITY_VAULT)} />
+              {entries.length > 0 ? (
+                <SettingsGroup separatorInset testId="memory-files-list">
+                  {entries.map((entry) => (
+                    <SettingsRow
+                      key={`${entry.kind}:${entry.name}`}
+                      leading={entry.kind === "folder" ? <FolderTile /> : <FileTile />}
+                      title={entry.name}
+                      description={entry.detail}
+                      chevron
+                      ariaLabel={entry.kind === "folder" ? `Open folder ${entry.name}` : `Open ${entry.name}`}
+                      testId={`memory-entry-${entry.kind}-${entry.name}`}
+                      onClick={() =>
+                        entry.kind === "folder"
+                          ? update((current) => ({ ...current, path: [...current.path, entry.name] }))
+                          : openDoc(entry.doc)
+                      }
+                    />
+                  ))}
+                </SettingsGroup>
+              ) : null}
+
+              {pagesPending ? (
+                <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
+              ) : pagesFailed ? (
+                <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
+                  <span>Your memory couldn’t be opened.</span>
+                  <button type="button" className="min-h-11 px-1 font-medium text-foreground" onClick={retry}>Try again</button>
+                </SurfaceInset>
+              ) : entries.length === 0 ? (
+                <SurfaceInset className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="memory-folder-empty">
+                  <FolderSimpleIcon className="size-8 text-[color:var(--app-tertiary-label)]" />
+                  <p className="font-semibold text-foreground">This folder is empty</p>
+                </SurfaceInset>
+              ) : null}
+
+              {path.length === 0 ? (
+                <p className="px-4 text-xs text-[color:var(--app-tertiary-label)]">
+                  Encrypted with your vault key. Open a file to read it or edit it with One.
+                </p>
+              ) : null}
+            </section>
+          ) : null}
         </div>
-      ) : (
-        <section aria-label="Files" data-testid="memory-files-tab" className="space-y-3">
-          {path.length > 0 ? (
-            <div className="flex min-h-11 items-center gap-2 px-1">
-              <button
-                type="button"
-                onClick={() => update((current) => ({ ...current, path: current.path.slice(0, -1) }))}
-                aria-label={`Back to ${path.length > 1 ? path[path.length - 2] : "Files"}`}
-                className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-neutral-fill)] text-foreground transition-opacity hover:opacity-80"
-                data-testid="memory-files-back"
-              >
-                <ArrowLeft className="size-4" />
-              </button>
-              <nav aria-label="Folder path" className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[color:var(--app-secondary-label)]">
-                {["Files", ...path].map((segment, index, all) => {
-                  const last = index === all.length - 1;
-                  return (
-                    <span key={`${index}:${segment}`} className="flex items-center gap-1.5">
-                      {index > 0 ? <span aria-hidden>/</span> : null}
-                      {last ? (
-                        <span className="font-medium text-foreground" aria-current="page">{segment}</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="inline-flex min-h-11 items-center px-1 hover:text-foreground"
-                          onClick={() => update((current) => ({ ...current, path: current.path.slice(0, index) }))}
-                        >
-                          {segment}
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-              </nav>
+        <div className="px-[var(--app-bottom-shell-inline-inset)]">
+          {/* Keep panel identities stable without keeping private rows mounted. */}
+          {tab === "vault" ? (
+            <div data-testid="memory-vault-tab">
+              <SecretsListGroup singleList onUnlock={() => router.push(ROUTES.PROFILE_SECURITY_VAULT)} />
             </div>
           ) : null}
-
-          {entries.length > 0 ? (
-            <SettingsGroup separatorInset testId="memory-files-list">
-              {entries.map((entry) => (
-                <SettingsRow
-                  key={`${entry.kind}:${entry.name}`}
-                  leading={entry.kind === "folder" ? <FolderTile /> : <FileTile />}
-                  title={entry.name}
-                  description={entry.detail}
-                  chevron
-                  ariaLabel={entry.kind === "folder" ? `Open folder ${entry.name}` : `Open ${entry.name}`}
-                  testId={`memory-entry-${entry.kind}-${entry.name}`}
-                  onClick={() =>
-                    entry.kind === "folder"
-                      ? update((current) => ({ ...current, path: [...current.path, entry.name] }))
-                      : openDoc(entry.doc)
-                  }
-                />
-              ))}
-            </SettingsGroup>
-          ) : null}
-
-          {pagesPending ? (
-            <SurfaceInset className="px-4 py-4 text-sm text-muted-foreground">Opening your memory…</SurfaceInset>
-          ) : pagesFailed ? (
-            <SurfaceInset className="flex items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
-              <span>Your memory couldn’t be opened.</span>
-              <button type="button" className="min-h-11 px-1 font-medium text-foreground" onClick={retry}>Try again</button>
-            </SurfaceInset>
-          ) : entries.length === 0 ? (
-            <SurfaceInset className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="memory-folder-empty">
-              <FolderSimpleIcon className="size-8 text-[color:var(--app-tertiary-label)]" />
-              <p className="font-semibold text-foreground">This folder is empty</p>
-            </SurfaceInset>
-          ) : null}
-
-          {path.length === 0 ? (
-            <p className="px-4 text-xs text-[color:var(--app-tertiary-label)]">
-              Encrypted with your vault key. Open a file to read it or edit it with One.
-            </p>
-          ) : null}
-        </section>
-      )}
+        </div>
+      </SwipeViews>
     </div>
   );
 }

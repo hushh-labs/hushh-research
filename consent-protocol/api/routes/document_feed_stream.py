@@ -83,7 +83,19 @@ STREAM_PROXY_VALUE = "next-proxy"
 
 MAX_REQUEST_IDS = 20
 MAX_STREAMS_PER_USER = 3
-MAX_STREAMS_PER_WORKER = 6
+
+
+def _parse_max_streams_per_worker() -> int:
+    raw = os.getenv("HUSHH_SSE_MAX_STREAMS_PER_WORKER")
+    if raw is not None and raw.strip():
+        try:
+            return max(6, min(int(raw.strip()), 256))
+        except ValueError:
+            pass
+    return 32
+
+
+MAX_STREAMS_PER_WORKER = _parse_max_streams_per_worker()
 BUSY_RETRY_AFTER_SECONDS = 60
 V2_LIFETIME_SECONDS = 840
 V2_LIFETIME_JITTER_SECONDS = 60

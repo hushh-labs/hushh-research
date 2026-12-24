@@ -82,6 +82,7 @@ type Snapshot = InvitationSnapshot;
 const CHECKS_AT_ONCE = 3;
 const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
+const invitationCheckFlights = new Map<string, Promise<InvitationCheck>>();
 
 export function CalendarInvitationsBoard(props: Props) {
   const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
@@ -188,6 +189,7 @@ export function CalendarInvitationsBoard(props: Props) {
   // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
   const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
   // Check visible invitations that still need a reply, a few at a time, against every connected calendar.
+  // Deduplicates concurrent decision checks per invitation+window and aborts cleanly on unmount/window change.
   useEffect(() => {
     if (!data) return;
     const wanted = data.events.filter(event => {
@@ -196,23 +198,40 @@ export function CalendarInvitationsBoard(props: Props) {
       return event.response_status === "needsAction" && event.can_respond && span && span.start > nowRef.current && inView && !checks[invitationKey(event.calendar_id, event.id!)];
     });
     if (!wanted.length) return;
-    let cancelled = false;
+    const abort = new AbortController();
     const queue = [...wanted];
     const worker = async () => {
-      for (let event = queue.shift(); event && !cancelled; event = queue.shift()) {
+      for (let event = queue.shift(); event && !abort.signal.aborted; event = queue.shift()) {
         const key = invitationKey(event.calendar_id, event.id!);
+        const flightKey = `${userId}:${accountId}:${data.window.startAt}:${data.window.endAt}:${key}`;
         let value: InvitationCheck | "failed";
         try {
-          value = await readInvitationCheck({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf });
-        } catch { value = "failed"; }
-        if (!cancelled) setChecks(previous => ({ ...previous, [key]: value }));
+          let inflight = invitationCheckFlights.get(flightKey);
+          if (!inflight) {
+            const token = await tokenGetter.current();
+            if (abort.signal.aborted) return;
+            inflight = readInvitationCheck({
+              firebaseIdToken: token, ...data.window, event, timeZone: zone,
+              custody: data.custody, accountId, expectedAccountEmail: emailOf,
+              signal: abort.signal,
+            }).finally(() => {
+              if (invitationCheckFlights.get(flightKey) === inflight) invitationCheckFlights.delete(flightKey);
+            });
+            invitationCheckFlights.set(flightKey, inflight);
+          }
+          value = await inflight;
+        } catch (err) {
+          if (abort.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+          value = "failed";
+        }
+        if (!abort.signal.aborted) setChecks(previous => ({ ...previous, [key]: value }));
       }
     };
     void Promise.all(Array.from({ length: Math.min(CHECKS_AT_ONCE, queue.length) }, worker));
-    return () => { cancelled = true; };
+    return () => { abort.abort(); };
     // `checks` is read only to skip finished invitations; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, date, zone, accountId, emailOf, checkRun]);
+  }, [data, date, zone, accountId, emailOf, checkRun, userId]);
 
   // Read the day of the first suggested time for each clashing invitation on screen, a few at a time. A person who
   // cannot be read stays Unknown; nothing is called free until it was read.
@@ -228,21 +247,30 @@ export function CalendarInvitationsBoard(props: Props) {
       if (!dayViews[id]) wanted.push({ id, event, day });
     }
     if (!wanted.length) return;
-    let cancelled = false;
+    const abort = new AbortController();
     const worker = async () => {
-      while (!cancelled) {
+      while (!abort.signal.aborted) {
         const next = wanted.shift();
         if (!next) break;
         const { id, event, day } = next;
         let value: InvitationDayView | "failed";
         try {
-          value = await readInvitationDayView({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf, date: day });
-        } catch { value = "failed"; }
-        if (!cancelled) setDayViews(previous => ({ ...previous, [id]: value }));
+          const token = await tokenGetter.current();
+          if (abort.signal.aborted) return;
+          value = await readInvitationDayView({
+            firebaseIdToken: token, ...data.window, event, timeZone: zone,
+            custody: data.custody, accountId, expectedAccountEmail: emailOf, date: day,
+            signal: abort.signal,
+          });
+        } catch (err) {
+          if (abort.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
+          value = "failed";
+        }
+        if (!abort.signal.aborted) setDayViews(previous => ({ ...previous, [id]: value }));
       }
     };
     void Promise.all(Array.from({ length: Math.min(CHECKS_AT_ONCE, wanted.length) }, worker));
-    return () => { cancelled = true; };
+    return () => { abort.abort(); };
     // `dayViews` is read only to skip finished days; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, checks, date, zone, accountId, emailOf]);

@@ -178,9 +178,20 @@ function persistEntryToEncryptedCache(
   userId: string,
   vaultKey: string | undefined,
   entry: AgentChatHistoryCacheEntry,
+  options?: { immediate?: boolean },
 ): void {
   if (!userId || !canSealOwnerUiCache(vaultKey)) return;
   const generation = generationFor(userId);
+  if (options?.immediate) {
+    void writeEncryptedOwnerUiRecord({
+      ownerId: userId,
+      vaultKey,
+      namespace: CHAT_HISTORY_IDB_NAMESPACE,
+      value: persistedEntry(entry),
+      updatedAt: entry.cachedAt,
+    });
+    return;
+  }
   void writeEncryptedOwnerUiRecord({
     ownerId: userId,
     vaultKey,
@@ -352,7 +363,9 @@ export function upsertAgentChatHistoryConversation(input: {
     cachedAt: Date.now(),
   };
   entriesByUser.set(input.userId, nextEntry);
-  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry);
+  persistEntryToEncryptedCache(input.userId, input.vaultKey, nextEntry, {
+    immediate: replies.length > 0,
+  });
 }
 
 /** Presentation liveness only; cached history never grants request authority. */
@@ -550,10 +563,27 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
     const origin = row.metadata?.locationChatProposal;
     const reply = row.metadata?.locationReplyFor;
     const isLocalConversationText = Boolean(row.metadata?.locationConversationText);
+    const settlement = row.metadata?.locationSettlement?.status?.trim()
+      ? {
+          ...(row.metadata.locationSettlement.title?.trim()
+            ? { title: row.metadata.locationSettlement.title.trim() }
+            : {}),
+          status: row.metadata.locationSettlement.status.trim(),
+        }
+      : undefined;
     if (row.conversation_id !== conversationId || row.metadata?.consentAccessEnded ||
-        (!reply && !isLocalConversationText)) continue;
-    retained.set(origin ? `origin:${origin.id}` : row.id, {
-      id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
+        (!reply && !isLocalConversationText && !settlement)) continue;
+    const key = origin ? `origin:${origin.id}` : row.id;
+    const existing = retained.get(key);
+    const keepExistingContent = Boolean(
+      !isLocalConversationText && existing?.metadata?.locationConversationText,
+    );
+    retained.set(key, {
+      id: row.id,
+      conversation_id: conversationId,
+      role: row.role,
+      status: row.status,
+      content: keepExistingContent ? existing!.content : row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
       metadata: {
         ...(origin ? { locationChatProposal: origin } : {}),
@@ -561,7 +591,12 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
           ? { locationChatProposals: row.metadata.locationChatProposals }
           : {}),
         ...(reply ? { locationReplyFor: reply } : {}),
-        ...(isLocalConversationText ? { locationConversationText: true } : {}),
+        ...(isLocalConversationText || existing?.metadata?.locationConversationText
+          ? { locationConversationText: true }
+          : {}),
+        ...(settlement ?? existing?.metadata?.locationSettlement
+          ? { locationSettlement: settlement ?? existing?.metadata?.locationSettlement }
+          : {}),
       },
     });
   }
@@ -574,16 +609,60 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
 function restoreLocationReplies(server: AgentChatMessage[], local: AgentChatMessage[]) {
   const reviewsByProposalId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
     message.metadata.locationChatProposal ? [[message.metadata.locationChatProposal.id, message] as const] : []));
+  const settlementsByProposalId = new Map(local.flatMap(message => message.metadata?.locationSettlement?.status &&
+    message.metadata.locationChatProposal ? [[message.metadata.locationChatProposal.id, message.metadata.locationSettlement] as const] : []));
+  const repliesByProposalId = new Map<string, AgentChatMessage[]>();
+  for (const row of local) {
+    const replyFor = row.metadata?.locationReplyFor;
+    if (!replyFor) continue;
+    const bucket = repliesByProposalId.get(replyFor) ?? [];
+    bucket.push(row);
+    repliesByProposalId.set(replyFor, bucket);
+  }
   const reviewsByMessageId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
-    !message.metadata.locationChatProposal ? [[message.id, message] as const] : []));
-  if (!reviewsByProposalId.size && !reviewsByMessageId.size) return server;
+    !message.metadata.locationChatProposal && !message.metadata.locationReplyFor ? [[message.id, message] as const] : []));
+  if (
+    !reviewsByProposalId.size &&
+    !settlementsByProposalId.size &&
+    !repliesByProposalId.size &&
+    !reviewsByMessageId.size
+  ) {
+    return server;
+  }
   return server.flatMap(message => {
     if (message.role !== "assistant" || message.metadata?.consentAccessEnded) return [message];
-    const id = message.metadata?.locationChatProposal?.id;
-    const proposalReview = id ? reviewsByProposalId.get(id) : undefined;
-    if (proposalReview) {
-      const replies = local.filter(reply => reply.conversation_id === message.conversation_id && reply.metadata?.locationReplyFor === id);
-      return [{ ...message, content: proposalReview.content, metadata: { ...message.metadata, locationConversationText: true } }, ...replies];
+    const proposalIds: string[] = [];
+    if (message.metadata?.locationChatProposal?.id) {
+      proposalIds.push(message.metadata.locationChatProposal.id);
+    }
+    if (Array.isArray(message.metadata?.locationChatProposals)) {
+      for (const prop of message.metadata.locationChatProposals) {
+        if (prop?.id && !proposalIds.includes(prop.id)) {
+          proposalIds.push(prop.id);
+        }
+      }
+    }
+    const primaryId = proposalIds[0];
+    const proposalReview = primaryId ? reviewsByProposalId.get(primaryId) : undefined;
+    const proposalSettlement = proposalIds
+      .map((id) => settlementsByProposalId.get(id))
+      .find((item): item is { title?: string; status: string } => Boolean(item));
+    const replies = proposalIds.flatMap((id) =>
+      (repliesByProposalId.get(id) ?? []).filter(
+        (reply) => reply.conversation_id === message.conversation_id,
+      ),
+    );
+    if (proposalReview || proposalSettlement || replies.length > 0) {
+      const updatedOrigin: AgentChatMessage = {
+        ...message,
+        ...(proposalReview ? { content: proposalReview.content } : {}),
+        metadata: {
+          ...message.metadata,
+          ...(proposalReview ? { locationConversationText: true } : {}),
+          ...(proposalSettlement ? { locationSettlement: proposalSettlement } : {}),
+        },
+      };
+      return [updatedOrigin, ...replies];
     }
     const messageReview = reviewsByMessageId.get(message.id);
     if (messageReview) {

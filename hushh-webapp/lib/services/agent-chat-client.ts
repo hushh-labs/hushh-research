@@ -170,6 +170,7 @@ export type AgentChatMessage = {
     fileOffered?: true;
     locationReplyFor?: string;
     locationConversationText?: boolean;
+    locationSettlement?: { title?: string; status: string };
     structuredExperience?: {
       activityType?: string;
       content?: unknown;
@@ -5136,6 +5137,7 @@ export async function getAgentChatHistory(input: {
         fileOffered?: unknown;
         locationConversationText?: boolean;
         locationReplyFor?: string;
+        locationSettlement?: unknown;
         queuedInput?: "joined";
         hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
@@ -5244,6 +5246,20 @@ export async function getAgentChatHistory(input: {
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
                 ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.locationSettlement &&
+              typeof message.metadata.locationSettlement === "object" &&
+              typeof (message.metadata.locationSettlement as { status?: unknown }).status === "string" &&
+              (message.metadata.locationSettlement as { status: string }).status.trim()
+                ? {
+                    locationSettlement: {
+                      ...(typeof (message.metadata.locationSettlement as { title?: unknown }).title === "string" &&
+                      (message.metadata.locationSettlement as { title: string }).title.trim()
+                        ? { title: (message.metadata.locationSettlement as { title: string }).title.trim() }
+                        : {}),
+                      status: (message.metadata.locationSettlement as { status: string }).status.trim(),
+                    },
+                  }
+                : {}),
               ...(message.metadata.queuedInput === "joined"
                 ? { queuedInput: "joined" as const } : {}),
               ...(message.metadata.hiddenContinuation === true

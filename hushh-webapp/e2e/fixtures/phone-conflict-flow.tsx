@@ -38,12 +38,7 @@ function Journey() {
       {notice ? <p role="status">{notice.message}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
     </main> : <main><h1>Journey destination</h1><output data-testid="phone-fixture-destination">{path}</output>{notice ? <p role="status">{notice.message}</p> : null}</main>}
-    <Toaster
-      position="top-center"
-      closeButton
-      offset={{ top: "calc(var(--top-inset, 0px) + 12px)" }}
-      mobileOffset={{ top: "calc(var(--top-inset, 0px) + 12px)", left: "1rem", right: "1rem" }}
-    />
+    <Toaster visibleToasts={2} closeButton />
   </>;
 }
 createRoot(document.getElementById("root")!).render(<AuthProvider><VaultContext.Provider value={lockedVault}><Journey /></VaultContext.Provider></AuthProvider>);
