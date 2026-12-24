@@ -46,13 +46,13 @@ import {
   type LocationAccountSettings,
   type LocationAccountSettingsPatch,
 } from "@/lib/location/account-settings";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
 import {
   ACCENT_ICON_BUBBLE,
   CARD_SURFACE,
   MUTED_TEXT,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OneLocationService } from "@/lib/one-location/service";
 import { cn } from "@/lib/utils";

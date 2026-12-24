@@ -39,6 +39,22 @@ class CalendarAccountConnectionView:
             force_refresh=force_refresh,
         )
 
+    async def meeting_drive_token(
+        self, *, user_id: str, grant: CalendarGrantIdentity, force_refresh: bool = False
+    ) -> str | None:
+        """The hub stores Drive on the owner connection, never in a Calendar slot."""
+        if grant.user_id != user_id or grant.account_id != self.account_id:
+            return None
+        binding = await self.owner.read_grant_binding(user_id=user_id, service="drive")
+        if not binding or binding[:3] != (user_id, "drive", grant.provider_subject):
+            return None
+        token = await self.owner.access_token(
+            user_id=user_id, service="drive", access_level="read", force_refresh=force_refresh
+        )
+        if binding != await self.owner.read_grant_binding(user_id=user_id, service="drive"):
+            return None
+        return token if isinstance(token, str) else None
+
     async def status(self, *, user_id: str, service: str) -> dict[str, Any]:
         return await self.owner.status(user_id=user_id, service=service, account_id=self.account_id)
 

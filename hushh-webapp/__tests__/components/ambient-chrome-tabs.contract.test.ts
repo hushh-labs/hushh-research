@@ -55,15 +55,19 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       '.agent-chat-header[data-one-centered-header="true"]::after',
     );
-    expect(styles).toContain("--one-chat-top-fade-skirt: 22px;");
-    expect(styles).toContain("--one-chat-top-fade-span: 44px;");
+    // The dim's tail is sized from the measured chrome, not a fixed skirt.
+    expect(styles).not.toContain("--one-chat-top-fade-skirt");
+    expect(styles).toContain("--top-veil-skirt: 12px;");
+    expect(styles).toContain("--top-veil-feather-min: 52px;");
     expect(styles).toContain('[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-one-transcript-viewport="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-infinity-scroll-self="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain("--infinity-mask-top-edge: var(--infinity-top-edge, 0);");
-    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px");
+    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-0, 1) * var(--infinity-mask-top-edge))) 0px");
     expect(styles).toContain('--infinity-mask-top-edge: 0;');
-    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%");
+    expect(styles).toContain("--infinity-mask-bottom-edge: var(--infinity-bottom-edge, 0);");
+    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-mask-bottom-edge))) 100%");
+    expect(styles).toContain("--infinity-mask-bottom-edge: 0;");
     expect(styles).toContain(
       "--ambient-chrome-wash: var(--ambient-chrome-fade-solid)",
     );
@@ -112,7 +116,7 @@ describe("tabbed ambient chrome contract", () => {
   });
 
   it("samples past the content-facing mask edge instead of sampling chrome", () => {
-    const ambient = read("lib/morphy-ux/ambient-chrome.ts");
+    const ambient = read("packages/morphy/src/ui/ambient-chrome.ts");
 
     expect(ambient).toContain(
       'const contentEdge = edge === "top" ? rect.bottom : rect.top',
@@ -125,7 +129,7 @@ describe("tabbed ambient chrome contract", () => {
     );
   });
 
-  it("keeps the bottom feather tokens while leaving the bottom navigation unmasked", () => {
+  it("keeps the bottom feather tokens and mirrors the Option A bottom dissolve mask", () => {
     const styles = read("app/globals.css");
     const mask = read("components/app-ui/ambient-chrome-mask.tsx");
 
@@ -146,7 +150,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       "html.native-ios .ambient-chrome-mask.ambient-chrome-mask--bottom",
     );
-    expect(read("components/app-ui/app-bottom-shell.tsx")).not.toContain("<AmbientChromeMask");
+    expect(read("components/app-ui/app-bottom-shell.tsx")).toContain(
+      '<AmbientChromeMask edge="bottom"',
+    );
   });
 
   it("drives top-shell collapse directly from the shared scroll progress", () => {
@@ -187,7 +193,7 @@ describe("tabbed ambient chrome contract", () => {
   });
 
   it("keeps both chrome edges on the one live token contract", () => {
-    const ambient = read("lib/morphy-ux/ambient-chrome.ts");
+    const ambient = read("packages/morphy/src/ui/ambient-chrome.ts");
 
     expect(ambient).not.toContain("baseBackground");
     expect(ambient).not.toContain("writeBottomBase");
@@ -195,11 +201,11 @@ describe("tabbed ambient chrome contract", () => {
     expect(ambient).toContain('foreground: "--ambient-chrome-bottom-fg"');
   });
 
-  it("contracts the bottom navigation with the scroll-hidden slot", () => {
+  it("contracts the bottom navigation with the scroll-hidden slot and bottom ambient mask", () => {
     const bottomShell = read("components/app-ui/app-bottom-shell.tsx");
 
     expect(bottomShell).toContain("var(--bottom-chrome-progress, 0)");
     expect(bottomShell).toContain("var(--bottom-nav-travel, 0px)");
-    expect(bottomShell).not.toContain("<AmbientChromeMask");
+    expect(bottomShell).toContain('<AmbientChromeMask edge="bottom"');
   });
 });

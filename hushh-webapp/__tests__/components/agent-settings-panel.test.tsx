@@ -62,7 +62,7 @@ vi.mock("@/lib/services/api-service", () => ({
     switchHostingMode: mocks.switchHostingMode,
   },
 }));
-vi.mock("@/lib/morphy-ux/morphy", async (original) => ({
+vi.mock("@hushh/morphy/ui/morphy", async (original) => ({
   ...(await original<object>()),
   morphyToast: { promise: mocks.promiseToast, promiseText: mocks.promiseToast, dismiss: mocks.dismissToast },
 }));
@@ -253,7 +253,7 @@ describe("owner hosting and software settings", () => {
     expect(mocks.approve).not.toHaveBeenCalled();
   });
 
-  it("keeps a confirmed BYOC pod selected and presents Confidential Sandbox without Hussh Shared", () => {
+  it("keeps a confirmed BYOC pod selected and presents Private Sandbox without Hussh Shared", () => {
     status("byoc", {
       featureEnabled: true,
       cloudProject: "owner-project",
@@ -265,7 +265,7 @@ describe("owner hosting and software settings", () => {
     expect(screen.getByText("owner-project · us-central1")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Files and storage/ })).toBeNull();
     expect(screen.queryByText("Hussh Shared")).toBeNull();
-    expect(screen.getAllByText("Hussh Confidential Sandbox").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Hussh Private Sandbox").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(
       screen.getByRole("button", { name: /Bring your own cloud/ }),
     );
@@ -719,8 +719,10 @@ describe("owner hosting and software settings", () => {
       const card = await screen.findByTestId("pooled-sandbox-switch-card");
       expect(screen.queryByTestId("hussh-pods-migration-route")).toBeNull();
       expect(card).toHaveTextContent(
-        expectConfirm ? "Switch to Hussh Confidential Sandbox" : "Start in Hussh Confidential Sandbox",
+        expectConfirm ? "Switch to Hussh Private Sandbox" : "Start in Hussh Private Sandbox",
       );
+      expect(card).toHaveTextContent("Hussh operates this environment.");
+      expect(card).not.toHaveTextContent(/only you hold/i);
 
       fireEvent.click(screen.getByTestId("pooled-sandbox-switch-trigger"));
       if (expectConfirm) {
@@ -732,13 +734,13 @@ describe("owner hosting and software settings", () => {
     },
   );
 
-  it("shows Google Cloud Confidential Sandbox identity for ace and hides Hussh Shared on direct cutover", async () => {
+  it("shows Google Cloud Private Sandbox identity for ace and hides Hussh Shared on direct cutover", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     status("hussh_pods", { state: "active", deploymentTarget: "ace", featureEnabled: true });
 
     render(<AgentSettingsPanel userId="owner" kind="hosting" />);
     const currentHostingRow = await screen.findByTestId("current-hosting-row");
-    expect(currentHostingRow).toHaveTextContent("Hussh Confidential Sandbox");
+    expect(currentHostingRow).toHaveTextContent("Hussh Private Sandbox");
     expect(
       currentHostingRow.querySelector('[data-slot="settings-row-title"]'),
     ).not.toHaveClass("truncate");
@@ -757,7 +759,7 @@ describe("owner hosting and software settings", () => {
     fireEvent.click(screen.getByTestId("current-hosting-row").querySelector("button")!);
     const card = await screen.findByTestId("hussh-pods-connected");
     expect(card).toHaveAttribute("data-provider", "ace");
-    expect(card).toHaveTextContent("Isolated Confidential Sandbox on Google Cloud");
+    expect(card).toHaveTextContent("Isolated container on Google Cloud, operated by Hussh");
     expect(card).not.toHaveTextContent("Microsoft Azure");
     expect(screen.getByTestId("hussh-pods-active-gcp-cloud")).toBeInTheDocument();
   });
@@ -774,7 +776,7 @@ describe("owner hosting and software settings", () => {
     render(<AgentSettingsPanel userId="owner" kind="software-updates" />);
     expect(screen.getByText("Managed automatically")).toBeTruthy();
     expect(screen.queryByText("Running version not verified")).toBeNull();
-    expect(screen.getByText("Confidential Sandbox · Latest")).toBeTruthy();
+    expect(screen.getByText("Private Sandbox · Latest")).toBeTruthy();
     expect(screen.queryByText(rawSha)).toBeNull();
 
     fireEvent.click(screen.getByTestId("agent-current-version-row").querySelector("button")!);
@@ -782,7 +784,7 @@ describe("owner hosting and software settings", () => {
     expect(screen.getByText(rawSha)).toBeTruthy();
   });
 
-  it("reports Confidential Sandbox as auto-managed when clicking Check for updates without a BYOC receipt", async () => {
+  it("reports Private Sandbox as auto-managed when clicking Check for updates without a BYOC receipt", async () => {
     const response = {
       hostingMode: "hussh_pods",
       deploymentTarget: "ace",
@@ -796,7 +798,7 @@ describe("owner hosting and software settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
     expect(mocks.promiseToast.mock.calls[0][1].success(response)).toBe(
-      "Confidential Sandbox updates automatically.",
+      "Private Sandbox updates automatically.",
     );
   });
 
@@ -829,7 +831,7 @@ describe("owner hosting and software settings", () => {
     status("hussh_pods", { state: "active", deploymentTarget: "ace", featureEnabled: true });
 
     render(<AgentSettingsPanel userId="owner" kind="hosting" />);
-    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Hussh Confidential Sandbox");
+    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Hussh Private Sandbox");
     expect(screen.getByTestId("current-hosting-status-signal")).toHaveTextContent("Connected");
     expect(screen.getByTestId("current-hosting-cloud-badge")).toHaveTextContent("Google Cloud");
     expect(screen.queryByTestId("hosting-choice-pods")).toBeNull();
@@ -871,19 +873,19 @@ describe("owner hosting and software settings", () => {
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
   });
 
-  it("marks Bring your own cloud Coming soon on UAT and production while keeping Confidential Sandbox details active on UAT", async () => {
+  it("marks Bring your own cloud Coming soon on UAT and production while keeping Private Sandbox details active on UAT", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     status("hussh_pods", { state: "active", deploymentTarget: "ace", featureEnabled: true });
 
     const { unmount } = render(<AgentSettingsPanel userId="owner" kind="hosting" />);
-    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Hussh Confidential Sandbox");
+    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Hussh Private Sandbox");
     expect(screen.getByTestId("hosting-choice-own-cloud")).toHaveTextContent("Coming soon");
     expect(screen.getByTestId("hosting-choice-own-cloud").querySelector("button")).toBeNull();
     expect(screen.queryByTestId("hosting-choice-shared")).toBeNull();
 
     fireEvent.click(screen.getByTestId("current-hosting-row").querySelector("button")!);
     expect(await screen.findByTestId("hussh-pods-connected")).toHaveTextContent(
-      "Isolated Confidential Sandbox on Google Cloud",
+      "Isolated container on Google Cloud, operated by Hussh",
     );
     unmount();
 

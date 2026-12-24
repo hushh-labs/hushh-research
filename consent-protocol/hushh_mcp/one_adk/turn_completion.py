@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from hushh_mcp.branding import PRODUCT_NAME
-from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME
+from hushh_mcp.one_adk.follow_up_suggestions import A2UI_SIDECAR_TOOL_NAME, FOLLOW_UP_TOOL_NAME
 from hushh_mcp.one_adk.message_reactions import REACTION_TOOL_NAME
 from hushh_mcp.one_adk.output_privacy import public_text
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS
@@ -91,13 +91,47 @@ def newest_turn_settled(events: Sequence[Any]) -> bool:
     return any(_is_final(event) for event in _newest_turn(events))
 
 
+def _is_shown_sidecar_response(response: Any) -> bool:
+    payload = response.response if isinstance(getattr(response, "response", None), dict) else {}
+    if response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}:
+        return payload.get("status") == "shown"
+    if response.name == A2UI_SIDECAR_TOOL_NAME:
+        status = payload.get("status")
+        if status == "card_offered":
+            return bool(payload.get("validated_a2ui_json")) or bool(
+                payload.get("financeHistoryReceipt")
+            )
+        if status in {"invalid_a2ui_surface", "blocked", "unavailable", "error"}:
+            return False
+        if payload.get("content_redacted") is True:
+            surfaces = payload.get("a2uiHistorySurfaces")
+            receipt = payload.get("financeHistoryReceipt")
+            return (isinstance(surfaces, list) and len(surfaces) > 0) or (
+                isinstance(receipt, str) and bool(receipt.strip())
+            )
+        return False
+    return False
+
+
+def _is_sealed_a2ui_sidecar_response(response: Any) -> bool:
+    if response.name != A2UI_SIDECAR_TOOL_NAME:
+        return False
+    payload = response.response if isinstance(getattr(response, "response", None), dict) else {}
+    return payload.get("content_redacted") is True and _is_shown_sidecar_response(response)
+
+
 def _ends_on_answer_sidecar(event: Any) -> bool:
     """A presentation tool closed the turn after an answer in its model step."""
     responses = event.get_function_responses() if hasattr(event, "get_function_responses") else []
-    return bool(responses) and all(
-        response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}
-        and (response.response or {}).get("status") == "shown"
-        for response in responses
+    if not responses or not all(_is_shown_sidecar_response(response) for response in responses):
+        return False
+    if any(r.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME} for r in responses):
+        return True
+    # Sealed history strips react_to_message via without_message_reactions, leaving
+    # the redacted send_a2ui_json_to_client receipt on the skip_summarization final event.
+    actions = getattr(event, "actions", None)
+    return bool(getattr(actions, "skip_summarization", False)) and all(
+        _is_sealed_a2ui_sidecar_response(response) for response in responses
     )
 
 

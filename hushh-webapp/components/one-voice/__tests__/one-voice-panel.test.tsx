@@ -15,7 +15,7 @@ import {
   panelHasContent,
   selectPanelResult,
 } from "@/components/one-voice/one-voice-panel";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import {
   executeDirective,

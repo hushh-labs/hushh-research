@@ -8,14 +8,19 @@ export function OneDashboardPage({
   displayName,
   userId,
   messagesUnreadCount,
+  mailAttentionCount,
+  goalsActionCount,
 }: {
   displayName?: string | null;
   capabilityStatusById?: Record<string, CapabilityStatus>;
   userId?: string | null;
   messagesUnreadCount?: number | null;
+  mailAttentionCount?: number | null;
+  goalsActionCount?: number | null;
 }) {
   // Warm the lightweight artwork while the user chooses an agent.
   preload(WALLET_HERO_SRC, { as: "image", fetchPriority: "high" });
   return <NativeOneDashboard capabilityStatusById={capabilityStatusById} displayName={displayName}
-    userId={userId} messagesUnreadCount={messagesUnreadCount} />;
+    userId={userId} messagesUnreadCount={messagesUnreadCount} mailAttentionCount={mailAttentionCount}
+    goalsActionCount={goalsActionCount} />;
 }

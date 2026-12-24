@@ -5,7 +5,7 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { ProfileInnerReviewIcon } from "@/components/profile/profile-inner-icons";
 import { ProfileAccountWalletIcon } from "@/components/profile/profile-your-account-icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { isNative } from "@/lib/capacitor/platform";
 import { holdNextStepCopy, holdReasonCopy } from "@/lib/payouts/review-copy";
 import type { HashcoinBalance, HashcoinHold } from "@/lib/services/document-payout-service";

@@ -14,13 +14,13 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/lib/navigation/back-layers", () => ({ useBackLayer: vi.fn() }));
-vi.mock("@/components/kai/views/portfolio-briefing", () => ({ PortfolioAnalysis: () => null }));
+vi.mock("@/components/finance/views/portfolio-briefing", () => ({ PortfolioAnalysis: () => null }));
 vi.mock("@/components/connections/connection-person-avatar", () => ({ ConnectionPersonAvatar: () => null }));
-vi.mock("@/components/kai/advisor/advisor-workspace", () => ({ AdvisorWorkspace: () => null }));
-vi.mock("@/components/kai/advisor/advisor-request-flow", () => ({ AdvisorRequestFlow: () => null }));
-vi.mock("@/components/kai/advisor/portfolio-agent-review", () => ({ PortfolioAgentReview: () => null }));
-import { AdvisorReviewHub } from "@/components/kai/advisor/advisor-review-hub";
-import { AdvisorReviewMessage } from "@/components/kai/advisor/advisor-review-message";
+vi.mock("@/components/finance/advisor/advisor-workspace", () => ({ AdvisorWorkspace: () => null }));
+vi.mock("@/components/finance/advisor/advisor-request-flow", () => ({ AdvisorRequestFlow: () => null }));
+vi.mock("@/components/finance/advisor/portfolio-agent-review", () => ({ PortfolioAgentReview: () => null }));
+import { AdvisorReviewHub } from "@/components/finance/advisor/advisor-review-hub";
+import { AdvisorReviewMessage } from "@/components/finance/advisor/advisor-review-message";
 
 const review = (id: string, payment?: AdvisorReview["payment"]): AdvisorReview => ({
   id,
@@ -78,7 +78,7 @@ it("keeps the message workspace context stable across renders and closes it on s
   expect(mocks.capture).toHaveBeenCalledTimes(1);
   mocks.session = "next-session";
   view.rerender(<AdvisorReviewMessage id="request" />);
-  expect(screen.getByText("Unlock One to open this request")).toBeVisible();
+  expect(screen.getByText("Unlock your vault to open this request")).toBeVisible();
   expect(mocks.capture).toHaveBeenCalledTimes(1);
 });
 

@@ -26,6 +26,29 @@ describe("owner pod endpoint", () => {
     await ownerPod.forgetOwnerPodState(USER);
   });
 
+  it.each([
+    ["AUTH_INDEPENDENT_SIGN_IN_REQUIRED", "AUTH_INDEPENDENT_SIGN_IN_REQUIRED"],
+    ["TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED", "TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED"],
+    ["TRUSTED_DEVICE_REVIEW_SESSION_REFUSED", "TRUSTED_DEVICE_REVIEW_SESSION_REFUSED"],
+    ["private server text", null],
+    [["AUTH_INDEPENDENT_SIGN_IN_REQUIRED"], null],
+    [undefined, null],
+  ])("retains only a known enrollment refusal for %j", async (code, refusal) => {
+    const hub = vi.fn(async () => json({ detail: { code, message: "private server text" } }, 403));
+    const result = ownerPod.ensureAppEnrollment(USER, { ...world.transport(), hub });
+    await expect(result).rejects.toMatchObject({
+      code: "SELF_ENROLL_FAILED:403", message: "SELF_ENROLL_FAILED:403", refusal,
+    });
+    expect(hub).toHaveBeenCalledTimes(1);
+    expect(await ownerPod.readCurrentBrowserSubjectId(USER)).toBeNull();
+  });
+
+  it("ignores enrollment refusal codes at other statuses", async () => {
+    const hub = vi.fn(async () => json({ detail: { code: "AUTH_INDEPENDENT_SIGN_IN_REQUIRED" } }, 503));
+    await expect(ownerPod.ensureAppEnrollment(USER, { ...world.transport(), hub }))
+      .rejects.toThrow("SELF_ENROLL_FAILED:503");
+  });
+
   it.each([undefined, "hussh_hosted"])("requires signed managed placement for gcp: %s", async marker => {
     world.deploymentTarget = "gcp";
     world.hostingMode = marker;

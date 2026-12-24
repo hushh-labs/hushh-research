@@ -6,7 +6,7 @@
   "description": "Use when deciding whether frontend code belongs in Morphy UX, app-ui, or a feature folder inside the frontend owner family.",
   "owned_paths": [
     "hushh-webapp/components/app-ui",
-    "hushh-webapp/lib/morphy-ux",
+    "hushh-webapp/packages/morphy/src",
     "hushh-webapp/components/kai",
     "hushh-webapp/components/ria"
   ],
@@ -20,7 +20,7 @@
     "bug-triage"
   ],
   "required_reads": [
-    "hushh-webapp/lib/morphy-ux/README.md",
+    "hushh-webapp/packages/morphy/README.md",
     "hushh-webapp/components/app-ui/README.md",
     "docs/development/quality/design-system.md",
     "docs/development/quality/frontend-ui-architecture-map.md"

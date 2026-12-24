@@ -25,7 +25,7 @@ vi.mock("@/lib/agent/local-onboarding-actions", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: () => undefined,
 }));
 
@@ -41,7 +41,7 @@ vi.mock("@/lib/cache/use-stale-resource", () => ({
   useStaleResource: () => ({ data: { items: [] }, loading: false, error: null }),
 }));
 
-vi.mock("@/components/kai/advisor/advisor-review-hub", () => ({
+vi.mock("@/components/finance/advisor/advisor-review-hub", () => ({
   AdvisorReviewHub: () => null,
 }));
 

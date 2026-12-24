@@ -17,10 +17,22 @@ const answer = (overlaps: { start_at: string }[]) => ({ ok: true, json: async ()
 describe("Booking from Schedule for a private owner", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("refuses a private selector the board cannot honor before proposing", async () => {
+  it("binds a private move to its account and the digest of the exact occurrence", async () => {
+    const account = "ab".repeat(16);
+    const digest = "d".repeat(64);
     mocks.custody.mockResolvedValue(true);
-    await expect(reviewBoardBooking({ ...input, accountId: "work" })).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
-    expect(mocks.pod).not.toHaveBeenCalled();
+    const expected = await answer([]).json();
+    mocks.pod.mockResolvedValue({ ok: true, json: async () => ({ ...expected, plan: { ...expected.plan, account_id: account } }) });
+    const result = await reviewBoardBooking({
+      ...input, accountId: account, checkedAccountIds: ["default", account],
+      change: { kind: "reschedule", id: digest, date: "2026-11-21", calendarId: "ignored-by-pod" },
+    });
+    expect(result.plan.account_id).toBe(account);
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(JSON.parse(mocks.pod.mock.calls[0]![1].body)).toEqual({
+      action: "reschedule", account_id: account, event_ref: digest, event_date: "2026-11-21",
+      start_at: input.startAt, end_at: input.endAt, time_zone: input.timeZone,
+    });
   });
 
   it("prepares the review on the owner's own agent, never the shared hub, and shows a live clash as a conflict", async () => {

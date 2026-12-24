@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useWorldModelOwnerState } from "./world-model-owner-state";
 import { SettingsGroup } from "@/components/profile/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { HelperText } from "@/components/app-ui/typography";
 import { Input } from "@/components/ui/input";
 import { createAgentPkmCaptureGuard } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -215,14 +216,14 @@ export function WorldModelInvitations(props: InvitationProps) {
                   Invitation {index + 1} ·{" "}
                   {row.state === "claimed" ? "Claimed" : "Not claimed yet"}
                 </span>
-                <Button
-                  size="compact"
-                  variant="none"
+                <ActionButton
+                  size="action"
+                  variant="danger"
                   disabled={busy}
                   onClick={() => void revoke(row.id)}
                 >
                   Revoke
-                </Button>
+                </ActionButton>
               </li>
             ))}
           </ul>

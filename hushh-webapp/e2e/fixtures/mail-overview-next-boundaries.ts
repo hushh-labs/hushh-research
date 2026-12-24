@@ -37,6 +37,16 @@ export const TodoListPkmService = {
 };
 
 export const MailFollowupsService = {
+  folderCounts: async ({ windowDays = 7, historySince }: {windowDays?: number; historySince?: number}) => ({
+    inbox: windowDays === 30 ? 39 : 14, drafts: 3,
+    inbox_after: historySince ?? Math.floor(Date.now() / 1000) - windowDays * 86400,
+    inbox_days: historySince ? null : windowDays,
+  }),
+  search: async (_box: unknown, query: string) => ({
+    items: query === "shelving"
+      ? [{ subject: "Estimate for shelving", source: "ms1.abcdefghijklmnop", sender: "Maya Rao" }]
+      : [],
+  }),
   open: async () => ({
     subject: "Estimate for shelving",
     sender: "Maya Rao",

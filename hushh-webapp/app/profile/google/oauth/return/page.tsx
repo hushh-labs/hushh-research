@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
+import { cloudReturnReason } from "@/lib/connections/cloud-return-reason";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -15,6 +16,7 @@ import {
 import { consumeCalendarSetupOAuthReturn, markCalendarMeetingOAuthReturn } from "@/lib/calendar/calendar-oauth-journey";
 import {
   clearGoogleOAuthAttempt,
+  calendarAccountHash,
   hasCalendarMeetingFileGrant,
   readGoogleOAuthPopupAttempt,
   settleGoogleOAuthPopup,
@@ -98,7 +100,7 @@ async function completeSelectedMailOAuth(params: {
   isEffectCurrent: () => boolean;
 }): Promise<{ service: "gmail"; completed_account_id: string; connected: boolean }> {
   await requireSharedGoogleExchange();
-  if (!params.isEffectCurrent()) throw new Error("Selected Mail connection changed.");
+  if (!params.isEffectCurrent()) throw new Error("Selected Gmail connection changed.");
   const value = await CalendarFollowupsService.post<{
     service: "gmail"; completed_account_id: string; connected: boolean;
   }>("mail/connect/complete", {
@@ -108,7 +110,7 @@ async function completeSelectedMailOAuth(params: {
   }, params.idToken);
   if (!params.isEffectCurrent() || value.service !== "gmail" ||
       value.completed_account_id !== params.accountId || value.connected !== true)
-    throw new Error("Selected Mail connection could not be verified.");
+    throw new Error("Selected Gmail connection could not be verified.");
   return value;
 }
 
@@ -182,11 +184,7 @@ function GoogleOAuthReturnContent() {
         })
         .catch((error: unknown) => {
           if (!current || authority.current.generation !== active.generation || authority.current.ownerId !== active.ownerId) return;
-          const reason =
-            error instanceof Error && error.message && error.message !== "BYOC_AUTHORIZE_FAILED"
-              ? error.message
-              : "We could not finish setting up your cloud. Try again.";
-          router.replace(`${ROUTES.ONE_SETUP_CLOUD}?authorize_error=${encodeURIComponent(reason)}`);
+          router.replace(`${ROUTES.ONE_SETUP_CLOUD}?authorize_error=${encodeURIComponent(cloudReturnReason(error))}`);
         });
       return cleanup;
     }
@@ -247,6 +245,7 @@ function GoogleOAuthReturnContent() {
       !userId ||
       !code ||
       !state ||
+      (attempt && attempt.ownerId !== userId) ||
       (flow.current &&
         (flow.current.ownerId !== userId ||
           flow.current.generation !== authority.current.generation))
@@ -301,8 +300,10 @@ function GoogleOAuthReturnContent() {
       if (attempt?.calendarAdditional && !connection?.completed_account_id) return false;
       const completedId = connection?.completed_account_id || "default";
       if (attempt?.targetAccountId && completedId !== attempt.targetAccountId) return false;
-      const account = connection?.accounts?.find(item => item.account_id === completedId);
-      const completedAccount = account || (completedId === "default" ? connection : null);
+      if (attempt && !attempt.calendarAdditional && !attempt.targetAccountId && completedId !== "default") return false;
+      const matches = connection?.accounts?.filter(item => item.account_id === completedId);
+      if (matches && matches.length !== 1) return false;
+      const completedAccount = matches?.[0] ?? (completedId === "default" ? connection : null);
       return Boolean(
         connection?.service === "calendar" &&
           (!attempt || connection.service === attempt.service) &&
@@ -310,12 +311,12 @@ function GoogleOAuthReturnContent() {
           completedAccount.status === "connected" &&
           (requestedAccessLevel !== "manage" ||
             completedAccount.access_level === "manage") &&
-          (!attempt?.targetAccountId || hasCalendarMeetingFileGrant(
+          (!attempt?.meetingFiles || !attempt.targetAccountId || hasCalendarMeetingFileGrant(
             connection!, attempt.targetAccountId || "", attempt.expectedSubjectSha256, attempt.priorGrantGeneration,
           )),
       );
     };
-    const settleSuccess = () => {
+    const settleSuccess = (accountHash?: string) => {
       if (!current || authority.current.generation !== active.generation)
         return;
       if (terminalOutcomeRecorded.current) return;
@@ -330,7 +331,8 @@ function GoogleOAuthReturnContent() {
         route_id: "one_calendar", action: "connected", result: "success",
       });
       if (attempt && !isSameWindowCalendar) {
-        settleGoogleOAuthPopup(attempt, "succeeded");
+        if (accountHash) settleGoogleOAuthPopup(attempt, "succeeded", undefined, accountHash);
+        else settleGoogleOAuthPopup(attempt, "succeeded");
         watchPopupWindow({ attempt, ownerId: active.ownerId, outcome: "succeeded", returnToSetup: active.returnToSetup });
       } else {
         router.replace(
@@ -339,7 +341,7 @@ function GoogleOAuthReturnContent() {
       }
     };
     void active.result
-      .then((completed) => {
+      .then(async (completed) => {
         if (!current || authority.current.generation !== active.generation)
           return;
         const verified = attempt?.service === "gmail_read"
@@ -351,7 +353,19 @@ function GoogleOAuthReturnContent() {
           );
           return;
         }
-        settleSuccess();
+        const id = completed.completed_account_id;
+        if (attempt?.service === "calendar" && attempt.calendarAdditional &&
+            !attempt.targetAccountId && !isSameWindowCalendar && id && id !== "default") {
+          if (attempt.ownerId !== active.ownerId || !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
+              completed.service !== "calendar" ||
+              completed.accounts?.filter(row => row.account_id === id).length !== 1) {
+            fail("Google connection could not be verified. Please check connections before trying again.");
+            return;
+          }
+          settleSuccess(await calendarAccountHash(attempt, id));
+        } else {
+          settleSuccess();
+        }
       })
       .catch(async (error: unknown) => {
         if (error instanceof CompletionUnknownError) {

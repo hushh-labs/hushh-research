@@ -95,6 +95,8 @@ describe("VoiceErrorCard", () => {
     expect(voiceErrorTitle({ code: "consent_reapproval_required" })).toBe(
       "Approval needed for Voice",
     );
+    expect(voiceErrorTitle({ code: "auth" })).toBe("Sign in or unlock your vault to continue");
+    expect(voiceErrorTitle({ code: "unauthorized" })).toBe("Sign in or unlock your vault to continue");
     expect(voiceErrorTitle({ code: "closed_1006" })).toBe(
       "Voice couldn't continue",
     );

@@ -1,6 +1,6 @@
-import { getStatementSnapshots } from "@/lib/kai/brokerage/financial-sources";
-import { projectedLinkedAccounts, toPortfolioData as toVaultPortfolioData } from "@/lib/kai/plaid-vault/projection";
-import type { PortfolioData } from "@/components/kai/types/portfolio";
+import { getStatementSnapshots } from "@/lib/finance/brokerage/financial-sources";
+import { projectedLinkedAccounts, toPortfolioData as toVaultPortfolioData } from "@/lib/finance/plaid-vault/projection";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 import type { FinanceSource } from "./contract";
 
 type RecordValue = Record<string, unknown>;

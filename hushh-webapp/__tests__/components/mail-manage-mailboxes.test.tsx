@@ -8,7 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 
-afterEach(cleanup);
+// The confirmation dialog's focus scope restores focus on a 0 ms timer after it unmounts. Let that
+// timer run while the DOM still exists, or it fires after teardown and fails the whole shard.
+afterEach(async () => {
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
 
 describe("Manage mailboxes", () => {
   it("disconnects only the mailbox the owner named, and only after they confirm", async () => {

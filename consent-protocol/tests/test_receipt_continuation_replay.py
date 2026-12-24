@@ -66,7 +66,7 @@ class _AzureLikeModel(BaseLlm):
         yield LlmResponse(content=types.Content(role="model", parts=[part]), turn_complete=True)
 
 
-def _agent(store, model: BaseLlm) -> ADKAgent:
+def _agent(store, model: BaseLlm, plugins: list | None = None) -> ADKAgent:
     root = LlmAgent(
         name="one",
         model=model,
@@ -75,7 +75,12 @@ def _agent(store, model: BaseLlm) -> ADKAgent:
         before_model_callback=receipt_before_model,
         after_model_callback=receipt_after_model,
     )
-    app = App(name=APP, root_agent=root, resumability_config=ResumabilityConfig(is_resumable=True))
+    app = App(
+        name=APP,
+        root_agent=root,
+        resumability_config=ResumabilityConfig(is_resumable=True),
+        plugins=plugins or [],
+    )
     manager = NoSweepSessionManager(session_service=store, use_thread_id_as_session_id=True)
     return ADKAgent.from_app(
         app,
@@ -204,6 +209,55 @@ async def test_an_invalid_receipt_call_never_reaches_the_device():
     kinds = [str(getattr(event.type, "value", event.type)) for event in events]
     assert not any(kind.startswith("TOOL_CALL") for kind in kinds) and "RUN_ERROR" in kinds
     session = await store.get_session(app_name=APP, user_id=OWNER, session_id=THREAD)
+    assert not session.state.get(STATE_RECEIPT_PENDING)
+
+
+class _CorrectingModel(BaseLlm):
+    """Sends an argument-less call, then whatever the script holds next."""
+
+    script: list
+    seen: list = []
+
+    async def generate_content_async(self, llm_request, stream=False):
+        self.seen.append([p.text for c in llm_request.contents for p in c.parts or [] if p.text])
+        part = self.script.pop(0)
+        yield LlmResponse(content=types.Content(role="model", parts=[part]), turn_complete=True)
+
+
+async def _ask_with_retry(script: list):
+    from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
+
+    store = SealedReadbackService()
+    model = _CorrectingModel(model="synthetic", script=script, seen=[])
+    agent = _agent(store, model, plugins=empty_reply_retry_plugins())
+    user = UserMessage(id="client-user-fix", role="user", content=QUESTION)
+    events = [event async for event in agent.run(run_input("fix-a", [user]))]
+    session = await store.get_session(app_name=APP, user_id=OWNER, session_id=THREAD)
+    return [str(getattr(e.type, "value", e.type)) for e in events], model, session
+
+
+async def test_a_refused_receipt_call_is_corrected_in_the_same_turn():
+    # UAT 2026-12-20: 6 of 190 replies ended in an error on this step.
+    kinds, model, session = await _ask_with_retry([_call({}), _call(dict(QUERY))])
+
+    assert "RUN_ERROR" not in kinds and kinds.count("TOOL_CALL_START") == 1
+    assert len(model.seen) == 2 and "Invalid receipt range." in model.seen[1][-1]
+    # One's own check still bound the corrected call, and the note was not saved.
+    assert len(session.state.get(STATE_RECEIPT_PENDING)) == 1
+    saved = "".join(p.text or "" for e in session.events if e.content for p in e.content.parts)
+    assert "was not run" not in saved
+
+
+async def test_a_refused_receipt_call_can_be_answered_in_words():
+    kinds, model, session = await _ask_with_retry([_call({}), types.Part(text="Which dates?")])
+    assert "RUN_ERROR" not in kinds and "TOOL_CALL_START" not in kinds
+    assert not session.state.get(STATE_RECEIPT_PENDING)
+
+
+async def test_a_twice_refused_receipt_call_still_fails_closed():
+    kinds, model, session = await _ask_with_retry([_call({}), _call({}), _call(dict(QUERY))])
+    assert "RUN_ERROR" in kinds and not any(kind.startswith("TOOL_CALL") for kind in kinds)
+    assert len(model.seen) == 2
     assert not session.state.get(STATE_RECEIPT_PENDING)
 
 

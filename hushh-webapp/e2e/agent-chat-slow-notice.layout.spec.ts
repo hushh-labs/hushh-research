@@ -7,8 +7,8 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixture
 /**
  * The slow-reply notice, measured in a real browser: one toast, top-anchored
  * under the status bar's safe area, never over the composer (a phone with the
- * keyboard up included), equal side insets, a 16 pt glyph that sits in the
- * same inset as the close control, and the complete message in two lines at
+ * keyboard up included), equal side insets, a 16 pt glyph aligned with
+ * the shared 44 pt close control, and the complete message in two lines at
  * most. At phone and desktop widths, light and dark, then
  * again with the text widened (CI's Linux fonts set about 1.5px wider).
  * Set SLOW_NOTICE_SHOT_DIR to also capture one screenshot per state at 393.
@@ -39,7 +39,7 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
@@ -156,19 +156,20 @@ function assertGrid(g: Geometry, label: string) {
   if (g.viewport.width < 600) expect.soft(g.toast.left, `${label}: 16 pt gutter`).toBeCloseTo(16, 0);
   expect.soft(g.composer.top - g.toast.bottom, `${label}: clear of the composer`).toBeGreaterThanOrEqual(8);
 
-  // Mirror symmetry on the 8 pt grid: glyph and close control centred 24 pt
-  // in from their edges, a 40 pt text column reserve on both sides.
-  expect.soft(middle(g.icon) - g.toast.left, `${label}: glyph centre inset`).toBeCloseTo(24, 0);
-  expect.soft(g.toast.right - middle(g.closeGlyph), `${label}: close centre inset`).toBeCloseTo(24, 0);
+  // The shared Sonner row has a 1px border, 13px leading padding, 8px
+  // gaps and 5px trailing padding. The text flexes between the two controls.
+  expect.soft(middle(g.icon) - g.toast.left, `${label}: glyph centre inset`).toBeCloseTo(22, 0);
+  expect.soft(g.toast.right - middle(g.closeGlyph), `${label}: close centre inset`).toBeCloseTo(28, 0);
   expect.soft([g.icon.width, g.icon.height], `${label}: 16 pt glyph`).toEqual([16, 16]);
-  expect.soft([g.close.width, g.close.height], `${label}: 32 pt close target`).toEqual([32, 32]);
-  expect.soft(g.title.left - g.toast.left, `${label}: title left reserve`).toBeCloseTo(40, 0);
-  expect.soft(g.toast.right - g.title.right, `${label}: title right reserve`).toBeCloseTo(40, 0);
+  expect.soft([g.close.width, g.close.height], `${label}: 44 pt close target`).toEqual([44, 44]);
+  expect.soft(g.title.left - g.toast.left, `${label}: title left reserve`).toBeCloseTo(38, 0);
+  expect.soft(g.toast.right - g.title.right, `${label}: title right reserve`).toBeCloseTo(58, 0);
 
-  // Vertical rhythm: 16 pt above and below the text, glyph and close control
-  // centred on it, and a height on the 4 pt grid.
-  expect.soft(g.title.top - g.toast.top, `${label}: top padding`).toBeCloseTo(16, 0);
-  expect.soft(g.toast.bottom - g.title.bottom, `${label}: bottom padding`).toBeCloseTo(16, 0);
+  // The target sets the row height even when the title wraps to two lines.
+  expect.soft(g.toast.height, `${label}: row height`).toBeCloseTo(56, 0);
+  const padding = (56 - 20 * g.title.lines) / 2;
+  expect.soft(g.title.top - g.toast.top, `${label}: top padding`).toBeCloseTo(padding, 0);
+  expect.soft(g.toast.bottom - g.title.bottom, `${label}: bottom padding`).toBeCloseTo(padding, 0);
   const textCentre = centre(g.title);
   for (const [name, part] of [["glyph", g.icon], ["close", g.close]] as const) {
     expect.soft(Math.abs(centre(part) - textCentre), `${label}: ${name} centred`).toBeLessThanOrEqual(HALF_PX);
@@ -248,3 +249,70 @@ test("one notice updates in place, closes by hand, and a dismissal holds for the
   await page.waitForTimeout(300);
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
 });
+
+for (const dark of [false, true])
+  for (const width of [390, 1280])
+    test(`Sonner close control at ${width} ${dark ? "dark" : "light"}`, async ({ page }) => {
+      await open(page, width, width === 390 ? 844 : 900, dark);
+      const toast = page.locator("[data-sonner-toast]");
+      const close = toast.getByRole("button", { name: "Close toast" });
+      for (const variant of ["default", "success", "error", "action"] as const) {
+        await page.evaluate((type) => window.slowNotice.showToast(type), variant);
+        await expect(toast).toHaveAttribute("data-mounted", "true");
+        await expect(close).toBeVisible();
+        await expect(page.locator("[data-sonner-toaster]")).toHaveAttribute("data-sonner-theme", dark ? "dark" : "light");
+        if (variant === "success" || variant === "error") {
+          await expect(toast).toHaveAttribute("data-type", variant);
+        }
+        const metrics = await toast.evaluate((row) => {
+          const button = row.querySelector("[data-close-button]")!;
+          const svg = button.querySelector("svg")!;
+          const frame = row.getBoundingClientRect();
+          const target = button.getBoundingClientRect();
+          const glyph = svg.getBoundingClientRect();
+          const x = target.left + target.width / 2;
+          const y = target.top + target.height / 2;
+          const adjacent = row.querySelector("[data-action]") ?? row.querySelector("[data-content]")!;
+          // Resolve CSS colors including OKLCH through the browser's sRGB canvas.
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          const luminance = (color: string) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (value) => {
+              const c = value / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+          };
+          luminance(getComputedStyle(row).backgroundColor);
+          const bg = luminance(getComputedStyle(button).backgroundColor);
+          const fg = luminance(getComputedStyle(svg).stroke);
+          return {
+            contrast: (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05),
+            target: [target.width, target.height],
+            glyph: [glyph.width, glyph.height],
+            radii: [row, button].map((node) => parseFloat(getComputedStyle(node).borderTopRightRadius)),
+            insets: [target.top - frame.top, frame.right - target.right, frame.bottom - target.bottom],
+            offsets: [glyph.left + glyph.width / 2 - x, glyph.top + glyph.height / 2 - y],
+            gap: target.left - adjacent.getBoundingClientRect().right,
+            hittable: ([[0, 0], [-21, 0], [21, 0], [0, -21], [0, 21]] as const).every(([dx, dy]) =>
+              button.contains(document.elementFromPoint(x + dx, y + dy))),
+          };
+        });
+        expect(metrics.target, variant).toEqual([44, 44]);
+        expect(metrics.glyph, variant).toEqual([16, 16]);
+        expect(metrics.radii, variant).toEqual([20, 14]);
+        for (const inset of metrics.insets) expect(inset, variant).toBeCloseTo(6, 0);
+        for (const offset of metrics.offsets) expect(Math.abs(offset), variant).toBeLessThanOrEqual(HALF_PX);
+        expect(metrics.gap, variant).toBeCloseTo(8, 0);
+        expect(metrics.contrast, variant).toBeGreaterThanOrEqual(3);
+        expect(metrics.hittable, variant).toBe(true);
+        await close.click();
+        await expect(toast).toHaveCount(0);
+      }
+      expect(await page.evaluate(() => window.slowNotice.undoCount)).toBe(0);
+      await page.evaluate(() => window.slowNotice.showToast("action"));
+      await toast.getByRole("button", { name: "Undo" }).click();
+      await expect(toast).toHaveCount(0);
+      expect(await page.evaluate(() => window.slowNotice.undoCount)).toBe(1);
+    });

@@ -90,3 +90,16 @@ it("keeps a native image transport awaited after abort and discards late bytes b
   finish({ ciphertext: "late opaque bytes", iv: "opaque" });
   await rejected;
 });
+
+
+it("bounds inbox reads in 50-circle batches and never sends a vault key", async () => {
+  mocks.json.mockResolvedValue({ items: [] });
+  const session = { userId: "alice", vaultKey: "fixture-secret-vault-key", vaultOwnerToken: "fixture-token" };
+  await CircleChatService.inbox(session, Array.from({ length: 101 }, (_, i) => `circle-${i}`));
+  expect(mocks.json).toHaveBeenCalledTimes(3);
+  expect(mocks.json.mock.calls.map(([url]) => new URL(url, "http://localhost").searchParams.getAll("circleIds").length)).toEqual([50, 50, 1]);
+  expect(mocks.json.mock.calls.every(([url, options]) => !url.includes(session.vaultKey) && options.headers.Authorization === "Bearer fixture-token" && options.cache === "no-store")).toBe(true);
+  mocks.json.mockClear();
+  await expect(CircleChatService.inbox(session, [])).resolves.toEqual({ items: [] });
+  expect(mocks.json).not.toHaveBeenCalled();
+});

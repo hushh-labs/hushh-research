@@ -76,6 +76,6 @@ it("keeps the pending message truthful if sign-out cannot complete", async () =>
   fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   fireEvent.click(await screen.findByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Permanently delete account" }));
-  expect(await screen.findByText(/Deletion requested\. Cleanup continues/)).toBeVisible();
+  expect(await screen.findByText(/Deleting your account… Sign in to check progress\./)).toBeVisible();
   expect(screen.queryByText(/Your information is deleted/)).toBeNull();
 });

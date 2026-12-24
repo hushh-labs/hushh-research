@@ -77,7 +77,7 @@
     },
     {
       "name": "connect-people-search-is-an-alphabetical-index",
-      "summary": "Typing one letter into Connect returns every person whose name matches, ranked by the server ahead of LIMIT and ordered A-Z within each tier. The client renders that page unchanged and never re-filters or re-sorts it.",
+      "summary": "Connect people search ranks server-side ahead of LIMIT (name-prefix above word-prefix, then social proximity, specificity, and viewer-seeded anti-enumeration hash rather than full-directory A-Z scraping). The client renders that server-ranked page unchanged and never re-filters or re-sorts it.",
       "fixed_by": "2afe801beddacc9618c4f25328370e9232722332",
       "why_it_needs_a_lock": [
         "The original bug WAS a client-side prefix filter and sort layered on top",
@@ -104,8 +104,8 @@
           "assertion_pattern": "^\\s+assert ",
           "min_assertions": 380,
           "required_titles": [
-            "def test_directory_search_ranks_name_prefix_above_word_prefix_then_alphabetically",
-            "def test_directory_search_ranks_the_tier_before_the_alphabet",
+            "def test_directory_search_ranks_name_prefix_above_word_prefix_then_social_and_seeded_hash",
+            "def test_directory_search_ranks_the_tier_before_social_specificity_and_seeded_hash",
             "def test_directory_search_folds_separators_so_tiering_is_about_the_name"
           ]
         },

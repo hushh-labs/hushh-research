@@ -4,7 +4,7 @@ import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGmailNudges } from "@/lib/gmail/use-gmail-nudges";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { type GmailNudge } from "@/lib/services/gmail-receipts-service";
 
 type Props = {
@@ -44,7 +44,7 @@ function NudgeCard({ nudge }: { nudge: GmailNudge }) {
       </div>
       {/* Draft-reply flow isn't built yet — surface it as coming soon, disabled. */}
       <div className="flex shrink-0 items-center gap-2">
-        <Badge variant="secondary" className="whitespace-nowrap text-[10px]">
+        <Badge variant="secondary" className="whitespace-nowrap text-one-caption">
           Draft coming soon
         </Badge>
         <Button variant="muted" size="sm" disabled>
@@ -98,7 +98,7 @@ function NudgeGroup({
     <SurfaceInset className="space-y-3 px-4 py-4 text-sm sm:px-5 sm:py-5">
       <div className="flex items-center justify-between gap-3">
         <div className="space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+          <p className="text-one-action font-semibold uppercase tracking-[0.22em] text-muted-foreground">
             {eyebrow}
           </p>
           <p className="text-sm text-muted-foreground">{blurb}</p>

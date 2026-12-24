@@ -160,7 +160,7 @@ def main() -> int:
         "pytest",
         "-q",
         "tests/test_portfolio_stream_quality_rules.py",
-        "tests/test_kai_optimize_realtime_contract.py",
+        "tests/test_finance_optimize_realtime_contract.py",
         "tests/test_fetchers_provider_priority.py",
         "tests/test_adk_a2a_compliance_script.py",
     ]

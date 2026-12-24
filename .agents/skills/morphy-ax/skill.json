@@ -11,7 +11,7 @@
   "non_owned_paths": [
     "hushh-webapp/lib/voice",
     "consent-protocol/hushh_mcp/agents",
-    "hushh-webapp/lib/morphy-ux"
+    "hushh-webapp/packages/morphy/src"
   ],
   "task_types": ["morphy-ax-governance"],
   "required_reads": [

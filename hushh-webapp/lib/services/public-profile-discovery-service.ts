@@ -62,11 +62,74 @@ const PROFILE_DISCOVERY_ERROR_COPY: Record<string, string> = {
 };
 
 const PROFILE_DISCOVERY_UNAVAILABLE_TTL_MS = 300_000;
+const PROFILE_DISCOVERY_UNAVAILABLE_STORAGE_KEY = "hushh:profile-discovery:unavailable";
 let profileDiscoveryUnavailableCache: {
   generation: ReturnType<typeof getAuthSessionGeneration>;
   tokenKey: string;
   recordedAt: number;
 } | null = null;
+const profileDiscoveryInFlight = new Map<string, Promise<PublicProfileDiscoveryJob | null>>();
+
+function readUnavailableCache(
+  generation: ReturnType<typeof getAuthSessionGeneration>,
+  tokenKey: string,
+): boolean {
+  const now = Date.now();
+  if (
+    profileDiscoveryUnavailableCache &&
+    profileDiscoveryUnavailableCache.generation === generation &&
+    profileDiscoveryUnavailableCache.tokenKey === tokenKey &&
+    now - profileDiscoveryUnavailableCache.recordedAt < PROFILE_DISCOVERY_UNAVAILABLE_TTL_MS
+  ) {
+    return true;
+  }
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.sessionStorage.getItem(PROFILE_DISCOVERY_UNAVAILABLE_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { generation?: unknown; tokenKey?: unknown; recordedAt?: unknown };
+    if (
+      parsed.generation === generation &&
+      parsed.tokenKey === tokenKey &&
+      typeof parsed.recordedAt === "number" &&
+      now - parsed.recordedAt < PROFILE_DISCOVERY_UNAVAILABLE_TTL_MS
+    ) {
+      profileDiscoveryUnavailableCache = {
+        generation,
+        tokenKey,
+        recordedAt: parsed.recordedAt,
+      };
+      return true;
+    }
+  } catch {
+    // Ignore storage read failures
+  }
+  return false;
+}
+
+function writeUnavailableCache(
+  generation: ReturnType<typeof getAuthSessionGeneration>,
+  tokenKey: string,
+): void {
+  const entry = { generation, tokenKey, recordedAt: Date.now() };
+  profileDiscoveryUnavailableCache = entry;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PROFILE_DISCOVERY_UNAVAILABLE_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore storage write failures
+  }
+}
+
+function clearUnavailableCache(): void {
+  profileDiscoveryUnavailableCache = null;
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(PROFILE_DISCOVERY_UNAVAILABLE_STORAGE_KEY);
+  } catch {
+    // Ignore storage remove failures
+  }
+}
 
 async function requestJob(
   path: string,
@@ -75,42 +138,48 @@ async function requestJob(
   const isStatusRead = path === "" && (!params.method || params.method === "GET");
   const generation = getAuthSessionGeneration();
   const tokenKey = params.token.slice(-16);
-  if (
-    isStatusRead &&
-    profileDiscoveryUnavailableCache &&
-    profileDiscoveryUnavailableCache.generation === generation &&
-    profileDiscoveryUnavailableCache.tokenKey === tokenKey &&
-    Date.now() - profileDiscoveryUnavailableCache.recordedAt < PROFILE_DISCOVERY_UNAVAILABLE_TTL_MS
-  ) {
+  if (isStatusRead && readUnavailableCache(generation, tokenKey)) {
     throw new Error("profile_discovery_unavailable");
   }
-  const response = await ApiService.apiFetch(`/api/one/profile-discovery${path}`, {
-    method: params.method || "GET",
-    headers: { Authorization: `Bearer ${params.token}` },
-    ...(params.body !== undefined ? { body: JSON.stringify(params.body) } : {}),
-    timeoutMs: 15_000,
-  });
-  const payload = await response.json().catch(() => ({})) as {
-    job?: PublicProfileDiscoveryJob | null;
-    detail?: { code?: unknown };
-  };
-  if (!response.ok) {
-    if (response.status === 404) {
-      if (isStatusRead) {
-        profileDiscoveryUnavailableCache = {
-          generation,
-          tokenKey,
-          recordedAt: Date.now(),
-        };
-      }
-      throw new Error("profile_discovery_unavailable");
-    }
-    const code = typeof payload.detail?.code === "string" ? payload.detail.code : "";
-    if (PROFILE_DISCOVERY_ERROR_COPY[code]) throw new Error(PROFILE_DISCOVERY_ERROR_COPY[code]);
-    throw new Error("Profile discovery is temporarily unavailable. Please retry.");
+  const inFlightKey = isStatusRead ? `${generation}:${tokenKey}` : null;
+  if (inFlightKey) {
+    const existing = profileDiscoveryInFlight.get(inFlightKey);
+    if (existing) return existing;
   }
-  profileDiscoveryUnavailableCache = null;
-  return payload.job ?? null;
+  const exec = (async () => {
+    const response = await ApiService.apiFetch(`/api/one/profile-discovery${path}`, {
+      method: params.method || "GET",
+      headers: { Authorization: `Bearer ${params.token}` },
+      ...(params.body !== undefined ? { body: JSON.stringify(params.body) } : {}),
+      timeoutMs: 15_000,
+    });
+    const payload = await response.json().catch(() => ({})) as {
+      job?: PublicProfileDiscoveryJob | null;
+      detail?: { code?: unknown };
+    };
+    if (!response.ok) {
+      if (response.status === 404) {
+        if (isStatusRead) {
+          writeUnavailableCache(generation, tokenKey);
+        }
+        throw new Error("profile_discovery_unavailable");
+      }
+      const code = typeof payload.detail?.code === "string" ? payload.detail.code : "";
+      if (PROFILE_DISCOVERY_ERROR_COPY[code]) throw new Error(PROFILE_DISCOVERY_ERROR_COPY[code]);
+      throw new Error("Profile discovery is temporarily unavailable. Please retry.");
+    }
+    clearUnavailableCache();
+    return payload.job ?? null;
+  })();
+  if (inFlightKey) {
+    profileDiscoveryInFlight.set(inFlightKey, exec);
+    void exec.finally(() => {
+      if (profileDiscoveryInFlight.get(inFlightKey) === exec) {
+        profileDiscoveryInFlight.delete(inFlightKey);
+      }
+    }).catch(() => {});
+  }
+  return exec;
 }
 
 export class PublicProfileDiscoveryService {

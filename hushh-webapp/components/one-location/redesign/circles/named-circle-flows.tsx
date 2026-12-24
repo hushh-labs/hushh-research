@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
@@ -22,6 +22,7 @@ import {
   UsersRound,
 } from "@/components/icons";
 import { AddPeopleAction } from "@/components/app-ui/add-people-action";
+import { notifyCircleAddResult } from "./circle-grow-actions";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { INPUT_CLASSNAME } from "@/components/ui/input";
@@ -42,7 +43,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceBody, TaskSurfaceToolbar, TaskSurfaceFooter, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, useTaskSurfacePresentation, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceBody, TaskSurfaceToolbar, TaskSurfaceFooter, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, useTaskSurfacePresentation, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetCount, SheetSearch } from "@/components/app-ui/sheet-parts";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
@@ -55,7 +56,7 @@ import {
   CARD_SURFACE,
   MUTED_TEXT,
 } from "@/components/one-location/redesign/tokens";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { MAX_CUSTOM_CIRCLE_TYPES, MAX_CIRCLE_TYPE_LABEL_LENGTH, normalizeCircleTypeLabel } from "@/lib/one-location/circle-types";
@@ -85,6 +86,7 @@ import {
   CIRCLE_MEMBER_SECONDARY_CLASSNAME,
   CIRCLE_MEMBER_TRAILING_CLASSNAME,
 } from "@/components/one-location/redesign/circles/circle-member-row-layout";
+import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { CircleMemberActionsMenu } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import {
   CIRCLE_SHEET_CTA_CLASSNAME,
@@ -243,6 +245,15 @@ function circleDetailMemberCountLabel(count: number): string {
   return `${count} people`;
 }
 
+/**
+ * Contact count for the system SMS Circle ("Save My Soul"), excluding the
+ * owner so Emergency Contacts count and the Circle screen count always agree.
+ */
+function smsCircleContactsLabel(memberCount: number | null | undefined): string {
+  const contacts = Math.max(0, Number(memberCount || 0) - 1);
+  return `${contacts} ${contacts === 1 ? "contact" : "contacts"}`;
+}
+
 function smsCircleCapacityDescription(
   remainingCapacity: number,
   loading: boolean,
@@ -294,7 +305,7 @@ function CircleSummaryRow({
       title={circle.name}
       description={
         isSmsCircle
-          ? `Save My Soul · ${circleListPeopleLabel(circle.memberCount)}`
+          ? `SMS · ${smsCircleContactsLabel(circle.memberCount)}`
           : circleListPeopleLabel(circle.memberCount)
       }
       chevron
@@ -407,7 +418,7 @@ export function CirclesSection({
   return (
     <div className="space-y-3" data-profile-type-scale="circles" data-testid="one-location-named-circles">
       <div className="flex w-full items-center justify-between gap-4">
-        <h2 data-profile-role="group-label" className="text-[15px] font-medium leading-5 tracking-[-0.01em] text-[color:var(--app-section-label)]">
+        <h2 data-profile-role="group-label" className="text-[14px] font-medium leading-5 tracking-[-0.01em] text-[color:var(--app-section-label)]">
           Circles
         </h2>
 
@@ -476,7 +487,7 @@ export function CirclesSection({
       !incomingInvitesError ? (
         <div
           role="status"
-          className="flex min-h-16 items-center justify-center gap-2 rounded-[var(--app-radius-md)] bg-[color:var(--app-primary-surface)] text-sm text-[color:var(--app-secondary-label)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
+          className="flex min-h-16 items-center justify-center gap-2 rounded-[var(--app-radius-md)] bg-[color:var(--app-primary-surface)] text-[12px] text-[color:var(--app-secondary-label)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
         >
           <Loader2 className="h-5 w-5 animate-spin" />
           Checking Circle invitations…
@@ -514,7 +525,7 @@ export function CirclesSection({
                   <UsersRound className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p data-profile-role="name" className="whitespace-normal text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
+                  <p data-profile-role="name" className="whitespace-normal text-[14px] font-semibold text-foreground [overflow-wrap:anywhere]">
                     {invite.circleName}
                   </p>
                   <p data-profile-role="description" className={MUTED_TEXT}>
@@ -640,7 +651,8 @@ export type CreateCircleFlowProps = {
   /** Location hides the choice and retains the existing family default. */
   showCircleType?: boolean;
   onLoadPeople: CirclePeoplePageLoader;
-  onAddPeople: (circleId: string, userIds: string[]) => Promise<unknown>;
+  onLoadDraftPeople?: (options: Parameters<CirclePeoplePageLoader>[1]) => ReturnType<CirclePeoplePageLoader>;
+  onAddPeople: (circleId: string, userIds: string[]) => Promise<string[]>;
   onComplete: (circleId: string) => void;
   pathname?: string;
   backLayerQuery?: Readonly<Record<string, string>>;
@@ -657,6 +669,7 @@ export function useCreateCircleFlow({
   customTypes = [],
   customTypesSupported = false,
   onLoadPeople,
+  onLoadDraftPeople,
   onAddPeople,
   onComplete,
   pathname = ROUTES.ONE_LOCATION,
@@ -741,36 +754,41 @@ export function useCreateCircleFlow({
     setStep("details"); setSavedCircle(null); setSaving(false); setAddingPeople(false);
     setError(null);
   }, [active, resetKey, sessionChanged]);
-  const prepare = async (draft = input.current) => {
-    if (!current() || submittingRef.current || busy || saving) return false;
+  const persistDraft = async (draft: typeof input.current) => {
     const nextName = draft.name.trim();
     const enteredType = draft.kind === "other" && customTypesSupported ? normalizeCircleTypeLabel(draft.customTypeLabel) : "";
     const nextType = customTypes.find(label => label.toLocaleLowerCase() === enteredType.toLocaleLowerCase()) ?? enteredType;
-    if (typeError) return false;
-    if (nextName.length < 1 || draft.name.length > 80) {
+    if (savedCircle && savedCircle.name === nextName && savedCircle.kind === draft.kind && (savedCircle.customTypeLabel ?? "") === nextType) {
+      return savedCircle;
+    }
+    const circle = await (nextType ? onSubmit(nextName, draft.kind, savedCircle?.id, nextType) : onSubmit(nextName, draft.kind, savedCircle?.id));
+    if (!current()) return null;
+    setSavedCircle(circle);
+    if (nextType && circle.customTypeLabel !== nextType) {
+      throw new Error("Could not save the Circle type. Please try again.");
+    }
+    try {
+      if (!savedCircle && !creationObservedByOwner) trackEvent("one_location_circle_created", {
+        route_id: "one_location",
+        result: "success",
+        circle_kind: draft.kind,
+      });
+    } catch {}
+    return circle;
+  };
+  const prepare = async (draft = input.current) => {
+    if (!current() || submittingRef.current || busy || saving || typeError) return false;
+    if (!draft.name.trim() || draft.name.length > 80) {
       setNameRequirementActive(true);
       window.requestAnimationFrame(() => nameInputRef.current?.focus());
       return false;
     }
     submittingRef.current = true;
-    setSaving(true); setError(null);
+    setError(null);
+    if (onLoadDraftPeople) return true;
+    setSaving(true);
     try {
-      const circle = savedCircle && savedCircle.name === nextName && savedCircle.kind === draft.kind && (savedCircle.customTypeLabel ?? "") === nextType
-        ? savedCircle
-        : await (nextType ? onSubmit(nextName, draft.kind, savedCircle?.id, nextType) : onSubmit(nextName, draft.kind, savedCircle?.id));
-      if (!current()) return false;
-      setSavedCircle(circle);
-      if (nextType && circle.customTypeLabel !== nextType) {
-        throw new Error("Could not save the Circle type. Please try again.");
-      }
-      try {
-        if (!savedCircle && !creationObservedByOwner) trackEvent("one_location_circle_created", {
-          route_id: "one_location",
-          result: "success",
-          circle_kind: draft.kind,
-        });
-      } catch {}
-      return true;
+      return Boolean(await persistDraft(draft));
     } catch (error) {
       if (!current()) return false;
       submittingRef.current = false;
@@ -781,10 +799,39 @@ export function useCreateCircleFlow({
       if (current()) setSaving(false);
     }
   };
+  const commitDraft = async (userIds: string[]) => {
+    if (!current()) throw new DOMException("Circle draft retired.", "AbortError");
+    let circle: OneLocationCircleDetail | null;
+    try {
+      circle = await persistDraft(input.current);
+    } catch (error) {
+      throw new Error(circleFlowErrorMessage(error, "Could not create this Circle."));
+    }
+    if (!circle || !current()) throw new DOMException("Circle draft retired.", "AbortError");
+    try {
+      const added = userIds.length ? await onAddPeople(circle.id, userIds) : null;
+      return { circleId: circle.id, added };
+    } catch {
+      throw new Error("Your Circle was saved. Try adding people again, or continue without them.");
+    }
+  };
   const advance = () => { if (current() && submittingRef.current) setStep("people"); };
   const submit = async () => { if (await prepare()) advance(); };
-  const peopleProps = { circleId: sessionChanged ? "" : savedCircle?.id ?? "", circleName: savedCircle?.name ?? "", active: active && !sessionChanged && step === "people", onLoad: onLoadPeople,
-    onAdd: onAddPeople, onComplete, onBack: backToDetails, onSavingChange: setAddingPeople };
+  const peopleProps = {
+    circleId: sessionChanged ? "" : savedCircle?.id ?? "",
+    circleName: onLoadDraftPeople ? trimmedName : savedCircle?.name ?? "",
+    active: active && !sessionChanged && step === "people",
+    draftKey: onLoadDraftPeople ? `circle-draft:${sessionRevision}` : undefined,
+    onLoad: onLoadDraftPeople ? (_circleId: string, options: Parameters<CirclePeoplePageLoader>[1]) => onLoadDraftPeople(options) : onLoadPeople,
+    onAdd: onAddPeople,
+    onCommitDraft: onLoadDraftPeople ? commitDraft : undefined,
+    onComplete: (id: string) => { if (current()) onComplete(id); },
+    onBack: backToDetails,
+    onSavingChange: (value: boolean) => {
+      addingRef.current = value;
+      setAddingPeople(value);
+    },
+  };
   const people = useCreateCirclePeopleModel(peopleProps);
   return { name, setName: (name: string) => changeDraft({ ...input.current, name }), nameRequirementActive, setNameRequirementActive, nameFocused, setNameFocused,
     kind, setKind: (kind: OneLocationCircleKind) => changeDraft({ ...input.current, kind }), inputRevision, changeDraft,
@@ -814,10 +861,10 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
 
   const closeLocation = useNativeLocationClose();
   const nativeSections = step === "people" ? [
-    { key: "summary", rows: [{ key: "summary", label: `Add people to ${savedCircle?.name ?? "your Circle"}`, detail: `${people.selected.length} selected · ${people.limit} available` }] },
+    { key: "summary", rows: [{ key: "summary", label: `Add people to ${peopleProps.circleName || "your Circle"}`, detail: `${people.selected.length} selected · ${people.limit} available` }] },
     { key: "people", layout: "cards" as const, rows: people.people.map(person => ({ key: person.userId, label: person.displayName, person: { name: person.displayName, photoUrl: person.photoUrl, verified: person.isRia }, selected: people.selected.includes(person.userId), enabled: !people.saving && (people.selected.includes(person.userId) || people.selected.length < people.limit), run: () => people.selected.includes(person.userId) ? people.remove(person.userId) : people.add(person.userId) })) },
-    { key: "actions", rows: [{ key: "add", label: `Add ${people.selected.length || "people"}`, prominent: true, enabled: !people.loading && !people.saving && people.selected.length > 0 && people.selected.length <= people.limit, run: () => people.finish(true) },
-      { key: "later", label: "Add people later", enabled: !people.saving, run: () => people.finish(false) },
+    { key: "actions", rows: [{ key: "add", label: `${peopleProps.onCommitDraft ? "Create Circle and add" : "Add"} ${people.selected.length || "people"}`, prominent: true, enabled: !people.loading && !people.saving && people.selected.length > 0 && people.selected.length <= people.limit, run: () => people.finish(true) },
+      { key: "later", label: peopleProps.onCommitDraft ? "Create without people" : "Add people later", enabled: !people.saving, run: () => people.finish(false) },
       ...(people.hasMore ? [{ key: "more", label: "Load more people", enabled: !people.loading && !people.saving, run: people.more }] : []),
       ...(people.failed ? [{ key: "retry", label: "Try again", run: people.retry }] : []),
     ] },
@@ -827,17 +874,20 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
   const Footer = inTaskSurface ? TaskSurfaceFooter : "div";
 
   return (
-    <NativeLocationLayer flow="create-circle" navigationDepth={step === "people" ? 4 : 3} title="Create a Circle" viewKey={`create-circle:${step}`} sections={nativeSections} search={step === "people" ? { query: people.query, label: "Search people", change: people.changeQuery } : undefined} textEditor={step === "details" ? { key: "circle-name", label: "Circle name", placeholder: "Name your Circle", maximum: 80, value: name, change: setName, submitLabel: "Continue", enabled: canSubmit, busy: busy || saving, error: model.error, submit: model.submit, cancel: () => closeLocation?.() } : undefined}><div data-profile-type-scale={!inTaskSurface && step === "people" ? "circles" : undefined} data-testid="one-location-create-circle-flow" data-circle-create-step={step} className={inTaskSurface && step === "details" ? "contents" : step === "people" ? "flex min-h-0 flex-1 flex-col" : undefined}>
-      {savedCircle ? <div hidden={step !== "people"} className={step === "people" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+    <NativeLocationLayer flow="create-circle" navigationDepth={step === "people" ? 4 : 3} title="Create a Circle" viewKey={`create-circle:${step}`} sections={nativeSections} search={step === "people" ? { query: people.query, label: "Search people", change: people.changeQuery } : undefined} textEditor={step === "details" ? { key: "circle-name", label: "Circle name", placeholder: "Name your Circle", maximum: 80, value: name, change: setName, submitLabel: "Create circle", enabled: canSubmit, busy: busy || saving, error: model.error, submit: model.submit, cancel: () => closeLocation?.() } : undefined}><div data-profile-type-scale={!inTaskSurface && step === "people" ? "circles" : undefined} data-testid="one-location-create-circle-flow" data-circle-create-step={step} className={inTaskSurface && step === "details" ? "contents" : step === "people" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+      {savedCircle || (peopleProps.onCommitDraft && step === "people") ? <div hidden={step !== "people"} className={step === "people" ? "flex min-h-0 flex-1 flex-col" : undefined}>
         <CreateCirclePeopleBody {...peopleProps} model={people} />
       </div> : null}
       <div hidden={step !== "details"} className={inTaskSurface ? taskSurfaceStyles.createDetails : "space-y-5"}>
       <Body className={cn("space-y-5", connectStyles.circleCreateDetails)}>
       <h1 className="sr-only">Create a Circle</h1>
 
-      <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
-        Step 1 of 2 · Name your Circle, then add people now or later.
-      </p>
+      <div className="space-y-1">
+        <h2 className="text-[14px] font-semibold text-foreground">Name your circle</h2>
+        <p className={cn(connectStyles.circleCreateDescription, "text-[color:var(--app-secondary-label)]")}>
+          Step 1 of 2 · Name your circle, then add people next.
+        </p>
+      </div>
 
       <label className="flex flex-col gap-2">
         <span className="ui-text-form-label">
@@ -938,7 +988,7 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
                   }}
                   className={cn(
                     "ui-text-form-label",
-                    inTaskSurface ? "flex min-h-12 items-center justify-start gap-2 rounded-[14px] border px-3 py-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]" : "flex h-12 items-center justify-center gap-1.5 rounded-[14px] border px-3 text-[15px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+                    inTaskSurface ? "flex min-h-12 items-center justify-start gap-2 rounded-[14px] border px-3 py-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]" : "flex h-12 items-center justify-center gap-1.5 rounded-[14px] border px-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
                     selected
                       ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-primary-label)]"
                       : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-primary-label)] hover:bg-[color:var(--app-secondary-fill)]",
@@ -967,16 +1017,27 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
 
       </Body>
       <Footer className={inTaskSurface ? undefined : CIRCLE_SHEET_CTA_CLASSNAME}>
-        <Button
-          type="button"
-          size="prominent"
-          disabled={!canSubmit}
-          isLoading={busy || saving}
-          onClick={() => void submit()}
-          className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
-        >
-          {busy || saving ? "Saving…" : "Next"}
-        </Button>
+        <div className="flex w-full flex-col gap-1.5">
+          {!canSubmit && !busy && !saving ? (
+            <p
+              role="status"
+              data-testid="create-circle-disabled-hint"
+              className="text-center text-[12px] text-muted-foreground"
+            >
+              Enter a circle name to continue. You can add people right after creating it.
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            size="prominent"
+            disabled={!canSubmit}
+            isLoading={busy || saving}
+            onClick={() => void submit()}
+            className={cn(inTaskSurface ? "ml-auto w-auto" : "w-full", BLOCKED_CTA)}
+          >
+            {busy || saving ? "Creating…" : "Create circle"}
+          </Button>
+        </div>
       </Footer>
       </div>
     </div></NativeLocationLayer>
@@ -1142,9 +1203,12 @@ export function JoinCircleFlow({
       <h1 className="sr-only">Join a Circle</h1>
 
       <div className="space-y-4">
-        <div className="space-y-2">
-          <p data-profile-role="label" id="one-location-join-code-label" className="text-[17px] font-semibold leading-[22px] text-foreground">
+        <div className="space-y-1">
+          <p data-profile-role="label" id="one-location-join-code-label" className="text-[16px] font-semibold leading-[22px] text-foreground">
             Enter invite code
+          </p>
+          <p className="text-[12px] text-[color:var(--app-secondary-label)]">
+            Ask the circle creator for their 12-character code.
           </p>
         </div>
         <fieldset
@@ -1154,7 +1218,7 @@ export function JoinCircleFlow({
         >
           {codeGroups.map((group, index) => (
             <Fragment key={index}>
-              {index > 0 ? <span aria-hidden="true" className="text-[18px] text-[color:var(--app-secondary-label)]">-</span> : null}
+              {index > 0 ? <span aria-hidden="true" className="inline-flex items-center justify-center text-[16px] text-[color:var(--app-secondary-label)] before:content-['-']" /> : null}
               <input
                 ref={(node) => {
                   codeInputRefs.current[index] = node;
@@ -1194,8 +1258,8 @@ export function JoinCircleFlow({
                 aria-invalid={error ? true : undefined}
                 placeholder={["ABCD", "EFGH", "KMNP"][index]}
                 className={cn(
-                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[18px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)]",
-                  error && "border-[#FF3B30] focus:border-[#FF3B30] focus:ring-[#FF3B30]/20",
+                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[16px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-[color:var(--app-primary-label)] dark:placeholder:text-[color:var(--app-tertiary-label)]",
+                  error && "border-[#FF3B30] focus:border-[#FF3B30] focus:ring-[#FF3B30]/20 dark:border-[color:var(--app-destructive)] dark:focus:border-[color:var(--app-destructive)] dark:focus:ring-[color:var(--app-destructive)]/20",
                 )}
                 onKeyDown={(event) => {
                   if (event.key === "Backspace" && !group && index > 0) {
@@ -1215,7 +1279,7 @@ export function JoinCircleFlow({
           <span
             id="one-location-join-circle-error"
             role="alert"
-            className="block text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+            className="block text-[12px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
           >
             {error}
           </span>
@@ -1240,10 +1304,10 @@ export function JoinCircleFlow({
               <UsersRound className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p data-profile-role="name" className="truncate text-[17px] font-semibold leading-[22px] text-foreground">
+              <p data-profile-role="name" className="truncate text-[14px] font-semibold leading-[21px] text-foreground">
                 {preview.name}
               </p>
-              <p data-profile-role="description" className="text-[14px] leading-5 text-[color:var(--app-secondary-label)]">
+              <p data-profile-role="description" className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
                 {connectPersonName({ displayName: preview.ownerDisplayName })} ·{" "}
                 {preview.memberCount === 1
                   ? "1 member"
@@ -1256,7 +1320,7 @@ export function JoinCircleFlow({
               You&apos;re already in this Circle.
             </p>
           ) : null}
-          <p data-profile-role="description" className="mt-3 text-[14px] leading-5 text-[color:var(--app-secondary-label)]">
+          <p data-profile-role="description" className="mt-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
             Location and SMS stay private until you choose to share.
           </p>
         </div>
@@ -1272,7 +1336,7 @@ export function JoinCircleFlow({
               size="standard"
               disabled={busy}
               onClick={() => setDiscardPreviewConfirmOpen(true)}
-              className={cn("h-[52px] min-h-[52px] bg-[#F0F0F0] text-[#0088FF] hover:bg-[#E5E5EA]", LOCATION_ACTION_SHAPE)}
+              className={cn("h-[52px] min-h-[52px] bg-[#F0F0F0] text-[#0088FF] hover:bg-[#E5E5EA] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
             >
               Use Another Code
             </Button>
@@ -1315,7 +1379,7 @@ export function JoinCircleFlow({
           disabled={busy || pasting}
           isLoading={pasting}
           onClick={() => void pasteFromClipboard()}
-          className={cn("h-[52px] min-h-[52px] w-full bg-[#F0F0F0] text-[#0088FF] shadow-none hover:bg-[#E5E5EA]", LOCATION_ACTION_SHAPE)}
+          className={cn("h-[52px] min-h-[52px] w-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[#0088FF] shadow-none hover:bg-[color:var(--app-neutral-fill)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
         >
           Paste from clipboard
         </Button>
@@ -1368,6 +1432,7 @@ function CircleMemberRow({
   busy,
   onShare,
   onRemove,
+  onToggleAdmin,
   onConnect,
   connecting = false,
   onCancelRequest,
@@ -1380,6 +1445,7 @@ function CircleMemberRow({
   busy: boolean;
   onShare: () => void;
   onRemove: () => Promise<void>;
+  onToggleAdmin?: () => Promise<void>;
   /** Sends a connection request to this member. Absent when none is possible. */
   onConnect?: () => Promise<void>;
   connecting?: boolean;
@@ -1434,19 +1500,30 @@ function CircleMemberRow({
   const secondaryLine = isCurrentUser
     ? member.role === "owner"
       ? "You · Owner"
-      : "You"
+      : member.role === "admin"
+        ? "You · Admin"
+        : "You"
     : member.role === "owner"
       ? "Owner"
-      : member.secureLocationReady
-        ? "Connected"
-        : "Location setup needed";
+      : member.role === "admin"
+        ? "Admin"
+        : member.secureLocationReady
+          ? "Connected"
+          : "Location setup needed";
   // The one second line that is asking for something rather than reporting.
   const secondaryNeedsSetup =
-    member.role !== "owner" && !member.secureLocationReady;
+    member.role !== "owner" && member.role !== "admin" && !member.secureLocationReady;
   const hasRelationshipControl = Boolean(pendingLabel || actionCta);
 
-  return (
-    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+  const memberProfileHref =
+    !isCurrentUser && member.publicPersonRef
+      ? buildPersonProfileRoute(member.publicPersonRef, {
+          from: memberProfileOrigin,
+        })
+      : null;
+
+  const memberIdentity = (
+    <>
       <ConnectionPersonAvatar userId={isCurrentUser ? undefined : member.userId}
         label={memberName}
         photoUrl={member.photoUrl}
@@ -1485,6 +1562,22 @@ function CircleMemberRow({
           <span className="sr-only">Connected on One</span>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+      {memberProfileHref ? (
+        <PersonProfileLink
+          href={memberProfileHref}
+          aria-label={`View ${memberName} profile`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {memberIdentity}
+        </PersonProfileLink>
+      ) : (
+        memberIdentity
+      )}
       <div
         className={cn(
           CIRCLE_MEMBER_TRAILING_CLASSNAME,
@@ -1572,13 +1665,7 @@ function CircleMemberRow({
             that offer nothing, so the kebab column exists on every row. */}
         <CircleMemberActionsMenu
           displayName={memberName}
-          profileHref={
-            member.publicPersonRef
-              ? buildPersonProfileRoute(member.publicPersonRef, {
-                  from: memberProfileOrigin,
-                })
-              : null
-          }
+          profileHref={memberProfileHref}
           messageHref={
             relationship === "connected" && member.publicPersonRef
               ? buildDirectMessageRoute({
@@ -1592,9 +1679,12 @@ function CircleMemberRow({
           secondaryLine={secondaryLine}
           canShare={canShare}
           canRemove={canRemove}
+          canToggleAdmin={Boolean(canRemove && onToggleAdmin)}
+          isAdmin={member.role === "admin"}
           busy={busy}
           onShare={onShare}
           onRemove={onRemove}
+          onToggleAdmin={onToggleAdmin}
         />
         </div>
       </div>
@@ -1635,6 +1725,7 @@ export function CircleDetailFlow({
   onShareCode,
   onShareWithMember,
   onRemoveMember,
+  onSetMemberRole,
   onConnectMember,
   onCancelMemberRequest,
   reloadSignal = 0,
@@ -1647,6 +1738,7 @@ export function CircleDetailFlow({
   onProceedToSms,
   livingCircleExperience = false,
   renderChat,
+  renderDescription,
   chatIntent = false,
   memberSetup = false,
   onMemberSetupComplete,
@@ -1656,10 +1748,14 @@ export function CircleDetailFlow({
   /** Return destination for a member profile opened outside the retained preview. */
   memberProfileOrigin?: string;
   /** Display identity only; fresh detail remains the sole authority for actions. */
-  initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount">;
+  initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount"> &
+    Partial<Pick<OneLocationCircleSummary, "systemKind">>;
   /** In-memory unlock identity; never serialized or used as an access grant. */
   sessionScope?: unknown;
   renderChat?: (circle: OneLocationCircleOverview, options: { active: boolean; readingBlocked: boolean }) => ReactNode;
+  /** Messages may supply its own editor; other Circle hosts keep their current UI. */
+  renderDescription?: (circle: OneLocationCircleOverview,
+    onSaved: (updated: Pick<OneLocationCircleSummary, "id" | "description" | "updatedAt">) => void) => ReactNode;
   chatIntent?: boolean;
   /** Creation enters the existing inline member flow; a reload retains it. */
   memberSetup?: boolean;
@@ -1691,6 +1787,11 @@ export function CircleDetailFlow({
   ) => Promise<void>;
   onShareWithMember: (circleId: string, userId: string) => void;
   onRemoveMember: (circleId: string, userId: string) => Promise<void>;
+  onSetMemberRole?: (
+    circleId: string,
+    userId: string,
+    role: "admin" | "member",
+  ) => Promise<void>;
   /**
    * Sends a connection request to a co-member.
    *
@@ -1727,7 +1828,7 @@ export function CircleDetailFlow({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onLeave: (circleId: string) => Promise<void>;
   onDelete: (circleId: string) => Promise<void>;
@@ -1762,6 +1863,8 @@ export function CircleDetailFlow({
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersLoaded, setMembersLoaded] = useState(false);
   const loadedScopeRef = useRef({ currentUserId, sessionScope });
+  const metadataScopeRef = useRef({ circleId, currentUserId, sessionScope });
+  metadataScopeRef.current = { circleId, currentUserId, sessionScope };
   const [orbitMembers, setOrbitMembers] = useState<OneLocationCircleMember[]>([]);
   const [memberPage, setMemberPage] = useState(1);
   const [memberHasMore, setMemberHasMore] = useState(false);
@@ -1777,6 +1880,8 @@ export function CircleDetailFlow({
   const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
   const [inviteCodeSheetOpen, setInviteCodeSheetOpen] = useState(false);
   const [replaceCodeConfirmOpen, setReplaceCodeConfirmOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingCircle, setDeletingCircle] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [eligibleConnections, setEligibleConnections] = useState<
     OneLocationCircleEligibleConnection[]
@@ -1813,7 +1918,7 @@ export function CircleDetailFlow({
   const renameDraftRef = useRef({ open: false, dirty: false });
   const renameInFlightRef = useRef(false);
   const renameRequestRef = useRef(0);
-  const overviewNameRevisionRef = useRef(0);
+  const overviewMetadataRevisionRef = useRef(0);
 
   const setRenameSheetOpen = (open: boolean) => {
     renameDraftRef.current = { open, dirty: false };
@@ -1823,7 +1928,7 @@ export function CircleDetailFlow({
   const usesPagedMembers = Boolean(onLoadOverview && onLoadMembersPage);
 
   const applyOverview = (overview: OneLocationCircleOverview, nameRevision: number) => {
-    if (nameRevision !== overviewNameRevisionRef.current) return;
+    if (nameRevision !== overviewMetadataRevisionRef.current) return;
     loadedScopeRef.current = { currentUserId, sessionScope };
     setCircle(overview);
     // Polling and push refreshes must not replace an active rename draft.
@@ -1844,7 +1949,7 @@ export function CircleDetailFlow({
   > => {
     const requestId = ++loadRequestRef.current;
     const memberRequestId = ++memberRequestRef.current;
-    const nameRevision = overviewNameRevisionRef.current;
+    const nameRevision = overviewMetadataRevisionRef.current;
     setLoadError(null);
     setMembersLoading(true);
     setMemberLoadingMore(false);
@@ -1892,9 +1997,11 @@ export function CircleDetailFlow({
       }
       return nextCircle;
     } catch (error) {
-      if (requestId !== loadRequestRef.current || memberRequestId !== memberRequestRef.current) return null;
-      setMembersLoading(false);
-      if (nameRevision !== overviewNameRevisionRef.current) return null;
+      if (requestId !== loadRequestRef.current) return null;
+      if (memberRequestId === memberRequestRef.current) {
+        setMembersLoading(false);
+      }
+      if (nameRevision !== overviewMetadataRevisionRef.current) return null;
       setLoadError(
         error instanceof Error ? error.message : "Could not load this Circle.",
       );
@@ -1921,6 +2028,8 @@ export function CircleDetailFlow({
     setMemberSearch("");
     setSavingName(false);
     setRenameSheetOpen(false);
+    setDeleteConfirmOpen(false);
+    setDeletingCircle(false);
     setCircleName("");
     renameInFlightRef.current = false;
     renameRequestRef.current += 1;
@@ -1996,7 +2105,9 @@ export function CircleDetailFlow({
   const visibleMemberCount = usesPagedMembers
     ? Number(circle?.memberCount ?? memberTotalCount)
     : members.length;
-  const visibleMemberSummary = circleDetailMemberCountLabel(visibleMemberCount);
+  const visibleMemberSummary = isSmsCircle
+    ? smsCircleContactsLabel(visibleMemberCount)
+    : circleDetailMemberCountLabel(visibleMemberCount);
   const needsFirstMember = Boolean(
     livingCircleExperience && circle && isOwner && canInviteMembers &&
     !circle.isSystem && circle.systemKind == null && circle.memberCount <= 1,
@@ -2320,13 +2431,9 @@ export function CircleDetailFlow({
     peopleSubmitInFlightRef.current = true;
     setPeopleSubmitting(true);
     try {
-      await onInviteConnections(circle.id, inviteeUserIds);
+      const addedIds = await onInviteConnections(circle.id, inviteeUserIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success(
-        inviteeUserIds.length === 1
-          ? "Added to the Circle."
-          : `${inviteeUserIds.length} people added to the Circle.`, { className: connectTypography.toast },
-      );
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       // Adding is the sheet's terminal action for any selection size, so close
       // it and let the toast confirm. Bump the request ref first so a slower
       // in-flight eligibility load cannot repopulate a dismissed sheet, and
@@ -2398,13 +2505,17 @@ export function CircleDetailFlow({
     try {
       // Selection is local and instant, like SMS Circle. Membership continues
       // to come exclusively from the existing atomic batch mutation and reads.
-      await onInviteConnections(circle.id, userIds);
+      const addedIds = await onInviteConnections(circle.id, userIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success("Circle members updated.", { className: connectTypography.toast });
+      notifyCircleAddResult(
+        addedIds.length,
+        userIds.length,
+        "Circle members updated.",
+      );
       setPeopleSheetOpen(false);
       peopleRequestRef.current += 1;
       setSelectedConnections(new Map());
-      setEligibleConnections((current) => current.filter((person) => !userIds.includes(person.userId)));
+      setEligibleConnections((current) => current.filter((person) => !addedIds.includes(person.userId)));
     } catch (error) {
       if (scope !== peopleMutationScopeRef.current) return;
       toast.error(circleFlowErrorMessage(error, "Could not add them."), { className: connectTypography.toast });
@@ -2481,7 +2592,7 @@ export function CircleDetailFlow({
     try {
       const updated = await onRename(circle.id, nextName);
       if (requestId !== renameRequestRef.current) return false;
-      overviewNameRevisionRef.current += 1;
+      overviewMetadataRevisionRef.current += 1;
       setCircle(updated);
       setCircleName(updated.name);
       setRenameSheetOpen(false);
@@ -2512,6 +2623,19 @@ export function CircleDetailFlow({
     }
   };
 
+  const setMemberRole = async (memberUserId: string, nextRole: "admin" | "member") => {
+    if (!circle || !onSetMemberRole) return;
+    try {
+      await onSetMemberRole(circle.id, memberUserId, nextRole);
+      await reload();
+    } catch (error) {
+      toast.error(
+        circleFlowErrorMessage(error, "Could not update member admin role."),
+        { className: connectTypography.toast },
+      );
+    }
+  };
+
   const leaveCircle = async () => {
     if (!circle) return;
     try {
@@ -2525,14 +2649,18 @@ export function CircleDetailFlow({
   };
 
   const deleteCircle = async () => {
-    if (!circle) return;
+    if (!circle || deletingCircle) return;
+    setDeletingCircle(true);
     try {
       await onDelete(circle.id);
+      setDeleteConfirmOpen(false);
       onBack();
     } catch (error) {
       toast.error(
         circleFlowErrorMessage(error, "Could not delete this Circle."), { className: connectTypography.toast },
       );
+    } finally {
+      setDeletingCircle(false);
     }
   };
 
@@ -2645,7 +2773,16 @@ export function CircleDetailFlow({
     <Tabs value={hasChat ? detailView : "members"} onValueChange={changeDetailView} className="gap-5" data-profile-type-scale="circles" data-testid="one-location-circle-detail-flow">
       {!circle ? (
         <>
-          <TaskFlowHeader title={summary?.name ?? "Circle"} description={summary ? circleDetailMemberCountLabel(summary.memberCount) : "Getting members ready…"} />
+          <TaskFlowHeader
+            title={summary?.name ?? "Circle"}
+            description={
+              summary
+                ? summary.systemKind === "sms"
+                  ? smsCircleContactsLabel(summary.memberCount)
+                  : circleDetailMemberCountLabel(summary.memberCount)
+                : "Getting members ready…"
+            }
+          />
           {!loadError ? <CircleMembersLoading /> : null}
         </>
       ) : null}
@@ -2681,7 +2818,7 @@ export function CircleDetailFlow({
                 const updated = await onPhotoUpdate(circle.id, photoUrl);
                 setCircle((current) => current?.id === updated.id ? { ...current, photoUrl: updated.photoUrl } : current);
               } : undefined} /> : null}
-            <div className={cn(CIRCLE_DETAIL_HEADER_COPY_CLASSNAME, hasChat && "[&_h1]:text-xl [&_h1]:leading-7 [&_p]:text-sm")}>
+            <div className={cn(CIRCLE_DETAIL_HEADER_COPY_CLASSNAME, hasChat && "[&_h1]:text-[16px] [&_h1]:leading-6 [&_p]:text-[12px]")}>
               <TaskFlowHeader
                 title={circle.name}
                 description={hasChat ? `${visibleMemberCount} ${visibleMemberCount === 1 ? "member" : "members"}` : visibleMemberSummary}
@@ -2711,7 +2848,7 @@ export function CircleDetailFlow({
             </TabsList>
             <TabsContent value="chat" forceMount hidden={detailView !== "chat"} className="space-y-2">
               {renderChat?.(circle, { active: detailView === "chat", readingBlocked: photoSheetOpen || renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen || replaceCodeConfirmOpen })}
-              <PersonSelectionSurface type="button" data-circle-chat-members-summary onClick={() => setDetailView("members")} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-ring hover:text-[color:var(--app-accent-hover)] sm:px-5" aria-label="View circle members">
+              <PersonSelectionSurface type="button" data-circle-chat-members-summary onClick={() => setDetailView("members")} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-ring hover:text-[color:var(--app-accent-hover)] sm:px-5" aria-label="View circle members">
                 <span className="flex shrink-0 -space-x-2">
                   {orbitMembers.slice(0, 4).map((member) => <ConnectionPersonAvatar userId={member.userId} key={member.userId} photoUrl={member.photoUrl} label={connectPersonName(member)} size="comfortable" className="!size-8 ring-2 ring-card" />)}
                   {visibleMemberCount > 4 ? <span className="flex size-8 items-center justify-center rounded-full bg-muted text-xs ring-2 ring-card">+{visibleMemberCount - 4}</span> : null}
@@ -2722,6 +2859,19 @@ export function CircleDetailFlow({
             </TabsContent>
           </> : null}
           <TabsContent value="members" forceMount hidden={hasChat && detailView !== "members"} className="space-y-5">
+          {renderDescription?.(circle, updated => {
+            if (updated.id !== circle.id || metadataScopeRef.current.circleId !== circle.id ||
+              metadataScopeRef.current.currentUserId !== currentUserId ||
+              metadataScopeRef.current.sessionScope !== sessionScope ||
+              loadedScopeRef.current.currentUserId !== currentUserId ||
+              loadedScopeRef.current.sessionScope !== sessionScope) return;
+            overviewMetadataRevisionRef.current += 1;
+            setCircle(previous => {
+              if (previous?.id !== updated.id) return previous;
+              return { ...previous, description: updated.description ?? null,
+                updatedAt: updated.updatedAt ?? previous.updatedAt };
+            });
+          })}
           {livingCircleExperience && canInviteMembers && !circle.isSystem && circle.systemKind == null && memberSetup && !needsFirstMember ? (
             <div data-testid="circle-member-setup" className="space-y-2" aria-live="polite">
               <h2 className="ui-text-card-title">Your Circle is ready</h2>
@@ -2785,6 +2935,7 @@ export function CircleDetailFlow({
               }}
             >
               <AdaptiveSheetContent
+                size="form"
                 contentDragDismiss
                 aria-describedby={undefined}
               >
@@ -2793,7 +2944,7 @@ export function CircleDetailFlow({
                 </SheetHeader>
                 <TaskSurfaceBody>
                   <label className="block space-y-2">
-                    <span data-profile-role="label" className="text-[15px] font-semibold leading-5 text-foreground">
+                    <span data-profile-role="label" className="text-[14px] font-semibold leading-5 text-foreground">
                       Circle name
                     </span>
                     <div className={CIRCLE_NAME_ROW_CLASSNAME}>
@@ -2826,7 +2977,7 @@ export function CircleDetailFlow({
                     </div>
                   </label>
                   {circleNameDirty && trimmedCircleName.length < 1 ? (
-                    <p data-profile-role="description" className="text-sm text-destructive">Enter a name.</p>
+                    <p data-profile-role="description" className="text-[12px] text-destructive">Enter a name.</p>
                   ) : null}
                 </TaskSurfaceBody>
                 <TaskSurfaceFooter>
@@ -2836,9 +2987,10 @@ export function CircleDetailFlow({
                     secondary={
                       <Button
                         type="button"
-                        variant="text"
-                        size="compact"
+                        variant="plain"
+                        size="standard"
                         disabled={savingName}
+                        className="text-muted-foreground hover:text-foreground"
                         onClick={() => {
                           setRenameSheetOpen(false);
                           setCircleName(circle.name);
@@ -2850,11 +3002,10 @@ export function CircleDetailFlow({
                     primary={
                       <Button
                         type="button"
-                        size="compact"
+                        size="prominent"
                         disabled={!canSaveCircleName}
                         isLoading={savingName}
                         onClick={() => void renameCircle()}
-                        className={BLOCKED_CTA}
                         data-testid="one-location-circle-name-save"
                       >
                         Save
@@ -2876,7 +3027,7 @@ export function CircleDetailFlow({
 
           {canViewInviteCode ? (
             <SettingsGroup
-              title="Invite"
+              title={`Invite to ${circle.name}`}
               separatorInset
               shellClassName="!rounded-[18px]"
               testId="one-location-circle-invite-card"
@@ -2926,7 +3077,7 @@ export function CircleDetailFlow({
                   <SheetTitle>Invite code</SheetTitle>
                   {!inviteCode && !inviteCodeNeedsOwnerRotation ? (
                     <SheetDescription>
-                      Create a code to invite someone to this Circle.
+                      Create a code to invite someone to {circle.name}.
                     </SheetDescription>
                   ) : null}
                 </SheetHeader>
@@ -2989,7 +3140,7 @@ export function CircleDetailFlow({
                   </Fragment>
                 ) : inviteCodeNeedsOwnerRotation && !canRotateInviteCode ? (
                   <TaskSurfaceBody>
-                    <p data-profile-role="name" className="text-[17px] font-semibold leading-[22px] text-foreground">
+                    <p data-profile-role="name" className="text-[14px] font-semibold leading-[21px] text-foreground">
                       Invite code unavailable
                     </p>
                     <p data-profile-role="description" className={cn(MUTED_TEXT, "mt-1")}>
@@ -3106,13 +3257,13 @@ export function CircleDetailFlow({
 
                 <TaskSurfaceBody>
                   {peopleLoading ? (
-                    <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+                    <div className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                       <Loader2 className="h-5 w-5 animate-spin" />
                       Loading connections…
                     </div>
                   ) : peopleLoadError ? (
                     <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
-                      <p data-profile-role="description" className="text-sm text-muted-foreground">
+                      <p data-profile-role="description" className="text-[12px] text-muted-foreground">
                         {peopleLoadError}
                       </p>
                       <Button
@@ -3397,6 +3548,16 @@ export function CircleDetailFlow({
                     onRemove={async () => {
                       await removeMember(member.userId);
                     }}
+                    onToggleAdmin={
+                      onSetMemberRole && member.role !== "owner"
+                        ? async () => {
+                            await setMemberRole(
+                              member.userId,
+                              member.role === "admin" ? "member" : "admin",
+                            );
+                          }
+                        : undefined
+                    }
                     connecting={connectingUserId === member.userId}
                     onConnect={async () => {
                       if (connectingUserId) return;
@@ -3463,7 +3624,12 @@ export function CircleDetailFlow({
           <div className="flex flex-wrap items-center justify-center gap-4" data-circle-member-actions>
             {canInviteMembers && visibleMemberCount > 1 ? <AddPeopleAction data-connect-role="action" onClick={openPeopleSheet} disabled={busy} className="rounded-full px-2.5" data-testid="one-location-circle-add-people-row" /> : null}
           {canDeleteCircle ? (
-            <AlertDialog>
+            <AlertDialog
+              open={deleteConfirmOpen}
+              onOpenChange={(open) => {
+                if (!deletingCircle) setDeleteConfirmOpen(open);
+              }}
+            >
               <AlertDialogTrigger asChild>
                 <Button
                   type="button"
@@ -3475,7 +3641,7 @@ export function CircleDetailFlow({
                   Delete circle
                 </Button>
               </AlertDialogTrigger>
-              <TaskAlertDialogContent>
+              <TaskAlertDialogContent taskSize="confirm">
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete “{circle.name}”?</AlertDialogTitle>
                   <AlertDialogDescription>
@@ -3484,16 +3650,23 @@ export function CircleDetailFlow({
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel className="h-11 w-full sm:w-auto">
+                  <AlertDialogCancel
+                    disabled={deletingCircle}
+                    className="h-11 w-full sm:w-auto"
+                  >
                     Cancel
                   </AlertDialogCancel>
                   <AlertDialogAction
                     variant="destructive"
-                    disabled={busy}
-                    onClick={() => void deleteCircle()}
-                    className="h-11 w-full sm:w-auto"
+                    size="flow"
+                    disabled={busy || deletingCircle}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void deleteCircle();
+                    }}
+                    className="w-full sm:w-auto"
                   >
-                    Delete Circle
+                    {deletingCircle ? "Deleting…" : "Delete Circle"}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </TaskAlertDialogContent>
@@ -3519,7 +3692,7 @@ export function CircleDetailFlow({
                     Leave circle
                   </Button>
                 </AlertDialogTrigger>
-                <TaskAlertDialogContent>
+                <TaskAlertDialogContent taskSize="confirm">
                   <AlertDialogHeader>
                     <AlertDialogTitle>Leave “{circle.name}”?</AlertDialogTitle>
                     <AlertDialogDescription>

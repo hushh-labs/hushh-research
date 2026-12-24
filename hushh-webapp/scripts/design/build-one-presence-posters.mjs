@@ -1,12 +1,16 @@
-// Renders the first frame of every presence clip as lossless PNG posters: a small
-// one for the header (poster/compact) and a large one for the profile sheet
-// (poster), so neither downloads more than it shows.
+// Renders the first frame of every presence clip as lossless transparent RGBA
+// PNG posters: a small one for the header (poster/compact) and a large one for
+// the profile sheet (poster), so neither downloads more than it shows.
 //
-// A poster is what a video layer shows until the clip has a frame, so it has to
-// be the clip's own artwork. It is lossless on purpose: the page keys the clip's
-// white background out, and JPEG ringing around the silhouette would survive the
-// keying as faint specks. Run this after replacing any file in
-// public/one-presence/video:  node scripts/design/build-one-presence-posters.mjs
+// A poster is what a video layer shows until the clip has a frame (and the only
+// artwork under reduced motion), so it has to be the clip's own artwork with
+// its flat white background already keyed to true alpha transparency. That way
+// iOS WKWebView, Safari, Chromium, and Firefox all render a floating mascot
+// with zero white square on both Light and Dark themes.
+//
+// Run this after replacing any file in public/one-presence/video:
+//   node scripts/design/build-one-presence-posters.mjs
+//   swift scripts/design/build-one-presence-alpha-ios.swift
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -53,10 +57,34 @@ try {
       for (const [name, size] of Object.entries(sizes)) {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = size;
-        const context = canvas.getContext("2d");
+        const context = canvas.getContext("2d", { willReadFrequently: true });
         context.fillStyle = "#fff"; context.fillRect(0, 0, size, size);
         context.imageSmoothingQuality = "high";
         context.drawImage(video, 0, 0, size, size);
+        // Key flat white background into true RGBA transparency using the exact
+        // same curve as OnePresenceAvatar (opaque <= 0.965, clear >= 0.992),
+        // unblending white fringe on silhouette edge pixels for Dark mode.
+        const imageData = context.getImageData(0, 0, size, size);
+        const px = imageData.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i] / 255;
+          const g = px[i + 1] / 255;
+          const b = px[i + 2] / 255;
+          const darkest = Math.min(r, g, b);
+          const a = Math.max(0, Math.min(1, -37.04 * darkest + 36.74));
+          if (a <= 0.02) {
+            px[i] = 0; px[i + 1] = 0; px[i + 2] = 0; px[i + 3] = 0;
+          } else if (a < 0.995) {
+            const invA = 1 / a;
+            px[i] = Math.round(Math.max(0, Math.min(1, (r - (1 - a)) * invA)) * 255);
+            px[i + 1] = Math.round(Math.max(0, Math.min(1, (g - (1 - a)) * invA)) * 255);
+            px[i + 2] = Math.round(Math.max(0, Math.min(1, (b - (1 - a)) * invA)) * 255);
+            px[i + 3] = Math.round(a * 255);
+          } else {
+            px[i + 3] = 255;
+          }
+        }
+        context.putImageData(imageData, 0, 0);
         out[name] = canvas.toDataURL("image/png").split(",")[1];
       }
       video.remove();

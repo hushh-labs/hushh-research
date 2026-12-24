@@ -26,17 +26,17 @@ import { useAuth } from "@/hooks/use-auth";
 import { publishPointToGrants } from "@/lib/location/publisher";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { useLocationSharingState } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { runCheckIn } from "@/lib/one-location/check-in-trigger";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
@@ -61,7 +61,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_check_in";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);

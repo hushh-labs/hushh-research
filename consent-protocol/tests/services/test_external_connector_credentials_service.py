@@ -439,3 +439,72 @@ async def test_code_exchange_rechecks_placement_after_configuration(
     assert refused.value.status_code == 409
     service._post.assert_not_awaited()
     credentials.decrypt_secret.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "env_var"),
+    [
+        ("google_drive", "GOOGLE_DRIVE_OAUTH_CLIENT_ID"),
+        ("hubspot", "HUBSPOT_OAUTH_CLIENT_ID"),
+        ("notion", "NOTION_OAUTH_CLIENT_ID"),
+        ("attio", "ATTIO_OAUTH_CLIENT_ID"),
+    ],
+)
+def test_external_connector_public_status_projects_needs_reauth_on_rotated_oauth_client(
+    connector_id, env_var, monkeypatch
+):
+    from hushh_mcp.services.external_connector_status import public_status
+
+    service = ExternalConnectorCredentialsService(db=_FakeConnectionsDb())
+    expiry = datetime.now(UTC) + timedelta(hours=1)
+    sealed = service.seal_credential(
+        user_id="owner",
+        connector_id=connector_id,
+        generation=1,
+        version=1,
+        secret={
+            "accessToken": "synthetic",
+            "refreshToken": "synthetic-refresh",
+            "oauthClientId": "client-v1",
+            "accountLabel": "owner@hussh.si",
+        },
+        expires_at=expiry,
+    )
+    row = {
+        "status": "connected",
+        "connected_account_label": "owner@hussh.si",
+        "connected_at": datetime(2026, 12, 16, tzinfo=UTC),
+        "last_error_code": None,
+        "validation_state": "verified",
+        "revocation_outcome": "not_attempted",
+        "credential_ciphertext": sealed["ciphertext"],
+        "credential_iv": sealed["iv"],
+        "credential_expires_at": expiry,
+        "connection_generation": 1,
+        "credential_version": 1,
+        "envelope_version": 2,
+    }
+
+    # Negative control: matching active OAuth client stays connected.
+    monkeypatch.setenv(env_var, "client-v1")
+    active = public_status(
+        open_credential=service.open_credential,
+        user_id="owner",
+        connector_id=connector_id,
+        row=row,
+        include_private=True,
+    )
+    assert active["status"] == "connected"
+    assert active["lastErrorCode"] is None
+
+    # Rotated active OAuth client projects needs_reauth + policy_drift modularly for every provider.
+    monkeypatch.setenv(env_var, "client-v2-rotated")
+    rotated = public_status(
+        open_credential=service.open_credential,
+        user_id="owner",
+        connector_id=connector_id,
+        row=row,
+        include_private=True,
+    )
+    assert rotated["status"] == "needs_reauth"
+    assert rotated["lastErrorCode"] == "policy_drift"

@@ -19,7 +19,7 @@ vi.mock("@/lib/connections/custom-connector-configuration", async (importOrigina
   isVaultOwnerCredential: (value: string) => /^(?:\S+\s+)?HCT:/i.test(value.trim()),
   bearerAuthorizationValue: (await importOriginal<typeof import("@/lib/connections/custom-connector-configuration")>()).bearerAuthorizationValue,
 }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, size: _s, variant: _v, effect: _e, ...props }: any) => <button {...props}>{children}</button>,
 }));
 

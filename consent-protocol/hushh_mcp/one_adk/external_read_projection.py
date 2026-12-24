@@ -13,6 +13,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     STATE_ACCOUNT_CONTEXT_ENABLED,
     STATE_ACCOUNT_CONTEXT_PRIVATE,
 )
+from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.external_read_boundary import (
     READ_TOOLS,
     STATE_CHAINED_READ_COUNT,
@@ -41,7 +42,6 @@ from hushh_mcp.one_adk.plaid_connector_tools import (
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
-    PRIVATE_PORTFOLIO_ANSWER,
     STATE_NATIVE_PORTFOLIO_READ,
     STATE_PORTFOLIO_CONTEXT_ENABLED,
     STATE_PORTFOLIO_CONTEXT_PRIVATE,
@@ -58,7 +58,6 @@ from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_RESULT,
     WIKI_TOOL_NAMES,
 )
-from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.pod_browser.contracts import BrowserBinding
 
 _EPHEMERAL = frozenset(
@@ -369,7 +368,6 @@ def durable_external_read_projection(session: Session) -> Session:
     has_post_tool_a2ui = any(
         event.author == "one"
         and not event.partial
-        and event.invocation_id not in receipt_invocations
         and bool(
             project_durable_post_tool_a2ui_surfaces(
                 part.function_response.name or "", part.function_response.response
@@ -403,11 +401,7 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.content is None:
             continue
         post_tool_surfaces: list[dict[str, Any]] = []
-        if (
-            event.author == "one"
-            and not event.partial
-            and event.invocation_id not in receipt_invocations
-        ):
+        if event.author == "one" and not event.partial:
             from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
 
             for part in event.content.parts or []:
@@ -468,14 +462,22 @@ def durable_external_read_projection(session: Session) -> Session:
                 )
                 part.function_response.response = creation or {"content_redacted": True}
             if event.author != "user" and event.invocation_id in receipt_invocations and part.text:
-                placeholder = (
-                    PRIVATE_ACCOUNT_ANSWER
-                    if event.invocation_id in account_invocations
-                    else PRIVATE_PORTFOLIO_ANSWER
-                    if event.invocation_id in portfolio_invocations
-                    else PRIVATE_RECEIPT_ANSWER
-                )
-                part.text = None if part.thought else placeholder
+                if (
+                    event.invocation_id in portfolio_invocations
+                    and event.invocation_id not in account_invocations
+                ):
+                    # Private Pods store sessions encrypted under the owner's key; preserve the
+                    # owner's finished portfolio answer across reload (matching Mail/Calendar/Drive)
+                    # while keeping raw tool arguments/results and thoughts strictly redacted.
+                    if part.thought:
+                        part.text = None
+                else:
+                    placeholder = (
+                        PRIVATE_ACCOUNT_ANSWER
+                        if event.invocation_id in account_invocations
+                        else PRIVATE_RECEIPT_ANSWER
+                    )
+                    part.text = None if part.thought else placeholder
             # Keep SDK call names, IDs, associations and opaque thought
             # signatures. Only tool arguments/results are redacted. Ordinary
             # user requests and the encrypted assistant answer are preserved.

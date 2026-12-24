@@ -127,3 +127,25 @@ async def test_receipt_session_keeps_selected_mailbox_and_rejects_revocation(gra
             pytest.fail("A mailbox without Mail access was opened")
     assert primary.tokens == 0
     assert google.token_accounts == ["account-b"]
+
+
+@pytest.mark.asyncio
+async def test_connected_primary_gmail_without_legacy_generation_and_same_sub_secondary(grants):
+    google, gmail = grants
+    # Primary Gmail connected via Connectors without legacy followup_read_generation still binds.
+    gmail.row.pop("followup_read_generation", None)
+    gmail.row["updated_at"] = "2026-12-20T00:00:00Z"
+    primary_grant = await account.open_selected_mail_grant(user_id="owner", account_id="default")
+    assert primary_grant.provider_subject == "subject-a"
+    assert primary_grant.token == "synthetic-default-token"
+
+    # Secondary Calendar account with the exact same Google subject reuses that same-subject grant,
+    # while a different subject still fails closed.
+    google.subjects["account-same-sub"] = "subject-a"
+    same_sub_grant = await account.open_selected_mail_grant(
+        user_id="owner", account_id="account-same-sub"
+    )
+    assert same_sub_grant.provider_subject == "subject-a"
+    assert same_sub_grant.token == "synthetic-default-token"
+    with pytest.raises(account.SelectedMailAccessError, match="selected_mail_permission_required"):
+        await account.open_selected_mail_grant(user_id="owner", account_id="account-c")

@@ -9,7 +9,7 @@ import { PkmDomainSharing, type PkmSharingChange } from "@/components/profile/pk
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import type { DomainManifest } from "@/lib/personal-knowledge-model/manifest";
 import { canonicalActionBinding, useLocalOnboardingActionHandler, type LocalActionPreparation } from "@/lib/agent/local-onboarding-actions";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";

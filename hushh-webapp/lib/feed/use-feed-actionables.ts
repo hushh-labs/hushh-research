@@ -6,7 +6,7 @@ export { ownerConsentRequestActionable } from "./feed-owner-consent-actionable";
 
 import { advisorWorkspaceHref, type AdvisorReview } from "@/lib/advisor-review/contract";
 import { getPendingImportReview, confirmedVaultReconnects, existingImportReviewHref } from "@/lib/feed/finance-source-state";
-import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
+import { loadFinancialForVault } from "@/lib/finance/plaid-vault/vault-sync";
 import { feedInstitutionHref } from "@/lib/feed/source-routes";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
@@ -131,7 +131,7 @@ import {
   type OwnerConsentUnlockPrompt,
 } from "@/lib/consent/use-owner-consent-decision";
 import { OneLocationService } from "@/lib/one-location/service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import type {
   OneLocationAccessRequest,
@@ -2278,7 +2278,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
           scopeId: "finance", icon: FinanceAgentIcon,
           iconTone: "capability",
           title: item.institute || "Linked institution",
-          description: "Sign-in needed",
+          description: "Reconnect needed",
           href,
           actions: [{ key: "reconnect", label: "Review", tone: "primary", run: () => navigate(href) }],
           sortAt: toTimestamp(item.timestamp),

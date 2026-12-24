@@ -34,31 +34,31 @@
     },
     {
       "id": "finance.market",
-      "pathname": "/one/kai",
+      "pathname": "/one/finance",
       "query": {
         "tab": "market"
       },
-      "canonical_url": "/one/kai?tab=market",
+      "canonical_url": "/one/finance?tab=market",
       "tab_set": "finance",
       "lifecycle": "canonical"
     },
     {
       "id": "finance.portfolio",
-      "pathname": "/one/kai",
+      "pathname": "/one/finance",
       "query": {
         "tab": "portfolio"
       },
-      "canonical_url": "/one/kai?tab=portfolio",
+      "canonical_url": "/one/finance?tab=portfolio",
       "tab_set": "finance",
       "lifecycle": "canonical"
     },
     {
       "id": "finance.analysis",
-      "pathname": "/one/kai",
+      "pathname": "/one/finance",
       "query": {
         "tab": "analysis"
       },
-      "canonical_url": "/one/kai?tab=analysis",
+      "canonical_url": "/one/finance?tab=analysis",
       "tab_set": "finance",
       "lifecycle": "canonical"
     },
@@ -205,9 +205,9 @@
   ],
   "implementation_overrides": [
     {
-      "pathname": "/one/kai/analysis",
+      "pathname": "/one/finance/analysis",
       "kind": "redirect_with_shared_feature_module",
-      "canonical_url": "/one/kai?tab=analysis",
+      "canonical_url": "/one/finance?tab=analysis",
       "shared_feature_export": "KaiAnalysisPageContent",
       "reason": "The compatibility page redirects by default while the canonical Finance tab mounts its named feature export."
     },
@@ -289,6 +289,7 @@
         "RIA"
       ],
       "route_prefixes": [
+        "/one/finance",
         "/one/kai",
         "/ria",
         "/marketplace"

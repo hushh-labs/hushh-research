@@ -36,7 +36,7 @@ Brand contract: [`docs/operations/brand-and-compatibility-contract.md`](../../do
 | Document | Scope |
 | -------- | ----- |
 | [plugin-api-reference.md](./plugin-api-reference.md) | Capacitor plugin contracts and parameter parity |
-| [kai-analysis-layout-and-review-mode.md](./kai-analysis-layout-and-review-mode.md) | Kai analysis UI layout and app-review runtime behavior |
+| [finance-analysis-layout-and-review-mode.md](./finance-analysis-layout-and-review-mode.md) | Kai analysis UI layout and app-review runtime behavior |
 | [one-location-now-and-map.md](./one-location-now-and-map.md) | One Location "now" surface and immersive map behavior |
 | [profile-management-design-rules.md](./profile-management-design-rules.md) | Guardrails for Profile IA, page navigation, and non-analytical summary usage |
 | [Connect UI contract](./ui-contracts/connect.md) | Connect pages, Connections and Circles CTAs, nested states, membership boundaries, and Back behavior |
@@ -55,7 +55,7 @@ Brand contract: [`docs/operations/brand-and-compatibility-contract.md`](../../do
 
 - [../components/app-ui/README.md](../components/app-ui/README.md)
 - [../components/consent/README.md](../components/consent/README.md)
-- [../components/kai/README.md](../components/kai/README.md)
+- [../components/finance/README.md](../components/finance/README.md)
 - [../components/ria/README.md](../components/ria/README.md)
 - [../lib/services/README.md](../lib/services/README.md)
 

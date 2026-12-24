@@ -37,7 +37,7 @@
   color: var(--app-accent);
 }
 .text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
-.kicker { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+.kicker { margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 600; }
 .title { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .button {
@@ -48,11 +48,11 @@
   justify-content: center;
   padding-inline: 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-accent-tint);
   color: var(--app-accent);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   line-height: 22px;
   font-weight: 600;
   cursor: pointer;
@@ -76,7 +76,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-label-size);
   line-height: 22px;
   font-weight: 550;
   text-align: left;
@@ -86,7 +86,7 @@
 .choice:active { opacity: 0.7; }
 .choice:disabled { opacity: 0.55; }
 .choiceNote { color: var(--app-secondary-label); font-size: 14px; font-weight: 400; }
-.problem { margin: 0; color: var(--app-destructive); font-size: 13px; line-height: 18px; }
+.problem { margin: 0; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 18px; }
 /* The one setting of the prompt: whether a waiting reminder also rings. */
 .sound {
   align-self: flex-end;

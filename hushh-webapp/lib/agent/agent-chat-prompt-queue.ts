@@ -45,6 +45,11 @@ export type QueuedAgentPrompt = {
    * Otherwise it waits and is sent as the next turn.
    */
   placement?: "waiting" | "joining";
+  /**
+   * Sent as the very next turn: the transcript shows it as the person's own
+   * bubble from the tap, and the queued stack never lists it.
+   */
+  outgoing?: boolean;
 };
 
 export function enqueueAgentPrompt(
@@ -90,6 +95,28 @@ export function canJoinAgentTurn(prompt: QueuedAgentPrompt): boolean {
 }
 
 /**
+ * Whether a prompt goes straight out as the next turn, so its bubble belongs
+ * in the transcript at the tap instead of the queued stack. Founder iPhone
+ * report: the sent bubble appeared about 2.5 s after Send, because the user
+ * row was first written by the turn runner after the queue's readiness and
+ * restore waits. Plain typed text with nothing running and nothing queued
+ * qualifies; a waking agent keeps the stack, whose status explains the wait.
+ */
+export function sendsAsNextTurn(input: {
+  prompt: QueuedAgentPrompt;
+  turnLive: boolean;
+  agentWaking: boolean;
+  queuedAhead: number;
+}): boolean {
+  return (
+    !input.turnLive &&
+    !input.agentWaking &&
+    input.queuedAhead === 0 &&
+    canJoinAgentTurn(input.prompt)
+  );
+}
+
+/**
  * The joinable prompts at the head of the queue, which go out together as one
  * turn in the order they were queued. The first prompt that carries its own
  * authority ends the run and keeps its own turn.
@@ -108,6 +135,47 @@ export function takeJoinableRun<T extends { prompt?: QueuedAgentPrompt }>(
 /** Several queued messages as one turn's text, in order, each its own paragraph. */
 export function combineQueuedPromptText(prompts: readonly QueuedAgentPrompt[]): string {
   return prompts.map((prompt) => prompt.text.trim()).filter(Boolean).join("\n\n");
+}
+
+/**
+ * How a message sent while One is replying goes out. By default it reaches One
+ * right away; the owner can choose to queue it until the reply ends instead.
+ */
+export function composerSendRoute({
+  replyRunning,
+  queueWhileReplying,
+}: {
+  replyRunning: boolean;
+  queueWhileReplying: boolean;
+}): "send-now" | "queue" {
+  return replyRunning && !queueWhileReplying ? "send-now" : "queue";
+}
+
+/**
+ * Send now's first choice: hand waiting messages to the running reply, oldest
+ * first and one request at a time, so the server receives them in order. The
+ * pass ends at the first item that cannot join (work that is not a message, a
+ * message with its own per-turn authority, or one the reply refused), so
+ * nothing overtakes it. `allJoined` is true only when every message is now with
+ * the running reply; otherwise the caller stops the reply and the rest go out
+ * as the next turns, in order.
+ */
+export async function offerQueuedPromptsInOrder(
+  prompts: readonly (QueuedAgentPrompt | undefined)[],
+  offer: (prompt: QueuedAgentPrompt) => Promise<"joining" | "waiting">,
+  isCurrent: () => boolean = () => true,
+): Promise<{ joining: string[]; allJoined: boolean }> {
+  const joining: string[] = [];
+  if (prompts.length === 0) return { joining, allJoined: false };
+  for (const prompt of prompts) {
+    if (!isCurrent() || !prompt) return { joining, allJoined: false };
+    if (prompt.placement === "joining") continue;
+    if (!canJoinAgentTurn(prompt)) return { joining, allJoined: false };
+    const placement = await offer(prompt);
+    if (!isCurrent() || placement !== "joining") return { joining, allJoined: false };
+    joining.push(prompt.id);
+  }
+  return { joining, allJoined: true };
 }
 
 export function setQueuedPromptPlacement(

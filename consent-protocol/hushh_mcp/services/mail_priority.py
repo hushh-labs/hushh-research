@@ -108,7 +108,17 @@ def attention_key(item: dict[str, Any], today: date) -> tuple:
             bucket, when = 1, due.toordinal()
     signals = item.get("signals")
     starred = 0 if isinstance(signals, dict) and signals.get("starred") else 1
-    return (tier_of(item), bucket, when, starred, _recency(item), str(item.get("id") or ""))
+    # With equal stakes and deadline, the owner's direct action precedes a wait.
+    waiting = int(item.get("kind") == "follow_up")
+    return (
+        tier_of(item),
+        bucket,
+        when,
+        waiting,
+        starred,
+        _recency(item),
+        str(item.get("id") or ""),
+    )
 
 
 def update_key(item: dict[str, Any]) -> tuple:
@@ -119,3 +129,10 @@ def update_key(item: dict[str, Any]) -> tuple:
     except ValueError:
         newest = 0
     return (tier_of(item), newest, str(item.get("id") or ""))
+
+
+def owner_acts(card: dict[str, Any]) -> bool:
+    """Whether the owner has the next move. What someone else promised is not waiting on the owner."""
+    asks = card.get("obligations") or [card]
+    open_asks = [ask for ask in asks if ask.get("status", "open") == "open"] or [card]
+    return any(ask.get("kind") == "reply" for ask in open_asks)

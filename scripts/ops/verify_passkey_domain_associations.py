@@ -16,6 +16,7 @@ from typing import Any
 
 
 UNIVERSAL_LINK_PATHS = (
+    "/one/finance/plaid/oauth/return",
     "/one/kai/plaid/oauth/return",
     "/one/profile/google/oauth/return",
     "/one/profile/gmail/oauth/return",

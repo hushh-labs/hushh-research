@@ -19,7 +19,7 @@ description: Use when deciding whether frontend code belongs in Morphy UX, app-u
 Owned repo surfaces:
 
 1. `hushh-webapp/components/app-ui`
-2. `hushh-webapp/lib/morphy-ux`
+2. `hushh-webapp/packages/morphy/src`
 3. `hushh-webapp/components/kai`
 4. `hushh-webapp/components/ria`
 
@@ -43,7 +43,7 @@ Non-owned surfaces:
 
 ## Read First
 
-1. `hushh-webapp/lib/morphy-ux/README.md`
+1. `hushh-webapp/packages/morphy/README.md`
 2. `hushh-webapp/components/app-ui/README.md`
 3. `docs/development/quality/design-system.md`
 4. `docs/development/quality/frontend-ui-architecture-map.md`

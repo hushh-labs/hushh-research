@@ -153,7 +153,7 @@ export function ShareLaneRow({
           aria-label={
             removing
               ? isSms
-                ? `Stop viewing the Save My Soul share from ${counterpartName}`
+                ? `Stop viewing the SMS share from ${counterpartName}`
                 : `Stop viewing the location share from ${counterpartName}`
               : isSms
                 ? `Stop the SMS share with ${counterpartName}`

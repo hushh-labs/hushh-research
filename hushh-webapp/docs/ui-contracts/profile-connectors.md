@@ -64,7 +64,7 @@ Owners: [Profile controller](../../components/profile/profile-connectors-section
 | Calendar | Connect/Reconnect requests read connection through existing Google flow. **Cancel sign-in**, status **Retry**, confirmed Disconnect. Completion must verify connected/service/access level. |
 | Plaid | Encrypted financial connection list with a compact top-level summary. Each bank Disconnect uses a restrained neutral secondary pill on the uniform 32px trailing row scale; confirmation removes connected vault records and refreshes. Successful empty offers **Connect a bank** → portfolio sources; failed read is not an empty account. |
 | Payments · Stripe | Renders as one uniform top-level `SettingsRow` under **Payments** that drills into query-owned detail `connector:stripe` (`Stripe` title in `BUILT_IN_CONNECTOR_TITLES`). Inside the detail screen, **Open payments and earnings**, **Connect or reconnect Stripe tools**, and **Check connection** share one uniform 36px, 13px/500 detail action bar with clear primary-versus-secondary contrast instead of embedding multi-button cards on the root list. |
-| Drive | Enabled selected/live connection profile. Selected files do not grant whole-Drive access. **Enable full Drive access** can upgrade, **Retry Drive** verifies status, **Cancel sign-in** aborts. Confirmed Disconnect removes One's selected records; existing Google sharing requires separate revocation and outcome stays explicit. |
+| Drive | Enabled selected/live connection profile. Selected files do not grant whole-Drive access. **Enable full Drive access** can upgrade, **Retry Google Drive** verifies status, **Cancel sign-in** aborts. Confirmed Disconnect removes One's selected records; existing Google sharing requires separate revocation and outcome stays explicit. |
 | Curated | Connect/Reconnect/Cancel sign-in, confirmed Disconnect. Verifying is sign-in-needed, not falsely connected; provider revocation failure differs from local credential removal. |
 | Custom connectors | Grouped inside the same standard `SettingsGroup` and `SettingsRow` container as built-in connectors, with uniform trailing pill scale and detail/editor expansion. |
 
@@ -231,12 +231,12 @@ not enter buyer packet response. [Packet service](../../lib/services/drive-packe
 
 Owners: [Gmail](../../lib/services/gmail-receipts-service.ts) →
 [Kai proxy](../../app/api/kai/[...path]/route.ts) →
-[Gmail backend](../../../consent-protocol/api/routes/kai/gmail.py);
+[Gmail backend](../../../consent-protocol/api/routes/finance/gmail.py);
 [Calendar](../../lib/services/google-calendar-service.ts) → One proxy →
 [Calendar backend](../../../consent-protocol/api/routes/one/calendar.py);
-[Plaid disconnect](../../lib/kai/plaid-vault/vault-sync.ts) /
-[passthrough](../../lib/kai/plaid-vault/vault-client.ts) →
-[Plaid backend](../../../consent-protocol/api/routes/kai/plaid_vault.py).
+[Plaid disconnect](../../lib/finance/plaid-vault/vault-sync.ts) /
+[passthrough](../../lib/finance/plaid-vault/vault-client.ts) →
+[Plaid backend](../../../consent-protocol/api/routes/finance/plaid_vault.py).
 
 ### Custom connector: configuration and tools
 
@@ -289,9 +289,9 @@ Created cross-object record never becomes verified Contact binding. Source:
 
 | Surface | Exact content / CTA variants |
 | --- | --- |
-| Mail disconnect | `Disconnect Mail?` / `Drive stays connected.` / `Cancel` / `Disconnect`. |
-| Drive disconnect | `Disconnect Google Drive?` / `This removes its selected files from One. Existing Google sharing stays active until you revoke it. Mail stays connected.` / `Cancel` / `Disconnect`. |
-| Calendar disconnect | `Disconnect Calendar?` / `Other connections stay active.` / `Cancel` / `Disconnect`. |
+| Mail disconnect | `Disconnect Gmail?` / `Your other connections are unchanged.` / `Cancel` / `Disconnect`. |
+| Drive disconnect | `Disconnect Google Drive?` / `This removes its selected files from One. Existing Google sharing stays active until you revoke it.` / `Cancel` / `Disconnect`. |
+| Calendar disconnect | `Disconnect Google Calendar?` / `Your other connections are unchanged.` / `Cancel` / `Disconnect`. |
 | Curated disconnect | `Disconnect this connector?` / `Your information in that service is unchanged.` / `Cancel` / `Disconnect`. |
 | Bank disconnect | `Disconnect this bank?` / `This removes its connected financial records from your vault. Other banks stay connected.` / `Cancel` / `Disconnect`. |
 | Remove selected file | `Remove this file from One?` / `The original in Google Drive is unchanged.` / `Cancel` / `Remove`. |
@@ -324,7 +324,7 @@ Packet detail is local AdaptiveDetailSurface max520 desktop, phone real
 Sheet full-width/max85dvh−keyboard/radius24, inner scroll. Desktop TaskDialog
 width viewport−32 overrides wrapper's authored viewport−24. Close44 has
 task-owned top12/rightpad−6,localz20. Default generic detail max720; explicitly
-important caps win. Source: [task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css),
+important caps win. Source: [task CSS](../../packages/morphy/src/ui/task-surfaces.module.css),
 [surface](../../components/app-ui/settings-ui.tsx).
 
 Web ConnectorConfirm is raw small centered AlertDialog; native bottom Drawer

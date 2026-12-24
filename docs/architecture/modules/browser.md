@@ -114,7 +114,7 @@ encrypted records or reinterprets their grants as Secrets authority.
 Controlled source tests and synthetic Chromium probes do not qualify a serving
 Sandbox image, prove OS/UID containment or certify erasure of every immutable
 runtime copy. Saved-login qualification stays closed without exact installed
-image/host/model evidence. Phase 3 Confidential Sandbox acceptance on Dev and
+image/host/model evidence. Phase 3 Private Sandbox acceptance on Dev and
 UAT across Web, iPhone and Android remains separate. Azure and Puppy qualification
 stay paused until the dedicated pod/hardware handoff under
 [#9511](https://github.com/hushh-labs/hushh-research/issues/9511#issuecomment-7209970731).
@@ -122,7 +122,7 @@ stay paused until the dedicated pod/hardware handoff under
 ## Trust boundary and limits
 
 > [!CAUTION]
-> **Shared Container Compromise Boundary:** Inside a private pod or `hussh` Confidential Sandbox (Google Cloud `gVisor`), **One** and supervised Chromium share a non-root container boundary. Chromium's internal sandbox is enabled on Google Cloud and explicitly disabled in reviewed Azure BYOC Container Apps configuration; application checks alone do not contain compromised browser code.
+> **Shared Container Compromise Boundary:** Inside a private pod or `hussh` Private Sandbox (Google Cloud `gVisor`), **One** and supervised Chromium share a non-root container boundary. Chromium's internal sandbox is enabled on Google Cloud and explicitly disabled in reviewed Azure BYOC Container Apps configuration; application checks alone do not contain compromised browser code.
 
 - Development admission plus exact image, host, model, and policy qualification remain mandatory before enabling Browser.
 - Manual login suppresses model observations; uncertain external side effects never auto-replay.

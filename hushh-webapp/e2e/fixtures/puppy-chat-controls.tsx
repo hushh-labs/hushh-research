@@ -9,13 +9,13 @@ import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary } from "../.
 import { AgentBarSurface, RetainedAgentBar } from "../../components/agent/agent-bar-surface";
 
 import { PrivatePuppyInferencePanel } from "../../components/agent/private-puppy-inference-panel";
-import { useMediaQuery } from "../../lib/morphy-ux/use-media-query";
-import { SegmentedControl } from "../../lib/morphy-ux/ui/segmented-control";
+import { ModelRuntimeCombobox } from "@/components/agent/model-runtime-combobox";
 
 /** Render the real saved transcript and portalled controls against both header sizes. */
 function MainChat() {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
-  const inline = useMediaQuery("(min-width: 640px) and (min-height: 640px), (min-width: 960px)");
+  const [back, setBack] = useState(false);
+  if (back) return <div>Cloud chat restored</div>;
   const compact = location.hash === "#compact";
   const model = "qwen/qwen4-35b-a3b";
   return <section data-one-chat-split-section="true" data-agent-surface-mode="puppy" data-one-chat-surface
@@ -28,20 +28,23 @@ function MainChat() {
         <div data-agent-chat-identity-pill="true"><div data-profile-role="label" className="truncate text-base font-semibold leading-5">Puppy One</div></div>
       </div>
       <div data-agent-chat-header-region="actions" className="flex shrink-0 items-center gap-2">
-        {inline && <>
-          <div ref={setHost} data-puppy-inline-picker className="flex min-w-0 items-center" />
-          <div className="agent-chat-surface-control flex h-11 w-[84px] shrink-0 items-center justify-center sm:w-[112px]">
-            <SegmentedControl variant="sliding" size="sm" ariaLabel="Where your agent runs" value="puppy" onValueChange={() => {}}
-              options={[{value:"one",label:"One"}, {value:"puppy",label:"Puppy"}]} className="w-full shrink-0 text-xs" />
-          </div>
-        </>}
+        <ModelRuntimeCombobox
+          surface="puppy"
+          preference={null}
+          saving={false}
+          puppyLive
+          puppyState={location.hash === "#pairing" ? "unlinked" : "live"}
+          onSurfaceChange={() => {}}
+          onModelChange={() => {}}
+          onPuppyHost={setHost}
+        />
         <div className="size-9" />
       </div>
     </div>
     <AgentDockProvider>
-      <PrivatePuppyInferencePanel sharedDock pickerHost={host} initialModel={{ model, catalogVersion: "fixture" }}
+      <PrivatePuppyInferencePanel sharedDock pickerHost={host} onReturnToCloud={() => setBack(true)} initialModel={{ model, catalogVersion: "fixture" }}
         saved={{ owner: { ownerId: "layout-owner", epoch: 1, vaultKey: "layout-only" }, revision: 1, onSaved() {},
-          initialTurns: [
+          initialTurns: location.hash === "#pairing" ? [] : [
             { id: "u", role: "user", text: "hey" },
             { id: "a", role: "assistant", text: "Hey there! What can I help you with?", thinking: "A short greeting", thoughtMs: 3000, model },
           ] }} />
@@ -61,7 +64,7 @@ function Fixture() {
   const [sent, setSent] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [onDevice, setOnDevice] = useState(true);
-  if (["#main", "#compact"].includes(location.hash)) return <MainChat />;
+  if (["#main", "#compact", "#pairing"].includes(location.hash)) return <MainChat />;
   return <main data-one-chat-surface className="mx-auto flex h-dvh min-h-0 w-full max-w-[var(--app-bottom-shell-max-width)] flex-col px-3 sm:px-5">
     {location.hash === "#local" ? <PuppyLocalControls active connected currentModel="google/gemma-4-12b"
       pill={{ live: true, pending: false, label: "google/gemma-4-12b" }} onDevice={onDevice}

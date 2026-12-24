@@ -5,21 +5,21 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
 import { CardTitle, MediumRowLabel, RowDescription } from "@/components/app-ui/typography";
 import { ChevronDown } from "@/components/icons";
-import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
-import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
-import { HistoryDebateReplay } from "@/components/kai/views/history-debate-replay";
-import { HistoryDetailView } from "@/components/kai/views/history-detail-view";
+import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
+import { AnalysisSummaryView } from "@/components/finance/views/analysis-summary-view";
+import { HistoryDebateReplay } from "@/components/finance/views/history-debate-replay";
+import { HistoryDetailView } from "@/components/finance/views/history-detail-view";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useAuth } from "@/hooks/use-auth";
-import { formatNativeCurrency } from "@/lib/kai/market-value-format";
-import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
-import { useStockPreview } from "@/lib/kai/use-stock-preview";
-import { Button } from "@/lib/morphy-ux/button";
+import { formatNativeCurrency } from "@/lib/finance/market-value-format";
+import { prepareStockDebate } from "@/lib/finance/prepare-stock-debate";
+import { useStockPreview } from "@/lib/finance/use-stock-preview";
+import { Button } from "@hushh/morphy/ui/button";
 import type { KaiStockPreviewResponse } from "@/lib/services/api-service";
 import { DebateRunManagerService, type DebateRunTask } from "@/lib/services/debate-run-manager";
 import { useVault } from "@/lib/vault/vault-context";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const RESEARCH_STEPS: Record<string, string> = {
   start: "Starting research…",

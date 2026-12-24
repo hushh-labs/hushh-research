@@ -26,7 +26,7 @@ from hushh_mcp.runtime_providers import (
 SUPPORTED = gemini_config.SUPPORTED_GEMINI_TEXT_MODELS
 MEASURED = {
     "gemini-4-hydrogen": ("global",),
-    "gemini-3.8-flash": ("global",),
+    "gemini-helium": ("global",),
 }
 ACCEPTED_LEVELS = ("LOW", "MEDIUM", "HIGH")
 
@@ -223,13 +223,14 @@ def test_local_dev_impersonated_credentials_auto_wraps_human_adc_only_for_local_
 
 
 def test_supported_ids_are_exactly_the_two_measured_releases() -> None:
-    assert SUPPORTED == ("gemini-4-hydrogen", "gemini-3.8-flash")
+    assert SUPPORTED == ("gemini-4-hydrogen", "gemini-helium")
     assert GEMINI_MODEL in SUPPORTED
     for model in SUPPORTED:
         assert gemini_config.is_supported_gemini_text_model(model)
         assert gemini_config.is_supported_gemini_text_model(f"models/{model}")
         assert gemini_config.is_supported_gemini_text_model(model.upper())
     for other in (
+        "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.1-pro-preview",

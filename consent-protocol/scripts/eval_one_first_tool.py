@@ -6,6 +6,7 @@ Usage:
       PYTHONPATH=. python scripts/eval_one_first_tool.py [--families consent,location]
       [--reps 2] [--model gemini-4-hydrogen] [--thinking-level low|medium|high]
       [--instruction-file a.txt --instruction-file b.txt]   (A/B mode)
+      [--production-context]  (offline typed Pod assembly, separate unscored report)
       [--case-id consent.granted_readback --case-id drive.browse_live_files]
       [--min-overall-rate 0.9] [--min-family-rate consent=1.0 --min-family-rate 0.8]
 
@@ -34,6 +35,14 @@ Faithful to the runtime
 - One turn, the KPI is the FIRST function call in the reply. The canonical model
   adapter applies supported sampling controls; it drops temperature for models
   where temperature is not a supported contract.
+
+Offline production context
+--------------------------
+`--production-context` uses synthetic typed Pod turns and captures declarations
+after production callbacks. It compares connected and disconnected Workspace
+providers, a missing versus known timezone and a second provider head. It makes
+no inference calls, writes no prompts and never replaces the scored v1 report.
+A missing expected declaration describes coverage, not a model selection.
 
 Scoring
 -------
@@ -80,6 +89,7 @@ from scripts.eval_one_first_tool_context import (  # noqa: E402
     compose_instruction,
     instruction_fingerprints,
     instruction_overrides,
+    production_contexts,
     receipt_declarations,
     surface_declarations,
 )
@@ -87,7 +97,13 @@ from scripts.eval_one_first_tool_context import (  # noqa: E402
     _EmptyReadonlyContext as _EmptyReadonlyContext,
 )
 from scripts.eval_one_first_tool_context import (  # noqa: E402
+    case_inputs_sha256 as _case_inputs_sha256,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
     parse_case as _parse_case,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
+    prompt_with_screen as _prompt_with_screen,
 )
 
 SCHEMA_VERSION = "one.first_tool_evals.v1"
@@ -326,12 +342,6 @@ def _rate(hits: int, total: int) -> float:
     return round(hits / total, 4) if total else 0.0
 
 
-def _prompt_with_screen(case: Case) -> str:
-    if not case.screen:
-        return case.prompt
-    return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
-
-
 @cache
 def _legacy_grade_labels() -> set[str]:
     # Older probes (including Azure replay) provide a single graded label.
@@ -514,7 +524,10 @@ def first_tool_from_response(response: Any) -> str | None:
         if call.name == RUN_APP_ACTION:
             action_id = (call.args or {}).get("action_id", "?")
             return f"{RUN_APP_ACTION}:{action_id}"
-        return call.name
+        name = call.name
+        if not isinstance(name, str) or not name.strip():
+            raise RuntimeError("model_response_missing_tool_name")
+        return name
     if has_answer_text:
         return None
     raise RuntimeError("model_response_missing_answer")
@@ -823,6 +836,12 @@ def run_eval(
             family_gates=family_gates,
             roster_tools=roster_tools,
         )
+        # The source SHA identifies the checkout, never the Pod serving a request.
+        report["measurement_scope"] = (
+            "direct_model_only" if first_tool is None else "injected_probe"
+        )
+        report["serving_execution_verified"] = False
+        report["case_inputs_sha256"] = _case_inputs_sha256(cases)
         report["stopped_after_infrastructure_failure"] = stop_reason
         report["case_instructions"] = instruction_fingerprints(
             cases, instruction, overrides, custom=bool(instruction_files)
@@ -834,6 +853,55 @@ def run_eval(
         if not report["gates"]["passed"]:
             exit_code = 1
     return exit_code
+
+
+def _context_audit(args: argparse.Namespace) -> int:
+    import asyncio
+    import socket
+    from unittest.mock import patch
+
+    cases = select_cases(
+        load_cases(args.cases),
+        args.families.split(",") if args.families else None,
+        args.case_id or None,
+    )
+    if not cases or args.instruction_file or args.list_tools:
+        raise ValueError("Choose production fixture cases without instruction or roster overrides")
+    # Import Pod modules only in this synthetic, single-process CLI context.
+    with (
+        patch.dict(
+            os.environ,
+            {
+                "TESTING": "1",
+                "PYTHON_DOTENV_DISABLED": "1",
+                "APP_SIGNING_KEY": "x" * 32,
+                "VAULT_DATA_KEY": "0" * 64,
+                "HUSSH_POD_MODE": "1",
+                "HUSSH_SANDBOX_PROFILE": "virgin_pool_v1",
+                "HUSSH_ID": "synthetic",
+                "HUSSH_LEASE_ID": "synthetic",
+                "HUSHH_DEPLOY_ENV": "dev",
+                "OTEL_SDK_DISABLED": "true",
+            },
+            clear=True,
+        ),
+        patch.object(
+            socket.socket, "connect", side_effect=AssertionError("offline context cannot connect")
+        ),
+        patch.object(
+            socket,
+            "getaddrinfo",
+            side_effect=AssertionError("offline context cannot resolve hosts"),
+        ),
+    ):
+        report = asyncio.run(production_contexts(cases, model_name=args.model))
+    args.report_dir.mkdir(parents=True, exist_ok=True)
+    path = args.report_dir / "one_first_tool_production_context.json"
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Offline context report: {len(report['observations'])} observations, no inference or score. {path}"
+    )
+    return 0
 
 
 def _parse_family_rate(raw: str) -> tuple[str | None, float]:
@@ -858,6 +926,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         help="Evaluate only this fixture case ID; repeat to bound live calls.",
+    )
+    parser.add_argument(
+        "--production-context",
+        action="store_true",
+        help="Offline native Pod context and tool admission comparison. Does not run the live gate.",
     )
     parser.add_argument("--reps", type=int, default=DEFAULT_REPS)
     parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -895,6 +968,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # process-wide filter list that the test suite relies on.
     warnings.filterwarnings("ignore")
     args = parse_args(argv)
+    if args.production_context:
+        return _context_audit(args)
     if args.list_tools:
         for name in roster_tool_names():
             print(name)

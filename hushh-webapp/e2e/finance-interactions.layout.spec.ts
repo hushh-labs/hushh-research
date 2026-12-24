@@ -21,7 +21,7 @@ test.beforeAll(async () => {
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
   const candidates = new Set<string>();
-  const reviewSource = fs.readFileSync(path.join(root, "components/kai/views/portfolio-review-view.tsx"), "utf8");
+  const reviewSource = fs.readFileSync(path.join(root, "components/finance/views/portfolio-review-view.tsx"), "utf8");
   saveActionClass = reviewSource.match(/data-portfolio-review-save\s+className="([^"]+)"/)![1];
   importShellClasses = [
     "app/one/kai/import/page.tsx",
@@ -53,13 +53,13 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: {
       alias: [
-        ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/google-calendar-service", "@/lib/services/private-google-connections", "@/lib/services/kai-profile-service", "@/lib/services/kai-profile-sync-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
+        ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/google-calendar-service", "@/lib/services/private-google-connections", "@/lib/services/finance-profile-service", "@/lib/services/finance-profile-sync-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
         ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache", "@/lib/finance-sharing/portfolio-review-authorization"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
         { find: /^@\/lib\/kai\/ticker-universe-cache$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
-        { find: /^@\/lib\/kai\/kai-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
+        { find: /^@\/lib\/kai\/finance-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/services/api-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
         { find: /^next\/navigation$/, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -95,16 +95,16 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: {
       alias: [
-        ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/google-calendar-service", "@/lib/services/kai-profile-service", "@/lib/services/kai-profile-sync-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
+        ...["@/lib/advisor-review/service", "@/lib/advisor-review/snapshot", "@/lib/services/google-calendar-service", "@/lib/services/finance-profile-service", "@/lib/services/finance-profile-sync-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/advisor-review-boundaries.ts") })),
         ...[
           "next/navigation", "@/hooks/use-auth", "@/lib/firebase/auth-context",
           "@/lib/vault/vault-context", "@/lib/cache/use-stale-resource",
-          "@/lib/kai/kai-financial-resource", "@/lib/kai/kai-market-home-resource",
-          "@/lib/kai/kai-market-news-resource", "@/lib/services/api-service",
-          "@/lib/services/kai-token-guard", "@/lib/kai/actions/voice-surface-metadata",
+          "@/lib/finance/finance-financial-resource", "@/lib/finance/finance-market-home-resource",
+          "@/lib/finance/finance-market-news-resource", "@/lib/services/api-service",
+          "@/lib/services/finance-token-guard", "@/lib/finance/actions/voice-surface-metadata",
         ].map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: boundary })),
         ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
@@ -536,7 +536,7 @@ test("desktop Portfolio aligns the balance beside the review and compact sharing
   await mount(page, 1024);
   const fixture = page.getByTestId("portfolio-overview-fixture");
   const overview = fixture.getByTestId("portfolio-overview");
-  await expect(overview.getByRole("button", { name: "View performance" }).getByText("$24,680.42", { exact: true })).toHaveCSS("font-size", "36px");
+  await expect(overview.getByRole("button", { name: "View performance" }).getByText("$24,680.42", { exact: true })).toHaveCSS("font-size", "28px");
   const cards = overview.getByTestId("portfolio-explore");
   const mix = cards.getByRole("button", { name: "View allocation" });
   const holdings = cards.getByRole("button", { name: "View holdings" });
@@ -604,7 +604,7 @@ test("desktop Portfolio opens the downside fallback and rotates reported insight
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const track = review.locator("[data-portfolio-review-track]");
   expect(await track.evaluate(el => getComputedStyle(el).transitionProperty)).toBe("transform");
-  await review.getByRole("button", { name: "Downside", exact: true }).click();
+  await review.getByRole("button", { name: "Stress check", exact: true }).click();
   await expect(review.getByText("−18.4%", { exact: true })).toBeVisible();
   expect((await summary.boundingBox())!.height).toBeCloseTo(height);
 });
@@ -616,7 +616,7 @@ test("mobile Portfolio rotates the review and opens the full allocation", async 
   const fixture = page.getByTestId("portfolio-overview-fixture");
   const overview = fixture.getByTestId("portfolio-overview");
   const explore = overview.getByTestId("portfolio-explore");
-  await expect(overview.getByRole("button", { name: "View performance" }).getByText("$24,680.42", { exact: true })).toHaveCSS("font-size", "30px");
+  await expect(overview.getByRole("button", { name: "View performance" }).getByText("$24,680.42", { exact: true })).toHaveCSS("font-size", "28px");
   const totals = overview.getByTestId("portfolio-value-card").getByRole("group", { name: "Portfolio balance summary" });
   await expect(totals.getByText("Invested", { exact: true })).toBeVisible();
   await expect(totals.getByText("Cash", { exact: true })).toBeVisible();
@@ -634,9 +634,9 @@ test("mobile Portfolio rotates the review and opens the full allocation", async 
   await page.clock.runFor(3100);
   await expect(takeaway).toHaveAttribute("aria-pressed", "true");
   await page.clock.runFor(3000);
-  await expect(reviewViews.getByRole("button", { name: "Downside", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(reviewViews.getByRole("button", { name: "Stress check", exact: true })).toHaveAttribute("aria-pressed", "true");
   await review.scrollIntoViewIfNeeded();
-  await expect(review.getByText("estimate if other holdings stay flat")).toBeInViewport({ ratio: 1 });
+  await expect(review.getByText(/while cash stayed steady/)).toBeInViewport({ ratio: 1 });
   expect((await review.boundingBox())!.height).toBeCloseTo(reviewHeight);
   if (browserName === "chromium") {
     const stage = review.locator("[data-portfolio-review-swipe]");
@@ -656,14 +656,14 @@ test("mobile Portfolio rotates the review and opens the full allocation", async 
     };
     try {
       await swipe(0, -70);
-      await expect(reviewViews.getByRole("button", { name: "Downside", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(reviewViews.getByRole("button", { name: "Stress check", exact: true })).toHaveAttribute("aria-pressed", "true");
       await swipe(85, 0);
       await expect(takeaway).toHaveAttribute("aria-pressed", "true");
       await expect(reviewViews.getByRole("button", { name: "Resume review rotation" })).toBeVisible();
       await page.clock.runFor(6200);
       await expect(takeaway).toHaveAttribute("aria-pressed", "true");
       await swipe(-85, 0);
-      await expect(reviewViews.getByRole("button", { name: "Downside", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(reviewViews.getByRole("button", { name: "Stress check", exact: true })).toHaveAttribute("aria-pressed", "true");
     } finally {
       await cdp.detach();
     }
@@ -725,7 +725,7 @@ test("mobile Portfolio keeps a single downside slide compact and fully visible",
   const headline = review.getByRole("heading", { name: "Largest stock down 20%" });
   const openReview = review.getByRole("button", { name: "View analysis" });
   await expect(headline).toBeVisible();
-  const assumption = review.getByText("estimate if other holdings stay flat");
+  const assumption = review.getByText(/while cash stayed steady/);
   await expect(assumption).toBeInViewport({ ratio: 1 });
   await expect(review.getByText("30% drop", { exact: true })).toBeInViewport({ ratio: 1 });
   const [copy, chartStart, chartEnd] = await Promise.all([

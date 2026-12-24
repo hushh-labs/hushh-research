@@ -326,3 +326,11 @@ async def test_reapprove_standing_read_route_enforces_empty_body_and_active_pod(
     assert response.status_code == 200
     assert response.headers.get("cache-control") == "no-store"
     reapprove_mock.assert_awaited_once_with(_UID)
+
+
+def test_dead_standing_door_grant_cache_is_removed():
+    assert not hasattr(grant, "_STANDING_DOOR_GRANT_CACHE")
+    assert not hasattr(grant, "get_cached_standing_door_grants")
+    assert not hasattr(grant, "set_cached_standing_door_grants")
+    assert grant.invalidate_standing_door_grant_cache(_UID) is None
+    assert grant.invalidate_standing_door_grant_cache(None) is None

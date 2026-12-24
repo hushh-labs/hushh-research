@@ -528,6 +528,17 @@ export class ConnectionsService {
     return payload.items ?? [];
   }
 
+  static async listIncomingRequests(opts: {
+    idToken: string;
+  }): Promise<ConnectionRequest[]> {
+    const response = await ApiService.apiFetch(
+      "/api/one/connections/requests?direction=incoming",
+      { method: "GET", headers: authHeaders(opts.idToken) },
+    );
+    const payload = await jsonOrThrow<{ items: ConnectionRequest[] }>(response);
+    return payload.items ?? [];
+  }
+
   static async getScopeCatalog(opts: {
     idToken: string;
     counterpartUserId: string;

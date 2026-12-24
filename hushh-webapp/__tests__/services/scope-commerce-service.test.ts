@@ -78,7 +78,7 @@ describe("scope commerce review boundary", () => {
     const hint = { type: "commerce_return", ...marker };
     const send = (data: unknown) => {
       original.localStorage.setItem("one_commerce_popup_return_v1", JSON.stringify(data));
-      original.dispatchEvent(new StorageEvent("storage", { key: "one_commerce_popup_return_v1", newValue: JSON.stringify(data), storageArea: original.localStorage }));
+      original.dispatchEvent(new StorageEvent("storage", { key: "one_commerce_popup_return_v1", newValue: JSON.stringify(data) }));
     };
     send({ ...hint, attemptId: documentId });
     send({ ...hint, status: "paid" });

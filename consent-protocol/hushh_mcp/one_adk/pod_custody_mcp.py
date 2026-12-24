@@ -315,6 +315,34 @@ def _configuration_admission(
     return require_current
 
 
+async def private_turn_connectors(
+    device: list[dict],
+) -> tuple[list[dict], dict[str, Callable[[dict], None]]]:
+    """This turn's connectors. One that cannot be trusted is left out, never fatal."""
+    from hushh_mcp.services.external_mcp_client import ExternalMcpError  # noqa: PLC0415
+
+    if not await store.ensure_loaded():
+        # Without the full list of held logins, a device record cannot be told apart
+        # from one that claims a held login, so no connector joins this turn.
+        logger.warning("pod_custody_mcp.unreadable connectors_left_out=true")
+        return [], {}
+    custody = await custody_configurations()
+    try:
+        records = merge_turn_configurations(device, custody)
+    except RuntimeError:
+        logger.warning("pod_custody_mcp.unreadable connectors_left_out=true")
+        return [], {}
+    admissions: dict[str, Callable[[dict], None]] = {}
+    changed: set[str] = set()
+    for record in custody:
+        try:
+            admissions.update(custody_configuration_admissions([record]))
+        except (RuntimeError, ExternalMcpError):
+            changed.add(record["connectorId"])
+            logger.info("pod_custody_mcp.changed_during_start")
+    return [r for r in records if r["connectorId"] not in changed], admissions
+
+
 _TOKENS: Optional[CustodyMcpTokens] = None
 
 
@@ -331,4 +359,5 @@ __all__ = [
     "custody_connector_id",
     "custody_configuration_admissions",
     "merge_turn_configurations",
+    "private_turn_connectors",
 ]

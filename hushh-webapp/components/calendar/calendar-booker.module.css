@@ -1,0 +1,12 @@
+/*
+ * The guest pages use one scale: 16px for the page title, 14px for everything a guest reads or presses, 12px for
+ * hints. The app shell sets heading sizes from the foundation tokens with !important, so these pages lower the
+ * tokens here instead of fighting the rule. The same shell lifts muted 12px hints to its 13px helper size, so the
+ * helper token is set to 12px too.
+ */
+.scale {
+  --foundation-title1-size: 16px; --foundation-title1-line: 24px; --foundation-title1-weight: 600; --foundation-title1-tracking: 0;
+  --foundation-title2-size: 14px; --foundation-title2-line: 20px; --foundation-title2-weight: 600; --foundation-title2-tracking: 0;
+  --type-helper-text-size: 12px; --type-helper-text-line: 16px;
+  --foundation-title3-size: 14px; --foundation-title3-line: 20px; --foundation-title3-weight: 600; --foundation-title3-tracking: 0;
+}

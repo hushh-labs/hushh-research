@@ -23,14 +23,14 @@ export function draftStageLine(progress: DraftProgress | undefined, checking: bo
 
 export function MailDraftWait({ progress, checking = false, label = "Preparing your draft" }: { progress?: DraftProgress; checking?: boolean; label?: string }) {
   return (
-    <div className={ui.skeleton} role="group" aria-label={label}>
+    <div className={ui.skeleton} role="group" aria-label={label} aria-busy="true">
       {progress?.text ? (
         // The words as they arrive. Announced once, when the draft is ready, not word by word.
         <p className={ui.streamed} aria-live="off" data-testid="draft-words">{progress.text}</p>
       ) : (
         <><i /><i /><i /></>
       )}
-      <p className={ui.progress} role="status" data-stage={progress?.stage ?? "waiting"}>{draftStageLine(progress, checking)}</p>
+      <p className={ui.progress} role="status" data-stage={progress?.stage ?? "waiting"}>{!progress && !checking ? `${label}…` : draftStageLine(progress, checking)}</p>
     </div>
   );
 }

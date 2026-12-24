@@ -175,7 +175,7 @@ def get_individual_leaderboard(
             if viewer_user_id in current_owners
             else {}
         )
-    entries = [
+    raw_entries = [
         {
             "rank": row.rank,
             "handle": _handle_or_placeholder(handles, row.user_id),
@@ -186,6 +186,25 @@ def get_individual_leaderboard(
         }
         for row in rows
     ]
+    # Deduplicate duplicate accounts belonging to the same visible identity
+    # (for example, same display_name appearing multiple times in the snapshot)
+    # while always preserving anonymous rows and the viewer's own entry.
+    entries = []
+    seen_names: set[str] = set()
+    for entry in raw_entries:
+        norm_name = str(entry.get("display_name") or "").strip().lower()
+        handle = str(entry.get("handle") or "")
+        if norm_name and not entry["is_viewer"]:
+            dedupe_key = f"{norm_name}|{'' if handle == ANONYMOUS_PLACEHOLDER else handle}"
+            if dedupe_key in seen_names or (
+                handle == ANONYMOUS_PLACEHOLDER
+                and any(k.startswith(f"{norm_name}|") for k in seen_names)
+            ):
+                continue
+            seen_names.add(dedupe_key)
+        elif norm_name and entry["is_viewer"]:
+            seen_names.add(f"{norm_name}|{'' if handle == ANONYMOUS_PLACEHOLDER else handle}")
+        entries.append(entry)
     viewer = (
         {
             "rank": viewer_row.rank,

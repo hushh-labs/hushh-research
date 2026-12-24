@@ -1,0 +1,168 @@
+import { useState } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SegmentedPill } from "@hushh/morphy/ui/segmented-pill";
+
+vi.mock("@/lib/capacitor/app-haptics", () => ({ appHaptic: vi.fn() }));
+
+function Picker() {
+  const [value, setValue] = useState("Chat");
+  return (
+    <SegmentedPill
+      liquidGlide
+      ripple={false}
+      hapticFeedback={false}
+      options={["Chat", "Feed", "Connect"].map(label => ({ label, value: label }))}
+      value={value}
+      onValueChange={setValue}
+    />
+  );
+}
+
+function setup(reduced = false) {
+  vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
+  render(<Picker />);
+  const group = screen.getByRole("radiogroup");
+  const indicator = group.querySelector<HTMLElement>("[data-segment-indicator]")!;
+  const cancel = vi.fn();
+  const animate = vi.fn((_frames: Keyframe[]) => ({ cancel, currentTime: 10 }));
+  Object.defineProperty(indicator, "animate", { value: animate });
+  vi.spyOn(group, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 52));
+  function pointer(type: string, x: number, ms: number) {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x });
+    Object.assign(event, { pointerId: 1, pointerType: "touch", isPrimary: true });
+    Object.defineProperty(event, "timeStamp", { value: ms });
+    fireEvent(group, event);
+  }
+  return { indicator, animate, cancel, pointer };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("SegmentedPill liquid glide", () => {
+  it("retargets taps with the CSS press curve and no animation allocation or stretch", () => {
+    const { indicator, animate, pointer } = setup();
+    pointer("pointerdown", 155, 0);
+    pointer("pointermove", 157, 12);
+    pointer("pointerup", 157, 24);
+    expect(screen.getByRole("radiogroup").getBoundingClientRect).not.toHaveBeenCalled();
+    expect(indicator.className).toContain("motion-safe:[transition:transform_var(--morphy-spring-press-duration");
+    expect(indicator.className).toContain("var(--morphy-spring-press-ease");
+    for (const [index, name] of ["Feed", "Connect"].entries()) {
+      fireEvent.click(screen.getByRole("radio", { name }));
+      expect(indicator.style.transform).toBe(
+        `translate3d(calc(${(index + 1) * 100}% + var(--segment-drag-x, 0px)), 0, 0)`,
+      );
+    }
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("seeds the drag spring with release velocity and cancels it on the next tap", () => {
+    const { indicator, animate, cancel, pointer } = setup();
+    pointer("pointerdown", 54, 10);
+    pointer("pointermove", 134, 50);
+    expect(indicator.style.transition).toBe("none");
+    pointer("pointerup", 134, 60);
+    expect(screen.getByRole("radio", { name: "Feed" })).toHaveAttribute("aria-checked", "true");
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate.mock.calls[0]![0][0]!.transform).toContain("scale3d");
+    pointer("pointerdown", 254, 65);
+    pointer("pointerup", 254, 75);
+    fireEvent.click(screen.getByRole("radio", { name: "Connect" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(indicator.style.transition).toBe("");
+    expect(indicator.style.transform).toContain("200%");
+    expect(indicator.style.transform).not.toContain("scale3d");
+  });
+
+  it("snaps a cancelled drag back under reduced motion", () => {
+    const { indicator, animate, pointer } = setup(true);
+    expect(indicator.className).toContain("motion-reduce:transition-none");
+    pointer("pointerdown", 54, 10);
+    pointer("pointermove", 134, 50);
+    pointer("pointercancel", 134, 60);
+    expect(animate).not.toHaveBeenCalled();
+    expect(indicator.style.transition).toBe("");
+    expect(indicator.style.transform).toContain("calc(0%");
+  });
+});
+
+describe("SegmentedPill select on press", () => {
+  const FIRST = "Chat";
+
+  function setupPress(accepts: (value: string) => boolean = () => true) {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const changes: string[] = [];
+    function Bar() {
+      const [value, setValue] = useState(FIRST);
+      return (
+        <SegmentedPill
+          liquidGlide
+          ripple={false}
+          hapticFeedback={false}
+          selectOnPress={accepts}
+          options={[FIRST, "Feed", "Connect"].map(label => ({ label, value: label }))}
+          value={value}
+          onValueChange={next => {
+            changes.push(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    render(<Bar />);
+    vi.spyOn(screen.getByRole("radiogroup"), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 308, 52));
+    function send(type: string, name: string, { x = 155, y = 26, pointerType = "touch" } = {}) {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, detail: 1 });
+      Object.assign(event, { pointerId: 1, pointerType, isPrimary: true });
+      fireEvent(screen.getByRole("radio", { name }), event);
+    }
+    return { changes, send };
+  }
+
+  it("selects on touch-down, once, and leaves the matching click with nothing to do", () => {
+    const { changes, send } = setupPress();
+    send("pointerdown", "Feed");
+    expect(screen.getByRole("radio", { name: "Feed" })).toHaveAttribute("aria-checked", "true");
+    send("pointerup", "Feed");
+    send("click", "Feed");
+    expect(changes).toEqual(["Feed"]);
+    // A tap on the tab that is already open still reaches its owner once.
+    send("pointerdown", "Feed");
+    send("pointerup", "Feed");
+    send("click", "Feed");
+    expect(changes).toEqual(["Feed", "Feed"]);
+  });
+
+  it("puts the first selection back when the touch is taken over or lifted off the bar", () => {
+    const { changes, send } = setupPress();
+    send("pointerdown", "Feed");
+    send("pointercancel", "Feed");
+    expect(changes).toEqual(["Feed", FIRST]);
+    send("pointerdown", "Connect", { x: 254 });
+    send("pointerup", "Connect", { x: 254, y: -60 });
+    expect(changes).toEqual(["Feed", FIRST, "Connect", FIRST]);
+  });
+
+  it("lets a sideways scrub that began with a press choose its own release target", () => {
+    const { changes, send } = setupPress();
+    send("pointerdown", "Feed");
+    send("pointermove", "Feed", { x: 254 });
+    send("pointerup", "Feed", { x: 254 });
+    expect(changes).toEqual(["Feed", "Connect"]);
+  });
+
+  it("waits for the click with a mouse, a keyboard or an option its owner declines", () => {
+    const { changes, send } = setupPress(value => value !== "Connect");
+    send("pointerdown", "Feed", { pointerType: "mouse" });
+    send("pointerdown", "Connect", { x: 254 });
+    expect(changes).toEqual([]);
+    send("click", "Connect", { x: 254 });
+    fireEvent.click(screen.getByRole("radio", { name: "Feed" }));
+    expect(changes).toEqual(["Connect", "Feed"]);
+  });
+});

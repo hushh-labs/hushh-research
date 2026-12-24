@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import {
   SurfaceCard,
@@ -20,7 +21,7 @@ import {
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { parseTimestamp } from "@/lib/one-location/share-countdown";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
@@ -36,12 +37,14 @@ export type LocationChatActionRecovery = {
   id: string;
   label: string;
   variant?: "primary" | "secondary";
+  href?: string;
 };
 
 type DurationMode = "timed" | "until_stopped";
 
 type LocationChatActionDuration = {
   kind: "duration" | "extension";
+  label?: string;
   minutes?: number;
   options: readonly number[];
   allowUntilStopped?: boolean;
@@ -72,6 +75,7 @@ type LocationChatActionReceipt = {
   updatedAt?: string | null;
   actions?: readonly LocationChatActionRecovery[];
   canStop?: boolean;
+  stopLabel?: string;
 };
 
 export type LocationChatActionModel = {
@@ -152,7 +156,7 @@ function DurationOptions({ duration, value, disabled, onChange }: {
   }
   return (
     <div className="space-y-2">
-      <FormLabel as="p" id={labelId}>{duration.kind === "extension" ? "Extra time" : "Duration"}</FormLabel>
+      <FormLabel as="p" id={labelId}>{duration.label ?? (duration.kind === "extension" ? "Extra time" : "Duration")}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
         className="flex flex-wrap gap-2"
@@ -199,7 +203,7 @@ function RecipientOptions({ choices, label = "Choose a person", value, disabled,
       <FormLabel as="p" id={labelId}>{label}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
-        className="gap-2"
+        className={cn("gap-2", choices.length > 4 && "max-h-60 overflow-y-auto pr-1")}
         disabled={disabled}
         value={value}
         onValueChange={onChange}
@@ -331,7 +335,7 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
               className={BUTTON_CLASS}
               size="standard"
               variant={model.confirmTone}
-              disabled={busy || !hasChoice || !validDuration || !!model.error}
+              disabled={busy || !hasChoice || !validDuration}
               onClick={(event) => onConfirm({
                 choiceId: choiceId || undefined,
                 durationMinutes: untilStopped ? undefined : durationMinutes,
@@ -374,7 +378,8 @@ export function LocationChatActionCard({
   const updatedAt = isReceipt && parseTimestamp(model.updatedAt) !== null ? model.updatedAt : undefined;
   const actions = isReview ? undefined : model.actions;
   const stop = isReceipt && model.canStop ? onStop : undefined;
-  const showActions = !!(actions?.length && onRecover) || !!stop || (!isReview && !!onDismiss);
+  const hasActionLinks = Boolean(actions?.some((action) => Boolean(action.href)));
+  const showActions = !!(actions?.length && (onRecover || hasActionLinks)) || !!stop || (!isReview && !!onDismiss);
   const showFacts = !!model.facts?.length || endsAt !== undefined || !!updatedAt;
 
   return (
@@ -428,18 +433,34 @@ export function LocationChatActionCard({
             {onDismiss ? (
               <Button size="compact" variant="ghost" className={BUTTON_CLASS} disabled={busy} onClick={onDismiss}>Dismiss</Button>
             ) : null}
-            {stop ? <DeclineOrStopButton label="Stop sharing" busy={busy} onClick={stop} /> : null}
-            {onRecover && actions?.map((action) => (
-              <Button
-                key={action.id}
-                size={action.variant === "primary" ? "standard" : "compact"}
-                variant={action.variant === "primary" ? "default" : "secondary"}
-                className={BUTTON_CLASS}
-                disabled={busy}
-                onClick={(event) => onRecover(action.id, event)}
-              >
-                {action.label}
-              </Button>
+            {stop ? <DeclineOrStopButton label={isReceipt && model.stopLabel ? model.stopLabel : "Stop sharing"} busy={busy} onClick={stop} /> : null}
+            {actions?.map((action) => (
+              action.href ? (
+                <Button
+                  key={action.id}
+                  asChild
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                >
+                  {/^https?:\/\//i.test(action.href) ? (
+                    <a href={action.href} target="_blank" rel="noopener noreferrer">{action.label}</a>
+                  ) : (
+                    <Link href={action.href} prefetch={false}>{action.label}</Link>
+                  )}
+                </Button>
+              ) : onRecover ? (
+                <Button
+                  key={action.id}
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                  disabled={busy}
+                  onClick={(event) => onRecover(action.id, event)}
+                >
+                  {action.label}
+                </Button>
+              ) : null
             ))}
           </div>
         ) : null}

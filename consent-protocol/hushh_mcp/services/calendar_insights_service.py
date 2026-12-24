@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,10 @@ class WorkingHoursConfig(BaseModel):
         return self
 
 
+_CALENDAR_READ_CONCURRENCY = 6
+_READABLE_ROLES = frozenset({"owner", "writer", "reader", "writerWithoutPrivateAccess"})
+
+
 def _occurrence_id(event):
     return hashlib.sha256(json.dumps(occurrence_key(event), sort_keys=True).encode()).hexdigest()
 
@@ -50,13 +55,15 @@ def _grant_id(binding):
 
 
 class CalendarInsightsService:
-    def __init__(self, schedule=None, *, account_id="default"):
+    def __init__(self, schedule=None, *, account_id="default", read_grant=None):
         self.schedule = schedule or get_calendar_schedule_service()
         self.calendar = self.schedule.calendar
         self.account_id = account_id
+        self._read_grant = read_grant
 
     async def grant(self, user_id):
-        identity = await self.calendar.connections.read_calendar_grant_identity(user_id=user_id)
+        read = self._read_grant or self.calendar.connections.read_calendar_grant_identity
+        identity = await read(user_id=user_id)
         if not identity or identity.account_id != self.account_id:
             raise GoogleConnectionError("Reconnect the selected Calendar account.", status_code=403)
         return identity
@@ -65,33 +72,38 @@ class CalendarInsightsService:
         summary = event if summarized else self.calendar._event_summary(event)
         return _occurrence_id({**summary, "calendar_id": calendar_id})
 
-    async def events(self, *, user_id, start, end):
+    async def events(self, *, user_id, start, end, canonical_primary=False):
         binding = await self.schedule._read_binding(user_id)
         calendars = await self.schedule._included_calendars(user_id, binding=binding)
-        events, complete = [], True
-        for source in calendars:
-            if source.get("access_role") not in {
-                "owner",
-                "writer",
-                "reader",
-                "writerWithoutPrivateAccess",
-            }:
-                complete = False
-                continue
-            token, seen = None, set()
+        gate = asyncio.Semaphore(_CALENDAR_READ_CONCURRENCY)
+
+        async def read_calendar(source):
+            """Read one calendar's pages in order; calendars themselves run together."""
+            if source.get("access_role") not in _READABLE_ROLES:
+                return [], False
+            found, token, seen = [], None, set()
             for _ in range(20):
-                page = await self.calendar.list_events(
-                    user_id=user_id,
-                    start_at=start.isoformat(),
-                    end_at=end.isoformat(),
-                    calendar_id=source["id"],
-                    max_results=250,
-                    page_token=token,
-                    expected_binding=binding,
-                )
-                events.extend(
+                try:
+                    async with gate:
+                        page = await self.calendar.list_events(
+                            user_id=user_id,
+                            start_at=start.isoformat(),
+                            end_at=end.isoformat(),
+                            calendar_id=source["id"],
+                            max_results=250,
+                            page_token=token,
+                            expected_binding=binding,
+                        )
+                except GoogleConnectionError:
+                    return found, False
+                found.extend(
                     {
                         **event,
+                        **(
+                            {"calendar_id": "primary"}
+                            if canonical_primary and source.get("primary")
+                            else {}
+                        ),
                         "availability_default_included": source.get(
                             "availability_default_included", True
                         ),
@@ -100,16 +112,17 @@ class CalendarInsightsService:
                 )
                 token = page.get("next_page_token")
                 if not token:
-                    if page.get("truncated"):
-                        complete = False
-                    break
+                    return found, not page.get("truncated")
                 if token in seen:
-                    raise GoogleConnectionError(
-                        "Calendar pagination changed. Refresh Insights.", status_code=502
-                    )
+                    return found, False
                 seen.add(token)
-            else:
-                complete = False
+            return found, False
+
+        # Calendars are independent reads, so wall time is the slowest calendar
+        # rather than the sum of all of them. Order stays the calendar order.
+        reads = await asyncio.gather(*(read_calendar(source) for source in calendars))
+        events = [event for found, _ in reads for event in found]
+        complete = all(ok for _, ok in reads)
         await self.calendar._check_read_binding(user_id, binding)
         # A shared invitation can appear on multiple included calendars.
         # Provider iCalUID plus occurrence identity is authoritative; titles are not.

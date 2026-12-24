@@ -25,7 +25,7 @@ test.beforeAll(async () => {
       // This fixture mounts AgentConnectionsDrawer with a real, synthetic sidebar.
       resolve: { alias: [
         { find: "@/lib/agent/use-chat-history-search", replacement: path.join(root, "e2e/fixtures/history-motion-search.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: {

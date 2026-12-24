@@ -131,6 +131,8 @@ def _email_result(task: A2ATask, out: dict) -> SpecialistTurnResult:
             if structured.status == "ok" and isinstance(out.get("brief"), dict)
             else None
         ),
+        mail_cards=(out.get("cards") or None) if structured.status == "ok" else None,
+        reading_is_all=structured.status == "ok" and out.get("reading_is_all") is True,
     )
 
 

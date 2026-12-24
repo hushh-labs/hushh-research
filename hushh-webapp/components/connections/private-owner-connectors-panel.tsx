@@ -19,8 +19,9 @@ import type { ConnectorsPanelPresentation, ConnectorDetailPresentation } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
-import { connectorAccessPurpose, googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
+import { connectorAccessPurpose, googleAccountAccessLabel, RECONNECT_NEEDED } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
+import { COMPACT_TOUCH_REACH, ROW_TOUCH_REACH } from "@/lib/ui/touch-reach";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
 export function PrivateOwnerConnectorsPanel(props: {
@@ -38,7 +39,9 @@ export function PrivateOwnerConnectorsPanel(props: {
   const [localSelection, setSelection] = useState<string | null>(null);
   const [refreshingGoogle, setRefreshingGoogle] = useState(false);
   const drawerScrollRef = useRef<HTMLDivElement | null>(null);
-  const selected = props.activeConnector !== undefined ? props.activeConnector : localSelection;
+  const requested = props.activeConnector !== undefined ? props.activeConnector : localSelection;
+  // Drive cards, the feed and older links name the catalog id; this panel lists it as "drive".
+  const selected = requested === "google_drive" ? "drive" : requested;
   useEffect(() => {
     if (props.surface === "profile" || !selected) return;
     drawerScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
@@ -60,12 +63,30 @@ export function PrivateOwnerConnectorsPanel(props: {
     const showGoogleRefresh = Boolean(
       entry &&
         (entry.connected ||
-          entry.status === "Sign in again" ||
+          entry.status === RECONNECT_NEEDED ||
           entry.status === "Your agent could not verify this connection" ||
           google.handoff),
     );
     const entryAccounts = entry?.accounts ?? (entry?.connector === "gmail" ? google.mailAccounts : []);
     const showGoogleAccounts = Boolean(entry && entryAccounts.length > 0);
+    // Permissions carry their own Allow changes control, beside what it unlocks.
+    const allowChangesInPermissions = Boolean(entry?.allowChanges && entry.permissions.length > 0);
+    const googleRefresh = showGoogleRefresh ? (
+      <ShellActionSurface
+        type="button"
+        data-connector-action="refresh"
+        aria-label="Refresh connection"
+        title="Refresh connection"
+        disabled={disabled || refreshingGoogle}
+        onClick={triggerGoogleRefresh}
+        className="size-9 text-[color:var(--app-secondary-label)] hover:text-foreground disabled:opacity-50"
+      >
+        <RefreshCw
+          className={refreshingGoogle ? "size-4 animate-spin" : "size-4"}
+          aria-hidden="true"
+        />
+      </ShellActionSurface>
+    ) : null;
     const webDetailBody = entry ? (
       <section className="space-y-4" data-connector-detail={entry.connector} data-testid={`private-connector-detail-${entry.connector}`}>
         {google.confirmation && <ConnectorConfirm target={google.confirmation} busy={google.confirmation.busy}
@@ -95,6 +116,8 @@ export function PrivateOwnerConnectorsPanel(props: {
         {showGoogleAccounts && entry ? (
           <SettingsGroup
             title="Connected accounts"
+            titleAction={googleRefresh}
+            headingClassName="items-center"
             separatorInset
             testId={entry.connector === "gmail" ? "private-gmail-accounts-group" : `private-${entry.connector}-accounts-group`}
           >
@@ -109,10 +132,21 @@ export function PrivateOwnerConnectorsPanel(props: {
                   description={accountStatus}
                   textOverflow="truncate"
                   trailing={
-                    account.custody === "hub" ? undefined : account.status === "needs_reauth" ? (
+                    account.custody === "hub" ? (
                       <Button
                         variant="outline"
                         size="row"
+                        className={ROW_TOUCH_REACH}
+                        disabled={disabled}
+                        onClick={() => void google.run(entry.connector, false)}
+                      >
+                        {google.busy === entry.connector ? "Working…" : "Reconnect"}
+                      </Button>
+                    ) : account.status === "needs_reauth" ? (
+                      <Button
+                        variant="outline"
+                        size="row"
+                        className={ROW_TOUCH_REACH}
                         disabled={disabled}
                         onClick={() => void (google.reconnectConnectorAccount ? google.reconnectConnectorAccount(entry.connector, account) : google.reconnectMailAccount(account))}
                       >
@@ -122,6 +156,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                       <Button
                         variant="outline"
                         size="row"
+                        className={ROW_TOUCH_REACH}
                         disabled={disabled}
                         aria-label={`Disconnect ${account.email || `${entry.label} account`}`}
                         onClick={() => google.requestDisconnect(entry.connector, account)}
@@ -135,12 +170,14 @@ export function PrivateOwnerConnectorsPanel(props: {
             })}
           </SettingsGroup>
         ) : null}
-        {entry.permissions.length > 0 && <CalendarPermissionList permissions={entry.permissions} />}
+        {entry.permissions.length > 0 && <CalendarPermissionList permissions={entry.permissions}
+          allowChanges={entry.allowChanges ? { disabled, run: () => void google.run(entry.connector, false) } : undefined} />}
         <div className="flex flex-wrap items-center gap-2" data-connector-action-bar="true">
           {entry.canAddAccount ? (
             <Button
               variant="default"
               size="compact"
+              className={COMPACT_TOUCH_REACH}
               data-testid={entry.connector === "gmail" ? "private-gmail-add-account" : `private-${entry.connector}-add-account`}
               data-connector-action="add-account"
               disabled={disabled}
@@ -149,41 +186,37 @@ export function PrivateOwnerConnectorsPanel(props: {
               {google.busy === entry.connector ? "Working…" : "Add another account"}
             </Button>
           ) : null}
-          {entry.allowChanges ? (
-            <Button variant={entry.canAddAccount ? "outline" : "default"} size="compact" data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
+          {entry.allowChanges && !allowChangesInPermissions ? (
+            <Button variant={entry.canAddAccount ? "outline" : "default"} size="compact" className={COMPACT_TOUCH_REACH} data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
               Allow changes
             </Button>
           ) : null}
-          {!entry.canConnect && !entry.canDisconnect ? null : (
+          {/* Each connected account has its own Disconnect above. */}
+          {!entry.connected && entry.canConnect ? (
             <Button
-              variant={entry.connected ? "outline" : "default"}
+              variant="default"
               size="compact"
-              data-connector-action={entry.connected ? "destructive" : "primary"}
+              className={COMPACT_TOUCH_REACH}
+              data-connector-action="primary"
               disabled={disabled}
-              onClick={() => void google.run(entry.connector, entry.connected)}
+              onClick={() => void google.run(entry.connector, false)}
             >
-              {google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect"}
+              {google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect"}
             </Button>
-          )}
-          {showGoogleRefresh ? (
-            <ShellActionSurface
-              type="button"
-              data-connector-action="refresh"
-              aria-label="Refresh connection"
-              title="Refresh connection"
-              disabled={disabled || refreshingGoogle}
-              onClick={triggerGoogleRefresh}
-              className="size-9 text-[color:var(--app-secondary-label)] hover:text-foreground disabled:opacity-50"
-            >
-              <RefreshCw
-                className={refreshingGoogle ? "size-4 animate-spin" : "size-4"}
-                aria-hidden="true"
-              />
-            </ShellActionSurface>
           ) : null}
+          {showGoogleAccounts ? null : googleRefresh}
         </div>
         {google.handoff ? <GoogleConnectorPhoneHandoff handoff={google.handoff} /> : null}
-        {google.message ? <p role="status" className="text-xs text-muted-foreground">{google.message}</p> : null}
+        {google.message ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="text-xs text-muted-foreground">{google.message}</p>
+            {google.retrySignIn ? (
+              <Button variant="outline" size="compact" className={COMPACT_TOUCH_REACH} data-connector-action="retry" disabled={disabled} onClick={google.retrySignIn}>
+                Try again
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     ) : selected === "plaid" ? (
       <section className="space-y-4" data-connector-detail="plaid" data-testid="private-connector-detail-plaid">
@@ -283,7 +316,15 @@ export function PrivateOwnerConnectorsPanel(props: {
           key: account.accountId,
           email: account.email || "Google account",
           status: accountStatus,
-          primaryAction: account.custody === "hub" ? undefined : account.status === "needs_reauth"
+          primaryAction: account.custody === "hub"
+            ? {
+                label: google.busy === entry.connector ? "Working…" : "Reconnect",
+                disabled,
+                run: () => {
+                  void google.run(entry.connector, false);
+                },
+              }
+            : account.status === "needs_reauth"
             ? {
                 label: accountBusy ? "Working…" : "Reconnect",
                 disabled,
@@ -309,10 +350,11 @@ export function PrivateOwnerConnectorsPanel(props: {
       busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,
       actions: [
+        ...(google.retrySignIn ? [{ label: "Try again", disabled, run: google.retrySignIn }] : []),
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        ...(!entry.canConnect && !entry.canDisconnect ? [] : [{ label: google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect", disabled,
-          destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } }]),
+        ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working…" : entry.status === RECONNECT_NEEDED ? "Reconnect" : "Connect", disabled,
+          run: () => { void google.run(entry.connector, false); } }] : []),
         { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],

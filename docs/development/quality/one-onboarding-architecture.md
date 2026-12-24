@@ -129,7 +129,7 @@ create the first vault. Vault keys and owner tokens remain in memory only.
 flowchart TD
   Hub["/one/setup (hub)<br/>tiles + live status<br/>Continue → optional memory import → Finish setup"]
   Placement["/one/setup/cloud<br/>verify hosting first"]
-  Sandbox["Hussh Confidential Sandbox<br/>isolated single-owner pod (ace)"]
+  Sandbox["Hussh Private Sandbox<br/>isolated single-owner pod (ace)"]
   Byoc["BYOC<br/>owner's Google Cloud or Azure pod"]
   Hosted["Hussh Pods<br/>legacy hosted adapter; new assignments gated"]
   Connections["AI access inside the cloud wizard<br/>save verified provider and credential"]
@@ -321,8 +321,12 @@ The One root resolves completion from one durable authority plus local mirrors:
 4. **Legacy Preferences + localStorage** (`PreVaultOnboardingService`) —
    compatibility-read and post-encrypted-receipt cleanup only; fresh setup
    values are never written there.
-5. **Session hint** (`sessionStorage`) — per-tab fast-path cache only; never
-   authoritative or sensitive.
+5. **Session hint** (`sessionStorage`): per-tab fast-path cache only; never
+   authoritative or sensitive. On the web, the setup resume record
+   (`hushh_setup_resume_v1`) keeps the chosen agent name and current step for
+   30 minutes so a full-page sign-in redirect returns to the same step. It is
+   bound to the signed-in owner and removed when setup finishes or on sign-out.
+   Style notes, connected apps, tokens and keys are never written to it.
 
 The encrypted Kai profile describes Finance preferences. It does not resolve root
 setup and does not prove Finance reached its portfolio-source and terminal finish.

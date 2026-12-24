@@ -56,7 +56,7 @@ PURPOSE = "ai_selection"
 HKDF_INFO = b"hussh/ai-selection/v1"
 MAX_API_KEY_CHARS = 512
 #: The providers this agent can run a person's turns on with their own key.
-SUPPORTED_PROVIDERS: tuple[str, ...] = ("gemini", "openai")
+SUPPORTED_PROVIDERS: tuple[str, ...] = ("gemini", "openai", "anthropic")
 GEMINI_TRANSPORTS = frozenset({"developer_api", "vertex_api_key"})
 
 STALE_SELECTION = "STALE_SELECTION"
@@ -162,7 +162,9 @@ def _parse_plaintext(raw: bytes) -> dict[str, Any]:
     endpoint = _optional_text(body.get("azureEndpoint"), limit=256)
     if endpoint:
         raise AiSelectionRefused(BAD_ENVELOPE)
-    if provider == "openai" and (transport not in {None, "developer_api"} or project or location):
+    if provider in {"openai", "anthropic"} and (
+        transport not in {None, "developer_api"} or project or location
+    ):
         raise AiSelectionRefused(BAD_ENVELOPE)
     if transport is not None and transport not in GEMINI_TRANSPORTS:
         raise AiSelectionRefused(BAD_ENVELOPE)

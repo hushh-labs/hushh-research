@@ -729,6 +729,19 @@ class ExactUatAttemptTest(unittest.TestCase):
                 with self.assertRaises(subject.Refused):
                     subject.verify_attempt(api, candidate, base, 123, 1)
             native["conclusion"] = original
+        # Runs that predate the Linux iOS web export passed above without it.
+        # Where the job exists, it counts like any other native lane.
+        export = {**next(job for job in jobs if job["name"] == "iOS Native (Xcode)"),
+                  "name": subject.IOS_WEB_EXPORT_JOB}
+        jobs.append(export)
+        for conclusion in ("success", "skipped"):
+            export["conclusion"] = conclusion
+            subject.verify_attempt(api, candidate, base, 123, 1)
+        for conclusion in ("failure", "cancelled"):
+            export["conclusion"] = conclusion
+            with self.assertRaises(subject.Refused):
+                subject.verify_attempt(api, candidate, base, 123, 1)
+        jobs.remove(export)
         self._assert_clock_anomaly_requires_single_run(api, candidate, base, run, runs)
         with self.assertRaises(subject.Refused):
             subject.verify_attempt(api, candidate, "d" * 40, 123, 1)

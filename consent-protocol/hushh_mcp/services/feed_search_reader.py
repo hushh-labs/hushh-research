@@ -1,6 +1,7 @@
 """Read-only ranked search over the existing grouped Feed authority."""
 
 import json
+import weakref
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,36 @@ from hushh_mcp.services.feed_search_query import search_sql, suggestion_sql
 
 if TYPE_CHECKING:
     from hushh_mcp.services.feed_activity_reader import FeedActivityReader
+
+
+_LABEL_COLLATION_CACHE: weakref.WeakKeyDictionary[Any, str | None] = weakref.WeakKeyDictionary()
+
+
+def _resolve_label_collation(db: Any) -> str | None:
+    """Use Postgres 17's pg_c_utf8 only when the connected server provides it."""
+    try:
+        if db in _LABEL_COLLATION_CACHE:
+            return _LABEL_COLLATION_CACHE[db]
+    except TypeError:
+        pass
+    collation: str | None = None
+    try:
+        rows = (
+            db.execute_raw(
+                "SELECT 1 FROM pg_collation WHERE collname = 'pg_c_utf8' LIMIT 1",
+                {},
+            ).data
+            or []
+        )
+        if rows:
+            collation = "pg_c_utf8"
+    except Exception:
+        collation = None
+    try:
+        _LABEL_COLLATION_CACHE[db] = collation
+    except TypeError:
+        pass
+    return collation
 
 
 def search_history(
@@ -43,7 +74,7 @@ def search_history(
         "from_at": from_at,
         "before_at": before_at,
     }
-    if query.strip() and not values["query"]:
+    if (query.strip() and not values["query"]) or (person.strip() and not values["person"]):
         return {"items": [], "next_cursor": None, "top_hit": None, "suggestion": None}
     key = criteria_key(user_id, values)
     boundary = decode_cursor(cursor, key)
@@ -79,9 +110,15 @@ def search_history(
         "after_time": boundary["at"] if boundary else None,
         "after_id": boundary["id"] if boundary else None,
     }
+    label_collation = _resolve_label_collation(reader._db)
     result = (
         reader._db.execute_raw(
-            search_sql(reader._cte, person_filtered=bool(person_ref)), params
+            search_sql(
+                reader._cte,
+                person_filtered=bool(person_ref),
+                label_collation=label_collation,
+            ),
+            params,
         ).data
         or []
     )

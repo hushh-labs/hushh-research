@@ -3,11 +3,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "@/components/icons";
 
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
 import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import {
@@ -220,7 +220,9 @@ export function WalletCardSetup({
               value: option.value,
               label: option.label,
             }))}
-            className="min-h-11 w-full"
+            size="sm"
+            className="w-full"
+            labelClassName="text-[13px] font-medium"
             mobileColumns={2}
           />
           <div data-wallet-grid-item="selected-contact-input">
@@ -298,7 +300,7 @@ export function WalletCardSetup({
       <div className="space-y-2 pt-1" data-wallet-grid-item="actions">
         <Button
           type="submit"
-          className={`${presentationStyles.profilePrimary} min-h-[52px] w-full rounded-2xl`}
+          className={`${presentationStyles.profilePrimary} min-h-[50px] w-full rounded-2xl`}
           loading={saving}
           disabled={saving}
         >

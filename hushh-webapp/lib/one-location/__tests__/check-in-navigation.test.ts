@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCheckInHrefFromYourMap } from "@/lib/one-location/check-in-navigation";
+import { buildCheckInHrefFromYourMap, checkInReturnHref } from "@/lib/one-location/check-in-navigation";
 
 describe("buildCheckInHrefFromYourMap", () => {
   it("names the check-in route directly", () => {
     expect(buildCheckInHrefFromYourMap(new URLSearchParams())).toBe(
-      "/one/location/check-in",
+      "/one/location/check-in?from=map",
     );
   });
 
@@ -14,7 +14,7 @@ describe("buildCheckInHrefFromYourMap", () => {
       new URLSearchParams("demo=people"),
     );
 
-    expect(href).toBe("/one/location/check-in?demo=people");
+    expect(href).toBe("/one/location/check-in?demo=people&from=map");
   });
 
   it("drops a legacy action param instead of carrying it onto the route", () => {
@@ -24,12 +24,12 @@ describe("buildCheckInHrefFromYourMap", () => {
       new URLSearchParams("action=check-in"),
     );
 
-    expect(href).toBe("/one/location/check-in");
+    expect(href).toBe("/one/location/check-in?from=map");
   });
 
-  it("leaves no trailing '?' when dropping the only param", () => {
-    expect(
-      buildCheckInHrefFromYourMap(new URLSearchParams("action=check-in")),
-    ).not.toContain("?");
+  it("returns to the originating map with its query or defaults to the Location hub", () => {
+    expect(checkInReturnHref(new URLSearchParams("demo=people&from=map"))).toBe("/one/location/map?demo=people");
+    expect(checkInReturnHref(new URLSearchParams("from=/anything"))).toBe("/one/location");
+    expect(checkInReturnHref(new URLSearchParams("from=map"))).toBe("/one/location/map");
   });
 });

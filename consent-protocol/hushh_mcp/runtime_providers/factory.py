@@ -152,7 +152,7 @@ def model_family_operational_hint(model_name: str | None) -> str:
     normalized = str(model_name or "").strip().lower()
     if not normalized:
         return ""
-    if "gemini-4" in normalized or "hydrogen" in normalized:
+    if "gemini-4" in normalized or "hydrogen" in normalized or "helium" in normalized:
         return (
             "Batch independent read tool calls together in one turn, avoid repeating "
             "identical failing calls, and deliver complete synthesis for every requested part."

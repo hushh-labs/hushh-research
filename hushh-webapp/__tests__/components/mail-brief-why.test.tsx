@@ -59,6 +59,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the evidence", () => {
+  it("shows one quote for repeats on the same day and keeps other sources accessible", async () => {
+    const proof = target().evidence[0]!;
+    mount(target({ evidence: [
+      proof, proof, { ...proof, sourceId: sid("two"), quote: "  " + QUOTE },
+      { ...proof, sourceId: sid("three") }, { ...proof, on: "2026-11-17" },
+      { ...proof, from: "Ben" }, { ...proof, quote: "I need another day." },
+    ] }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(screen.getByText("2 more copies"));
+    client.openMailMessage.mockResolvedValue(opened({ sourceId: sid("three") }));
+    fireEvent.click(screen.getByRole("button", { name: "View copy 3" }));
+    expect(await screen.findByTestId("brief-message")).toBeVisible();
+    expect(JSON.stringify(client.openMailMessage.mock.calls)).toContain(sid("three"));
+  });
+
   it("lists the reason and each message behind the card, in the owner's own words", () => {
     mount();
 

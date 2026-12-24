@@ -15,6 +15,10 @@ Contract:
   without decrypting it.
 * **Bounded.** Ids are length-capped and charset-checked; a conversation keeps at
   most ``MAX_RATINGS_PER_CONVERSATION`` ratings on read.
+* **Restart reads only the tail.** A sealed, owner-bound checkpoint
+  (``CHECKPOINT_KEY``) holds the folded ratings and a verified cursor; a new
+  process folds only newer records from that exact anchor. A missing or invalid
+  checkpoint means one full verified fold. Erasure closes the slot.
 * **Reads fail open.** An opinion about a turn is not part of the turn, so a read
   failure returns no ratings rather than stopping a conversation from loading.
 """
@@ -31,6 +35,7 @@ from hushh_mcp.services.message_feedback_service import (
     VALID_REPORT_REASONS,
     MessageFeedbackError,
 )
+from hushh_mcp.services.pod_fold_checkpoint import FEEDBACK_KEY as CHECKPOINT_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +46,58 @@ _FEEDBACK_PROJECTIONS: dict[tuple[int, str, str], "_PodFeedbackProjection"] = {}
 _MAX_PROJECTIONS = 16
 
 
+# CHECKPOINT_KEY: sealed restart checkpoint for the ratings fold. Older
+# releases never read it, and erasure closes it.
+CHECKPOINT_INTERVAL = 64
+_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
+_MAX_CHECKPOINT_CONVERSATIONS = 20_000
+
+
+def _decode_checkpoint(state: Any, cursor: Any) -> dict[str, dict[str, str]]:
+    """Strict: any surprise discards the checkpoint for a full verified fold."""
+    if not isinstance(state, list) or len(state) > _MAX_CHECKPOINT_CONVERSATIONS:
+        raise ValueError("ratings")
+    out: dict[str, dict[str, str]] = {}
+    for item in state:
+        if not isinstance(item, list) or len(item) != 2:
+            raise ValueError("conversation")
+        conv, pairs = item
+        if (
+            not isinstance(conv, str)
+            or not _ID.fullmatch(conv)
+            or conv in out
+            or not isinstance(pairs, list)
+            or len(pairs) > MAX_RATINGS_PER_CONVERSATION
+        ):
+            raise ValueError("conversation")
+        ratings: dict[str, str] = {}
+        for pair in pairs:
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or not isinstance(pair[0], str)
+                or not _ID.fullmatch(pair[0])
+                or pair[0] in ratings
+                or pair[1] not in VALID_RATINGS
+            ):
+                raise ValueError("rating")
+            ratings[pair[0]] = pair[1]
+        out[conv] = ratings
+    return out
+
+
+def _encode_checkpoint(ratings: dict[str, dict[str, str]]) -> list:
+    # Pairs keep newest-wins order; the sealed JSON sorts object keys.
+    return [[conv, [[m, r] for m, r in rows.items()]] for conv, rows in ratings.items()]
+
+
 class _PodFeedbackProjection:
-    """Incremental feedback fold anchored to the pod commit log's verified cursor."""
+    """Incremental feedback fold anchored to the pod commit log's verified cursor.
+
+    The first read in a process starts from the sealed checkpoint, so only records
+    newer than it are downloaded. Without a usable checkpoint it folds the full
+    verified log once and saves one.
+    """
 
     def __init__(self, *, log: Any, owner: str, hushh_id: str) -> None:
         self._log = log
@@ -51,9 +106,53 @@ class _PodFeedbackProjection:
         self._cursor: Any = None
         self._ratings_by_conversation: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
+        self._loaded = False
+        self._generation: Any = None
+        self._saved_seq = 0
+
+    async def _load(self) -> None:
+        from hushh_mcp.services import pod_fold_checkpoint
+
+        loaded = await pod_fold_checkpoint.load(
+            self._log,
+            key=CHECKPOINT_KEY,
+            owner=self._owner,
+            hushh_id=self._hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_decode_checkpoint,
+        )
+        self._generation = loaded.generation
+        if loaded.cursor is not None:
+            self._cursor, self._ratings_by_conversation = loaded.cursor, loaded.state
+            self._saved_seq = loaded.cursor.seq
+        self._loaded = True
+
+    async def _save(self, cursor: Any) -> None:
+        from hushh_mcp.services import pod_fold_checkpoint
+
+        written = await pod_fold_checkpoint.save(
+            self._log,
+            key=CHECKPOINT_KEY,
+            owner=self._owner,
+            hushh_id=self._hushh_id,
+            cursor=cursor,
+            state=_encode_checkpoint(self._ratings_by_conversation),
+            generation=self._generation,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+        )
+        if written is None:
+            # Lost the CAS to another process, or over budget: keep the slot as it
+            # is and stop writing from this process. Reads stay correct either way.
+            self._generation = None
+            return
+        self._generation, self._saved_seq = written, cursor.seq
 
     async def ratings_for(self, conversation: str) -> dict[str, str]:
         async with self._lock:
+            if not self._loaded and callable(
+                getattr(getattr(self._log, "_store", None), "put_if_generation", None)
+            ):
+                await self._load()
             tail: list[dict[str, Any]] = []
 
             def visit(record: dict[str, Any]) -> None:
@@ -87,6 +186,14 @@ class _PodFeedbackProjection:
                 while len(ratings) > MAX_RATINGS_PER_CONVERSATION:
                     ratings.pop(next(iter(ratings)))
             self._cursor = next_cursor
+            if (
+                next_cursor is not None
+                and self._generation is not None
+                and (
+                    self._saved_seq == 0 or next_cursor.seq - self._saved_seq >= CHECKPOINT_INTERVAL
+                )
+            ):
+                await self._save(next_cursor)
             return dict(self._ratings_by_conversation.get(conversation) or {})
 
 
@@ -224,6 +331,7 @@ async def read_feedback(log: Any, *, owner: str, hushh_id: str, conversation: st
 
 
 __all__ = [
+    "CHECKPOINT_KEY",
     "MAX_RATINGS_PER_CONVERSATION",
     "POD_FEEDBACK_KIND",
     "conversation_exists",

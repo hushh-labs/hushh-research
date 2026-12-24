@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { FinanceSharingPreview } from "@/components/kai/sharing/finance-sharing-preview";
+import { FinanceSharingPreview } from "@/components/finance/sharing/finance-sharing-preview";
 import type { FinanceProjection } from "@/lib/finance-sharing/contract";
 
 afterEach(cleanup);

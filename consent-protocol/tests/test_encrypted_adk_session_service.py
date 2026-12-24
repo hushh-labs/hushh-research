@@ -103,6 +103,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
     )
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -223,6 +224,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
 
     owner_without_turn_runtime = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -1557,12 +1559,19 @@ def test_stm_uses_documented_model_window_and_calibrates_whole_request():
 
     from hushh_mcp.one_adk import chat_memory as stm
 
-    assert stm.context_budget("gemini-3.8-flash").context == 1048576
+    assert stm.context_budget("gemini-4-hydrogen").context == 1048576
+    # Helium's limits (Orchestrator-supplied, Vertex model card) replace the 8,192 fallback.
+    helium = stm.context_budget("gemini-helium")
+    assert (helium.context, helium.output, helium.kind) == (
+        1048576,
+        65536,
+        "provider_documentation",
+    )
     assert stm.context_budget("gpt-5.1").context == 400000
     assert stm.context_budget("gpt-6-luna").context == 1050000
     assert stm.context_budget("unknown-local").kind == "unknown_model_fallback"
     request = LlmRequest(
-        model="gemini-3.8-flash",
+        model="gemini-4-hydrogen",
         contents=[types.Content(role="user", parts=[types.Part(text="a message")])],
     )
     state = {stm._CALIBRATION_KEY: {"model": request.model, "bytes": 10000, "tokens": 3000}}
@@ -1606,7 +1615,7 @@ async def test_legacy_secondary_needs_unique_main_in_current_owner_snapshot(tmp_
 
     await seed("legacy", {"hussh:thread_title": "One"})
     await seed("foreign", {MAIN_CHAT: True}, "puppy")
-    owner = SimpleNamespace(owner="owner", sessions=service)
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
     assert main_chat_role(await service.get_session(**scope, session_id="legacy")) is None
     with pytest.raises(HTTPException):
         await pod_agent_chat.delete("legacy", owner)
@@ -1659,7 +1668,6 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
     from hushh_mcp.one_adk.pod_adk_session_repository import (
         PodAdkSessionProjection,
         PodAdkSessionRepository,
-        PodAdkSessionUnavailable,
     )
     from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
@@ -1680,21 +1688,28 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
         client.request_main_chat(user_id="owner", session_id=name)
         return await client.create_session(**scope, session_id=name)
 
-    results = await asyncio.gather(claim("a"), claim("b"), return_exceptions=True)
-    assert sum(isinstance(result, PodAdkSessionUnavailable) for result in results) == 1
-    main = next(result for result in results if isinstance(result, Session))
+    # Both devices converge onto the one winning canonical Main chat without spawning
+    # an orphaned secondary chat.
+    results = await asyncio.gather(claim("a"), claim("b"))
+    assert [result.state[key] for result in results] == [True, True]
+    assert len({result.id for result in results}) == 1
+    main = results[0]
     service = device()
     side = await service.create_session(
         **scope, session_id="c", state={"hussh:thread_title": "One"}
     )
     again = await claim(side.id)
+    assert again.id == "c"
     assert again.state[key] is False
     for target in (main, side):
         await service.append_event(
             target, Event(author="user", actions=EventActions(state_delta={key: target is side}))
         )
     reopened = await device().list_sessions(**scope)
-    assert {row.id: row.state[key] for row in reopened.sessions} == {main.id: True, "c": False}
+    assert {row.id: row.state[key] for row in reopened.sessions} == {
+        main.id: True,
+        "c": False,
+    }
 
 
 @pytest.mark.asyncio
@@ -1860,3 +1875,629 @@ async def test_puppy_completed_pairs_reopen_on_another_device_and_never_rebase(t
         "cloud": "private",
         "hussh:is_main_chat": False,
     }
+
+
+async def test_pod_rename_refuses_unverified_replace_and_stale_undo(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.encrypted_session_service import (
+        ConversationTitleConflict,
+        title_revision,
+    )
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+        SessionRows,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"x" * 32, owner_id="pod")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="pod", log=log)
+    repository = PodAdkSessionRepository(projection=projection, require_access=AsyncMock())
+    service = EncryptedAdkSessionService(static_chat_cipher(), repository=repository)
+    scope = dict(app_name="hussh_one", user_id="owner", session_id="other")
+    await service.create_session(**scope, state={"hussh:thread_title": "Old name"})
+    with monkeypatch.context() as patch:
+        # A success-shaped write response alone cannot establish a new title.
+        patch.setattr(repository, "replace", AsyncMock(return_value=SessionRows([{"revision": 2}])))
+        with pytest.raises(ConversationTitleConflict):
+            await service.set_title(**scope, title="Unverified")
+    renamed = await service.set_title(**scope, title="Current")
+    revision = title_revision(renamed)
+    assert revision
+    replace = repository.replace
+    with monkeypatch.context() as patch:
+
+        async def race(**fields):
+            patch.setattr(repository, "replace", replace)
+            await service.set_title(**scope, title="Newer")
+            return await replace(**fields)
+
+        patch.setattr(repository, "replace", race)
+        with pytest.raises(ConversationTitleConflict):
+            await service.update_conversation_metadata(**scope, undo_title_revision=revision)
+    latest = await service.get_session(**scope)
+    assert latest.state["hussh:thread_title"] == "Newer"
+    assert title_revision(latest) != revision
+
+
+@pytest.mark.asyncio
+async def test_a_resent_turn_keeps_one_user_message_across_pods(tmp_path):
+    """2026-12-18 UAT: a pod restart ends the turn and the app resends it once.
+
+    The resend carries the same request runId. The new pod must reuse the user
+    message the first pod saved, not save it again, and still run the turn.
+    """
+    from collections.abc import AsyncGenerator
+    from unittest.mock import AsyncMock
+
+    from google.adk.agents import BaseAgent
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.runners import Runner
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.native_pod_chat import native_turn_run_config
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    seen: list[list[str]] = []
+
+    class _Answer(BaseAgent):
+        async def _run_async_impl(self, ctx) -> AsyncGenerator[Event, None]:
+            seen.append(
+                [
+                    part.text or ""
+                    for event in ctx.session.events
+                    if event.author == "user" and event.content is not None
+                    for part in event.content.parts or []
+                ]
+            )
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=types.Content(role="model", parts=[types.Part(text="Here it is.")]),
+            )
+
+    owner_id, pod_id, thread = "owner-resend", "ha1_resend-test", "resend-thread"
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"r" * 32, owner_id=pod_id)
+
+    def pod_service() -> EncryptedAdkSessionService:
+        # Each call is a fresh pod process over the same durable commit log.
+        return EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(
+                projection=PodAdkSessionProjection(owner_id=owner_id, hushh_id=pod_id, log=log),
+                require_access=AsyncMock(),
+            ),
+        )
+
+    first_pod = pod_service()
+    await first_pod.create_session(app_name=ONE_APP_NAME, user_id=owner_id, session_id=thread)
+
+    async def send(service, run_id: str, text: str, run_config: RunConfig) -> None:
+        runner = Runner(app_name=ONE_APP_NAME, agent=_Answer(name="one"), session_service=service)
+        async for _event in runner.run_async(
+            user_id=owner_id,
+            session_id=thread,
+            new_message=types.Content(role="user", parts=[types.Part(text=text)]),
+            state_delta={"temp:hussh:turn_marker": run_id},
+            run_config=run_config,
+        ):
+            pass
+
+    def run_config(run_id: str) -> RunConfig:
+        return native_turn_run_config(SimpleNamespace(run_id=run_id, decision=None))
+
+    await send(first_pod, "run-aaaaaaaa", "What is on my calendar?", run_config("run-aaaaaaaa"))
+    # The first pod was preempted; the replacement pod receives the same request.
+    await send(pod_service(), "run-aaaaaaaa", "What is on my calendar?", run_config("run-aaaaaaaa"))
+    # A new turn with its own runId is a new message, even with the same words.
+    await send(pod_service(), "run-bbbbbbbb", "What is on my calendar?", run_config("run-bbbbbbbb"))
+
+    stored = await pod_service().get_session(
+        app_name=ONE_APP_NAME, user_id=owner_id, session_id=thread
+    )
+    assert stored is not None
+    user_texts = [
+        part.text
+        for event in stored.events
+        if event.author == "user" and event.content is not None
+        for part in event.content.parts or []
+    ]
+    assert user_texts == ["What is on my calendar?", "What is on my calendar?"]
+    answers = [event for event in stored.events if event.author == "one"]
+    assert len(answers) == 3
+    # The resent turn still ran with the saved message as its prompt.
+    assert seen[1] == ["What is on my calendar?"]
+    # A connector decision is never matched to an earlier message.
+    decision = native_turn_run_config(SimpleNamespace(run_id="run-cccccccc", decision=object()))
+    assert not decision.custom_metadata
+
+
+class _TurnStack:
+    """The real pod chat turn path over a commit log that counts storage calls."""
+
+    def __init__(self, tmp_path, monkeypatch, *, require_concurrent_memory_reads: bool) -> None:
+        from contextlib import nullcontext
+        from unittest.mock import AsyncMock
+
+        from google.adk.agents import BaseAgent
+
+        import hushh_mcp.one_adk.wiki_recall_tools as wiki
+        from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+        from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, timed_one_before_agent
+        from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkSessionProjection,
+        )
+        from hushh_mcp.one_adk.pod_chat_memory import PodChatMemory
+        from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+        stack = self
+        self.calls = 0
+        self.calls_before_agent: list[int] = []
+        self.seen: list[list[str]] = []
+        self.timings: list[TurnTiming] = []
+        self.after_memory = None
+
+        class _Store(LocalObjectStore):
+            """Every call stands for one storage round trip on a deployed pod."""
+
+            async def get_with_generation(self, key):
+                stack.calls += 1
+                return await super().get_with_generation(key)
+
+            async def get(self, key):
+                stack.calls += 1
+                return await super().get(key)
+
+            async def put(self, key, data):
+                stack.calls += 1
+                return await super().put(key, data)
+
+            async def put_if_generation(self, key, data, expected):
+                stack.calls += 1
+                return await super().put_if_generation(key, data, expected)
+
+        class _Answer(BaseAgent):
+            async def _run_async_impl(self, ctx):
+                stack.calls_before_agent.append(stack.calls)
+                stack.seen.append(
+                    [
+                        part.text or ""
+                        for event in ctx.session.events
+                        if event.content is not None
+                        for part in event.content.parts or []
+                    ]
+                )
+                yield Event(
+                    author=self.name,
+                    invocation_id=ctx.invocation_id,
+                    content=types.Content(role="model", parts=[types.Part(text="Noted.")]),
+                )
+
+        # The two Wiki reads each wait until both started, so reads made one
+        # after another never finish.
+        started: list[asyncio.Event] = []
+        self.digests = 0
+        self.wiki_hot, self.wiki_state = "", "v1_markdown_only"
+
+        async def concurrent_read(value):
+            if not require_concurrent_memory_reads:
+                return value
+            gate = started[-1] if started and len(started) % 2 else asyncio.Event()
+            started.append(gate)
+            if len(started) % 2 == 0:
+                gate.set()
+            await asyncio.wait_for(gate.wait(), 2)
+            return value
+
+        class _Memory:
+            def unreviewed_count(self) -> int:
+                return 0
+
+            async def digest(self, _max_chars: int) -> str:
+                stack.digests += 1
+                return "digest"
+
+        async def hot_digest(**_kwargs) -> str:
+            return await concurrent_read(self.wiki_hot)
+
+        async def migration_state(*_args) -> str:
+            return await concurrent_read(self.wiki_state)
+
+        monkeypatch.setenv("HUSSH_POD_MODE", "1")
+        monkeypatch.setattr(
+            "hushh_mcp.one_adk.pod_custody_mcp.custody_configurations", AsyncMock(return_value=[])
+        )
+        monkeypatch.setattr(wiki, "read_fenced_pod_wiki_hot_digest", hot_digest)
+        monkeypatch.setattr(wiki, "read_pod_wiki_migration_state", migration_state)
+        original_log = TurnTiming.log
+
+        def keep(timing):
+            self.timings.append(timing)
+            return original_log(timing)
+
+        monkeypatch.setattr(TurnTiming, "log", keep)
+
+        self.owner_id, self.thread = "owner-turn-reads", "turn-reads-thread"
+        self.log = PodCommitLog(
+            _Store(str(tmp_path)),
+            b"t" * 32,
+            owner_id="ha1_turn-reads",
+            open_lease_seconds=2.0,
+            cache_immutable_records=True,
+        )
+        self.projection = PodAdkSessionProjection(
+            owner_id=self.owner_id, hushh_id="ha1_turn-reads", log=self.log
+        )
+
+        async def require_access() -> None:
+            await self.log.require_open()
+
+        self.owner = SimpleNamespace(
+            owner=self.owner_id,
+            subject_id="",
+            hushh_id="ha1_turn-reads",
+            runtime_scope=nullcontext,
+            require_access=require_access,
+            _mcp_owner_admission=AsyncMock(return_value=False),
+            sessions=self.service(),
+        )
+        memory = PodChatMemory(self.owner, _Memory())
+        self.app_name = ONE_APP_NAME
+
+        async def prepare():
+            app = build_chat_adk_app(
+                _Answer(name="one", before_agent_callback=timed_one_before_agent),
+                app_name=ONE_APP_NAME,
+            )
+
+            async def prepare_memory(turn) -> None:
+                await memory.prepare(turn, model=None, provider="vertex", model_id="fixture")
+                self.memory_state = dict(turn.state)
+                if self.after_memory is not None:
+                    await self.after_memory()
+
+            return app, memory, prepare_memory
+
+        self.prepare = prepare
+
+    def service(self) -> EncryptedAdkSessionService:
+        from unittest.mock import AsyncMock
+
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        return EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(
+                projection=self.projection, require_access=AsyncMock()
+            ),
+        )
+
+    async def send(self, run_id: str, text: str) -> list[bytes]:
+        from unittest.mock import AsyncMock
+
+        from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, run_native_pod_chat
+        from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+        state = {"hussh:user_id": self.owner_id, "hussh:conversation_id": self.thread}
+        turn = AdmittedNativePodTurn(self.thread, run_id, state, text)
+        self.calls = 0
+        return [
+            frame
+            async for frame in run_native_pod_chat(
+                self.owner,
+                turn,
+                prepare=self.prepare,
+                settle=AsyncMock(),
+                admission=PodUpgradeAdmission(log_resolver=lambda: self.log),
+                incarnation="turn-reads",
+            )
+        ]
+
+    async def stored_texts(self) -> list[str]:
+        stored = await self.service().get_session(
+            app_name=self.app_name, user_id=self.owner_id, session_id=self.thread
+        )
+        assert stored is not None
+        return [
+            part.text or ""
+            for event in stored.events
+            if event.content is not None
+            for part in event.content.parts or []
+        ]
+
+
+@pytest.mark.asyncio
+async def test_a_private_turn_reads_its_chat_once_and_saves_a_new_chat_in_one_write(
+    tmp_path, monkeypatch
+):
+    """Dev 2026-12-18: 3 reads and 2 writes (4,175 ms) passed before the model call.
+
+    Memory preparation, the existence check and ADK's runner each read the
+    conversation, and a new chat was created by its own write before the
+    message was saved. Each turn now reads it once and saves it once, and the
+    memory reads run together instead of one after another.
+    """
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=True)
+
+    for run_id, text in (("run-new", "First message."), ("run-warm", "Second message.")):
+        frames = await stack.send(run_id, text)
+        assert frames[-1].startswith(b"event: done"), frames[-1:]
+        timing = stack.timings[-1]
+        assert (timing.session_read_count, timing.session_persistence_count) == (1, 1)
+    # The new chat had nothing to open; the warm turn opened it once.
+    assert [timing.session_decrypt_count for timing in stack.timings] == [0, 1]
+    # Storage round trips before the agent ran: the upgrade admission's log
+    # read, one log head read for the conversation, then the three calls of one
+    # conditional log append, which reuses that head. A new log has no head to
+    # reuse, and its first turn also confirms the log is open.
+    assert stack.calls_before_agent == [7, 5]
+    assert stack.seen[-1] == ["First message.", "Noted.", "Second message."]
+    assert await stack.stored_texts() == [
+        "First message.",
+        "Noted.",
+        "Second message.",
+        "Noted.",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [True, False], ids=["warm_chat", "new_chat"])
+async def test_a_reused_turn_read_never_hides_a_concurrent_write(tmp_path, monkeypatch, existing):
+    """Another writer commits between the turn's one read and its first write.
+
+    The turn's write is conditional on the revision it read, so it fails,
+    rereads from storage and keeps both: the model sees the other writer's
+    event and nothing is overwritten. For a new chat the other writer created
+    the conversation first; the turn's message joins it.
+    """
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    if existing:
+        assert (await stack.send("run-first", "First message."))[-1].startswith(b"event: done")
+
+    async def other_writer() -> None:
+        stack.after_memory = None
+        other = stack.service()
+        session = await other.get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+        )
+        if session is None:
+            session = await other.create_session(
+                app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+            )
+        await other.append_event(
+            session,
+            Event(
+                author="one",
+                invocation_id="other-device",
+                content=types.Content(
+                    role="model", parts=[types.Part(text="From another device.")]
+                ),
+            ),
+        )
+
+    stack.after_memory = other_writer
+    frames = await stack.send("run-second", "Second message.")
+
+    assert frames[-1].startswith(b"event: done"), frames[-1:]
+    before = ["First message.", "Noted."] if existing else []
+    assert stack.seen[-1] == [*before, "From another device.", "Second message."]
+    assert await stack.stored_texts() == [
+        *before,
+        "From another device.",
+        "Second message.",
+        "Noted.",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wiki_hot", "wiki_state", "digests"),
+    [("Wiki notes.", "wiki_primary", 0), ("", "wiki_primary", 1), ("Wiki notes.", "v1", 1)],
+    ids=["wiki_primary", "wiki_primary_without_digest", "classic_primary"],
+)
+async def test_the_classic_memory_digest_is_read_only_when_the_turn_uses_it(
+    tmp_path, monkeypatch, wiki_hot, wiki_state, digests
+):
+    """A primary Personal Wiki replaces the classic digest; it is never read to be dropped."""
+    from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=True)
+    stack.wiki_hot, stack.wiki_state = wiki_hot, wiki_state
+
+    assert (await stack.send("run-digest", "Hello."))[-1].startswith(b"event: done")
+
+    assert stack.digests == digests
+    assert stack.memory_state[STATE_MEMORY_AVAILABLE] is bool(digests)
+    assert stack.memory_state[STATE_MEMORY_DIGEST] == ("digest" if digests else "")
+
+
+@pytest.mark.asyncio
+async def test_a_new_chat_on_a_retired_id_ends_with_the_conversation_unavailable_error(
+    tmp_path, monkeypatch, caplog
+):
+    """The id was read as absent, so the message's own write creates the chat.
+
+    A deleted conversation keeps its id. The create is refused, nothing is
+    written, and the app gets the same typed error the existence check gave.
+    """
+    from hushh_mcp.one_adk.encrypted_session_service import LegacyAdkSessionError
+    from hushh_mcp.one_adk.native_chat_stream import _exception_frame
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    other = stack.service()
+    await other.create_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    assert await other.delete_owned_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    head = (await stack.projection.snapshot())[0]
+
+    frames = await stack.send("run-retired", "Hello again.")
+
+    # The typed error reaches the stream, which ends before any start frame.
+    assert frames == [_exception_frame(LegacyAdkSessionError("unavailable"))]
+    assert "pod_chat.stream_failed err=LegacyAdkSessionError" in caplog.text
+    assert stack.seen == []
+    assert (await stack.projection.snapshot())[0] == head
+    assert (
+        await stack.service().get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_second_main_chat_request_continues_the_canonical_main_chat(tmp_path, monkeypatch):
+    """The app asks for Main before it has seen one; another device already made it."""
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    other = stack.service()
+    other.request_main_chat(user_id=stack.owner_id, session_id="main-elsewhere")
+    existing_main = await other.create_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
+    )
+    await other.append_event(
+        existing_main,
+        Event(
+            author="user",
+            content=types.Content(role="user", parts=[types.Part(text="Earlier main turn.")]),
+        ),
+    )
+    stack.owner.sessions.request_main_chat(user_id=stack.owner_id, session_id=stack.thread)
+
+    frames = await stack.send("run-main", "Hello.")
+
+    assert frames[-1].startswith(b"event: done"), frames[-1:]
+    reader = stack.service()
+    orphaned = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    main = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
+    )
+    assert orphaned is None
+    assert main is not None
+    assert main_chat_role(main) is True
+    assert main.state[MAIN_CHAT] is True
+    user_texts = [
+        part.text
+        for ev in main.events
+        if ev.author == "user" and ev.content and ev.content.parts
+        for part in ev.content.parts
+        if part.text
+    ]
+    assert user_texts == ["Earlier main turn.", "Hello."]
+    assert stack.seen[-1] == ["Earlier main turn.", "Hello."]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lazy_main_create_rebases_onto_canonical_main_without_demotion(
+    tmp_path, monkeypatch
+):
+    """If a concurrent device creates Main after turn_reads saw absence, append_event rebases."""
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    late_service = stack.service()
+    late_service.request_main_chat(user_id=stack.owner_id, session_id="late-main")
+    with late_service.turn_reads(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+    ):
+        # Step 1: late device reads absence before winning device writes Main.
+        assert (
+            await late_service.get_session(
+                app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+            )
+            is None
+        )
+        unsaved = await late_service.create_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+        )
+        assert getattr(unsaved, "_hushh_unsaved", False) is True
+        # Step 2: winning device commits canonical Main before late device appends.
+        winner = stack.service()
+        winner.request_main_chat(user_id=stack.owner_id, session_id="winner-main")
+        winning_main = await winner.create_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="winner-main"
+        )
+        await winner.append_event(
+            winning_main,
+            Event(
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="First device turn.")]),
+            ),
+        )
+        # Step 3: late device appends its owner turn; PodAdkMainChatExists rebases onto winner.
+        await late_service.append_event(
+            unsaved,
+            Event(
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="Second device turn.")]),
+            ),
+        )
+    assert unsaved.id == "winner-main"
+    reader = stack.service()
+    assert (
+        await reader.get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+        )
+        is None
+    )
+    canonical = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="winner-main"
+    )
+    assert canonical is not None and main_chat_role(canonical) is True
+    assert canonical.state[MAIN_CHAT] is True
+    texts = [
+        part.text
+        for ev in canonical.events
+        if ev.content and ev.content.parts
+        for part in ev.content.parts
+        if part.text
+    ]
+    assert texts == ["First device turn.", "Second device turn."]
+
+
+@pytest.mark.asyncio
+async def test_the_chat_count_covers_chats_beyond_the_hundred_listed(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, chat_counts
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"c" * 32, owner_id="HA1fixture")
+    repository = PodAdkSessionRepository(
+        projection=PodAdkSessionProjection(owner_id="owner", hushh_id="HA1fixture", log=log),
+        require_access=AsyncMock(),
+    )
+    service = EncryptedAdkSessionService(static_chat_cipher(), repository=repository)
+    scope = {"app_name": "hussh_one", "user_id": "owner"}
+    # Main is the oldest, so it is outside the newest hundred.
+    await service.create_session(**scope, session_id="main", state={MAIN_CHAT: True})
+    for number in range(104):
+        await service.create_session(**scope, session_id=f"chat-{number}")
+    await service.create_session(app_name="puppy", user_id="owner", session_id="other-app")
+    await service.delete_session(**scope, session_id="chat-0")
+
+    listed = await service.list_sessions(**scope)
+    assert len(listed.sessions) == 101  # The newest hundred, and Main kept with them.
+    assert chat_counts(listed) == {"total_count": 104, "focused_count": 103}
+
+    # Two legacy Main claims still resolve deterministically to one canonical Main
+    # plus all remaining conversations as readable secondary/focused chats.
+    claimed = next(item for item in listed.sessions if item.id == "chat-103")
+    claimed.state[MAIN_CHAT] = True
+    assert chat_counts(listed) == {"total_count": 104, "focused_count": 103}

@@ -154,18 +154,31 @@ web handoff rejects a provider callback on a different origin before navigating
 the consent window. It never rewrites a signed/registered redirect or expands
 the opener's message trust to a second domain.
 
-The approved canonical app origins are `https://one.hussh.ai` (production) and
-`https://uat.one.hussh.ai` (UAT). The `hushh.ai` app hosts remain compatibility
-aliases, not interchangeable OAuth return origins. Backend/API and email domains
-are outside this app-origin change; do not rename them by global substitution.
-Governed deployment and native-build defaults use these app origins. Explicit
-Secret Manager/private-profile values still take precedence and require separate
-rollout verification. Backend preparation derives both Mail and Calendar return
-URIs together; frontend build admission accepts only the same-environment
-canonical/legacy pair. Stored credential RPs and the native legacy RP defaults
-are unchanged, and the legacy association verification remains required.
-Before distributing a native build, verify its effective bundled app origin,
-not only the backend: a changed fallback cannot supersede an explicit old value.
+The [E2 decision](https://github.com/hushh-labs/hushh-research/issues/11034#issuecomment-7741111899)
+selects `https://one.hussh.si` for public production links. Production aliases
+are `one.hussh.ai`, `one.hushh.ai` and `one.hushh.si`. New One invites and
+referrals use the canonical production host. Keep UAT, Dev, stage, custom
+origins and the `id.hussh.ai` identity broker separate. The production
+`one.hussh.ai` and UAT `uat.one.hussh.ai` integration defaults can still be
+active. Inspect the effective provider, frontend, backend and native settings,
+including Secret Manager overrides. Never substitute callback, API, email or
+credential RP domains based on public branding.
+
+Leave server-only `HUSHH_ONE_ALIAS_REDIRECTS` unset until the production owner
+approves activation after verification. Only `1` with
+`NEXT_PUBLIC_APP_ENV=production` enables the proxy's uncached 301 on GET/HEAD
+public entries, `/one` and `/r/<slug>` with recognized navigation parameters.
+API requests, provider returns, login/logout, account deletion, association files, mutations,
+RSC, prefetch and unknown query state stay on their original host. Preserve
+the Host header at the ingress. Do not install a blanket edge redirect.
+
+Before activation check DNS and TLS for each alias, app links and universal
+links on installed Android and iOS builds, stored passkeys, password recovery,
+and a real sign-in and referral round trip. Existing alias sessions and
+pending referrals are origin-local. Drain pending journeys before switching.
+Confirm a single hop with path and attribution intact, no loop on the target
+and successful original-origin callbacks. Unset the flag to roll back and
+recheck all hosts. Retain old DNS, routes and provider registrations.
 
 For each environment migration, register the exact new Mail, Calendar and
 connector callback paths with their providers first. Align `APP_FRONTEND_ORIGIN`,

@@ -76,7 +76,7 @@ def _finite(value: Any) -> float | None:
 
 async def fetch_india_indices() -> dict[str, dict[str, Any]]:
     """Current index observations with the matching regular-session chart."""
-    from hushh_mcp.operons.kai.fetchers import _fetch_yahoo_quotes
+    from hushh_mcp.operons.finance.fetchers import _fetch_yahoo_quotes
 
     rows = await _fetch_yahoo_quotes([symbol for _, symbol in INDIA_INDICES], range_period="1d")
     return {row["ticker"]: row for row in rows if row.get("ticker")}
@@ -84,7 +84,7 @@ async def fetch_india_indices() -> dict[str, dict[str, Any]]:
 
 async def fetch_india_sector_quotes() -> dict[str, dict[str, Any]]:
     """Daily history for the sector returns, independent of current index levels."""
-    from hushh_mcp.operons.kai.fetchers import _fetch_yahoo_quotes
+    from hushh_mcp.operons.finance.fetchers import _fetch_yahoo_quotes
 
     rows = await _fetch_yahoo_quotes(list(INDIA_SECTORS.values()), range_period="1mo")
     return {row["ticker"]: row for row in rows if row.get("ticker")}
@@ -219,7 +219,7 @@ async def fetch_india_news(
     days_back: int = 7, *, symbol: str | None = None
 ) -> list[dict[str, Any]]:
     """India edition of Google News for the NIFTY / SENSEX conversation."""
-    from hushh_mcp.operons.kai.fetchers import record_provider_request
+    from hushh_mcp.operons.finance.fetchers import record_provider_request
 
     if symbol is not None and symbol not in NSE_LARGE_CAPS:
         raise ValueError("unsupported_nse_symbol")
@@ -345,7 +345,7 @@ async def fetch_india_movers() -> dict[str, Any]:
     Uses its own client, limit and throttle flag instead of the shared US quote path, so an
     India refresh can neither be paused by the US session gate nor trip the US quote cooldown.
     """
-    from hushh_mcp.operons.kai.fetchers import record_provider_request
+    from hushh_mcp.operons.finance.fetchers import record_provider_request
 
     timeout = httpx.Timeout(connect=3.0, read=6.0, write=6.0, pool=3.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}

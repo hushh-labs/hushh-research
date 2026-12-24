@@ -31,7 +31,7 @@ function Fixture() {
   }
   if (picker === "invite") {
     return <CircleInvitePeopleSheet open onOpenChange={noop} circleId="circle" circleName="SMS Circle"
-      onLoadEligibleConnections={loadPeople} onInviteConnections={noopAsync} onCancelMemberInvite={noopAsync} />;
+      onLoadEligibleConnections={loadPeople} onInviteConnections={async (_id, userIds) => userIds} onCancelMemberInvite={noopAsync} />;
   }
   if (picker === "sms") {
     return <main className="mx-auto w-full max-w-[640px] px-4 py-8">

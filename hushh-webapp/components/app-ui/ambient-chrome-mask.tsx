@@ -10,11 +10,11 @@ import {
   createAmbientChromeEngine,
   requestAmbientChromeSample,
   type AmbientChromeEdge,
-} from "@/lib/morphy-ux/ambient-chrome";
+} from "@hushh/morphy/ui/ambient-chrome";
 import {
   createInfinityScrollEdgeEngine,
   requestInfinityScrollScan,
-} from "@/lib/morphy-ux/infinity-scroll-edge";
+} from "@hushh/morphy/ui/infinity-scroll-edge";
 import { cn } from "@/lib/utils";
 
 export function AmbientChromeController({ enabled }: { enabled: boolean }) {

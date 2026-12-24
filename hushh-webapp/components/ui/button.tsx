@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { Loader2 } from "@/components/icons"
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple"
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { cn } from "@/lib/utils"
 import {
   buttonVariants,
@@ -107,6 +107,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         aria-busy={isLoading || undefined}
+        data-ui-action-size={size === "flow" || size === "action" ? size : undefined}
+        data-ui-primary={size === "flow" && (variant == null || variant === "default" || variant === "destructive") ? "" : undefined}
         disabled={isDisabled}
         {...props}
       >

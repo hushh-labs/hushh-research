@@ -1,0 +1,80 @@
+import type { ReactNode } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MailOverviewBanner } from "@/components/gmail/mail-overview-banner";
+import { mergeBriefs } from "@/lib/mail/mail-all-mail";
+import type { MailBrief } from "@/lib/mail/mail-brief-client";
+
+vi.mock("@/components/app-ui/settings-ui", () => ({
+  AdaptiveDetailSurface: ({ children, title }: { children: ReactNode; title: string }) =>
+    <div role="dialog" aria-label={title}>{children}</div>,
+}));
+
+const mailbox = (account: string, lastSyncedAt: number, extra: Partial<MailBrief["coverage"]> = {}) => ({
+  origin: { account, address: account + "@example.test", connection: "grant-" + account },
+  brief: {
+    account, generatedAt: new Date(lastSyncedAt * 1000).toISOString(), lastSyncedAt,
+    attention: [], updates: [], reminders: [],
+    coverage: {
+      windowDays: 7, messages: 2, initialBootstrapCompleted: true, mayBePartial: false,
+      syncComplete: true, coveredSince: lastSyncedAt - 7 * 86400, ...extra,
+    },
+  } satisfies MailBrief,
+});
+
+const props = { needsInput: 2, review: vi.fn(), failed: false, mailboxCount: 2 };
+const a = mailbox("first", 1_800_000_000);
+const b = mailbox("second", 1_800_001_000, { mayBePartial: true });
+afterEach(cleanup);
+
+describe("Mailbox coverage", () => {
+  it("shows the common synced window and keeps partial analysis visible in All Mail", () => {
+    const choose = vi.fn();
+    const brief = mergeBriefs([a, b], [], []);
+    expect(brief.lastSyncedAt).toBe(a.brief.lastSyncedAt);
+    expect(brief.coverage.coveredSince).toBe(b.brief.coverage.coveredSince);
+    render(<MailOverviewBanner {...props} brief={brief} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Last 7 days synced/ }));
+    expect(screen.getByText("How far back should One look for updates?")).toBeTruthy();
+    expect(screen.getByText(/all 2 connected mailboxes/)).toBeTruthy();
+    expect(screen.getByText(/Some messages still need review/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "1 month" }));
+    expect(choose).toHaveBeenCalledWith({ days: 30 });
+  });
+
+  it("does not report a missing, failed, paused or gapped mailbox as synced", () => {
+    const missing = mergeBriefs([a], [], [], true);
+    const gap = mailbox("gapped", 1_800_002_000, { uncoveredGaps: [{ from: 300, to: 400 }] });
+    const gapped = mergeBriefs([a, gap], [], []);
+    for (const brief of [missing, gapped, { ...a.brief, scanPaused: true }]) {
+      const view = render(<MailOverviewBanner {...props} brief={brief} extendHistory={vi.fn()} />);
+      expect(screen.queryByText(/days synced/)).toBeNull();
+      view.unmount();
+    }
+    render(<MailOverviewBanner {...props} mailboxFailed brief={a.brief} />);
+    expect(screen.queryByText(/days synced/)).toBeNull();
+  });
+
+  it("lets an owner narrow a longer window or choose a custom start", () => {
+    const choose = vi.fn();
+    const single = mailbox("first", 1_800_000_000, { windowDays: 90 });
+    render(<MailOverviewBanner {...props} brief={single.brief} extendHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    expect(choose).toHaveBeenCalledWith({ days: 7 });
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    fireEvent.change(screen.getByLabelText("Custom date"), { target: { value: "2025-02-10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use date" }));
+    expect(choose).toHaveBeenCalledWith({ since: Date.parse("2025-02-10") / 1000 });
+  });
+
+  it("offers only supported windows for shared hosting", () => {
+    const choose = vi.fn();
+    render(<MailOverviewBanner {...props} mailboxCount={1} brief={a.brief} changeHistory={choose} />);
+    fireEvent.click(screen.getByRole("button", { name: /Mail history/ }));
+    expect(screen.queryByText("Custom date")).toBeNull();
+    expect(screen.queryByText("6 months")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "3 months" }));
+    expect(choose).toHaveBeenCalledWith(90);
+  });
+});

@@ -1,12 +1,12 @@
-import { FinanceOnboardingPages } from "../../components/kai/onboarding/finance-onboarding-pages";
+import { FinanceOnboardingPages } from "../../components/finance/onboarding/finance-onboarding-pages";
 import { useState } from "react";
 import { FullscreenFlowShell } from "../../components/app-ui/fullscreen-flow-shell";
 import {
   FinanceOnboardingComplete,
   FinanceOnboardingDemo,
-} from "../../components/kai/onboarding/finance-onboarding";
-import { FinancePersonaForm } from "../../components/kai/onboarding/finance-persona-form";
-import { PortfolioImportView } from "../../components/kai/views/portfolio-import-view";
+} from "../../components/finance/onboarding/finance-onboarding";
+import { FinancePersonaForm } from "../../components/finance/onboarding/finance-persona-form";
+import { PortfolioImportView } from "../../components/finance/views/portfolio-import-view";
 
 /** Production UI with synthetic import transport; never opens a bank or saves owner data. */
 export function FinanceOnboardingFixture() {

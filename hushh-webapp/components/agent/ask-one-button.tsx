@@ -3,7 +3,7 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { MessageCircle } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { cn } from "@/lib/utils";
 
 /**

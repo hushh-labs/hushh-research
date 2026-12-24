@@ -12,7 +12,7 @@ import {
 } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import accountStyles from "@/components/profile/profile-your-account.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 import { PACKET_TONE_ICONS, type PacketTone } from "./packet-rows";
 

@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from pydantic import ValidationError
 
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
+from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 from hushh_mcp.services import pod_sealed_envelope as sealed
 from hushh_mcp.services.pod_browser.contracts import BrowserBinding, BrowserRefused
 from hushh_mcp.services.pod_browser.credential_contracts import (
@@ -160,5 +161,13 @@ def test_auto_writer_and_root_kernel_enforce_vault_secrets_boundary():
     assert "encrypted Vault (Secrets or Wallet)" in auto_writer.system_instruction
     assert "payment card numbers (PANs)" in auto_writer.system_instruction
     assert "Vault-only vs Blind Broker" in one_root.system_instruction
-    assert "never auto-submit payments" in one_root.system_instruction
+    # The lean Tier 0 kernel (3fea90e2a5) moved checkout playbooks into the
+    # progressive browser skill; 8c6eb3d839 dropped the explicit no-submit line
+    # there. The payment boundary is asserted where One actually reads it.
+    browser_skill = next(
+        skill.instructions
+        for skill in load_one_domain_skills()
+        if skill.name == "browser-and-blind-broker"
+    )
+    assert "never auto-submit payments" in browser_skill
     assert "reserved encrypted Secrets and Wallet Vault domains" in pkm_structure.system_instruction

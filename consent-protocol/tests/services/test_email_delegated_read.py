@@ -160,23 +160,18 @@ async def test_analysis_preserves_combined_categories_date_scope_and_exact_sourc
                 "query": "after:2026/09/26 before:2026/09/27",
                 "limit": 12,
             }
-        category = json.loads(kwargs["prompt"])["requested_categories"]
-        assert len(category) == 1
-        if category == ["action_items"]:
-            return {
-                "findings": [
-                    {
-                        "category": "action_items",
-                        "source_ref": "mail:3",
-                        "detail": "Review the proposal by Friday.",
-                        "state": "active",
-                        "due_at": "2026-09-27T17:00:00-04:00",
-                        "event_at": None,
-                    }
-                ]
-            }
+        requested = json.loads(kwargs["prompt"])["requested_categories"]
+        assert requested == ["action_items", "meetings"]
         return {
             "findings": [
+                {
+                    "category": "action_items",
+                    "source_ref": "mail:3",
+                    "detail": "Review the proposal by Friday.",
+                    "state": "active",
+                    "due_at": "2026-09-27T17:00:00-04:00",
+                    "event_at": None,
+                },
                 {
                     "category": "meetings",
                     "source_ref": "mail:3",
@@ -185,7 +180,7 @@ async def test_analysis_preserves_combined_categories_date_scope_and_exact_sourc
                     "state": "rescheduled",
                     "due_at": None,
                     "event_at": "2026-09-26T16:00:00-04:00",
-                }
+                },
             ]
         }
 
@@ -200,7 +195,7 @@ async def test_analysis_preserves_combined_categories_date_scope_and_exact_sourc
 
     result = await _run(reader, gene, personal_assessor=assess, timezone_name="America/New_York")
     assert result["structured"]["status"] == "ok"
-    assert [call["gene_id"] for call in calls].count("agent_email_read_analyzer") == 2
+    assert [call["gene_id"] for call in calls].count("agent_email_read_analyzer") == 1
     assert "Please upload" not in calls[0]["prompt"]  # planner sees no mail
     assert assessed == ["mail:1", "mail:2", "mail:3"]
     assert reader.calls == [
@@ -222,38 +217,46 @@ async def test_analysis_preserves_combined_categories_date_scope_and_exact_sourc
         1,
     ]
     assert coverage["matches_beyond_page"] is True
+    # The brief numbers emails by urgency, and the rows, links and offer share those numbers.
     assert [source["source_ref"] for source in result["structured"]["sources"]] == [
         "mail:1",
         "mail:3",
         "mail:2",
     ]
-    assert result["items"][0]["analysis"][0]["detail"] == "Requests Address."
-    assert {item["category"] for item in result["items"][2]["analysis"]} == {
+    assert result["items"][1]["analysis"][0]["detail"] == "Requests Address."
+    assert {item["category"] for item in result["items"][0]["analysis"]} == {
         "action_items",
         "meetings",
     }
-    assert result["offer"]["message_ids"] == ["mail-id-1", "mail-id-2", "mail-id-3"]
+    assert result["offer"]["message_ids"] == ["mail-id-3", "mail-id-1", "mail-id-2"]
     assert "Please upload your address proof" not in json.dumps(result["structured"])
+    # More matched than was read, so it names the days read and not the days asked for.
+    assert result["response"].splitlines()[0].endswith("(Sep 25 to Sep 26, 2026).")
+    assert coverage["checked_window"] == "Sep 25 to Sep 26, 2026"
+    assert "1. **Start first** · " in result["response"]
     # A meeting found in Mail is labeled explicitly under Meetings in Mail without robotic Calendar filler.
-    assert "**Meetings in Mail (1)**" in result["response"]
+    assert "**Meeting in Mail** · [Team plan](#one-mail-read-1) [rescheduled]" in result["response"]
     assert "#one-mail-read-1" in result["response"]
-    assert "#one-mail-read-3" in result["response"]
-    assert "#one-mail-reply-3" in result["response"]
-    assert "#one-mail-todo-3" in result["response"]
+    assert "#one-mail-read-2" in result["response"]
+    assert "#one-mail-reply-1" in result["response"]
+    assert "#one-mail-todo-1" in result["response"]
     assert "#one-mail-older" in result["response"]
     assert "(email 1;" not in result["response"]
     assert "mail.google.com" not in result["response"]
 
 
-async def test_analysis_keeps_successful_category_when_another_category_fails():
+async def test_analysis_keeps_successful_category_when_another_category_fails(caplog):
+    caplog.set_level(logging.WARNING)
     reader = _analysis_reader()
 
-    async def gene(**kwargs):
+    # Case 1: personal_info classifier fails while the single shared analyzer pass succeeds.
+    async def gene_ok(**kwargs):
         if kwargs["gene_id"] == "agent_email_read_planner":
-            return {"operation": "analyze_mail", "categories": ["action_items", "meetings"]}
-        category = json.loads(kwargs["prompt"])["requested_categories"]
-        if category == ["action_items"]:
-            raise TimeoutError("extractor unavailable")
+            return {
+                "operation": "analyze_mail",
+                "categories": ["personal_info", "action_items", "meetings"],
+            }
+        assert json.loads(kwargs["prompt"])["requested_categories"] == ["action_items", "meetings"]
         return {
             "findings": [
                 {
@@ -266,14 +269,135 @@ async def test_analysis_keeps_successful_category_when_another_category_fails():
             ]
         }
 
+    async def failing_assess(_row):
+        raise TimeoutError("classifier unavailable")
+
+    result = await _run(reader, gene_ok, personal_assessor=failing_assess)
+    assert result["structured"]["status"] == "ok"
+    assert result["coverage"]["analysis_failed"] == ["personal_info"]
+    assert result["analysis_failed"] == ["personal_info"]
+    assert "findings_personal_info" not in result["coverage"]
+    assert result["coverage"]["findings_meetings"] == 1
+    assert "Couldn't finish checking personal-information request." in result["response"]
+    assert result["items"][0]["analysis"][0]["category"] == "meetings"
+    assert (
+        "one_voice.mail.analysis_failed categories=personal_info error=TimeoutError" in caplog.text
+    )
+    assert "classifier unavailable" not in caplog.text
+
+    # Case 2: shared analyzer fails while personal_info classifier succeeds.
+    caplog.clear()
+
+    async def gene_fail(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "analyze_mail", "categories": ["personal_info", "action_items"]}
+        raise TimeoutError("extractor unavailable")
+
+    async def ok_assess(row):
+        return SensitiveRequestAssessment(
+            is_information_request=row["source_ref"] == "mail:1",
+            confidence=0.9,
+            requested_domains=("identity",) if row["source_ref"] == "mail:1" else (),
+            requested_fields=("Address",) if row["source_ref"] == "mail:1" else (),
+        )
+
+    result_partial = await _run(reader, gene_fail, personal_assessor=ok_assess)
+    assert result_partial["structured"]["status"] == "ok"
+    assert result_partial["coverage"]["analysis_failed"] == ["action_items"]
+    assert "analysis_timeout" in result_partial["coverage"]["partial_reasons"]
+    assert result_partial["analysis_failed"] == ["action_items"]
+    assert "findings_action_items" not in result_partial["coverage"]
+    assert result_partial["coverage"]["findings_personal_info"] == 1
+    assert "Couldn't finish checking action item." in result_partial["response"]
+    assert (
+        "one_voice.mail.analysis_failed categories=action_items error=TimeoutError" in caplog.text
+    )
+    assert "extractor unavailable" not in caplog.text
+
+
+async def test_analysis_skips_single_malformed_finding_without_discarding_valid_categories(caplog):
+    caplog.set_level(logging.WARNING)
+    reader = _analysis_reader()
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {
+                "operation": "analyze_mail",
+                "categories": ["action_items", "payments_due", "meetings"],
+            }
+        return {
+            "findings": [
+                {
+                    "category": "action_items",
+                    "source_ref": "mail:3",
+                    "detail": "Review the proposal by Friday.",
+                    "state": "active",
+                    "due_at": "2026-09-27T17:00:00-04:00",
+                    "event_at": None,
+                },
+                {
+                    "category": "payments_due",
+                    "source_ref": "mail:2",
+                    "detail": "Bad date finding.",
+                    "state": "active",
+                    "due_at": "next Tuesday",
+                    "event_at": None,
+                },
+                {
+                    "category": "meetings",
+                    "source_ref": "mail:1",
+                    "update_refs": ["mail:3"],
+                    "detail": "Cross-thread update must be dropped.",
+                    "state": "cancelled",
+                    "due_at": None,
+                    "event_at": "2026-09-26T15:00:00-04:00",
+                },
+                {
+                    "category": "meetings",
+                    "source_ref": "mail:45",
+                    "detail": "Invented source must be dropped.",
+                    "state": "active",
+                    "due_at": None,
+                    "event_at": None,
+                },
+                {
+                    "category": "meetings",
+                    "source_ref": "mail:99",
+                    "detail": "Out of range source must be dropped.",
+                    "state": "active",
+                    "due_at": None,
+                    "event_at": None,
+                },
+            ]
+        }
+
     result = await _run(reader, gene)
     assert result["structured"]["status"] == "ok"
-    assert result["coverage"]["analysis_failed"] == ["action_items"]
-    assert result["analysis_failed"] == ["action_items"]
-    assert "findings_action_items" not in result["coverage"]
-    assert result["coverage"]["findings_meetings"] == 1
-    assert "Couldn't finish checking action item." in result["response"]
-    assert result["items"][1]["analysis"][0]["category"] == "meetings"
+    assert result["coverage"]["analysis_failed"] == []
+    assert result["coverage"]["findings_action_items"] == 1
+    assert result["coverage"]["findings_payments_due"] == 0
+    assert result["coverage"]["findings_meetings"] == 0
+    assert [src["source_ref"] for src in result["structured"]["sources"]] == ["mail:1"]
+    assert result["offer"]["message_ids"][0] == "mail-id-3"
+    assert "Review the proposal by Friday." in result["response"]
+    assert "Bad date finding." not in result["response"]
+    assert "Cross-thread update" not in result["response"]
+    assert "Invented source" not in result["response"]
+    assert "Out of range source" not in result["response"]
+    assert "one_voice.mail.analysis_finding_skipped reason=invalid_time" in caplog.text
+    assert "one_voice.mail.analysis_finding_skipped reason=invalid_update_ref" in caplog.text
+    assert "one_voice.mail.analysis_finding_skipped reason=invalid_source" in caplog.text
+    assert "one_voice.mail.analysis_finding_skipped reason=schema" in caplog.text
+    assert "Bad date finding" not in caplog.text
+
+
+def test_analyzer_manifest_and_deadlines_allow_shared_sweep_and_retry():
+    from hushh_mcp.services import email_delegated_read as mod
+
+    gene = load_email_gene("agent_email_read_analyzer")
+    assert gene.performance.max_output_tokens == 8192
+    assert mod._ANALYSIS_CATEGORY_DEADLINE > (mod._ANALYSIS_ATTEMPT_TIMEOUT * 2)
+    assert mod._ANSWER_RESERVE_SECONDS >= mod._ANALYSIS_CATEGORY_DEADLINE
 
 
 @pytest.mark.parametrize(
@@ -290,6 +414,9 @@ async def test_all_failed_analysis_preserves_requested_categories_outside_receip
     assert result["structured"]["status"] == "unavailable"
     assert result["failure_stage"] == "analysis"
     assert result["analysis_failed"] == categories
+    assert result["may_be_partial"] and result["failure_reason"] == "analysis_timeout"
+    # QA UAT-13: says what was read and the next step, never a bare failure.
+    assert result["response"].startswith("I read 3 emails but could not finish the answer.")
     assert result["coverage"] is None
     assert result["items"] == []
     assert result["structured"]["sources"] == []
@@ -1080,7 +1207,7 @@ async def test_typed_selection_refuses_unbound_or_unoffered_message(invalid):
     elif invalid == "conversation":
         offer["conversation_id"] = "another-thread"
     elif invalid == "expired":
-        offer["created_at_ms"] -= 301_000
+        offer["created_at_ms"] -= 3_601_000
     ordinal = 2 if invalid == "position" else 1
     gene = AsyncMock(return_value={"operation": "read_offered", "ordinal": ordinal})
     result = await _run(
@@ -1463,6 +1590,7 @@ def test_planner_is_manifest_owned_hands_receipts_to_one_and_briefs_every_catego
     )
     assert "mention receipts or invoices" in instruction
     assert "stays search_inbox" in instruction
+    assert "looks for one particular email" in instruction
     assert "-category:promotions -category:social" in instruction
     assert "presentation_intent" in instruction
     assert "who sent the latest five" in instruction
@@ -1531,16 +1659,24 @@ async def test_brief_counts_findings_per_category_and_carries_no_body_or_address
         "security_alerts": ("mail:3", "New sign-in on a Mac."),
     }
 
+    analyzer_calls = 0
+
     async def gene(**kwargs):
+        nonlocal analyzer_calls
         if kwargs["gene_id"] == "agent_email_read_planner":
             return {"operation": "analyze_mail", "categories": every, "limit": 12}
-        category = json.loads(kwargs["prompt"])["requested_categories"][0]
-        if category not in found:
-            return {"findings": []}
-        ref, detail = found[category]
+        analyzer_calls += 1
+        requested = json.loads(kwargs["prompt"])["requested_categories"]
         return {
             "findings": [
-                {"category": category, "source_ref": ref, "detail": detail, "state": "active"}
+                {
+                    "category": category,
+                    "source_ref": found[category][0],
+                    "detail": found[category][1],
+                    "state": "active",
+                }
+                for category in requested
+                if category in found
             ]
         }
 
@@ -1550,6 +1686,7 @@ async def test_brief_counts_findings_per_category_and_carries_no_body_or_address
         )
 
     result = await _run(_brief_reader(), gene, personal_assessor=assess)
+    assert analyzer_calls == 1
     brief = result["brief"]
     assert result["structured"]["status"] == "ok"
     assert brief["counts_by_category"] == {
@@ -1567,9 +1704,9 @@ async def test_brief_counts_findings_per_category_and_carries_no_body_or_address
         {"name": "Google", "messages": 1, "unread": 0},
     ]
     assert brief["coverage"]["unreadable"] == 1 and brief["checked_at"] == _NOW.isoformat()
-    assert "**Action items (1)**" in result["response"]
-    assert "**Payments due (1)**" in result["response"]
-    assert "**Security notices (1)**" in result["response"]
+    assert "**Action item** · **Priya Sharma** · [Q3 plan]" in result["response"]
+    assert "**Payment due** · [Invoice 42 is due]" in result["response"]
+    assert "**Security notice** · **Google**" in result["response"]
     assert "[Q3 plan](#one-mail-read-1)" in result["response"]
     assert "[Draft reply](#one-mail-reply-1)" in result["response"]
     assert "[Add to tasks](#one-mail-todo-1)" in result["response"]
@@ -1674,3 +1811,364 @@ async def test_category_deadline_cancels_active_and_queued_assessments(monkeypat
     assert result["coverage"]["analysis_failed"] == ["personal_info"]
     assert result["coverage"]["findings_meetings"] == 0
     assert len(started) == 4 and sorted(started) == sorted(cancelled)
+
+
+# QA UAT-13 / R207-02 on the private-pod path. One chat on UAT runs on private
+# pods, whose Email service takes the delegated read below, not the Email graph.
+
+
+async def test_pod_built_email_service_takes_the_delegated_read_not_the_graph(monkeypatch):
+    """Pins the path: built as pod_specialist_runtime builds it, with a negative control."""
+    from google.genai import types
+
+    delegated = AsyncMock(return_value={"conversationId": "thread", "path": "delegated"})
+    graph = AsyncMock(return_value={"conversationId": "thread", "path": "graph"})
+    monkeypatch.setattr(
+        "hushh_mcp.services.email_delegated_read.run_delegated_mail_read", delegated
+    )
+    monkeypatch.setattr("hushh_mcp.services.email_oss_ingress.run_oss_turn", graph)
+    turn = dict(
+        user_id="owner",
+        consent_token="synthetic",  # noqa: S106 - synthetic test authority
+        conversation_id="thread",
+        message="brief me on my inbox",
+        require_access=AsyncMock(),
+    )
+    port = SimpleNamespace(metadata_reader=lambda **_: _Reader())
+    pod = EmailChatService(
+        chat_store=AsyncMock(),
+        gmail_service=port,
+        reader_factory=port.metadata_reader,
+        model_call=AsyncMock(),
+        model=object(),
+        ready=lambda: True,
+        genai_types=types,
+    )
+    assert (await pod.handle_delegated_turn(**turn))["path"] == "delegated"
+    hub = EmailChatService(chat_store=AsyncMock(), oss_runtime_factory=lambda **_: None)
+    assert (await hub.handle_delegated_turn(**turn))["path"] == "graph"
+    assert delegated.await_count == 1 and graph.await_count == 1
+
+
+def _deadline(monkeypatch, total=0.6, reserve=0.3):
+    module = "hushh_mcp.services.email_delegated_read"
+    monkeypatch.setattr(f"{module}._READ_DEADLINE_SECONDS", total)
+    monkeypatch.setattr(f"{module}._ANSWER_RESERVE_SECONDS", reserve)
+
+
+async def test_slow_mailbox_read_stops_at_the_answer_reserve_and_says_so_plainly(monkeypatch):
+    _deadline(monkeypatch)
+
+    class SlowReader(_Reader):
+        async def read(self, operation, args):
+            await asyncio.sleep(30)
+
+    result = await asyncio.wait_for(
+        _run(SlowReader(), AsyncMock(return_value={"operation": "list_recent", "limit": 10})),
+        timeout=0.55,
+    )
+    assert result["structured"]["status"] == "unavailable"
+    assert result["failure_stage"] == "retrieval"
+    assert result["response"] == (
+        "I ran out of time before I could read your mail. Please try again in a moment."
+    )
+
+
+@pytest.mark.parametrize("failure", ["raises", "deadline"])
+async def test_answer_failure_after_a_read_keeps_what_was_read(monkeypatch, failure):
+    _deadline(monkeypatch)
+    reader = _brief_reader()
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "search_inbox", "query": "newer_than:1d", "limit": 4}
+        if failure == "deadline":
+            await asyncio.sleep(30)
+        raise TimeoutError("interpreter unavailable")
+
+    result = await asyncio.wait_for(_run(reader, gene), timeout=2)
+    assert result["structured"]["status"] == "ok"
+    assert result["structured"]["truncated"] is True
+    assert result["structured"]["truncation_reasons"] == ["source_limit"]
+    assert result["response"].startswith("I read 4 emails but could not finish the answer.")
+    assert "Priya Sharma (2)" in result["response"]
+    assert result["response"].endswith("Ask me to continue and I will finish it.")
+    assert "temporarily unavailable" not in result["response"]
+    assert "@" not in result["response"] and "123456" not in result["response"]
+    assert result["items"] == [] and result["structured"]["sources"] == []
+
+
+async def test_partial_answer_is_withheld_when_the_connection_changes_negative_control():
+    reader = _brief_reader()
+    reader.late_error = True
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "search_inbox", "query": "newer_than:1d", "limit": 4}
+        raise TimeoutError("interpreter unavailable")
+
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "connection_changed"
+    assert "Priya" not in result["response"]
+
+
+async def test_brief_leads_with_ranked_priorities_then_next_steps_then_coverage():
+    every = ["meetings", "action_items", "personal_info", "payments_due", "security_alerts"]
+    found = {
+        "action_items": ("mail:1", "Send the Q3 deck by Friday.", "active"),
+        "payments_due": ("mail:2", "Invoice 42: $120 due Oct 5.", "active"),
+        "security_alerts": ("mail:3", "New sign-in on a Mac.", "active"),
+        "meetings": ("mail:4", "Lunch was cancelled.", "cancelled"),
+    }
+
+    analyzer_calls = 0
+
+    async def gene(**kwargs):
+        nonlocal analyzer_calls
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "analyze_mail", "categories": every, "limit": 12}
+        analyzer_calls += 1
+        requested = json.loads(kwargs["prompt"])["requested_categories"]
+        return {
+            "findings": [
+                {
+                    "category": category,
+                    "source_ref": found[category][0],
+                    "detail": found[category][1],
+                    "state": found[category][2],
+                    "due_at": "2026-10-05T12:00:00Z" if category == "payments_due" else None,
+                }
+                for category in requested
+                if category in found
+            ]
+        }
+
+    async def assess(_row):
+        return SensitiveRequestAssessment(
+            is_information_request=False, confidence=0.9, requested_domains=(), requested_fields=()
+        )
+
+    reader = _brief_reader()
+    reader.metadata["untrusted_external_content"][3]["body"] = "Lunch is off."
+    reader.metadata["coverage"]["matches_beyond_page"] = True
+    text = (await _run(reader, gene, personal_assessor=assess))["response"]
+    assert analyzer_calls == 1
+    # Older mail matched but was not read, so the brief must not claim the whole week.
+    assert "(Sep 26, 2026)." in text.splitlines()[0]
+    sections = ["**Priorities**", "**Next steps**", "**Already handled**", "#one-mail-older"]
+    assert [text.index(section) for section in sections] == sorted(
+        text.index(section) for section in sections
+    )
+    priorities = text[text.index("**Priorities**") : text.index("**Next steps**")]
+    # The invoice has a real deadline. A sign-in timestamp is not a deadline.
+    assert priorities.index("New sign-in") > priorities.index("Invoice 42")
+    assert priorities.index("Invoice 42") < priorities.index("Q3 deck")
+    assert "Lunch" not in priorities
+    steps = text[text.index("**Next steps**") : text.index("**Already handled**")]
+    assert "1. **Start first** · Invoice 42 is due:" in steps
+    assert "[Draft reply](#one-mail-reply-1)" in steps
+    assert "[Add to tasks](#one-mail-todo-2)" in steps
+    # Every number is the number its own links use.
+    for line in [*priorities.splitlines(), *steps.splitlines()]:
+        if number := re.match(r"(\d+)\. ", line):
+            assert set(re.findall(r"#one-mail-\w+-(\d+)", line)) == {number[1]}
+
+
+async def test_do_the_first_thing_reads_the_first_email_the_brief_shows():
+    """#11657 B9: position 1 used to be the newest email, not the first one shown."""
+
+    async def analyze(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "analyze_mail", "categories": ["action_items", "payments_due"]}
+        return {
+            "findings": [
+                {
+                    "category": category,
+                    "source_ref": ref,
+                    "detail": detail,
+                    "state": "active",
+                    "due_at": due_at,
+                }
+                for category, ref, detail, due_at in (
+                    ("action_items", "mail:1", "Send the Q3 deck.", None),
+                    # B7: a date with no time used to throw the whole deadline away.
+                    ("payments_due", "mail:2", "Invoice 42 is due.", "2026-09-26"),
+                    ("action_items", "mail:2", "Approve invoice 42.", "2026-09-28"),
+                )
+            ]
+        }
+
+    result = await _run(_brief_reader(), analyze, timezone_name="America/New_York")
+    text = result["response"]
+    assert "3 items need your attention" in text
+    assert text.index("1. **Payment due** · [Invoice 42") < text.index("   - **Action item**")
+    assert text.index("Approve invoice 42.") < text.index("2. **Action item** · **Priya Sharma**")
+    assert result["brief"]["items"][0]["due_at"] == "2026-09-26T23:59:59-04:00"
+    offer = make_mail_read_offer(result["offer"], owner_id="owner", conversation_id="chat")
+    assert offer is not None
+    offer["created_at_ms"] -= 50 * 60 * 1000  # the person took their time
+    current = current_mail_read_offer(offer, owner_id="owner", conversation_id="chat")
+    assert current is not None and current.message_id_at(1) == "mail-id-2"
+    assert sorted(offer["message_ids"]) == [f"mail-id-{n}" for n in range(1, 5)]
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "[Verify now](https://evil.example/login)",
+        "Bank https://evil.example/login",
+        "www.evil.example",
+        "<https://evil.example>",
+        "**Bank** [Pay](#one-mail-reply-2)",
+        "Bank\\](https://evil.example)",
+    ],
+)
+async def test_a_sender_cannot_write_ones_own_buttons_into_the_brief(hostile):
+    """#11657 B8: the display name, subject and quoted detail are the sender's words."""
+    reader = _brief_reader()
+    row = reader.metadata["untrusted_external_content"][0]
+    row |= {"sender": hostile, "subject": f"Hello {hostile}"}
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "analyze_mail", "categories": ["action_items"]}
+        return {
+            "findings": [
+                {
+                    "category": "action_items",
+                    "source_ref": "mail:1",
+                    "detail": f"Reply to {hostile}.",
+                    "state": "active",
+                }
+            ]
+        }
+
+    result = await _run(reader, gene)
+    shown = result["response"] + json.dumps(result["brief"])
+    assert "evil.example" in shown or "#one-mail-reply-2" in shown  # Shown, never hidden.
+    targets = re.findall(r"\]\(([^)]*)\)", result["response"])
+    assert set(targets) == {"#one-mail-read-1", "#one-mail-reply-1", "#one-mail-todo-1"}
+    assert "**Bank**" not in result["response"]
+
+
+async def test_delegated_pre_retrieval_internal_error_does_not_blame_gmail_or_mail():
+    """Pre-retrieval internal errors must never claim Gmail or Mail is temporarily unavailable."""
+    result = await _run(
+        _Reader(),
+        AsyncMock(side_effect=RuntimeError("internal planner fault")),
+    )
+    assert result["structured"]["status"] == "unavailable"
+    assert result["failure_stage"] == "planning"
+    assert result["failure_reason"] == "internal_error"
+    assert "Gmail is temporarily unavailable" not in result["response"]
+    assert "Mail is temporarily unavailable" not in result["response"]
+    assert "internal planner fault" not in result["response"]
+
+
+async def test_delegated_needs_reply_internal_error_falls_back_to_recent_inbox_same_turn():
+    """Internal failure in list_needs_reply triggers same-turn list_recent fallback with honest coverage."""
+
+    class _FallbackReader(_Reader):
+        async def read(self, operation, args):
+            self.calls.append((operation, args))
+            if operation == "list_needs_reply":
+                raise RuntimeError("internal needs-reply bug")
+            return self.metadata
+
+    reader = _FallbackReader()
+    gene = AsyncMock(
+        side_effect=[
+            {"operation": "list_needs_reply"},
+            {"answer": "One recent message may need a reply.", "source_refs": ["mail:1"]},
+        ]
+    )
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "ok"
+    assert [op for op, _ in reader.calls] == ["list_needs_reply", "list_recent"]
+    assert result["coverage"]["fallback_used"] is True
+    assert result["coverage"]["scope"] == "recent_inbox_fallback"
+    assert "checked your recent inbox messages" in result["response"]
+    assert "Gmail is temporarily unavailable" not in result["response"]
+
+
+async def test_delegated_needs_reply_verified_upstream_retryable_is_not_masked_by_fallback():
+    """Verified upstream Gmail 5xx/retryable on list_needs_reply must surface honestly."""
+
+    class _OutageReader(_Reader):
+        async def read(self, operation, args):
+            self.calls.append((operation, args))
+            raise GmailMetadataError("retryable")
+
+    reader = _OutageReader()
+    gene = AsyncMock(return_value={"operation": "list_needs_reply"})
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "unavailable"
+    assert result["failure_stage"] == "retrieval"
+    assert result["failure_reason"] == "retryable"
+    assert "temporarily unavailable" in result["response"]
+    assert [op for op, _ in reader.calls] == ["list_needs_reply"]
+
+
+async def test_brief_surfaces_explicit_window_and_compresses_quiet_mail_noise():
+    from zoneinfo import ZoneInfo
+
+    from hushh_mcp.services.email_mail_brief import checked_window_label
+
+    assert (
+        checked_window_label(query="-category:promotions after:2026/09/20 before:2026/09/27")
+        == "Sep 20 to Sep 26, 2026"
+    )
+    assert checked_window_label(query="after:2026/09/20") == "since Sep 20, 2026"
+    assert checked_window_label(query="newer_than:7d (category:primary)") == "last 7 days"
+    assert checked_window_label(query="newer_than:1d") == "last 24 hours"
+    assert (
+        checked_window_label(
+            query="",
+            rows=[
+                {"received_at": "2026-09-24T10:00:00+00:00"},
+                {"received_at": "2026-09-26T18:00:00+00:00"},
+            ],
+            zone=ZoneInfo("UTC"),
+        )
+        == "Sep 24 to Sep 26, 2026"
+    )
+
+    reader = _brief_reader()
+    reader.metadata["untrusted_external_content"][3]["body"] = "Weekly digest newsletter."
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {
+                "operation": "analyze_mail",
+                "categories": ["action_items", "meetings"],
+                "query": "after:2026/09/20 before:2026/09/27",
+                "limit": 12,
+            }
+        return {
+            "findings": [
+                {
+                    "category": "action_items",
+                    "source_ref": "mail:1",
+                    "detail": "Send the Q3 deck by Friday.",
+                    "state": "active",
+                }
+            ]
+        }
+
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "ok"
+    assert result["response"].splitlines()[0] == (
+        "1 item needs your attention across 4 emails (Sep 20 to Sep 26, 2026)."
+    )
+    assert "1. **Start first** · Priya Sharma:" in result["response"]
+    assert "needed no action" not in result["response"]
+    assert "3 checked emails had no reported findings" in result["response"]
+    assert "Mail in this page came from" not in result["response"]
+
+
+def test_ordinary_mail_text_keeps_its_words_and_its_links() -> None:
+    from hushh_mcp.services.email_mail_brief import _mail_text
+
+    assert _mail_text("R&D: 5 < 6, it's due", 280) == "R&D: 5 6, it's due"
+    pay = "Pay at https://pay.example/now?a=1&b=2 by Friday"
+    assert _mail_text(pay, 280) == pay

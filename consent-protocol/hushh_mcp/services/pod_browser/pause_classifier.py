@@ -86,6 +86,8 @@ def classify_pause_reason(
     if phase != "needs_owner" and control_owner != "owner":
         return None
     upper_code = str(code or "").upper()
+    if upper_code == "BROWSER_AGENT_STANDBY":
+        return None  # One holds a finished browser; nothing awaits the person
     hay = f"{summary or ''} {upper_code}".lower()
 
     if any(tok in hay for tok in _CAPTCHA_MARKERS):

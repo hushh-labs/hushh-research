@@ -12,7 +12,7 @@ timezone-aware datetimes (tzinfo is not None) rather than naive local-time
 values that would be ambiguous when the server runs outside UTC.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 class TestUtcAwareDatetimes:
@@ -39,41 +39,31 @@ class TestUtcAwareDatetimes:
             f"VaultKeysService._now_ms() drifts from UTC by {abs(svc_now_ms - utc_now_ms)} ms"
         )
 
-    def test_investors_create_uses_utc(self):
-        """create_investor must stamp records with a UTC ISO string, not local time."""
-        from unittest.mock import MagicMock, patch
+    async def test_investors_create_uses_utc(self, monkeypatch):
+        """create_investor must stamp records with a UTC ISO string, not local time.
 
-        from fastapi.testclient import TestClient
+        The earlier version patched a ``get_db`` the route no longer has and only
+        asserted inside ``if`` guards, so it could not fail. It now captures the
+        exact row handed to the service layer.
+        """
+        from api.routes import investors
 
-        from server import app
+        captured: dict = {}
 
-        client = TestClient(app)
+        class _CapturingInvestorDB:
+            async def upsert_investor(self, data, upsert_key=None):
+                captured.update(data)
+                return {"id": "inv-001"}
 
-        mock_sb = MagicMock()
-        mock_sb.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
-        mock_sb.table.return_value.insert.return_value.execute.return_value.data = [
-            {"id": "inv-001", "hushh_id": "test-user"}
-        ]
+        monkeypatch.setattr(investors, "InvestorDBService", _CapturingInvestorDB)
+        await investors.create_investor(
+            investors.InvestorCreateRequest(name="Test Investor"),
+            firebase_uid="test-user",
+        )
 
-        with patch("api.routes.investors.get_db", return_value=mock_sb):
-            client.post(
-                "/api/investors/",
-                json={
-                    "name": "Test Investor",
-                    "hushh_id": "test-user",
-                    "email": "test@example.com",
-                },
-            )
-
-        # Capture what was inserted
-        call_args = mock_sb.table.return_value.insert.call_args
-        if call_args:
-            inserted = call_args[0][0]
-            now_iso = inserted.get("created_at") or inserted.get("now_iso")
-            if now_iso:
-                # Must parse as UTC-aware datetime
-                dt = datetime.fromisoformat(now_iso)
-                assert dt.tzinfo is not None, "Inserted timestamp must be timezone-aware (UTC)"
+        stamped = datetime.fromisoformat(captured["updated_at"])
+        assert stamped.tzinfo is not None, "Inserted timestamp must be timezone-aware (UTC)"
+        assert stamped.utcoffset() == timedelta(0)
 
     def test_datetime_now_utc_has_tzinfo(self):
         """Regression: datetime.now(tz=timezone.utc) always produces a tz-aware object."""

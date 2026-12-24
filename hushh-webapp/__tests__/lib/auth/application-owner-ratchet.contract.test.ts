@@ -12,7 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SCANNED = ["app", "components", "lib", "hooks"];
+const SCANNED = ["app", "components", "lib", "hooks", "packages"];
 const FIREBASE_USER = String.raw`(?:user|currentUser|firebaseUser|authUser|activeUser|getCurrentUser\(\))\??\.uid`;
 const OWNER_NAME = String.raw`(?:\w+\.)?(?:ownerId|userId|\w+OwnerId|\w+UserId)`;
 

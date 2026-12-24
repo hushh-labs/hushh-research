@@ -5,7 +5,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { ComputerUseSessionOperation, ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 

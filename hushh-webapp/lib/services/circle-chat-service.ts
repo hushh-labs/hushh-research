@@ -1,3 +1,4 @@
+import { dispatchCircleChatChanged } from "@/lib/circle-chat/events";
 import { apiJson } from "@/lib/services/api-client";
 import { Capacitor } from "@capacitor/core";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -52,6 +53,17 @@ async function recover<T>(session: CircleChatSession, message: ChatMessage, open
 
 /** Uses the existing Next proxy and Capacitor JSON transport; no plaintext requests. */
 export const CircleChatService = {
+  async inbox(session: Omit<CircleChatSession, "circleId">, circleIds: string[], signal?: AbortSignal) {
+    const items: { circleId: string; unreadCount: number; latest: ChatMessage }[] = [];
+    const ids = [...new Set(circleIds)];
+    for (let offset = 0; offset < ids.length; offset += 50) {
+      const query = new URLSearchParams();
+      ids.slice(offset, offset + 50).forEach(id => query.append("circleIds", id));
+      const page = await apiJson<{ items: typeof items }>(`/api/one/circles/chat-inbox?${query}`, options({ ...session, circleId: "" }, signal));
+      items.push(...page.items);
+    }
+    return { items };
+  },
   async initialize(session: CircleChatSession): Promise<void> {
     await bootstrapCurrentUserLocationRecipientKey({ userId: session.userId,
       vaultOwnerToken: session.vaultOwnerToken, vaultKey: session.vaultKey, strictRecovery: true });
@@ -104,6 +116,9 @@ export const CircleChatService = {
     apiJson<{ messageId: string; reactions: NonNullable<ChatMessage["reactions"]> }>(
       `${root(session)}/messages/${encodeURIComponent(message.id)}/reactions/${encodeURIComponent(emoji)}`,
       { ...options(session), method: active ? "PUT" : "DELETE" }),
+  // Inbox rows never start per-row remote key recovery requests. A thread can
+  // recover historical keys on demand when the person opens it.
+  preview: (session: CircleChatSession, message: ChatMessage) => openChatContent(session.circleId, session.userId, message),
   open: (session: CircleChatSession, message: ChatMessage) => recover(session, message,
     (recovery) => openChatContent(session.circleId, session.userId, message, recovery)),
   async image(session: CircleChatSession, message: ChatMessage, type: string, signal?: AbortSignal): Promise<Blob> {
@@ -123,6 +138,7 @@ export const CircleChatService = {
       await ChatSystemNotifications.clearRead({ threadId: session.circleId, keyId, sequence, badgeCount: read?.chatBadgeCount, badgeVersion: read?.chatBadgeVersion });
     }
     CircleChatService.refreshFeedRead(session.userId);
+    dispatchCircleChatChanged(session.userId, session.circleId, { messagesChanged: true });
   },
   refreshFeedRead(userId: string): void {
     CacheSyncService.onFeedExternalReadChanged(userId);

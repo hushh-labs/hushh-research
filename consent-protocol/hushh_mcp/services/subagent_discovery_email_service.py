@@ -173,7 +173,10 @@ def resolve_subagent_template_key(raw: str | None) -> TemplateKey | None:
 
     # Route prefix mappings (Web, iOS Capacitor, Android Capacitor)
     route_prefixes: tuple[tuple[tuple[str, ...], TemplateKey], ...] = (
-        (("/one/kai", "/kai", "/one/setup/finance", "/one/setup/kai"), "feature_finance"),
+        (
+            ("/one/finance", "/one/kai", "/kai", "/one/setup/finance", "/one/setup/kai"),
+            "feature_finance",
+        ),
         (
             (
                 "/one/email",

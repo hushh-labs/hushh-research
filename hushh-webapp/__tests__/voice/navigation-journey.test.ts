@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   getKaiActionById,
   listKaiActions,
-} from "@/lib/kai/actions/kai-action-gateway";
+} from "@/lib/finance/actions/finance-action-gateway";
 import {
   firstMissingRequiredSlot,
   resolveJourneyPlan,
   resolveJourneyPlanForGoal,
   resolveJourneySlots,
   resolveNavigationJourney,
-} from "@/lib/kai/actions/navigation-journey";
+} from "@/lib/finance/actions/navigation-journey";
 
 /**
  * The browser half of the navigate-then-execute journey. It used to be a
@@ -21,7 +21,7 @@ describe("navigation journeys", () => {
   it("resolves the analysis journey entirely from its contract", () => {
     expect(resolveNavigationJourney("analysis.start")).toEqual({
       goalId: "goal.analysis.start_debate",
-      destinationRoute: "/one/kai?tab=analysis",
+      destinationRoute: "/one/finance?tab=analysis",
       destinationScreen: "kai_analysis",
       navigationActionId: "route.kai_analysis",
       label: "Open stock analysis preview",
@@ -49,6 +49,11 @@ describe("navigation journeys", () => {
     // the composer and firing it at whoever was still selected in it.
     expect(journeys).toEqual([
       "analysis.start",
+      // Chat owns the model picker, so these open Chat ("/") first. The One
+      // dashboard at /one has no picker to act on.
+      "chat.switch_model",
+      "chat.switch_to_one",
+      "chat.switch_to_puppy",
       // Connect's pending-request lifecycle: accept/reject resolve one exact
       // request from the person's own incoming list, the same shape
       // cancel_request already uses for outgoing ones. All three are

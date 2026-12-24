@@ -35,7 +35,7 @@ vi.mock("@/lib/capacitor/session-privacy", () => ({
   }),
   subscribeNativePrivacyObservation: () => () => undefined,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: mocks.toast, dismiss: mocks.dismiss },
 }));
 

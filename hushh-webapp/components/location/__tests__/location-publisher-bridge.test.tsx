@@ -172,7 +172,7 @@ vi.mock("@/lib/one-location/location-bus", () => ({
 vi.mock("@/lib/one-location/background-share-runtime", () => ({
   syncBackgroundShare: vi.fn(async () => undefined),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mocks.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mocks.toast }));
 
 import {
   LocationPublisherBridge,

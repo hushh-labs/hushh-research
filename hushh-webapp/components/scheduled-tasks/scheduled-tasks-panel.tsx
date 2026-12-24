@@ -20,6 +20,7 @@ import {
   ONE_TASK_TEMPLATE,
   PodScheduledTasksClient,
   PodScheduleError,
+  scheduledRunBlockMessage,
   SCHEDULE_WEEKDAYS,
   formatLocalScheduleDateTime,
   type ScheduleControl,
@@ -29,8 +30,10 @@ import {
 } from "@/lib/services/pod-scheduled-tasks";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
 import { ROUTES } from "@/lib/navigation/routes";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { oneTypeClass } from "@hushh/morphy/tokens/one-typography";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -40,6 +43,8 @@ import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { CalendarClock, ChevronRight, RefreshCw } from "@/components/icons";
 import { ScheduleAgentRunDialog } from "./schedule-agent-run-dialog";
 import { ScheduleOccurrenceDialog } from "./schedule-occurrence-dialog";
+
+const SCHEDULED_WORK_READ_DEADLINE_MS = 12_000;
 
 export const scheduledTaskLabels: Record<ScheduledTask["state"], string> = {
   pending_delivery: "Scheduling",
@@ -140,25 +145,28 @@ export function useScheduledTasksModel(
     setMessage("");
     setPlacementMessage("");
     const current = () => !request.signal.aborted && isFirebaseSessionOwnerCurrent(owner);
-    void ApiService.getPersonalAgentStatus({ signal: request.signal })
-      .then(async (hosting) => {
-        if (!current()) return null;
-        if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage("Finish setting up Agent One to schedule work.");
-          return null;
-        }
-        return client.status(request.signal);
-      })
+    void withAbortDeadline(async (signal) => {
+      const hosting = await ApiService.getPersonalAgentStatus({ signal });
+      signal.throwIfAborted();
+      if (!current()) return null;
+      if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
+        setPlacementMessage("Finish setting up Agent One to schedule work.");
+        return null;
+      }
+      return client.status(signal);
+    }, SCHEDULED_WORK_READ_DEADLINE_MS, () => undefined, request.signal)
       .then((value) => {
-        if (current() && value) setReview({ client, status: value });
+        if (!current()) return;
+        if (value === undefined) setMessage("Scheduled work could not load. Try again.");
+        else if (value) setReview({ client, status: value });
       })
       .catch((error: unknown) => {
         if (current()) {
-          setMessage(
-            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
-              ? "Unlock your private agent to view scheduled runs."
-              : "Scheduled runs couldn’t load. Refresh to try again.",
-          );
+          setMessage(error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+            ? "Unlock your private agent to view scheduled work."
+            : error instanceof PodScheduleError
+              ? scheduledRunBlockMessage(error.code) ?? "Scheduled work could not load. Try again."
+              : "Scheduled work could not load. Try again.");
         }
       })
       .finally(() => {
@@ -192,7 +200,7 @@ export function useScheduledTasksModel(
       : runAt === undefined
       ? client.control(task, operation, signal)
       : client.control(task, operation, signal, runAt);
-    let refusal = "Could not confirm the change. Refresh scheduled runs to check.";
+    let refusal = "Could not confirm the change. Refresh scheduled work to check.";
     const request = action.then((updated) => {
       settledState = updated.state;
       return updated;
@@ -386,40 +394,46 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   const [creating, setCreating] = useState(false);
   if (!areScheduledTasksAvailable()) return null;
   const { open, changeOpen, close, client, status, message, checking, busy, placementMessage, refresh } = model;
-  const title = inTasks ? "Scheduled runs" : "Scheduled tasks";
+  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
-  const canScheduleAgent = inline && areScheduledTasksAvailable() &&
+  const canScheduleAgent = areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1.5">
       {canScheduleAgent && (
         <Button size="compact" disabled={checking || Boolean(busy) || !client} onClick={() => setCreating(true)}>
           Schedule a run
         </Button>
       )}
       <Button
-        variant={inline ? "plain" : "outline"}
+        variant={inline ? "secondary" : "outline"}
         size={inline ? "icon" : "default"}
+        className={inline ? "size-8 [@media(pointer:coarse)]:size-9" : undefined}
         aria-label={inline ? "Refresh scheduled runs" : undefined}
         title={inline ? "Refresh scheduled runs" : undefined}
         disabled={checking || Boolean(busy)}
         onClick={refresh}
       >
-        {inline ? <RefreshCw className="size-4" aria-hidden="true" /> : "Refresh"}
+        {inline ? <RefreshCw className="size-3.5" aria-hidden="true" /> : "Refresh"}
       </Button>
-      <Button variant={inline ? "plain" : "outline"} size={inline ? "compact" : "default"} asChild>
+      <Button
+        variant={inline ? "secondary" : "outline"}
+        size={inline ? "compact" : "default"}
+        className={inline ? "px-3" : undefined}
+        asChild
+      >
         <Link
-          href={placementMessage ? ROUTES.PROFILE_HOSTING : ROUTES.ONE_FILES}
+          href={placementMessage || status && !status.available ? ROUTES.PROFILE_HOSTING : ROUTES.ONE_FILES}
           onClick={close}
           aria-disabled={Boolean(busy)}
           onClickCapture={(event) => {
             if (busy) event.preventDefault();
           }}
         >
-          {placementMessage ? "Hosting" : canScheduleFile ? "Schedule in Files" : "Open Files"}
+          {placementMessage || status && !status.available ? "Hosting" : canScheduleFile ? "Schedule in Files" : "Open Files"}
         </Link>
       </Button>
     </div>
@@ -465,34 +479,26 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       {placementMessage && <p role="status" className="text-sm text-muted-foreground">{placementMessage}</p>}
       {checking && !status && (
         <p role="status" className="text-sm text-muted-foreground">
-          Checking your agent…
+          Loading scheduled work...
         </p>
       )}
       {status && !status.available && (
         <p className="text-sm text-muted-foreground">
-          Scheduling isn’t available on this pod yet.
+          {scheduledRunBlockMessage(status.code) ?? "Scheduled work is not available yet. Check Hosting to continue."}
         </p>
       )}
       {status?.available && status.tasks.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          {inTasks ? "No scheduled runs yet." : "No scheduled tasks. Choose a file in Files to schedule organization."}
+          {inTasks ? "No scheduled work yet." : "No scheduled tasks. Choose a file in Files to schedule organization."}
         </p>
       )}
       {selectedId && status && !status.tasks.some(task => task.id === selectedId) ? (
-        <p role="status" className="text-sm text-muted-foreground">This schedule wasn’t found on your current Pod.</p>
+        <p role="status" className="text-sm text-muted-foreground">This scheduled task wasn’t found.</p>
       ) : null}
       {inline && rows ? <SurfaceInset className="p-0">{rows}</SurfaceInset> : rows}
     </>
   );
-  if (inline) {
-    return (
-      <section aria-labelledby="scheduled-runs-heading" className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <SectionLabel as="h2" id="scheduled-runs-heading" compact>{title}</SectionLabel>
-          {actions}
-        </div>
-        {content}
-        {creating && canScheduleAgent && client && status && (
+  const creationDialog = (creating && canScheduleAgent && client && status && (
           <ScheduleAgentRunDialog
             client={client}
             status={status}
@@ -503,7 +509,16 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
               onOpen?.(task.id);
             }}
           />
-        )}
+        ));
+  if (inline) {
+    return (
+      <section aria-labelledby="scheduled-runs-heading" className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <SectionLabel as="h2" id="scheduled-runs-heading" compact>{title}</SectionLabel>
+          {actions}
+        </div>
+        {content}
+        {creationDialog}
       </section>
     );
   }
@@ -514,11 +529,18 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
           variant="pill"
           aria-label={title}
           title={title}
-          className="h-11 w-11 shrink-0 p-0 min-[520px]:w-auto min-[520px]:px-3.5"
+          className="h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
+          contentClassName="h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
+          rippleClassName="inset-[6px] rounded-full min-[520px]:inset-x-0"
           data-voice-control-id={inTasks ? undefined : "one_scheduled_tasks"}
         >
-          <CalendarClock className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="hidden min-[520px]:inline">{title}</span>
+          <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span
+            data-profile-role="action"
+            className={`hidden min-[520px]:inline leading-4 ${oneTypeClass("action")}`}
+          >
+            {title}
+          </span>
         </ShellActionSurface>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
@@ -530,6 +552,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
         </DialogHeader>
         {content}
         {actions}
+        {creationDialog}
       </DialogContent>
     </Dialog>
   );

@@ -1,5 +1,6 @@
 // Isolated browser-test boundaries. Never imported by an application route.
 import React, { useSyncExternalStore, type ReactNode } from "react";
+import { ShieldCheck } from "lucide-react";
 import type { FeedActionable } from "../../lib/feed/use-feed-actionables";
 import { documentRequestTaskTitle } from "../../lib/consent/document-request-setup";
 
@@ -73,9 +74,28 @@ const previewItems: FeedActionable[] = [items[0], {
   id: "connection:fixture-follow-up",
   todo: { source: "connections", title: "Review the team's follow-up request", href: "/one/consent?requestId=fixture-follow-up" },
 }];
+export function useAgentDeploymentFollow() { return { state: "active", health: "healthy", update: {} }; }
+export function hasRecentAwakeVerdict() { return true; }
+export function useProactiveAgentWake() { return { livePresence: "awake" }; }
+
+const approvals: FeedActionable[] = ["Calendar", "Contacts"].map((source, index) => ({
+  id: source,
+  title: `Share ${source}`,
+  description: "Review this access request.",
+  icon: ShieldCheck,
+  iconTone: "accent",
+  sortAt: index,
+  actions: ["Deny", "Allow"].map(label => ({
+    key: label, label, tone: label === "Allow" ? "success" : "danger",
+    run() { throw new Error("Expanding an approval must not make a decision"); },
+  })),
+}));
+
 export function useFeedActionables({ enabled }: { enabled: boolean }) {
   const value = useFixture();
-  const visual = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("profile");
+  const params = new URLSearchParams(window.location.search);
+  const visual = params.has("profile");
+  if (enabled && visual && params.has("approvals")) return { actionables: approvals, loading: false };
   return {
     actionables: enabled && !value.hideAgent && !visual ? [...(value.preview ? previewItems : items), ...(value.providerTasks ? [{
       id: "consent:fixture-document:setup:drive", todo: { source: "drive" as const,
@@ -145,6 +165,7 @@ if (typeof window !== "undefined" && new URLSearchParams(window.location.search)
 export const PersonalKnowledgeModelService = {
   loadDomainData: async () => domain,
 };
+export class PkmWriteReviewConflict extends Error {}
 export const PkmWriteCoordinator = {
   async saveMergedDomain(options: {
     build: (
@@ -211,13 +232,11 @@ export function LiveMirrorPreview() { return null; }
 export function NativeFeaturePage({ children }: { children: ReactNode }) { return <>{children}</>; }
 
 // Firebase/provider calls stay synthetic even through native workspace imports.
-export const app = null;
-export const auth = null;
 export const AuthService = { getCurrentUser: () => ({ uid: "fixture-owner" }), getIdToken: async () => "fixture-only" };
-export const getRecaptchaVerifier = () => { throw new Error("Authentication mutations are outside this fixture"); };
 export const prepareRecaptchaVerifier = () => { throw new Error("Authentication mutations are outside this fixture"); };
 export const resetRecaptcha = () => {};
 
+export const OPENAI_RUNTIME_CREDENTIAL_REF = "fixture-only";
 export const GEMINI_RUNTIME_CREDENTIAL_REF = "fixture-only";
 export const GEMINI_RUNTIME_TRANSPORT_REF = "fixture-only";
 export const GEMINI_VERTEX_LOCATION_REF = "fixture-only";
@@ -225,6 +244,3 @@ export const GEMINI_VERTEX_PROJECT_REF = "fixture-only";
 export const RUNTIME_CREDENTIAL_MODE_REF = "fixture-only";
 
 export const FeedService = { list: async () => ({ items: [], has_more: false }) };
-export function nativeDrawersPlatformEligible() { return false; }
-
-export function nativeDrawerIsolation() { return { isolated: false, generation: 0 }; }

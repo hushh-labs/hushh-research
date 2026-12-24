@@ -29,13 +29,13 @@ from google.genai import types
 from api.routes.one import pod_actions, pod_session, pod_turn
 from hushh_mcp.agents.calendar import tools as calendar_tools
 from hushh_mcp.agents.calendar.read_offer import STATE_OPENING_OFFER
+from hushh_mcp.one_adk.contacts_tool import (
+    STATE_CONTACT_ATTENDEE_OFFER,
+    search_my_contacts,
+)
 from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
-)
-from hushh_mcp.pod_connectors.contacts_tool import (
-    STATE_CONTACT_ATTENDEE_OFFER,
-    search_my_contacts,
 )
 from hushh_mcp.services import google_calendar_service, pod_consent_client
 from hushh_mcp.services import pod_connector_credentials as credentials
@@ -61,15 +61,19 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
             ).status_code
             == 200
         )
+    [insert] = google.calls("POST", EVENTS)
+    event_id = h.body(insert)["id"]
+    event_url = f"{EVENTS}/{event_id}"
+    assert len(google.calls("GET", event_url)) == 1
     event = {
-        "id": "evt1",
+        "id": event_id,
         "etag": '"reviewed-version"',
         "summary": "Lunch",
         "start": {"dateTime": "2026-10-07T12:00:00Z"},
         "end": {"dateTime": "2026-10-07T13:00:00Z"},
     }
-    google.on("GET", f"{EVENTS}/evt1", event)
-    google.on("PATCH", f"{EVENTS}/evt1", event)
+    google.on("GET", event_url, event)
+    google.on("PATCH", event_url, event)
     context = h.tool_context()
     if target == "other_chat":
         context.state["hussh:conversation_id"] = "another-conversation"
@@ -86,11 +90,11 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
     )
     if target != "same_chat":
         assert result["status"] != "confirmation_required"
-        assert google.calls("GET", f"{EVENTS}/evt1") == []
+        assert len(google.calls("GET", event_url)) == 1
         return
-    assert result["directive"]["payload"]["eventId"] == "evt1"
-    assert len(google.calls("GET", f"{EVENTS}/evt1")) == 1
-    assert google.calls("PATCH", f"{EVENTS}/evt1") == []
+    assert result["directive"]["payload"]["eventId"] == event_id
+    assert len(google.calls("GET", event_url)) == 2
+    assert google.calls("PATCH", event_url) == []
     with _client() as client:
         assert (
             client.post(
@@ -98,7 +102,7 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
             ).status_code
             == 200
         )
-    [write] = google.calls("PATCH", f"{EVENTS}/evt1")
+    [write] = google.calls("PATCH", event_url)
     assert write.headers["If-Match"] == '"reviewed-version"'
 
 
@@ -145,7 +149,9 @@ async def test_secondary_calendar_edit_checks_writable_copy_before_one_confirmed
             context, event_ordinal=1, start_at="2026-11-13T13:00:00Z", end_at="2026-11-13T13:30:00Z"
         )
     else:
-        review = await calendar_tools.propose_calendar_cancellation(context, event_ordinal=1)
+        review = await calendar_tools.propose_calendar_cancellation(
+            context, event_ordinal=1, reason="The project review moved to next week."
+        )
     assert review["status"] == "confirmation_required", review
     assert review["directive"]["payload"]["calendarId"] == secondary
     assert review["directive"]["payload"]["calendarLabel"] == "Project Calendar"
@@ -156,7 +162,9 @@ async def test_secondary_calendar_edit_checks_writable_copy_before_one_confirmed
         google.on("GET", f"{inventory}/{secondary}", {**entry, "accessRole": "reader"})
     with _client() as client:
         outcome = client.post(
-            f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
+            f"/api/one/pod/actions/{review['proposal_id']}/confirm",
+            json={"review_contract": 1} if action == "cancel" else None,
+            headers=OWNER_SESSION,
         )
     assert outcome.status_code == (409 if revoke else 200)
     assert len(google.calls(method, event_path)) == (0 if revoke else 1)
@@ -216,11 +224,13 @@ def agent(monkeypatch, tmp_path):
     monkeypatch.setattr(pod_session, "verified_session", _verified)
     google.on("POST", f"{h.CALENDAR}/freeBusy", {"calendars": {"primary": {"busy": []}}})
     google.on("GET", EVENTS, {"items": []})
-    google.on(
-        "POST",
-        EVENTS,
-        {"id": "evt1", "status": "confirmed", "summary": "Lunch", "start": {}, "end": {}},
-    )
+
+    def insert_event(request):
+        event = h.body(request)
+        google.on("GET", f"{EVENTS}/{event['id']}", {**event, "status": "confirmed"})
+        return {"id": event["id"]}
+
+    google.on("POST", EVENTS, insert_event)
     _Session.held = 0
     yield log, tokens, google
     h.uninstall()
@@ -241,6 +251,38 @@ async def _propose_lunch() -> str:
     )
     assert result["status"] == "confirmation_required", result
     return str(result["proposal_id"])
+
+
+async def test_a_cancelled_calendar_review_can_never_be_confirmed(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/cancel").status_code in {401, 403}
+    for _ in range(2):  # Asking twice is the same answer.
+        cancelled = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+        assert cancelled.status_code == 200
+        assert cancelled.json() == {
+            "proposalId": proposal_id,
+            "kind": "calendar",
+            "status": "expired",
+        }
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 409
+    assert google.calls("POST", EVENTS) == []
+    for unknown in (f"gcal_{'x' * 24}", f"gmod_{'x' * 24}"):
+        refused = client.post(f"/api/one/pod/actions/{unknown}/cancel", headers=OWNER_SESSION)
+        assert refused.status_code == 404
+
+
+async def test_cancelling_a_finished_change_says_it_already_happened(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 200
+    late = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+    assert late.status_code == 200 and late.json()["status"] == "executed"
+    assert len(google.calls("POST", EVENTS)) == 1
 
 
 async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent):
@@ -265,10 +307,45 @@ async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent)
 
     assert first.status_code == 200, first.text
     assert first.json()["kind"] == "calendar"
-    assert again.status_code == 409 and again.json()["detail"]["code"] == "CALENDAR_ACTION_REFUSED"
+    assert first.json()["result"]["status"] == "confirmed"
+    assert again.status_code == 200, again.text
+    assert again.json()["kind"] == "calendar"
+    assert again.json()["result"]["status"] == "confirmed"
+    assert again.json()["result"]["alreadyConfirmed"] is True
+    assert again.json()["result"]["event"]["id"] == first.json()["result"]["event"]["id"]
     assert len(google.calls("POST", EVENTS)) == 1, "a repeat confirmation sends nothing"
     assert ("calendar", "manage") in tokens.asks
     assert _Session.held >= 2, "every confirmation requires a held incarnation"
+
+    # Negative controls: wrong account on replay, expired proposal, and failed proposal still 409.
+    wrong_replay = client.post(
+        f"/api/one/pod/actions/{proposal_id}/confirm",
+        headers=OWNER_SESSION,
+        json={"account_id": "another"},
+    )
+    assert wrong_replay.status_code == 409
+
+    # Expired pending proposal is rejected cleanly with 409.
+    from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+    expired_id = await _propose_lunch()
+    store = pod_action_proposals()
+    orig_clock = store._clock
+    store._clock = lambda: orig_clock() + 3600
+    try:
+        expired_resp = client.post(
+            f"/api/one/pod/actions/{expired_id}/confirm", headers=OWNER_SESSION
+        )
+        assert expired_resp.status_code == 409
+    finally:
+        store._clock = orig_clock
+
+    # Failed / cancelled proposal is rejected cleanly with 409.
+    failed_id = await _propose_lunch()
+    await store.settle(proposal_id=failed_id, status="failed")
+    failed_resp = client.post(f"/api/one/pod/actions/{failed_id}/confirm", headers=OWNER_SESSION)
+    assert failed_resp.status_code == 409
+    assert len(google.calls("POST", EVENTS)) == 1
 
 
 @pytest.mark.parametrize("version", [None, 1, True, "1", 1.0, 2])
@@ -353,10 +430,11 @@ async def test_other_contacts_fallback_uses_its_separate_scope(agent, granted):
         assert result["other_contacts_available"] is False
         assert result["attendee_choices"] == []
         assert other_requests == []
-        assert tokens.asks == [("contacts", "read")]
+        assert tokens.asks == [("contacts", "read"), ("contacts", "read")]
+        assert ("contacts", "read_other") not in tokens.asks
 
 
-async def test_multiple_contact_names_require_one_choice_per_guest(agent):
+async def test_multiple_contact_names_require_one_choice_per_guest(agent, calendar_participants):
     _log, _tokens, google = agent
 
     def lookup(request):
@@ -380,6 +458,8 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
     google.on("GET", PEOPLE_SEARCH, lookup)
     context = h.tool_context()
     context.invocation_id = "multi-guest"
+    context.user_content = types.UserContent("Plan with Priya and Sam")
+    calendar_participants.people["Plan with Priya and Sam"] = ["Priya", "Sam"]
     contact_tool = FunctionTool(search_my_contacts)
     proposal_tool = FunctionTool(calendar_tools.propose_calendar_event)
     lookup_args = {"queries": ["Priya", "Sam"], "for_calendar": True}
@@ -413,6 +493,16 @@ async def test_multiple_contact_names_require_one_choice_per_guest(agent):
         context, title="Plan", contact_ordinals=[1, 2], **window
     )
     assert rejected["reason_code"] == "contact_selection_unavailable"
+    # Priya has two addresses, so the number One chose is a question for the owner.
+    asked = await calendar_tools.propose_calendar_event(context, **proposal_args)
+    assert {p["name"]: p["status"] for p in asked["people"]} == {
+        "Priya": "ambiguous",
+        "Sam": "matched_unique",
+    }
+    context = h.tool_context(**context.state)
+    context.invocation_id = "owner-answer"
+    context.user_content = types.UserContent("the second one for Priya")
+    calendar_participants.chosen["the second one for Priya"] = ["the second one"]
     review = await calendar_tools.propose_calendar_event(context, **proposal_args)
     assert review["directive"]["payload"]["attendees"] == ["Priya2@example.com", "Sam@example.com"]
     assert google.calls("POST", EVENTS) == []
@@ -560,6 +650,7 @@ async def test_selected_gmail_sender_remains_bound_through_calendar_confirmation
         (200, 503, "outcome_unknown"),
         (200, None, "not_sent"),
         (503, 200, "not_sent"),
+        ("missing_readback", 200, "not_sent"),
     ],
 )
 async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
@@ -568,7 +659,16 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     _log, _tokens, google = agent
     context, _ = _mail_sender_context(google)
     gmail_send = f"{h.GMAIL}/messages/send"
-    google.on("POST", EVENTS, {"id": "confirmed-event"}, status=calendar_status)
+    if calendar_status == "missing_readback":
+
+        def missing_readback(request):
+            event_id = h.body(request)["id"]
+            google.on("GET", f"{EVENTS}/{event_id}", {}, status=404)
+            return {"id": event_id}
+
+        google.on("POST", EVENTS, missing_readback)
+    elif calendar_status != 200:
+        google.on("POST", EVENTS, {}, status=calendar_status)
     if gmail_status is None:
         from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
 
@@ -602,11 +702,19 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     with _client() as client:
         assert client.get(f"{route}/status", headers=OWNER_SESSION).json()["calendar"] == "prepared"
         settled = client.post(f"{route}/confirm", headers=OWNER_SESSION)
-        assert client.post(f"{route}/confirm", headers=OWNER_SESSION).status_code == 409
+        repeated = client.post(f"{route}/confirm", headers=OWNER_SESSION)
+        if calendar_status == 200:
+            assert repeated.status_code == 200
+            assert repeated.json()["result"]["status"] == "confirmed"
+            assert repeated.json()["result"]["alreadyConfirmed"] is True
+        else:
+            assert repeated.status_code == 409
         receipt = client.get(f"{route}/status", headers=OWNER_SESSION).json()
     [invite] = google.calls("POST", EVENTS)
     assert receipt["gmail"] == expected
-    if calendar_status == 503:
+    if calendar_status == "missing_readback":
+        assert len(google.calls("GET", f"{EVENTS}/{h.body(invite)['id']}")) == 1
+    if calendar_status != 200:
         assert settled.status_code == 502
         assert receipt["calendar"] == "outcome_unknown"
         assert google.calls("POST", gmail_send) == []
@@ -617,7 +725,7 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     if gmail_status is None:
         assert google.calls("POST", gmail_send) == []
         return
-    assert receipt["eventId"] == "confirmed-event"
+    assert receipt["eventId"] == h.body(invite)["id"]
     [send] = google.calls("POST", gmail_send)
     assert google.requests.index(invite) < google.requests.index(send)
     payload = h.body(send)
@@ -639,7 +747,9 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
         "contacts_during_calendar_token_exchange",
     ],
 )
-async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change, monkeypatch):
+async def test_contact_lookup_to_reviewed_calendar_invite(
+    agent, binding_change, monkeypatch, calendar_participants
+):
     _log, tokens, google = agent
     # Offered openings must remain future appointments whenever CI runs.
     day = (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
@@ -697,6 +807,8 @@ async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change,
             STATE_OPENING_OFFER: lookup_context.state[STATE_OPENING_OFFER],
         }
     )
+    context.user_content = types.UserContent("Planning with Priya Example")
+    calendar_participants.people["Planning with Priya Example"] = ["Priya Example"]
     if binding_change == "conversation":
         context.state["hussh:conversation_id"] = "other-conversation"
     if binding_change in {"contacts_grant", "calendar_grant"}:
@@ -757,8 +869,11 @@ async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change,
             )
             assert google.calls("POST", EVENTS) == []
             return
-        assert client.post(route, headers=OWNER_SESSION).status_code == 200
-        assert client.post(route, headers=OWNER_SESSION).status_code == 409
+        first_confirm = client.post(route, headers=OWNER_SESSION)
+        repeat_confirm = client.post(route, headers=OWNER_SESSION)
+        assert first_confirm.status_code == 200
+        assert repeat_confirm.status_code == 200
+        assert repeat_confirm.json()["result"]["alreadyConfirmed"] is True
     [sent] = google.calls("POST", EVENTS)
     assert h.body(sent)["attendees"] == [{"email": "Priya@example.com"}]
     assert h.body(sent)["start"]["dateTime"].startswith(f"{day}T13:00:00")
@@ -834,10 +949,9 @@ async def test_a_session_for_another_person_is_refused(agent, monkeypatch):
     assert response.json()["detail"]["code"] == "OWNER_MISMATCH"
 
 
-async def test_an_id_this_agent_never_minted_is_unknown(agent):
-    response = _client().post(
-        "/api/one/pod/actions/gxyz_abcdefghijklmnopqrstu/confirm", headers=OWNER_SESSION
-    )
+@pytest.mark.parametrize("proposal", ["gxyz_abcdefghijklmnopqrstu", "gchat_" + "x" * 32])
+async def test_unknown_and_delegated_proposals_cannot_use_generic_confirm(agent, proposal):
+    response = _client().post(f"/api/one/pod/actions/{proposal}/confirm", headers=OWNER_SESSION)
     assert response.status_code == 404
 
 
@@ -1095,6 +1209,57 @@ async def test_email_review_refuses_reconnect_and_unknown_delivery_never_retries
     assert len(google.calls("POST", f"{h.GMAIL}/messages/send")) == 1
 
 
+async def test_an_email_is_never_sent_after_the_app_stopped_waiting(agent, monkeypatch):
+    """UAT 2026-12-20: five sends reached Gmail 5 to 8 minutes after the app said "not sent"."""
+    from hushh_mcp.services import pod_gmail_mailbox
+
+    async def require_access():
+        return None
+
+    google = agent[2]
+    google.on("POST", f"{h.GMAIL}/messages/send", {"id": "provider-id"})
+
+    async def confirm(wait: float):
+        mailbox = pod_gmail_mailbox.PodGmailMailboxActions(h.OWNER_UID)
+        proposal = await mailbox.propose_email(
+            user_id=h.OWNER_UID,
+            action="send_email",
+            draft_payload={"to": ["a@example.com"], "subject": "Hi", "body": "Text"},
+            require_access=require_access,
+        )
+        pid = proposal["proposal_id"]
+        late = [0.0]
+        real_claim = pod_gmail_mailbox.PodActionProposalStore.claim
+        real_monotonic = pod_gmail_mailbox.time.monotonic
+
+        async def slow_claim(self, **kwargs):
+            late[0] = wait
+            return await real_claim(self, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(pod_gmail_mailbox.PodActionProposalStore, "claim", slow_claim)
+            patch.setattr(
+                pod_gmail_mailbox,
+                "time",
+                SimpleNamespace(monotonic=lambda: real_monotonic() + late[0]),
+            )
+            answer = _client().post(f"/api/one/pod/actions/{pid}/confirm", headers=OWNER_SESSION)
+        state = _client().get(f"/api/one/pod/actions/{pid}/status", headers=OWNER_SESSION)
+        return pid, answer, state.json()["state"]
+
+    pid, late, state = await confirm(400)
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "GMAIL_SEND_EXPIRED"
+    assert google.calls("POST", f"{h.GMAIL}/messages/send") == []
+    assert state == "expired", "the app may offer a retry only because nothing went out"
+    again = _client().post(f"/api/one/pod/actions/{pid}/confirm", headers=OWNER_SESSION)
+    assert again.status_code == 409
+    assert google.calls("POST", f"{h.GMAIL}/messages/send") == []
+
+    _pid, on_time, state = await confirm(5)
+    assert on_time.status_code == 200 and state == "sent"
+    assert len(google.calls("POST", f"{h.GMAIL}/messages/send")) == 1
+
+
 def test_send_status_keeps_neighboring_ingress_routes_closed():
     from api.middlewares.pod_ingress import is_app_surface
 
@@ -1148,18 +1313,24 @@ async def test_calendar_mutation_keeps_the_owner_cloud_source_grant(agent, actio
             context, event_id="evt1", start_at="2026-12-03T16:00:00Z", end_at="2026-12-03T16:30:00Z"
         )
     else:
-        result = await calendar_tools.propose_calendar_cancellation(context, event_id="evt1")
+        result = await calendar_tools.propose_calendar_cancellation(
+            context, event_id="evt1", reason="The meeting is no longer needed."
+        )
     assert result["status"] == "confirmation_required", result
     from hushh_mcp.services.pod_action_proposals import pod_action_proposals
 
     stored, _ = await pod_action_proposals()._snapshot(log)
-    assert (
-        len(stored[result["proposal_id"]]["proposal"]["payload"]["plan"]["connection_binding"]) > 6
-    )
-    assert "connection_binding" not in result["plan"]
+    plan = stored[result["proposal_id"]]["proposal"]["payload"]["plan"]
+    binding = "review_connection_binding" if action == "cancel" else "connection_binding"
+    assert len(plan[binding]) > 6
+    if action == "cancel":
+        assert plan["review_contract"] == 2 and "connection_binding" not in plan
+    assert binding not in result["plan"]
     assert google.calls("PATCH", f"{EVENTS}/evt1") == google.calls("DELETE", f"{EVENTS}/evt1") == []
     response = _client().post(
-        f"/api/one/pod/actions/{result['proposal_id']}/confirm", headers=OWNER_SESSION
+        f"/api/one/pod/actions/{result['proposal_id']}/confirm",
+        json={"review_contract": 1} if action == "cancel" else None,
+        headers=OWNER_SESSION,
     )
     assert response.status_code == 200, response.json()
     method = "PATCH" if action == "reschedule" else "DELETE"
@@ -1275,7 +1446,9 @@ async def test_the_schedule_prepares_a_reviewed_create_and_the_owner_confirms_it
     repeated = client.post(
         f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
     )
-    assert confirmed.status_code == 200 and repeated.status_code == 409
+    assert confirmed.status_code == 200 and repeated.status_code == 200
+    assert repeated.json()["result"]["status"] == "confirmed"
+    assert repeated.json()["result"]["alreadyConfirmed"] is True
     assert len(google.calls("POST", EVENTS)) == 1
 
 
@@ -1379,3 +1552,446 @@ async def test_an_owner_holds_a_reply_file_in_the_pod_and_can_let_it_go(agent, m
     assert gone.status_code == 200 and gone.json() == {"discarded": 1}
     assert fresh.held_count() == 0
     assert client.post(f"{url}/discard", json={"ids": []}, headers=OWNER_SESSION).status_code == 422
+
+
+@pytest.mark.parametrize("action", ["create", "reschedule"])
+async def test_schedule_review_blocks_conflict_on_the_other_private_account(
+    agent, monkeypatch, action
+):
+    from api.routes.one.pod_todo_sources import _key
+    from hushh_mcp.services.pod_connector_credential_seal import POD_CALENDAR_LIST_SCOPE
+
+    _log, tokens, google = agent
+    work_id = "ab" * 16
+    work_subject = "work-google-subject"
+    scopes = (*h.SCOPES["calendar"], POD_CALENDAR_LIST_SCOPE)
+    credentials.set_active_connector_credentials(
+        {
+            "calendar": h.credential("calendar", scopes),
+            f"calendar:{work_id}": h.credential(
+                "calendar",
+                scopes,
+                account_id=work_id,
+                subject=work_subject,
+                credential_id="work-grant",
+            ),
+        }
+    )
+    raw_access = tokens.access_token
+
+    async def account_token(service, level="read", *, account_id=""):
+        return f"{await raw_access(service, level, account_id=account_id)}.{account_id or 'main'}"
+
+    monkeypatch.setattr(tokens, "access_token", account_token)
+    tomorrow = (datetime.now(UTC) + timedelta(days=2)).date().isoformat()
+    start, end = f"{tomorrow}T10:00:00Z", f"{tomorrow}T10:45:00Z"
+    busy = {"start": start, "end": end}
+    meeting = {
+        "id": "moving",
+        "etag": '"reviewed"',
+        "summary": "Planning",
+        "organizer": {"self": True},
+        "start": {"dateTime": start},
+        "end": {"dateTime": end},
+    }
+    conflict = {**meeting, "id": "other", "summary": "Customer call"}
+    google.on(
+        "GET",
+        f"{h.CALENDAR}/users/me/calendarList",
+        {
+            "items": [
+                {
+                    "id": "primary",
+                    "summary": "Owner",
+                    "primary": True,
+                    "accessRole": "owner",
+                    "timeZone": "UTC",
+                }
+            ]
+        },
+    )
+    google.on(
+        "GET",
+        EVENTS,
+        lambda request: {
+            "items": [meeting]
+            if request.headers["Authorization"].endswith(work_id)
+            else [conflict],
+            "timeZone": "UTC",
+        },
+    )
+    google.on("GET", f"{EVENTS}/moving", meeting)
+    google.on(
+        "POST",
+        f"{h.CALENDAR}/freeBusy",
+        lambda request: {
+            "calendars": {
+                "primary": {
+                    "busy": [] if request.headers["Authorization"].endswith(work_id) else [busy],
+                }
+            }
+        },
+    )
+    payload = {
+        "action": action,
+        "account_id": work_id,
+        "time_zone": "UTC",
+        "start_at": start,
+        "end_at": end,
+        **(
+            {"title": "Planning"}
+            if action == "create"
+            else {
+                "event_ref": _key(h.OWNER_UID, work_subject, "primary:moving"),
+                "event_date": tomorrow,
+            }
+        ),
+    }
+    with _client() as client:
+        response = client.post(
+            "/api/one/pod/actions/calendar/proposals", json=payload, headers=OWNER_SESSION
+        )
+        assert response.status_code == 200, response.text
+        review = response.json()
+        assert review["plan"]["account_id"] == work_id
+        assert review["review_contract"] == 1
+        assert any(
+            item.get("title") == "Customer call" and item["account_id"] == "default"
+            for item in review["overlaps"]
+        )
+        assert review["alternatives"]
+        assert google.calls("POST", EVENTS) == []
+        assert google.calls("PATCH", f"{EVENTS}/moving") == []
+        outcome = client.post(
+            f"/api/one/pod/actions/{review['proposal_id']}/confirm",
+            json={"account_id": work_id, "review_contract": 1},
+            headers=OWNER_SESSION,
+        )
+    assert outcome.status_code == 409, outcome.text
+    assert google.calls("POST", EVENTS) == []
+    assert google.calls("PATCH", f"{EVENTS}/moving") == []
+
+
+@pytest.mark.parametrize(
+    "case", ["cancel", "account_change", "missing_scope", "duplicate", "uncertain"]
+)
+async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case):
+    from fastapi import HTTPException
+
+    from hushh_mcp.services import pod_mail_followups
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+
+    key = b"m" * 32
+    source = pod_mail_followups.Source(
+        account="selected-mailbox",
+        connection="selected-grant",
+        source=pod_mail_followups.seal_source_id(
+            key=key, owner_user_id="owner", account="mailbox-lineage", message_id="one-message"
+        ),
+    )
+    held = SimpleNamespace(
+        credential_id=source.connection,
+        status=credentials.STATUS_CONNECTED,
+        account_subject="selected-google-subject",
+        gmail_mailbox_id="mailbox-lineage",
+    )
+    active = {source.account: held}
+    modify = AsyncMock(return_value="fixture-token")
+    connection = SimpleNamespace(get_modify_access_token=modify)
+
+    def select_connection(owner, *, local_grant):
+        assert owner == "owner"
+        assert local_grant is held
+        return connection
+
+    monkeypatch.setattr(pod_mail_followups, "PodGmailConnection", select_connection)
+    monkeypatch.setattr(pod_mail_followups, "resolve_pod_log_key", lambda: key)
+    monkeypatch.setattr(pod_mail_followups.credentials, "active_mail_account", active.get)
+    monkeypatch.setattr(
+        credentials,
+        "connector_permissions",
+        lambda grant: {"capabilities": {"manage": grant is held and case != "missing_scope"}},
+    )
+    store = SimpleNamespace(
+        issue=AsyncMock(
+            return_value={"proposal_id": "gmod_fixture_", "expires_at_ms": 1893456000000}
+        ),
+        claim=AsyncMock(),
+        settle=AsyncMock(),
+    )
+    service = PodGmailMailboxActions("owner", connection=connection, store=store)
+    apply = AsyncMock(
+        return_value={
+            "status": "outcome_unknown" if case == "uncertain" else "executed",
+            "count": 0 if case == "uncertain" else 1,
+        }
+    )
+    monkeypatch.setattr(service, "_apply", apply)
+    require = AsyncMock()
+    if case == "missing_scope":
+        with pytest.raises(GmailApiError, match="manage access"):
+            await service.propose_message_trash(selection=source, require_access=require)
+        store.issue.assert_not_awaited()
+        apply.assert_not_awaited()
+        return
+
+    review = await service.propose_message_trash(selection=source, require_access=require)
+    assert review["preview"]["source"] == source.source
+    apply.assert_not_awaited()
+    modify.assert_not_awaited()
+    if case == "cancel":
+        store.claim.assert_not_awaited()
+        return
+    store.claim.side_effect = [store.issue.await_args.kwargs["payload"], None]
+    if case == "account_change":
+        active.clear()
+        with pytest.raises(HTTPException):
+            await service.execute(
+                user_id="owner", proposal_id=review["proposal_id"], require_access=require
+            )
+        apply.assert_not_awaited()
+    else:
+        result = await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], require_access=require
+        )
+        assert result["status"] == ("outcome_unknown" if case == "uncertain" else "executed")
+        apply.assert_awaited_once_with("fixture-token", "trash", ["one-message"], None)
+        modify.assert_awaited_once_with(
+            user_id="owner", expected_google_sub="selected-google-subject"
+        )
+    with pytest.raises(GmailApiError):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], require_access=require
+        )
+    assert apply.await_count == (0 if case == "account_change" else 1)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkeypatch, lost):
+    """A is the default. Only B may send or recover this review, including after a lost response."""
+    from dataclasses import replace
+
+    from hushh_mcp.services.pod_mail_delivery import bind_review
+
+    _, tokens, google = agent
+    held = replace(
+        h.credential(
+            "gmail",
+            h.SCOPES["gmail_manage"],
+            account_id="b" * 32,
+            subject="google-b",
+            credential_id="55555555-2222-4333-8444-555555555555",
+        ),
+        account_email="b@example.test",
+    )
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": h.credential("gmail", h.SCOPES["gmail_manage"]),
+            f"gmail:{held.account_id}": held,
+        }
+    )
+    mailbox = {
+        "owner": h.OWNER_UID,
+        "account": held.account_id,
+        "connection": held.credential_id,
+        "address": held.account_email,
+    }
+    draft = {
+        "to": ["recipient@example.test"],
+        "cc": [],
+        "bcc": ["audit@example.test"],
+        "body": "Approved.",
+        "subject": "PO request",
+        "html_body": "",
+    }
+
+    async def account_token(service, level="read", *, account_id=""):
+        assert account_id == held.account_id
+        return "synthetic-b"
+
+    monkeypatch.setattr(tokens, "access_token", account_token)
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
+    )
+    client = _client()
+    result = client.post(
+        "/api/one/pod/actions/gmail/proposals",
+        headers=OWNER_SESSION,
+        json={"action": "send_email", "draft": draft, "mailbox": mailbox},
+    )
+    assert result.status_code == 200, result.text
+    proposal = result.json()
+    assert proposal["mailbox"] == mailbox
+    route = f"/api/one/pod/actions/{proposal['proposal_id']}"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {} if lost else {"id": "provider1"})
+    for stale in ({}, {"review_hash": bind_review(mailbox, {**draft, "bcc": []})["review_hash"]}):
+        assert client.post(route + "/confirm", headers=OWNER_SESSION, json=stale).status_code == 409
+    assert google.calls("POST", url) == []
+    review = {"review_hash": proposal["review_hash"]}
+    sent = client.post(route + "/confirm", headers=OWNER_SESSION, json=review)
+    assert sent.status_code == (502 if lost else 200), sent.text
+    (write,) = google.calls("POST", url)
+    assert write.headers["authorization"] == "Bearer synthetic-b"
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    assert message["To"] == draft["to"][0] and message["Bcc"] == draft["bcc"][0]
+    if lost:
+        # An independent browser has no prior proposal ID. Reopen the original
+        # uncertain attempt instead of minting another send authorization.
+        retried = client.post(
+            "/api/one/pod/actions/gmail/proposals",
+            headers=OWNER_SESSION,
+            json={"action": "send_email", "draft": draft, "mailbox": mailbox},
+        ).json()
+        assert retried["status"] == "outcome_unknown"
+        assert retried["proposal_id"] == proposal["proposal_id"]
+        google.on("GET", f"{h.GMAIL}/messages", {"messages": [{"id": "provider1"}]})
+
+        def copy(identity):
+            google.on(
+                "GET",
+                f"{h.GMAIL}/messages/provider1",
+                {
+                    "id": "provider1",
+                    "labelIds": ["SENT"],
+                    "payload": {
+                        "headers": [
+                            {"name": "From", "value": held.account_email},
+                            {"name": "Message-ID", "value": identity},
+                        ]
+                    },
+                },
+            )
+
+        copy("<other@example.test>")
+        assert (
+            client.get(route + "/status", headers=OWNER_SESSION).json()["state"]
+            == "outcome_unknown"
+        )
+        copy(str(message["Message-ID"]))
+    receipt = client.get(route + "/status", headers=OWNER_SESSION).json()
+    assert receipt["state"] == "sent" and receipt["review_hash"] == proposal["review_hash"]
+    if lost:
+        assert receipt["source"].startswith("ms1.")
+        assert len(google.calls("GET", f"{h.GMAIL}/messages")) == 2
+        assert client.get(route + "/status", headers=OWNER_SESSION).json() == receipt
+        assert len(google.calls("GET", f"{h.GMAIL}/messages")) == 2
+    assert client.post(route + "/confirm", headers=OWNER_SESSION, json=review).status_code == 409
+    assert len(google.calls("POST", url)) == 1
+
+
+async def test_a_lost_ordinary_send_is_settled_from_sent_and_never_repeated(agent, monkeypatch):
+    """The chat card names its draft. A lost answer blocks the draft until Sent proves it."""
+    from dataclasses import replace
+
+    _, _, google = agent
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": replace(
+                h.credential("gmail", h.SCOPES["gmail_manage"]), account_email="b@example.test"
+            )
+        }
+    )
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
+    )
+    client = _client()
+    review = {
+        "action": "send_email",
+        "draft": {"to": "recipient@example.test", "subject": "Dinner", "body": "Friday?"},
+        "draft_key": "gmod_" + "d" * 32,
+    }
+
+    def prepare():
+        return client.post(
+            "/api/one/pod/actions/gmail/proposals", headers=OWNER_SESSION, json=review
+        )
+
+    route = f"/api/one/pod/actions/{prepare().json()['proposal_id']}"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {})
+    assert client.post(route + "/confirm", headers=OWNER_SESSION).status_code == 502
+    (write,) = google.calls("POST", url)
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    refused = prepare()
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "EMAIL_ACTION_OUTCOME_UNKNOWN"
+
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": []})
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "outcome_unknown"
+    google.on("GET", f"{h.GMAIL}/messages", {"messages": [{"id": "provider1"}]})
+    google.on(
+        "GET",
+        f"{h.GMAIL}/messages/provider1",
+        {
+            "id": "provider1",
+            "labelIds": ["SENT"],
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "b@example.test"},
+                    {"name": "Message-ID", "value": str(message["Message-ID"])},
+                ]
+            },
+        },
+    )
+    assert client.get(route + "/status", headers=OWNER_SESSION).json()["state"] == "sent"
+    assert prepare().json()["detail"]["code"] == "EMAIL_ACTION_ALREADY_USED"
+    assert len(google.calls("POST", url)) == 1
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_pod_sealed_mail_reply_stays_on_source_thread(agent, monkeypatch, changed):
+    from dataclasses import replace
+
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    _, _, google = agent
+    box = replace(h.credential("gmail", h.SCOPES["gmail_manage"]), account_email=h.EMAIL)
+    credentials.set_active_connector_credentials({"gmail": box})
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(replies, "_signing_key", lambda: b"test-key" * 4)
+    message = h.gmail_message("m1")
+    message["payload"]["headers"].append({"name": "Message-ID", "value": "<original@example.test>"})
+    google.on("GET", f"{h.GMAIL}/messages/m1", message)
+    source = replies.reply_source_from_message(
+        message, account=box.account_subject, owner_email=h.EMAIL
+    )
+    ref = replies.seal_reply_source_ref(source, owner_user_id=h.OWNER_UID)
+    client = _client()
+    response = client.post(
+        "/api/one/pod/actions/gmail/proposals",
+        headers=OWNER_SESSION,
+        json={
+            "action": "send_email",
+            "source_mail_ref": ref,
+            "draft": {"to": source.recipient_email, "subject": source.subject, "body": "Reviewed."},
+        },
+    )
+    assert response.status_code == 200, response.text
+    proposal = response.json()
+    if changed:
+        message["threadId"] = "different"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {"id": "delivered", "threadId": source.thread_id})
+    result = client.post(
+        f"/api/one/pod/actions/{proposal['proposal_id']}/confirm",
+        headers=OWNER_SESSION,
+        json={"review_hash": proposal["review_hash"]},
+    )
+    if changed:
+        assert result.status_code >= 400 and not google.calls("POST", url)
+        return
+    assert result.status_code == 200, result.text
+    (write,) = google.calls("POST", url)
+    assert h.body(write)["threadId"] == source.thread_id
+    sent = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    assert sent["In-Reply-To"] == "<original@example.test>"

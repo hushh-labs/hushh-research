@@ -424,6 +424,32 @@ function generateBrowserFid(): string {
   return output.slice(0, 22);
 }
 
+const WEB_PUSH_SW_TIMEOUT_MS = 8_000;
+const WEB_PUSH_STEP_TIMEOUT_MS = 10_000;
+
+function withStepTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function waitForWebPushRegistrationActive(registration: ServiceWorkerRegistration): Promise<void> {
+  if (registration.active) return;
+  await withStepTimeout(navigator.serviceWorker.ready, WEB_PUSH_SW_TIMEOUT_MS, "service_worker_ready_timeout");
+}
+
 function browserFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -449,15 +475,23 @@ async function ensureBrowserPushSubscription(
   registration: ServiceWorkerRegistration,
   publicKey: string,
 ): Promise<PushSubscription> {
-  const existingSubscription = await registration.pushManager.getSubscription();
+  const existingSubscription = await withStepTimeout(
+    registration.pushManager.getSubscription(),
+    WEB_PUSH_STEP_TIMEOUT_MS,
+    "push_subscription_read_timeout",
+  );
   if (existingSubscription) {
     return existingSubscription;
   }
 
-  return registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: base64UrlToArrayBuffer(publicKey),
-  });
+  return withStepTimeout(
+    registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToArrayBuffer(publicKey),
+    }),
+    WEB_PUSH_STEP_TIMEOUT_MS,
+    "push_subscription_timeout",
+  );
 }
 
 type ManualInstallationsAuth = {
@@ -998,11 +1032,13 @@ async function initializeWebFCM(
       return { status: "unsupported", detail: "service_worker_unsupported" };
     }
 
-    const registration = await navigator.serviceWorker.register(
-      FIREBASE_MESSAGING_SW_PATH,
+    const registration = await withStepTimeout(
+      navigator.serviceWorker.register(FIREBASE_MESSAGING_SW_PATH),
+      WEB_PUSH_SW_TIMEOUT_MS,
+      "service_worker_register_timeout",
     );
     console.log("[FCM] Service worker registered:", registration.scope);
-    await navigator.serviceWorker.ready;
+    await waitForWebPushRegistrationActive(registration);
     console.log("[FCM] Service worker ready:", registration.scope);
 
     const messaging = getMessaging(app);
@@ -1015,7 +1051,11 @@ async function initializeWebFCM(
         : {
             serviceWorkerRegistration: registration,
           };
-      return getToken(messaging, options);
+      return withStepTimeout(
+        getToken(messaging, options),
+        WEB_PUSH_STEP_TIMEOUT_MS,
+        "fcm_get_token_timeout",
+      );
     };
 
     let token: string | null = null;

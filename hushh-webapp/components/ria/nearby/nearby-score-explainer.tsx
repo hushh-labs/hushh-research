@@ -10,7 +10,7 @@
  * time the model is re-weighted.
  */
 
-import { MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import type { ScoreBreakdown } from "@/lib/services/nws-nearby-service";
 import { cn } from "@/lib/utils";
 

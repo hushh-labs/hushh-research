@@ -7,7 +7,7 @@ import { connectCalendarInPlace, connectGmailInPlace, type InPlaceConnectOwner, 
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { GoogleCalendarService, type CalendarAttendanceResult } from "@/lib/services/google-calendar-service";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { CalendarInvitations } from "./calendar-invitations";
 import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people";
@@ -67,12 +67,13 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     className: `${calendarPresentation.scope} space-y-3`,
     "data-calendar-invitation-chat": true,
     "data-calendar-presentation": true,
+    "data-one-type-scale": "16-14-12",
     "data-connect-type-scale": "page",
   };
   const notice = (message: string, role: "alert" | "status" = "alert", reconnect = false) => (
     <div {...scope}>
       <p role={role} className={calendarPresentation.support}>{message}</p>
-      {reconnect ? <Button disabled={busy} onClick={() => connect("calendar")}>Reconnect Calendar</Button> : null}
+      {reconnect ? <Button disabled={busy} onClick={() => connect("calendar")}>Reconnect Google Calendar</Button> : null}
       <Button variant="ghost" size="compact" className={calendarPresentation.utility} onClick={onClose}>Close invitations</Button>
     </div>
   );

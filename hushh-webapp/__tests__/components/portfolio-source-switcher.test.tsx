@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { PortfolioSourceSwitcher } from "@/components/kai/portfolio-source-switcher";
+import { PortfolioSourceSwitcher } from "@/components/finance/portfolio-source-switcher";
 
 const statementSnapshots = [
   { id: "statement-july", label: "Demo Brokerage · Jul 17" },

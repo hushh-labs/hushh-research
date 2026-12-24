@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Capacitor } from "@capacitor/core";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { DocumentHostingService, requireDocumentSession, protectedDocumentUrl, type DocumentSession } from "@/lib/services/document-hosting-service";

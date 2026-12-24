@@ -32,6 +32,32 @@ describe("AgentCalendarProposalCard", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("shows the same date, time and zone label the chat reply uses (R207-10)", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-18T09:30:00Z" endAt="2026-12-18T10:00:00Z" timeZone="Asia/Kolkata"
+      dateLabel="Fri, Dec 18" timeWindow="3:00 PM - 3:30 PM IST"
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/Fri, Dec 18, 3:00 PM - 3:30 PM IST/)).toBeTruthy();
+  });
+
+  it("says why a meeting moved to a later day (R207-08)", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-19T04:30:00Z" endAt="2026-12-19T05:00:00Z" timeZone="Asia/Kolkata"
+      moveNote="Moved to Sat, Dec 19 at 10:00 AM IST because there was no free 30 min slot on Fri, Dec 18."
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("agent-calendar-move-note").textContent).toContain("no free 30 min slot on Fri, Dec 18");
+  });
+
+  it("never shows a time without its zone when the review has no zone", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-18T09:30:00Z" endAt="2026-12-18T10:00:00Z"
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/UTC[+-]\d{2}:\d{2}/)).toBeTruthy();
+  });
+
   it("cannot confirm an incomplete review", () => {
     const onConfirm = vi.fn();
     render(<AgentCalendarProposalCard action="create" title={null} startAt={null} endAt={null}
@@ -214,5 +240,29 @@ describe("AgentCalendarProposalCard", () => {
     );
 
     expect(screen.getByText("Working…")).toBeTruthy();
+  });
+
+  it("tags its bottom CTA action row with data-chat-latest-controls for settled-turn reveal and Jump to latest", () => {
+    const { container } = render(
+      <AgentCalendarProposalCard
+        accountId="account-b"
+        action="create"
+        title="Planning"
+        startAt="2026-08-11T10:00:00Z"
+        endAt="2026-08-11T10:30:00Z"
+        attendees={[]}
+        location={null}
+        sendUpdates={false}
+        conflicts={[]}
+        confirmLabel="Schedule meeting"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const latestControls = container.querySelector('[data-chat-latest-controls="true"]');
+    expect(latestControls).toBeTruthy();
+    expect(latestControls?.querySelector('[data-testid="agent-calendar-proposal-confirm"]')).toBeTruthy();
+    expect(latestControls?.querySelector('[data-testid="agent-calendar-proposal-cancel"]')).toBeTruthy();
   });
 });

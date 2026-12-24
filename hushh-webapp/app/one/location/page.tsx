@@ -1,6 +1,10 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { prepareCircleManagement, verifyCircleManagementReceipt, circleManagementResult,
   type CircleManagementAction, type CircleManagementBinding } from "@/lib/one-location/command-circle-management";
 import { OwnerOperationGate, SosOperationGate, stopSosShares } from "@/lib/one-location/command-sos";
@@ -111,12 +115,12 @@ import {
   type LocalActionContinuation,
   type LocalOnboardingActionContext,
 } from "@/lib/agent/local-onboarding-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import {
   VOICE_CONFIRM_DATA_KEY,
   VOICE_DISAMBIGUATION_DATA_KEY,
-} from "@/lib/kai/actions/voice-action-card";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+} from "@/lib/finance/actions/voice-action-card";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
 
 import { Badge } from "@/components/ui/badge";
@@ -130,7 +134,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 
 import { useRequireAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
@@ -348,12 +352,14 @@ import {
   mergeSosGrantIds,
   reconcileSosIncident,
   saveSosIncident,
+  sosAlertSentMessage,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import {
   createSosSendIntent,
   isSosShareReadyRecipient,
   runSosPanic,
+  runSosPanicWithoutLocation,
   selectSmsRecipients,
   selectShareReadyRecipients,
   sosRecipientReadinessMessage,
@@ -455,15 +461,18 @@ import {
   hasQueuedLocationStop, locationStopQueueRevision, subscribeLocationStopQueue,
 } from "@/lib/location/pending-stops";
 import {
+  getLocationAccountSettings,
   LocationAccountSettingsResource,
   pauseLocationUpdates,
   resumeLocationUpdates,
   updateLocationAccountSettings,
   type LocationPrecision,
 } from "@/lib/location/account-settings";
+import { LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress";
 import { buildBackgroundShareSession } from "@/lib/one-location/background-share";
 import { syncBackgroundShare } from "@/lib/one-location/background-share-runtime";
 import { BackgroundShareToggle } from "@/app/one/location/background-share-toggle";
+import { BackgroundLocationDisclosureDialog } from "@/components/one-location/background-location-disclosure-dialog";
 import { locationPreviewFreshness } from "@/lib/one-location/freshness";
 import { selectAutoApprovableRequests } from "@/lib/one-location/auto-approve-requests";
 import { shouldStreamSelfPreview } from "@/lib/one-location/self-preview";
@@ -562,9 +571,9 @@ function shareVoiceDurationSpokenLabel(value: string): string {
  */
 const ONE_LOCATION_SHARE_CONCURRENCY = 4;
 
-const SMS_MEASURED_FIX_MAX_AGE_MS = 30_000;
+const SMS_MEASURED_FIX_MAX_AGE_MS = 60_000;
 // Leave time for the two-second hold and the permission check at confirmation.
-const SMS_HOLD_FIX_MAX_AGE_MS = 25_000;
+const SMS_HOLD_FIX_MAX_AGE_MS = 55_000;
 
 // Recipients poll faster than the owner's publish heartbeat so the shared dot
 // stays fresh; the LiveMap marker interpolates between these reads.
@@ -687,6 +696,7 @@ export const LOCATION_FLOW_LABELS: Readonly<Record<string, string>> = {
   "temp-link": "Temporary link",
   "check-in": "Check in",
   sos: "Emergency SMS",
+  sms: "Emergency SMS",
   "sms-contacts": "Emergency contacts",
   settings: "Location settings",
   "active-shares": "Active shares",
@@ -1263,7 +1273,7 @@ const CIRCLE_INVITE_MAX_DURATION_HOURS = 24;
  * post 24 — and the backend accepts it (`le=24`). The UI cap was the only
  * thing enforcing this, and it was not enforcing it.
  */
-const PUBLIC_INVITE_MAX_DURATION_HOURS = 1;
+const PUBLIC_INVITE_MAX_DURATION_HOURS = 3;
 
 function publicInviteDurationHours(value: string): number {
   return inviteDurationHours(value, PUBLIC_INVITE_MAX_DURATION_HOURS);
@@ -2283,6 +2293,7 @@ export function OneLocationAgentPageContent({
     session: NonNullable<typeof savedPlacesVaultSession>;
     revision: number;
     empty: boolean;
+    places: SavedLocation[];
   } | null>(null);
 
   useEffect(() => {
@@ -2297,6 +2308,7 @@ export function OneLocationAgentPageContent({
           session: savedPlacesVaultSession,
           revision: savedPlacesRevision,
           empty: places.length === 0,
+          places,
         });
       })
       .catch(() => { /* A failed read never establishes that there are no places. */ });
@@ -2383,31 +2395,9 @@ export function OneLocationAgentPageContent({
   const [requestingMoreTimeKey, setRequestingMoreTimeKey] = useState<
     string | null
   >(null);
-  // One clock for every "time left" on this screen. The countdowns read
-  // Date.now() at render and nothing re-rendered them, so "Stops in 59 min"
-  // was true when the screen opened and stayed on the glass as the hour ran
-  // out -- the single number people use to decide when to ask for more time
-  // was the one that had quietly stopped moving. 30s, not 1s: these labels
-  // are minute-grained, and re-rendering to move nothing is cost with no
-  // reader.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    // A screen returning from background can be minutes stale; refresh the
-    // clock on the way in rather than waiting out the next tick. The shared
-    // coarse clock does not carry this resync, and a link that ran out while
-    // the phone was away has to be seen the moment it comes back.
-    const syncNow = () => setNowMs(Date.now());
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", syncNow);
-    }
-    return () => {
-      window.clearInterval(timer);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", syncNow);
-      }
-    };
-  }, []);
+  // One shared 30s coarse clock for every "time left" on this screen;
+  // useCoarseClock aligns wakes across surfaces and resyncs on visibilitychange.
+  const nowMs = useCoarseClock(30_000);
   const approvalsNowMs = nowMs;
   /*
    * The live share card's own time editor. Separate from the three flags above
@@ -2426,6 +2416,9 @@ export function OneLocationAgentPageContent({
   const [liveShareDurationSaving, setLiveShareDurationSaving] = useState(false);
   // Opt-in: keep publishing location while the app is backgrounded (native only).
   const [backgroundShareEnabled, setBackgroundShareEnabled] = useState(false);
+  const [backgroundDisclosureOpen, setBackgroundDisclosureOpen] = useState(false);
+  const [backgroundDisclosurePending, setBackgroundDisclosurePending] = useState(false);
+  const backgroundAwaitingResumeRef = useRef(false);
   // Monotonic counter bumped each time a share completes successfully, so the
   // redesign hub can close the 2-step share flow and return to the main screen.
   const [shareCompletedTick, setShareCompletedTick] = useState(0);
@@ -2747,7 +2740,68 @@ export function OneLocationAgentPageContent({
       setAccountSettingsRevision((current) => current + 1);
     });
   }, [auth.userId]);
-  const [durationHours, setDurationHours] = useState("1");
+  const [durationHours, setDurationHours] = useState(
+    ONE_LOCATION_SHARE_DEFAULT_DURATION_HOURS,
+  );
+  const [circleInviteDurationHours, setCircleInviteDurationHours] =
+    useState("24");
+  const [lastLocationCheckedMessage, setLastLocationCheckedMessage] = useState<
+    string | null
+  >(null);
+  const [sosSentRecipientNames, setSosSentRecipientNames] = useState<string[]>(
+    [],
+  );
+  const [myLocationAddress, setMyLocationAddress] = useState<string | null>(
+    null,
+  );
+  const myLocationGeocodeKeyRef = useRef<string | null>(null);
+  const locationExplicitlyActivatedRef = useRef(false);
+  const canonicalSharingStateSyncInFlightRef = useRef(false);
+  useEffect(() => {
+    setLastLocationCheckedMessage(null);
+    setSosSentRecipientNames([]);
+    setMyLocationAddress(null);
+    myLocationGeocodeKeyRef.current = null;
+    locationExplicitlyActivatedRef.current = false;
+    canonicalSharingStateSyncInFlightRef.current = false;
+  }, [auth.userId]);
+  const syncCanonicalSharingStateOn = useCallback(() => {
+    if (
+      !auth.userId ||
+      !vaultOwnerToken ||
+      shouldSkipReviewerBackgroundWritesForAutomation() ||
+      canonicalSharingStateSyncInFlightRef.current
+    ) {
+      return;
+    }
+    const accountSettings = LocationAccountSettingsResource.peek(
+      auth.userId,
+    ).settings;
+    if (accountSettings?.sharing_state !== "unset") {
+      return;
+    }
+    const targetUserId = auth.userId;
+    canonicalSharingStateSyncInFlightRef.current = true;
+    void Promise.resolve(
+      updateLocationAccountSettings(vaultOwnerToken, {
+        sharingState: "on",
+        consentVersion: LOCATION_SHARING_CONSENT_VERSION,
+      }),
+    )
+      .then((result) => {
+        if (result?.settings) {
+          LocationAccountSettingsResource.write(targetUserId, result.settings);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        canonicalSharingStateSyncInFlightRef.current = false;
+      });
+  }, [auth.userId, vaultOwnerToken]);
+  const markExplicitLocationActivationAndSync = useCallback(() => {
+    locationExplicitlyActivatedRef.current = true;
+    syncCanonicalSharingStateOn();
+  }, [syncCanonicalSharingStateOn]);
   const [requestMessage, setRequestMessage] = useState("");
   const [referralTargets, setReferralTargets] = useState<
     Record<string, string>
@@ -2766,6 +2820,7 @@ export function OneLocationAgentPageContent({
   const [createdPublicInvite, setCreatedPublicInvite] = useState<{
     url: string;
     inviteId: string | null;
+    invite?: OneLocationPublicInvite | null;
     seenOnServer?: boolean;
   } | null>(null);
   /**
@@ -2963,6 +3018,7 @@ export function OneLocationAgentPageContent({
   const activateMyLocation = useCallback(
     (point: PlainLocationPoint) => {
       automaticPrivatePublishingAllowedRef.current = true;
+      setLastLocationCheckedMessage(null);
       updateLocationWorkspace((current) => ({
         ...current,
         myLocationPoint: point,
@@ -2972,9 +3028,42 @@ export function OneLocationAgentPageContent({
         paused: false,
         selfPreviewEnabled: true,
       }));
+      markExplicitLocationActivationAndSync();
     },
-    [auth.userId, updateLocationWorkspace],
+    [auth.userId, markExplicitLocationActivationAndSync, updateLocationWorkspace],
   );
+  useEffect(() => {
+    if (!myLocationPoint) {
+      myLocationGeocodeKeyRef.current = null;
+      setMyLocationAddress(null);
+      return;
+    }
+    if (!vaultOwnerToken) return;
+    const key = `${auth.userId ?? ""}:${myLocationPoint.latitude.toFixed(4)},${myLocationPoint.longitude.toFixed(4)}`;
+    if (myLocationGeocodeKeyRef.current === key) return;
+    myLocationGeocodeKeyRef.current = key;
+    let cancelled = false;
+    void OneLocationService.reverseGeocode({
+      vaultOwnerToken,
+      lat: myLocationPoint.latitude,
+      lng: myLocationPoint.longitude,
+    })
+      .then((place) => {
+        if (cancelled) return;
+        const resolved =
+          (place?.formattedAddress || place?.name || "").trim() || null;
+        setMyLocationAddress(resolved);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (myLocationGeocodeKeyRef.current === key) {
+          myLocationGeocodeKeyRef.current = null;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.userId, myLocationPoint, vaultOwnerToken]);
   const clearMyLocationPreview = useCallback(() => {
     updateLocationWorkspace((current) => ({
       ...current,
@@ -3105,8 +3194,11 @@ export function OneLocationAgentPageContent({
   // would otherwise cause it to drift back to live GPS.
   const pickupSessionRef = useRef<Map<string, PlainLocationPoint>>(new Map());
   const recipients = useMemo(
-    () => state?.recipients ?? [],
-    [state?.recipients],
+    () =>
+      (state?.recipients ?? []).filter(
+        (recipient) => !auth.userId || recipient.userId !== auth.userId,
+      ),
+    [auth.userId, state?.recipients],
   );
 
   // Both pickers project the same latest account snapshot without discarding
@@ -3344,8 +3436,8 @@ export function OneLocationAgentPageContent({
         [...pagedRecipientsByUserId.values()],
         contactMatchedUserIds,
       ),
-    );
-  }, [contactMatchedUserIds, contactSignalRecipients, pagedRecipientsByUserId]);
+    ).filter((recipient) => !auth.userId || recipient.userId !== auth.userId);
+  }, [auth.userId, contactMatchedUserIds, contactSignalRecipients, pagedRecipientsByUserId]);
   const shareRecipientPool = useMemo(
     () =>
       mergeRecipientsByUserId(
@@ -3354,8 +3446,9 @@ export function OneLocationAgentPageContent({
           selection.ready.map((target) => target.recipient),
         ),
         namedCircleShareContext?.recipients ?? [],
-      ),
+      ).filter((recipient) => !auth.userId || recipient.userId !== auth.userId),
     [
+      auth.userId,
       namedCircleShareContext?.recipients,
       rankedRecipients,
       selectedShareCircleSelections,
@@ -3378,47 +3471,69 @@ export function OneLocationAgentPageContent({
   // is how a search returns a person nobody asked for. `recommendationSearchText`
   // stays for the voice path below, where the input is a whole spoken phrase
   // rather than one letter and the extra context helps rather than swamps.
-  // Display/search uses the bounded server page. Complete `rankedRecipients`
-  // remains the authority for selected share/SOS operations below; a partial
-  // UI page is never passed as proof of the whole graph.
-  const visibleRecipients = useMemo(
-    () =>
-      recipientPageRows
-        ? enrichRecipientsWithContactSignal(
+  // Always apply immediate local `filterPeopleByQuery` on search queries and
+  // return the full unfiltered pool immediately when the search box is cleared
+  // so typing or clearing never lags behind or sticks on a stale server page.
+  const visibleRecipients = useMemo(() => {
+    const query = recipientSearch.trim();
+    if (!query) {
+      return rankedRecipients.filter(
+        (recipient) => !auth.userId || recipient.userId !== auth.userId,
+      );
+    }
+    const merged = recipientPageRows
+      ? mergeRecipientsByUserId(
+          enrichRecipientsWithContactSignal(
             recipientPageRows,
             contactMatchedUserIds,
-          )
-        : filterPeopleByQuery(
-            rankedRecipients,
-            recipientSearch,
-            recipientLabel,
-          ).slice(0, 50),
-    [
-      contactMatchedUserIds,
-      rankedRecipients,
-      recipientPageRows,
-      recipientSearch,
-    ],
-  );
-  const visibleShareRecipients = useMemo(
-    () =>
-      shareRecipientPageRows
-        ? enrichRecipientsWithContactSignal(
+          ),
+          rankedRecipients,
+        )
+      : rankedRecipients;
+    return filterPeopleByQuery(
+      merged.filter(
+        (recipient) => !auth.userId || recipient.userId !== auth.userId,
+      ),
+      query,
+      recipientLabel,
+    ).slice(0, 50);
+  }, [
+    auth.userId,
+    contactMatchedUserIds,
+    rankedRecipients,
+    recipientPageRows,
+    recipientSearch,
+  ]);
+  const visibleShareRecipients = useMemo(() => {
+    const query = shareRecipientSearch.trim();
+    if (!query) {
+      return shareRecipientPool.filter(
+        (recipient) => !auth.userId || recipient.userId !== auth.userId,
+      );
+    }
+    const merged = shareRecipientPageRows
+      ? mergeRecipientsByUserId(
+          enrichRecipientsWithContactSignal(
             shareRecipientPageRows,
             contactMatchedUserIds,
-          )
-        : filterPeopleByQuery(
-            rankedRecipients,
-            shareRecipientSearch,
-            recipientLabel,
-          ).slice(0, 50),
-    [
-      contactMatchedUserIds,
-      rankedRecipients,
-      shareRecipientPageRows,
-      shareRecipientSearch,
-    ],
-  );
+          ),
+          shareRecipientPool,
+        )
+      : shareRecipientPool;
+    return filterPeopleByQuery(
+      merged.filter(
+        (recipient) => !auth.userId || recipient.userId !== auth.userId,
+      ),
+      query,
+      recipientLabel,
+    ).slice(0, 50);
+  }, [
+    auth.userId,
+    contactMatchedUserIds,
+    shareRecipientPageRows,
+    shareRecipientPool,
+    shareRecipientSearch,
+  ]);
   const hasMoreVisibleRecipients =
     visibleRecipients.length > ONE_NETWORK_PREVIEW_LIMIT;
   const showExpandedOneNetworkList =
@@ -3478,7 +3593,7 @@ export function OneLocationAgentPageContent({
     );
   }, [mapPreferences]);
   const setMapPresence = useCallback(async (next: boolean) => {
-    if (!vaultOwnerToken) throw new Error("Unlock One to change map visibility.");
+    if (!vaultOwnerToken) throw new Error(vaultUnlockPrompt("to change map visibility."));
     const desired = next ? "foreground_private" : "ghost";
     const preferences = await OneLocationService.updateMapPreferences({ vaultOwnerToken, presenceMode: desired });
     commitMapPreferences(preferences);
@@ -3902,7 +4017,8 @@ export function OneLocationAgentPageContent({
 
   const pendingSmsReadiness = smsRosterRecipients === null ||
     smsActionRecipients.filter(isSosShareReadyRecipient).length < smsContactUserIds.length;
-  const isSosViewForRepair = searchParams.get("action") === "sos";
+  const isSosViewForRepair =
+    searchParams.get("action") === "sos" || searchParams.get("action") === "sms";
   useEffect(() => {
     if (!auth.userId || !vaultOwnerToken || !isSosViewForRepair || !pendingSmsReadiness || busy === "sos" || sosIncident) return;
     // Entry already reads the exact roster. Catch newly published keys without
@@ -3979,12 +4095,16 @@ export function OneLocationAgentPageContent({
       Date.parse(
         invite.createdAt || invite.updatedAt || invite.expiresAt || "",
       ) || 0;
-    return (
+    const fromServer =
       [...activePublicInvites].sort(
         (left, right) => inviteTime(right) - inviteTime(left),
-      )[0] ?? null
-    );
-  }, [activePublicInvites]);
+      )[0] ?? null;
+    if (fromServer) return fromServer;
+    if (createdPublicInvite?.invite && createdPublicInvite.invite.status === "active") {
+      return createdPublicInvite.invite;
+    }
+    return null;
+  }, [activePublicInvites, createdPublicInvite]);
   /**
    * The live public link, whoever knows it.
    *
@@ -4208,23 +4328,29 @@ export function OneLocationAgentPageContent({
               "Refresh your session before loading location sharing.",
             );
           }
-          if (workspaceBootstrapUserRef.current !== activeUserId && !shouldSkipReviewerBackgroundWritesForAutomation()) {
-            await AccountIdentityService.syncCurrentUser(activeUser).catch(
-              (error) => {
-                console.warn(
-                  "[OneLocation] Failed to sync account identity:",
-                  error,
-                );
-              },
-            );
-            await bootstrapCurrentUserLocationRecipientKey({
-              userId: activeUserId,
-              vaultOwnerToken: activeVaultOwnerToken,
-              vaultKey,
-              strictRecovery: true,
-            });
-            workspaceBootstrapUserRef.current = activeUserId;
-          }
+          const needsBootstrap =
+            workspaceBootstrapUserRef.current !== activeUserId &&
+            !shouldSkipReviewerBackgroundWritesForAutomation();
+          const bootstrapPromise = needsBootstrap
+            ? AccountIdentityService.syncCurrentUser(activeUser)
+                .catch((error) => {
+                  console.warn(
+                    "[OneLocation] Failed to sync account identity:",
+                    error,
+                  );
+                })
+                .then(() =>
+                  bootstrapCurrentUserLocationRecipientKey({
+                    userId: activeUserId,
+                    vaultOwnerToken: activeVaultOwnerToken,
+                    vaultKey,
+                    strictRecovery: true,
+                  }),
+                )
+                .then(() => {
+                  workspaceBootstrapUserRef.current = activeUserId;
+                })
+            : Promise.resolve();
           const [nextPermission, nextState] = await Promise.all([
             OneLocationService.getPermissionState().catch(() => ({
               state: "unavailable" as const,
@@ -4234,6 +4360,7 @@ export function OneLocationAgentPageContent({
             OneLocationStateResource.load(activeUserId, () =>
               OneLocationService.getState(activeVaultOwnerToken),
             ),
+            bootstrapPromise,
           ]);
           setPermission(nextPermission);
           setCreatedPublicInvite((current) => {
@@ -4445,7 +4572,7 @@ export function OneLocationAgentPageContent({
   }, [auth.userId, openCircleIdForRepair, router, vaultOwnerToken]);
 
   const isAudienceViewForRepair = searchParams.get("view") === "people" ||
-    ["share", "ask", "sos", "sms-contacts"].includes(searchParams.get("action") || "");
+    ["share", "ask", "sos", "sms", "sms-contacts"].includes(searchParams.get("action") || "");
   useEffect(() => {
     if (!auth.userId || !vaultOwnerToken || !isAudienceViewForRepair || openCircleIdForRepair) {
       return;
@@ -4496,7 +4623,7 @@ export function OneLocationAgentPageContent({
       options: { requireEncryptionKey: boolean },
     ): Promise<OneLocationRecipient[]> => {
       if (!vaultOwnerToken || !auth.userId) {
-        throw new Error("Unlock One and review the audience again.");
+        throw new Error(vaultUnlockPrompt("and review the audience again."));
       }
       const pool = await readAllCommandPeople((page) =>
         OneLocationService.listRecipientsPage({
@@ -4531,7 +4658,7 @@ export function OneLocationAgentPageContent({
   const handleLiveShareEnded = useCallback(() => {
     const userId = auth.userId;
     const endedNow = Date.now();
-    setNowMs(endedNow);
+    syncCoarseClock(30_000, endedNow);
     commitLiveShareEntries(
       pruneLiveShareEntries(liveShareEntriesRef.current, endedNow),
     );
@@ -4700,7 +4827,11 @@ export function OneLocationAgentPageContent({
       // attempt, and let a real PERMISSION_DENIED be the thing that blocks.
       const blockReason = locationBlockReason(currentPermission);
       if (blockReason) {
-        if (announce) toast.error(LOCATION_BLOCK_MESSAGE[blockReason]);
+        if (announce) {
+          toast.error(LOCATION_BLOCK_MESSAGE[blockReason], {
+            id: "one-location-permission",
+          });
+        }
         if (shouldOpenSettings && announce) {
           await OneLocationService.openLocationSettings().catch(() => null);
         }
@@ -4730,6 +4861,7 @@ export function OneLocationAgentPageContent({
         // is what keeps Safari honest, where the value is simply unreadable.
         observedLocationDenialRef.current = false;
         setLocationDenialObserved(false);
+        setLastLocationCheckedMessage(null);
         // Re-reading permission here is bookkeeping — it refreshes `precise`
         // for the accuracy badge — not a precondition for holding the fix we
         // just got. Awaiting it put a second platform round trip in front of
@@ -4808,6 +4940,7 @@ export function OneLocationAgentPageContent({
         ) {
           toast.error(
             failure === "no-fix" ? LOCATION_COPY.noFix : LOCATION_COPY.denied,
+            { id: "one-location-permission" },
           );
         }
         // Settings only for something Settings can fix. The old trigger also
@@ -5303,7 +5436,7 @@ export function OneLocationAgentPageContent({
           current.filter((id) => !sent.has(id)),
         );
       }
-      setDurationHours("1");
+      setDurationHours(ONE_LOCATION_SHARE_DEFAULT_DURATION_HOURS);
       setRequestMessage("");
     },
     [],
@@ -5326,7 +5459,7 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         return {
           status: "blocked",
-          summary: "Unlock One before sharing your location.",
+          summary: vaultUnlockPrompt("before sharing your location."),
         };
       }
       if (shareDeliveryAttemptRef.current) {
@@ -5520,6 +5653,8 @@ export function OneLocationAgentPageContent({
           capturePoint: true,
           autoOpenSettings: true,
           isStale: () => !shareAttemptIsCurrent(),
+          fastNetworkFallback: true,
+          getMaxAgeMs: () => (observedLocationDenialRef.current ? 0 : 45_000),
         });
         if (!readiness.ready || !readiness.point) {
           return {
@@ -5591,10 +5726,10 @@ export function OneLocationAgentPageContent({
               }
               successCount += 1;
             } catch (error) {
+              if (createdGrant) {
+                await revokeCancelledGrant(createdGrant);
+              }
               if (!shareAttemptIsCurrent()) {
-                if (createdGrant) {
-                  await revokeCancelledGrant(createdGrant);
-                }
                 return;
               }
               recipientFailureCount += 1;
@@ -5640,6 +5775,7 @@ export function OneLocationAgentPageContent({
           toast.success(summary);
         }
         resetShareComposer();
+        markExplicitLocationActivationAndSync();
         // Signal the redesign hub to close the 2-step share flow and return to
         // the main One Location screen now that sharing finished.
         setShareCompletedTick((value) => value + 1);
@@ -5681,6 +5817,7 @@ export function OneLocationAgentPageContent({
     [
       ensureForegroundLocationReady,
       auth.userId,
+      markExplicitLocationActivationAndSync,
       namedCircleShareContext,
       permission,
       publishEnvelopeWithRetry,
@@ -5739,6 +5876,8 @@ export function OneLocationAgentPageContent({
       // waiting and fall back to the last cached local number, so the Call
       // button is never stranded on a spinner during a safety-critical flow.
       let lookupTimer: ReturnType<typeof setTimeout> | null = null;
+      const geocodeKey = `${auth.userId ?? ""}:${point.latitude.toFixed(4)},${point.longitude.toFixed(4)}`;
+      myLocationGeocodeKeyRef.current = geocodeKey;
       const lookup = OneLocationService.reverseGeocode({
         vaultOwnerToken,
         lat: point.latitude,
@@ -5752,6 +5891,11 @@ export function OneLocationAgentPageContent({
       });
       try {
         const place = await Promise.race([lookup, lookupDeadline]);
+        const resolvedAddress =
+          (place?.formattedAddress || place?.name || "").trim() || null;
+        if (resolvedAddress) {
+          setMyLocationAddress(resolvedAddress);
+        }
         if (sosEmergencyLookupIdRef.current !== emergencyLookupId) return;
         const emergency = emergencyInfoForCountryCode(place.countryCode);
         if (!emergency) {
@@ -5789,7 +5933,7 @@ export function OneLocationAgentPageContent({
         if (lookupTimer) clearTimeout(lookupTimer);
       }
     },
-    [vaultOwnerToken],
+    [auth.userId, vaultOwnerToken],
   );
 
   /**
@@ -5872,10 +6016,29 @@ export function OneLocationAgentPageContent({
         });
         if (isStale()) return { point: null };
         if (!result.ready || !result.point) {
-          const lastKnown = sending && ownerId && result.failure === "no-fix"
-            && !readOneLocationControlState(ownerId).paused
-            ? OneLocationService.getRecentSosPosition(ownerId)
-            : null;
+          const fallbackOwnerId =
+            sending &&
+            ownerId &&
+            result.failure === "no-fix" &&
+            !readOneLocationControlState(ownerId).paused
+              ? ownerId
+              : null;
+          const recentSos = fallbackOwnerId ? OneLocationService.getRecentSosPosition(fallbackOwnerId) : null;
+          const sessionMeasured =
+            !recentSos && fallbackOwnerId && typeof LocationBus.getRecentMeasuredFix === "function"
+              ? LocationBus.getRecentMeasuredFix(fallbackOwnerId, 5 * 60_000)
+              : null;
+          const lastKnown: PlainLocationPoint | null =
+            recentSos ??
+            (sessionMeasured
+              ? {
+                  latitude: sessionMeasured.latitude,
+                  longitude: sessionMeasured.longitude,
+                  accuracyM: sessionMeasured.accuracyM ?? null,
+                  capturedAt: sessionMeasured.capturedAt,
+                  sourcePlatform: sessionMeasured.sourcePlatform ?? "web",
+                }
+              : null);
           if (lastKnown) return { point: lastKnown, lastKnown: true };
           setSosEmergencyStatus((current) =>
             // A number already confirmed nearby stays on screen: losing the
@@ -6064,10 +6227,12 @@ export function OneLocationAgentPageContent({
             note,
           });
           setSosDispatch({ owner, status: "failed" });
+          const isPermissionBlock = failure === "denied" || failure === "blocked";
           toast.error(
-            failure === "denied" || failure === "blocked"
+            isPermissionBlock
               ? "Location access is blocked. Check your device or browser settings and try again. Alert not sent."
               : "Couldn't get a recent location. Try again. Alert not sent.",
+            isPermissionBlock ? { id: "one-location-permission" } : undefined,
           );
           return;
         }
@@ -6102,6 +6267,11 @@ export function OneLocationAgentPageContent({
         });
         if (isStale()) return;
         setSosIncident(incident);
+        const sentNames = incident.delivery
+          .filter((outcome) => !outcome.failed)
+          .map((outcome) => outcome.displayName)
+          .filter(Boolean);
+        setSosSentRecipientNames(sentNames);
         const skipped = totalSelected - readyRecipients.length;
         // Report per-contact outcomes so missing alerts are visible.
         const unreachable = incident.delivery
@@ -6113,25 +6283,18 @@ export function OneLocationAgentPageContent({
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status: reached > 0 ? "sent" : "sending",
+          status: shared > 0 || reached > 0 ? "sent" : "sending",
         });
 
-        // Publication is complete; release Stop before awaiting email.
+        // Publication is complete; release Stop before awaiting backup delivery.
         if (sosOperations.current.finish(owner, operation)) {
           setBusy((current) => current === "sos" ? null : current);
         }
         if (shared > 0) {
-          if (shared < totalSelected || unreachable.length > 0) {
-            toast.warning("Some contacts may miss this alert.", { classNames: { title: "!line-clamp-1" } });
-          } else {
-            const message = lastKnown
-              ? reached > 0 ? "SMS alert sent with your last known location." : "Last known location shared."
-              : reached > 0 ? "SMS alert sent." : "SMS location shared.";
-            toast.success(message, { classNames: { title: "!line-clamp-1" } });
-          }
+          toast.success(sosAlertSentMessage(sentNames, { lastKnown }));
         }
 
-        // Await the independent email outcome for telemetry; Stop stays available.
+        // Await the independent backup outcome for telemetry; Stop stays available.
         // Expiry prevents a late fallback; it cannot erase a primary delivery
         // that was already accepted before this callback resumed.
         const mail = sendIntent.isCurrent() ? await OneLocationService.sendSosEmails({
@@ -6140,7 +6303,7 @@ export function OneLocationAgentPageContent({
           latitude: point.latitude,
           longitude: point.longitude,
           accuracyM: point.accuracyM ?? null,
-          // Preserve capture time so fallback emails disclose stale positions.
+          // Preserve capture time so fallback notifications disclose stale positions.
           capturedAt: point.capturedAt,
           note,
           emergencyNumber: sosEmergency?.number ?? null,
@@ -6149,34 +6312,34 @@ export function OneLocationAgentPageContent({
         }) : { emailed: 0, attempted: 0, configured: false, withoutEmail: [] };
         if (isStale()) return;
 
-        // Telemetry includes publication and email outcomes.
+        // Telemetry includes publication and backup outcomes.
         trackSosTriggered({
           selectedCount: totalSelected,
           reachedCount: reached,
           unreachableCount: unreachable.length + skipped,
           emailedCount: mail.emailed,
-          dispatchMs: reached > 0 ? primaryDispatchMs : dispatchElapsed(),
+          dispatchMs: shared > 0 || reached > 0 ? primaryDispatchMs : dispatchElapsed(),
           note,
         });
 
-        // A late email completion must not announce success for an incident
+        // A late completion must not announce success for an incident
         // the sender has since stopped or replaced.
         if ((sosIncidentRef.current as SosIncident | null)?.startedAt !== incident.startedAt) return;
 
+        const anyDelivered = shared > 0 || reached > 0 || mail.emailed > 0;
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status: reached > 0
-            ? "sent"
-            : mail.emailed > 0 ? "email-only" : "unconfirmed",
+          status: anyDelivered ? "sent" : "unconfirmed",
         });
-        if (shared === 0 && mail.emailed === 0) {
+        if (!anyDelivered) {
           toast.error("Delivery could not be confirmed. Call for help directly.");
-        } else if (reached === 0 && mail.emailed > 0) {
-          toast.warning(
-            "Alert sent by email. In-app delivery could not be confirmed.",
-            { classNames: { title: "!line-clamp-1" } },
-          );
+        } else if (shared === 0 && mail.emailed > 0) {
+          toast.success(sosAlertSentMessage(
+            incident.delivery
+              .map((outcome) => outcome.displayName)
+              .filter((name) => name && !mail.withoutEmail.includes(name)),
+          ));
         }
         void refresh().catch(() => null);
       } catch (error) {
@@ -6184,6 +6347,12 @@ export function OneLocationAgentPageContent({
         // Keep partial grants stoppable even when local storage failed.
         if (error instanceof SosPanicError && error.partialIncident) {
           setSosIncident(error.partialIncident);
+          setSosSentRecipientNames(
+            error.delivery
+              .filter((outcome) => !outcome.failed)
+              .map((outcome) => outcome.displayName)
+              .filter(Boolean),
+          );
         }
         // Report unknown delivery as failure; never invent confirmation.
         trackSosTriggered({
@@ -6213,6 +6382,172 @@ export function OneLocationAgentPageContent({
       // The local emergency number is read at send time so the email can tell
       // the recipient which number to dial where the sender is.
       sosEmergency?.number,
+      vaultOwnerToken,
+    ],
+  );
+
+  const handleTriggerSosWithoutLocation = useCallback(
+    async (note?: string | null) => {
+      if (
+        sosIncidentRef.current ||
+        activeSosGrantsRef.current.length ||
+        !auth.userId ||
+        !vaultOwnerToken
+      ) {
+        return;
+      }
+      let totalSelected = smsContactUserIds.length;
+      const owner = auth.userId;
+      const sessionGeneration = LocationBus.getAccountGeneration();
+      const isStale = () =>
+        sosOwnerRef.current !== owner ||
+        LocationBus.getAccountGeneration() !== sessionGeneration;
+      const operation = sosOperations.current.begin(owner);
+      if (!operation) return;
+      const sendIntent = createSosSendIntent();
+      const dispatchStartedAt = performance.now();
+      const dispatchElapsed = () => performance.now() - dispatchStartedAt;
+      setSosDispatch({ owner, status: "sending" });
+      setBusy("sos");
+      try {
+        ++smsRosterRevision.current;
+        const roster = await OneLocationService.getSmsRecipientRoster(
+          vaultOwnerToken,
+        );
+        if (isStale()) return;
+        if (!sendIntent.isCurrent()) throw new Error(SOS_SEND_EXPIRED_MESSAGE);
+        totalSelected = roster.smsContactUserIds.length;
+        setSmsSystemCircleMemberIds(roster.smsContactUserIds);
+        setSmsRosterRecipients(roster.recipients);
+        const readyRecipients = roster.recipients.filter(
+          isSosShareReadyRecipient,
+        );
+        if (!readyRecipients.length) {
+          trackSosTriggered({
+            selectedCount: totalSelected,
+            reachedCount: 0,
+            unreachableCount: totalSelected,
+            dispatchMs: dispatchElapsed(),
+            note,
+          });
+          setSosDispatch({ owner, status: "failed" });
+          toast.error(sosRecipientReadinessMessage(roster.recipients));
+          return;
+        }
+        const incident = await runSosPanicWithoutLocation({
+          vaultOwnerToken,
+          ownerUserId: owner,
+          recipients: readyRecipients,
+          note,
+          isStale,
+          sendIntent,
+        }).catch((error: unknown) => {
+          if (error instanceof SosPanicError && error.partialIncident) {
+            return { ...error.partialIncident, delivery: error.delivery };
+          }
+          throw error;
+        });
+        if (isStale()) return;
+        setSosIncident(incident);
+        const sentNames = incident.delivery
+          .filter((outcome) => !outcome.failed)
+          .map((outcome) => outcome.displayName)
+          .filter(Boolean);
+        setSosSentRecipientNames(sentNames);
+        const reached = incident.delivery.filter(
+          (outcome) => outcome.alerted === true,
+        ).length;
+        const shared = incident.delivery.filter(
+          (outcome) => !outcome.failed,
+        ).length;
+        setSosDispatch({
+          owner,
+          incidentStartedAt: incident.startedAt,
+          status: shared > 0 || reached > 0 ? "sent" : "sending",
+        });
+        if (sosOperations.current.finish(owner, operation)) {
+          setBusy((current) => (current === "sos" ? null : current));
+        }
+        if (shared > 0) {
+          toast.success(sosAlertSentMessage(sentNames));
+        }
+        const mail = sendIntent.isCurrent()
+          ? await OneLocationService.sendSosEmails({
+              vaultOwnerToken,
+              grantIds: incident.grantIds,
+              withoutLocation: true,
+              note,
+              emergencyNumber: sosEmergency?.number ?? null,
+              isEffectCurrent: () =>
+                !isStale() &&
+                sendIntent.isCurrent() &&
+                sosIncidentRef.current?.startedAt === incident.startedAt,
+            })
+          : { emailed: 0, attempted: 0, configured: false, withoutEmail: [] };
+        if (isStale()) return;
+        trackSosTriggered({
+          selectedCount: totalSelected,
+          reachedCount: reached,
+          unreachableCount: Math.max(0, totalSelected - reached),
+          emailedCount: mail.emailed,
+          dispatchMs: dispatchElapsed(),
+          note,
+        });
+        if (
+          (sosIncidentRef.current as SosIncident | null)?.startedAt !==
+          incident.startedAt
+        ) {
+          return;
+        }
+        const anyDelivered = shared > 0 || reached > 0 || mail.emailed > 0;
+        setSosDispatch({
+          owner,
+          incidentStartedAt: incident.startedAt,
+          status: anyDelivered ? "sent" : "unconfirmed",
+        });
+        if (shared === 0 && mail.emailed > 0) {
+          toast.success(sosAlertSentMessage(
+            incident.delivery
+              .map((outcome) => outcome.displayName)
+              .filter((name) => name && !mail.withoutEmail.includes(name)),
+          ));
+        }
+        void refresh().catch(() => null);
+      } catch (error) {
+        if (isStale()) return;
+        if (error instanceof SosPanicError && error.partialIncident) {
+          setSosIncident(error.partialIncident);
+          setSosSentRecipientNames(
+            error.delivery
+              .filter((outcome) => !outcome.failed)
+              .map((outcome) => outcome.displayName)
+              .filter(Boolean),
+          );
+        }
+        setSosDispatch((current) =>
+          current?.owner === owner && current.status === "sent"
+            ? current
+            : { owner, status: "failed" },
+        );
+        toast.error(
+          error instanceof Error ? error.message : "Could not send SMS alert.",
+        );
+      } finally {
+        if (
+          sosOperations.current.finish(owner, operation) &&
+          sosOwnerRef.current === owner
+        ) {
+          setBusy((current) => (current === "sos" ? null : current));
+        }
+      }
+    },
+    [
+      auth.userId,
+      refresh,
+      setSosIncident,
+      smsContactUserIds.length,
+      sosEmergency?.number,
+      trackSosTriggered,
       vaultOwnerToken,
     ],
   );
@@ -6912,9 +7247,11 @@ export function OneLocationAgentPageContent({
    * tick stale is not something the owner can act on, and a toast once every
    * twenty seconds is worse than the staleness.
    */
+  const publicRevokeInFlight = busy === "publicRevoke";
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!vaultOwnerToken) return;
+    if (publicRevokeInFlight) return;
     const inviteId = publicHeartbeatInviteId;
     if (!inviteId) return;
     if (locationControl.paused) return;
@@ -6985,6 +7322,7 @@ export function OneLocationAgentPageContent({
     locationControl.paused,
     permission?.state,
     publicHeartbeatInviteId,
+    publicRevokeInFlight,
     scheduleOneLocationStateRefresh,
     vaultOwnerToken,
   ]);
@@ -7357,7 +7695,14 @@ export function OneLocationAgentPageContent({
       enabled: backgroundShareEnabled && !locationControl.paused,
       session,
     }).then((started) => {
-      if (current && backgroundShareEnabled && !locationControl.paused && !started) {
+      if (
+        current &&
+        backgroundShareEnabled &&
+        !locationControl.paused &&
+        session &&
+        session.grants.length > 0 &&
+        !started
+      ) {
         setBackgroundShareEnabled(false);
       }
     }).catch(() => { if (current) setBackgroundShareEnabled(false); });
@@ -7382,7 +7727,7 @@ export function OneLocationAgentPageContent({
       setRevokingGrantId(grantId);
       try {
         await OneLocationService.revokeGrant({ vaultOwnerToken, grantId });
-        toast.success("Location access revoked.");
+        toast.success("Sharing stopped.");
         scheduleOneLocationStateRefresh("location_share_revoked");
         return true;
       } catch (error) {
@@ -7630,10 +7975,27 @@ export function OneLocationAgentPageContent({
     // grant the server still holds (armed by voice on another route, or by
     // another device). Mirrors the Save My Soul screen's own stop.
     const grantIds = mergeSosGrantIds(recorded, activeSosGrantsRef.current.map((grant) => grant.id));
-    if (!vaultOwnerToken || !grantIds.length) throw new Error("Unlock One and review the active SMS first.");
+    if (!vaultOwnerToken || !grantIds.length) throw new Error(vaultUnlockPrompt("and review the active SMS first."));
     if (!owner) throw new Error("Sign in to review the active SMS.");
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
+    const stoppedRecipientNames = [
+      ...new Set([
+        ...activeSosGrantsRef.current
+          .filter((grant) => grantIds.includes(grant.id))
+          .map((grant) => grantCounterpartyLabel(grant).trim())
+          .filter(Boolean),
+        ...sosSentRecipientNames.map((name) => name.trim()).filter(Boolean),
+      ]),
+    ];
+    const formattedStoppedNames =
+      stoppedRecipientNames.length === 0
+        ? ""
+        : stoppedRecipientNames.length === 1
+          ? stoppedRecipientNames[0]!
+          : stoppedRecipientNames.length === 2
+            ? `${stoppedRecipientNames[0]} and ${stoppedRecipientNames[1]}`
+            : `${stoppedRecipientNames.slice(0, -1).join(", ")}, and ${stoppedRecipientNames[stoppedRecipientNames.length - 1]}`;
     setBusy("sos");
     try {
       const result = await stopSosShares({ grantIds, signal,
@@ -7663,14 +8025,19 @@ export function OneLocationAgentPageContent({
       } else {
         clearSosIncident(); setSosIncident(null);
         setSosDispatch(null);
-        toast.success("SMS alert stopped.");
+        setSosSentRecipientNames([]);
+        toast.success(
+          formattedStoppedNames
+            ? `SMS alert stopped. ${formattedStoppedNames} will no longer receive your live location.`
+            : "SMS alert stopped.",
+        );
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
       return result;
     } finally {
       if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) setBusy((current) => current === "sos" ? null : current);
     }
-  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, vaultOwnerToken]);
+  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, sosSentRecipientNames, vaultOwnerToken]);
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
@@ -8374,7 +8741,11 @@ export function OneLocationAgentPageContent({
       const activeUserId = auth.userId;
       const activeVaultOwnerToken = vaultOwnerToken;
       const commandGeneration = shareComposerGenerationRef.current;
-      const currentCommand = () => !commandContext || (!commandContext.signal?.aborted && shareComposerMountedRef.current && activeUserId === shareAudienceOwnerUserIdRef.current && commandGeneration === shareComposerGenerationRef.current);
+      const authGeneration = getAuthSessionGeneration();
+      const vaultEpoch = snapshotVaultSessionEpoch();
+      const currentCommand = () => !commandContext?.signal?.aborted && shareComposerMountedRef.current &&
+        activeUserId === shareAudienceOwnerUserIdRef.current && commandGeneration === shareComposerGenerationRef.current &&
+        getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch);
       if (!currentCommand()) return failedResult;
       setBusy("request");
       let successCount = 0;
@@ -8415,7 +8786,8 @@ export function OneLocationAgentPageContent({
           // whatever an unrelated flow last set, or the initial "1". The voice
           // path now always supplies an override; the tap path still has no
           // control of its own to read (tracked separately).
-          await OneLocationService.requestAccess({
+          const expectedRevision = OneLocationStateResource.currentRevision(activeUserId);
+          const request = await OneLocationService.requestAccess({
             vaultOwnerToken: activeVaultOwnerToken,
             ownerUserId: owner.userId,
             clientOperationId: commandContext?.operationId,
@@ -8429,6 +8801,10 @@ export function OneLocationAgentPageContent({
           });
           successCount += 1;
           if (!currentCommand()) return { sent: true, completed: false };
+          // Do not leave an older Expired row visible while the authoritative
+          // state refresh is in flight. A later mutation or auth/vault boundary
+          // wins over this response; the normal refresh still reconciles it.
+          OneLocationStateResource.mergeCreatedRequest(activeUserId, request, expectedRevision, owner.userId);
           // Recorded as each one lands, not from the selection up front: an id the
           // recipient list cannot resolve is never actually sent, and subtracting
           // it anyway would clear a person nobody asked.
@@ -8470,7 +8846,12 @@ export function OneLocationAgentPageContent({
         // confirmation.
         return { sent: successCount > 0, completed: false };
       } finally {
-        if (currentCommand()) setBusy((current) => current === "request" ? null : current);
+        // A token renewal can retire the response without unmounting this
+        // composer. Release its busy state without publishing the old result.
+        if (shareComposerMountedRef.current && activeUserId === shareAudienceOwnerUserIdRef.current &&
+          commandGeneration === shareComposerGenerationRef.current) {
+          setBusy((current) => current === "request" ? null : current);
+        }
       }
     },
     [
@@ -8492,7 +8873,7 @@ export function OneLocationAgentPageContent({
   );
 
   const handleCreatePublicInvite = useCallback(async (context?: LocalOnboardingActionContext): Promise<LocalOnboardingActionResult> => {
-    if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:"Unlock One to create a public link."};
+    if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:vaultUnlockPrompt("to create a public link.")};
     const owner=auth.userId;
     const current=()=>shareAudienceOwnerUserIdRef.current===owner && !context?.signal?.aborted;
     const binding=context?.preparedBinding as PublicLinkBinding | undefined;
@@ -8501,31 +8882,77 @@ export function OneLocationAgentPageContent({
     if (!lease) return {status:"blocked",summary:"A public-link operation is still finishing. Review its result first."};
     setBusy("publicInvite");
     try {
-      // Goes through the same readiness gate as every other share entry point.
-      // Reaching for the device directly is what left this control with no way
-      // to say "your location is off" — it could only spin and then fail.
+      // Goes through the same readiness gate as every other share entry point,
+      // reusing a recent (<2 min) in-session fix on direct user taps and enabling
+      // fast network fallback so creating a public link finishes quickly instead
+      // of stalling behind a desktop geolocation timeout.
       const readiness = await ensureForegroundLocationReady({
         capturePoint: true,
         autoOpenSettings: true,
         isStale: () => !current(),
         requireMeasurement: Boolean(context),
+        fastNetworkFallback: true,
+        getMaxAgeMs: () =>
+          !context && !locationControl.paused && !observedLocationDenialRef.current
+            ? 2 * 60_000
+            : 0,
         announce: !context,
       });
       if (!readiness.ready || !readiness.point || !current()) return {status:"blocked",summary:"Location is not ready. Review the Location controls, then retry."};
       const point = readiness.point;
+      const requestedDurationHours =
+        binding?.durationHours ?? publicInviteDurationHours(publicLinkDurationHours);
       const response = await OneLocationService.createPublicInvite({
         vaultOwnerToken,
-        durationHours: binding?.durationHours ?? publicInviteDurationHours(publicLinkDurationHours),
+        durationHours: requestedDurationHours,
         commandOperationId:context?.operationId, commandBinding:binding,
         locationSnapshot: point,
       });
       if (context?.operationId) verifyPublicLinkReceipt(response.operationReceipt,context.operationId,response.invite,"create");
       if (!current()) return {status:"failed",summary:"Your account or command changed. Review the saved link after unlocking."};
       const url = publicInviteUrlLabel(response.publicUrl);
+      const fallbackExpiresAt = new Date(
+        Date.now() + Math.round(requestedDurationHours * 60) * 60_000,
+      ).toISOString();
+      const createdInvite: OneLocationPublicInvite = response.invite
+        ? {
+            ...response.invite,
+            status: response.invite.status || "active",
+            durationHours: response.invite.durationHours || requestedDurationHours,
+            expiresAt: response.invite.expiresAt || fallbackExpiresAt,
+            publicUrl: response.invite.publicUrl ?? (url || null),
+          }
+        : {
+            id: `pending-public-link-${Date.now()}`,
+            ownerUserId: owner,
+            status: "active",
+            durationHours: requestedDurationHours,
+            expiresAt: fallbackExpiresAt,
+            createdAt: new Date().toISOString(),
+            publicUrl: url || null,
+          };
       setCreatedPublicInvite({
         url,
         inviteId: response.invite?.id ?? null,
+        invite: createdInvite,
       });
+      setStateEntry((current) =>
+        current?.userId === owner
+          ? {
+              ...current,
+              state: {
+                ...current.state,
+                publicInvites: [
+                  createdInvite,
+                  ...(current.state.publicInvites ?? []).filter(
+                    (existing) => existing.id !== createdInvite.id,
+                  ),
+                ],
+              },
+            }
+          : current,
+      );
+      markExplicitLocationActivationAndSync();
       const copiedToClipboard = !context && url ? await copyToClipboard(url) : false;
       trackEvent("one_location_public_link_created", {
         route_id: "one_location",
@@ -8575,6 +9002,8 @@ export function OneLocationAgentPageContent({
     activePublicInvites.length,
     auth.userId,
     ensureForegroundLocationReady,
+    locationControl.paused,
+    markExplicitLocationActivationAndSync,
     publicLinkDurationHours,
     scheduleOneLocationStateRefresh,
     vaultOwnerToken,
@@ -8638,16 +9067,50 @@ export function OneLocationAgentPageContent({
         });
         if (!readiness.ready || !readiness.point) return;
         const point = readiness.point;
+        const requestedDurationHours = publicInviteDurationHours(publicLinkDurationHours);
         const response = await OneLocationService.createPublicInvite({
           vaultOwnerToken,
-          durationHours: publicInviteDurationHours(publicLinkDurationHours),
+          durationHours: requestedDurationHours,
           locationSnapshot: point,
         });
         url = publicInviteUrlLabel(response.publicUrl);
+        const fallbackExpiresAt = new Date(
+          Date.now() + Math.round(requestedDurationHours * 60) * 60_000,
+        ).toISOString();
+        const createdInvite: OneLocationPublicInvite | null = response.invite
+          ? {
+              ...response.invite,
+              status: response.invite.status || "active",
+              durationHours: response.invite.durationHours || requestedDurationHours,
+              expiresAt: response.invite.expiresAt || fallbackExpiresAt,
+              publicUrl: response.invite.publicUrl ?? (url || null),
+            }
+          : null;
         setCreatedPublicInvite({
           url,
-          inviteId: response.invite?.id ?? null,
+          inviteId: createdInvite?.id ?? null,
+          invite: createdInvite,
         });
+        if (createdInvite && auth.userId) {
+          const ownerId = auth.userId;
+          setStateEntry((current) =>
+            current?.userId === ownerId
+              ? {
+                  ...current,
+                  state: {
+                    ...current.state,
+                    publicInvites: [
+                      createdInvite,
+                      ...(current.state.publicInvites ?? []).filter(
+                        (existing) => existing.id !== createdInvite.id,
+                      ),
+                    ],
+                  },
+                }
+              : current,
+          );
+        }
+        markExplicitLocationActivationAndSync();
         trackEvent("one_location_public_link_created", {
           route_id: "one_location",
           result: "success",
@@ -8688,7 +9151,9 @@ export function OneLocationAgentPageContent({
     }
   }, [
     activePublicInvites.length,
+    auth.userId,
     ensureForegroundLocationReady,
+    markExplicitLocationActivationAndSync,
     publicInviteUrl,
     publicLinkDurationHours,
     scheduleOneLocationStateRefresh,
@@ -8702,7 +9167,7 @@ export function OneLocationAgentPageContent({
       const response = await OneLocationService.createCircleInvite({
         vaultOwnerToken,
         durationHours: inviteDurationHours(
-          durationHours,
+          circleInviteDurationHours,
           CIRCLE_INVITE_MAX_DURATION_HOURS,
         ),
         message: "Join me on One.",
@@ -8713,7 +9178,7 @@ export function OneLocationAgentPageContent({
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "success",
-        duration_bucket: oneLocationDurationBucket(durationHours),
+        duration_bucket: oneLocationDurationBucket(circleInviteDurationHours),
         copied_to_clipboard: copiedToClipboard,
         active_invite_count: activeCircleInvites.length + 1,
       });
@@ -8728,7 +9193,7 @@ export function OneLocationAgentPageContent({
       trackEvent("one_location_circle_invite_created", {
         route_id: "one_location",
         result: "error",
-        duration_bucket: oneLocationDurationBucket(durationHours),
+        duration_bucket: oneLocationDurationBucket(circleInviteDurationHours),
         copied_to_clipboard: false,
         active_invite_count: activeCircleInvites.length,
       });
@@ -8738,7 +9203,7 @@ export function OneLocationAgentPageContent({
     } finally {
       setBusy(null);
     }
-  }, [activeCircleInvites.length, durationHours, refresh, vaultOwnerToken]);
+  }, [activeCircleInvites.length, circleInviteDurationHours, refresh, vaultOwnerToken]);
 
   const handleCopyCircleInvite = useCallback(async () => {
     if (!circleInviteUrl) return;
@@ -8870,7 +9335,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircle = useCallback(
     async (circleId: string): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       try {
         return await OneLocationService.getCircle({
           vaultOwnerToken,
@@ -8888,7 +9353,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircleOverview = useCallback(
     async (circleId: string): Promise<OneLocationCircleOverview> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       try {
         return await OneLocationService.getCircleOverview({
           vaultOwnerToken,
@@ -8909,7 +9374,7 @@ export function OneLocationAgentPageContent({
       options: { page: number; limit: number; query?: string },
     ): Promise<OneLocationCircleMemberPage> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       return OneLocationService.listCircleMembersPage({
         vaultOwnerToken,
         circleId,
@@ -9056,7 +9521,7 @@ export function OneLocationAgentPageContent({
       existingCircleId?: string,
     ): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before creating a Circle.");
+        throw new Error(vaultUnlockPrompt("before creating a Circle."));
       setBusy("namedCircle");
       try {
         const circle = existingCircleId ? await OneLocationService.updateNamedCircle({
@@ -9097,7 +9562,7 @@ export function OneLocationAgentPageContent({
   const handleResolveNamedCircleCode = useCallback(
     async (code: string): Promise<OneLocationCircleInvitePreview> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       setBusy("namedCircle");
       try {
         return await OneLocationService.resolveNamedCircleCode({
@@ -9124,7 +9589,7 @@ export function OneLocationAgentPageContent({
       name: string,
     ): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle."));
       }
       setBusy("namedCircle");
       try {
@@ -9155,7 +9620,7 @@ export function OneLocationAgentPageContent({
       code: string,
     ): Promise<{ circle: OneLocationCircleDetail; joined: boolean }> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       setBusy("namedCircle");
       try {
         const result = await OneLocationService.joinNamedCircle({
@@ -9191,7 +9656,7 @@ export function OneLocationAgentPageContent({
       rotate = false,
     ): Promise<OneLocationCircleInviteCode> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       setBusy("namedCircle");
       try {
         const inviteCode = await OneLocationService.createNamedCircleInviteCode(
@@ -9489,7 +9954,7 @@ export function OneLocationAgentPageContent({
   const handleRemoveNamedCircleMember = useCallback(
     async (circleId: string, memberUserId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before changing a Circle.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.removeNamedCircleMember({
@@ -9520,7 +9985,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircleEligibleConnections = useCallback(
     async (circleId: string): Promise<OneLocationCircleEligibleConnections> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
       try {
         return await OneLocationService.listNamedCircleEligibleConnections({
@@ -9545,7 +10010,7 @@ export function OneLocationAgentPageContent({
       options: { page: number; limit: number; query?: string },
     ): Promise<OneLocationCircleEligibleConnectionsPage> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
       try {
         return await OneLocationService.listNamedCircleEligibleConnectionsPage({
@@ -9568,24 +10033,27 @@ export function OneLocationAgentPageContent({
   const handleInviteNamedCircleConnections = useCallback(
     async (circleId: string, inviteeUserIds: string[]) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
-      if (!inviteeUserIds.length) return;
+      if (!inviteeUserIds.length) return [];
       setBusy("circleMemberInvite");
       try {
-        await OneLocationService.createNamedCircleMemberInvites({
+        const { added: addedIds } = await OneLocationService.addNamedCircleMembers({
           vaultOwnerToken,
           circleId,
           inviteeUserIds,
         });
-        trackOneLocationJourneyAction({
-          action: "circle_member_invited",
-          routeId: "one_location",
-          targetType: "circle",
-          countBucket: oneLocationCountBucket(inviteeUserIds.length),
-        });
+        if (addedIds.length > 0) {
+          trackOneLocationJourneyAction({
+            action: "circle_member_invited",
+            routeId: "one_location",
+            targetType: "circle",
+            countBucket: oneLocationCountBucket(addedIds.length),
+          });
+        }
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
+        return addedIds;
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not add them to the Circle."),
@@ -9600,7 +10068,7 @@ export function OneLocationAgentPageContent({
   const handleAcceptNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -9642,7 +10110,7 @@ export function OneLocationAgentPageContent({
   const handleDeclineNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle invitation.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle invitation."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -9682,7 +10150,7 @@ export function OneLocationAgentPageContent({
   const handleCancelNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle invitation.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle invitation."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -9712,7 +10180,7 @@ export function OneLocationAgentPageContent({
   const handleLeaveNamedCircle = useCallback(
     async (circleId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before leaving a Circle.");
+        throw new Error(vaultUnlockPrompt("before leaving a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.leaveNamedCircle({
@@ -9740,7 +10208,7 @@ export function OneLocationAgentPageContent({
   const handleDeleteNamedCircle = useCallback(
     async (circleId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before deleting a Circle.");
+        throw new Error(vaultUnlockPrompt("before deleting a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.deleteNamedCircle({
@@ -9830,7 +10298,7 @@ export function OneLocationAgentPageContent({
 
   const handleRevokePublicInvite = useCallback(
     async (invite: OneLocationPublicInvite, context?: LocalOnboardingActionContext): Promise<LocalOnboardingActionResult> => {
-      if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:"Unlock One to revoke the public link."};
+      if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:vaultUnlockPrompt("to revoke the public link.")};
       const owner=auth.userId;
       const current=()=>shareAudienceOwnerUserIdRef.current===owner && !context?.signal?.aborted;
       if (!current()) return {status:"blocked",summary:"The command was canceled."};
@@ -9881,13 +10349,14 @@ export function OneLocationAgentPageContent({
         toast.error(
           oneLocationErrorMessage(
             error,
-            "Could not revoke public location link.",
+            "Could not revoke public location link. Try again.",
           ),
+          { id: "one-location-public-link" },
         );
         return {status:"failed",summary:"Could not revoke the public link."};
       } finally {
-        if (publicLinkOperations.current.finish(owner, lease) && shareAudienceOwnerUserIdRef.current === owner)
-          setBusy((value) => value === "publicRevoke" ? null : value);
+        publicLinkOperations.current.finish(owner, lease);
+        setBusy((value) => (value === "publicRevoke" ? null : value));
       }
     },
     [auth.userId, scheduleOneLocationStateRefresh, vaultOwnerToken],
@@ -9967,7 +10436,18 @@ export function OneLocationAgentPageContent({
           toast.success("Approved. Location stays paused.");
           return true;
         }
-        await publishEnvelopeWithRetry(response.grant, requester, "manual");
+        try {
+          await publishEnvelopeWithRetry(response.grant, requester, "manual");
+        } catch (publishError) {
+          if (response.grant?.id) {
+            await OneLocationService.revokeGrant({
+              vaultOwnerToken,
+              grantId: response.grant.id,
+            }).catch(() => undefined);
+            scheduleOneLocationStateRefresh("location_access_approve_rollback");
+          }
+          throw publishError;
+        }
         trackOneLocationJourneyAction({
           action: "location_request_fulfilled",
           routeId: "one_location",
@@ -10358,7 +10838,9 @@ export function OneLocationAgentPageContent({
         failedRecipientIds: recipientIds,
       };
       if (!vaultOwnerToken || locationPermissionBlocksSharing(permission)) {
-        toast.error("Location permission is required to check in.");
+        toast.error("Location permission is required to check in.", {
+          id: "one-location-permission",
+        });
         return failedSelection;
       }
       if (!selected.length || selected.length !== new Set(recipientIds).size) {
@@ -10387,7 +10869,9 @@ export function OneLocationAgentPageContent({
         // The location shown on the consent screen is the only point this
         // operation may encrypt; permission is rechecked without recapturing.
         if (!readiness.ready) {
-          toast.error("Location permission is required to check in.");
+          toast.error("Location permission is required to check in.", {
+            id: "one-location-permission",
+          });
           return failedSelection;
         }
         const result = await executePrivateCheckIn({
@@ -10501,7 +10985,9 @@ export function OneLocationAgentPageContent({
       shareKind?: string,
     ) => {
       if (!vaultOwnerToken || locationPermissionBlocksSharing(permission)) {
-        toast.error("Location permission is required to share your drive.");
+        toast.error("Location permission is required to share your drive.", {
+          id: "one-location-permission",
+        });
         return;
       }
       const selected = sosActionRecipients
@@ -10665,7 +11151,9 @@ export function OneLocationAgentPageContent({
       pickupPoint?: { latitude: number; longitude: number; label?: string },
     ) => {
       if (!vaultOwnerToken || locationPermissionBlocksSharing(permission)) {
-        toast.error("Location permission is required to request a pickup.");
+        toast.error("Location permission is required to request a pickup.", {
+          id: "one-location-permission",
+        });
         return;
       }
       const selected = sosActionRecipients
@@ -10783,7 +11271,9 @@ export function OneLocationAgentPageContent({
       messageValue?: string,
     ) => {
       if (!vaultOwnerToken || locationPermissionBlocksSharing(permission)) {
-        toast.error("Location permission is required to share your arrival.");
+        toast.error("Location permission is required to share your arrival.", {
+          id: "one-location-permission",
+        });
         return;
       }
       const selected = sosActionRecipients
@@ -11262,11 +11752,16 @@ export function OneLocationAgentPageContent({
         data: { reason: "superseded" },
       };
       setMyLocationError(null);
+      setLastLocationCheckedMessage(null);
 
       // Already-known refusal: do not claim an "on" the device cannot deliver.
       // Everything below still runs, so the person is routed to settings.
       const platformRefuses = Boolean(locationBlockReason(permission));
       const previous = locationControl;
+      const previousAccountSettings = auth.userId
+        ? LocationAccountSettingsResource.peek(auth.userId).settings
+        : null;
+      const hadServerTimedPause = Boolean(previousAccountSettings?.is_paused);
       const applyOptimisticOn = () => {
         if (platformRefuses) return;
         automaticPrivatePublishingAllowedRef.current = true;
@@ -11275,6 +11770,13 @@ export function OneLocationAgentPageContent({
           paused: false,
           selfPreviewEnabled: true,
         }));
+        if (auth.userId && previousAccountSettings && hadServerTimedPause) {
+          LocationAccountSettingsResource.write(auth.userId, {
+            ...previousAccountSettings,
+            is_paused: false,
+            paused_until: null,
+          });
+        }
       };
       const rollbackOptimisticOn = () => {
         if (platformRefuses) return;
@@ -11284,6 +11786,9 @@ export function OneLocationAgentPageContent({
           paused: previous.paused,
           selfPreviewEnabled: previous.selfPreviewEnabled,
         }));
+        if (auth.userId && previousAccountSettings && hadServerTimedPause) {
+          LocationAccountSettingsResource.write(auth.userId, previousAccountSettings);
+        }
       };
 
       applyOptimisticOn();
@@ -11295,6 +11800,7 @@ export function OneLocationAgentPageContent({
           isStale,
           // Renders its outcome inline on the switch itself.
           announce: false,
+          fastNetworkFallback: true,
           // Turning location on must not succeed on a remembered position:
           // pause is a privacy control, and resuming a share on a coordinate
           // the owner has left starts telling people something untrue.
@@ -11315,6 +11821,9 @@ export function OneLocationAgentPageContent({
               ? LOCATION_COPY.noFix
               : LOCATION_COPY.denied;
           setMyLocationError(message);
+          if (result.failure !== "no-fix") {
+            setLastLocationCheckedMessage("Still blocked. Checked just now.");
+          }
           // A typed reason rides with the copy so a caller (voice) can report
           // the outcome without comparing sentences.
           return {
@@ -11326,6 +11835,16 @@ export function OneLocationAgentPageContent({
             },
           };
         }
+        if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          void resumeLocationUpdates(vaultOwnerToken)
+            .then((updated) => {
+              if (auth.userId) {
+                LocationAccountSettingsResource.write(auth.userId, updated);
+              }
+            })
+            .catch(() => undefined);
+        }
+        setLastLocationCheckedMessage(null);
         setMapViewportResetKey((current) => current + 1);
         toast.success("Your live location preview is ready.");
         return {
@@ -11340,7 +11859,10 @@ export function OneLocationAgentPageContent({
         const denied = isLocationPermissionDeniedError(error);
         const message = denied ? LOCATION_COPY.denied : LOCATION_COPY.noFix;
         setMyLocationError(message);
-        toast.error(message);
+        if (denied) {
+          setLastLocationCheckedMessage("Still blocked. Checked just now.");
+        }
+        toast.error(message, { id: "one-location-permission" });
         return {
           status: "failed",
           summary: message,
@@ -11356,6 +11878,7 @@ export function OneLocationAgentPageContent({
       ensureForegroundLocationReady,
       locationControl,
       permission,
+      vaultOwnerToken,
     ]);
 
   // One coordinated pause owns every Location entry point. Private grants keep
@@ -11402,6 +11925,7 @@ export function OneLocationAgentPageContent({
       clearMyLocationPreview();
       setBackgroundShareEnabled(false);
       setMyLocationError(null);
+      setLastLocationCheckedMessage(null);
 
       // Nearby presence lives on the server under the vault's authority. A locked
       // vault means we cannot check out — but that is no longer a reason to
@@ -11409,7 +11933,7 @@ export function OneLocationAgentPageContent({
       // outright left the person MORE exposed than telling them both halves does.
       if (nearbyCheckInAvailable && !vaultOwnerToken) {
         const message =
-          "Location updates are paused on this device, but I could not check you out of nearby presence -- unlock One and pause again to finish that.";
+          "Location updates are paused on this device, but I could not check you out of nearby presence. Unlock your vault and pause again to finish that.";
         toast.error(message);
         return {
           status: "blocked",
@@ -11502,7 +12026,7 @@ export function OneLocationAgentPageContent({
     await setMapPresence(!enabled);
     return { status: "succeeded", summary: enabled ? "Ghost Mode is on. Existing private shares remain active." : "Ghost Mode is off. Your existing private shares can show you on the map." };
   }, { prepare: async (slots) => {
-    if (!vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to change Ghost Mode." };
+    if (!vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to change Ghost Mode.") };
     if (slots.enabled !== "on" && slots.enabled !== "off") return { status: "blocked", gate: "input", summary: "Should Ghost Mode be on or off?" };
     const current = await OneLocationService.getMapPreferences(vaultOwnerToken);
     return { status: "ready", binding: { owner: auth.userId, enabled: slots.enabled === "on", current: current.presenceMode },
@@ -11515,7 +12039,7 @@ export function OneLocationAgentPageContent({
     needsShareGesture: isWeb(),
     showReviewedLink: (link) => {
       if (link.ownerUserId === shareAudienceOwnerUserIdRef.current)
-        setCreatedPublicInvite({url: link.publicUrl || "", inviteId: link.id});
+        setCreatedPublicInvite({url: link.publicUrl || "", inviteId: link.id, invite: link});
     },
   });
   useLocalOnboardingActionHandler("location.create_public_link", (_slots,context)=>handleCreatePublicInvite(context), {
@@ -11538,7 +12062,7 @@ export function OneLocationAgentPageContent({
   );
 
   const prepareCommandAudience = async (kind: "share" | "ask", slots: Record<string, unknown>, choice?: string, selecting = false, resources?: LocalActionResources, continuation?: LocalActionContinuation): Promise<LocalActionPreparation> => {
-    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to choose the audience." };
+    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to choose the audience.") };
     const [pool, freshState] = await Promise.all([
       readAllCommandPeople((page) => OneLocationService.listRecipientsPage({ vaultOwnerToken, page, limit: 100 })),
       kind === "share" && !selecting ? OneLocationService.getState(vaultOwnerToken) : Promise.resolve(null),
@@ -11653,7 +12177,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see who you are connected to while the vault is locked, so I cannot tell whether they are there.",
+            vaultUnlockPrompt("to check whether your connections are there."),
         };
       }
       // A navigation journey can arrive before the full Location workspace
@@ -12085,7 +12609,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before stopping a share.",
+        summary: vaultUnlockPrompt("before stopping a share."),
       };
     }
     const boundGrantId = context?.preparedBinding?.id;
@@ -12144,7 +12668,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before approving a request.",
+        summary: vaultUnlockPrompt("before approving a request."),
       };
     }
     const boundId = context?.preparedBinding?.id;
@@ -12198,7 +12722,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before declining a request.",
+        summary: vaultUnlockPrompt("before declining a request."),
       };
     }
     const boundId = context?.preparedBinding?.id;
@@ -12249,7 +12773,7 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         return {
           status: "blocked" as const,
-          summary: "Unlock One before changing a share's time.",
+          summary: vaultUnlockPrompt("before changing a share's time."),
         };
       }
       const requested = String(slots?.duration_hours ?? "").trim();
@@ -12369,7 +12893,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see who you are connected to while the vault is locked, so I cannot tell whether they are there.",
+            vaultUnlockPrompt("to check whether your connections are there."),
         };
       }
       const stillMissing = unresolved.filter(
@@ -12571,7 +13095,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before sending a request.",
+        summary: vaultUnlockPrompt("before sending a request."),
       };
     }
     // Ask for the length, never assume it -- the same rule
@@ -12675,7 +13199,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before sending an SMS alert.",
+        summary: vaultUnlockPrompt("before sending an SMS alert."),
       };
     }
     // Never invented: an unreadable preference falls back to "open", the
@@ -12700,7 +13224,7 @@ export function OneLocationAgentPageContent({
   });
 
   const prepareEmergencyContact = async (adding: boolean, slots: Record<string, unknown>, choice?: string, resources?: LocalActionResources): Promise<LocalActionPreparation> => {
-    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to review emergency contacts." };
+    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to review emergency contacts.") };
     const [members, recipients] = await Promise.all([
       OneLocationService.getSmsContacts(vaultOwnerToken),
       readAllCommandPeople((page) => OneLocationService.listRecipientsPage({ vaultOwnerToken, page, limit: 100 })),
@@ -12851,7 +13375,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot create a circle while the vault is locked.",
+          vaultUnlockPrompt("to create a circle."),
       };
     }
     const spokenKind = String(slots?.kind ?? "")
@@ -12980,7 +13504,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circles while the vault is locked.",
+            vaultUnlockPrompt("to see your circles."),
         };
       }
       const resolvedCircle = resolveVoiceCircle(
@@ -13104,7 +13628,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolvedCircleId = String(slots?.resolvedCircleId ?? "").trim();
@@ -13164,7 +13688,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolved = resolveVoiceCircle(String(slots?.circle ?? "").trim());
@@ -13217,7 +13741,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolved = resolveVoiceCircle(String(slots?.circle ?? "").trim());
@@ -13273,7 +13797,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circle invitations while the vault is locked.",
+            vaultUnlockPrompt("to see your circle invitations."),
         };
       }
       const resolved = resolveVoiceCircleInvite(
@@ -13306,7 +13830,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circle invitations while the vault is locked.",
+            vaultUnlockPrompt("to see your circle invitations."),
         };
       }
       const resolved = resolveVoiceCircleInvite(
@@ -13349,7 +13873,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot save a place while the vault is locked.",
+            vaultUnlockPrompt("to save a place."),
         };
       }
       const normalized = normalizeSpokenName(spokenLabel);
@@ -13413,7 +13937,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your saved places while the vault is locked.",
+            vaultUnlockPrompt("to see your saved places."),
         };
       }
       let saved: SavedLocation[];
@@ -13596,6 +14120,17 @@ export function OneLocationAgentPageContent({
     },
     [accountSettingsRevision, auth.userId],
   );
+  useEffect(() => {
+    if (
+      locationExplicitlyActivatedRef.current &&
+      accountSettingsSnapshot.settings?.sharing_state === "unset"
+    ) {
+      syncCanonicalSharingStateOn();
+    }
+  }, [
+    accountSettingsSnapshot.settings?.sharing_state,
+    syncCanonicalSharingStateOn,
+  ]);
 
   // Reconcile server-authoritative timed pause into the local publish switch so
   // pausing updates on another device immediately halts publishing here as well,
@@ -13622,6 +14157,10 @@ export function OneLocationAgentPageContent({
       () => undefined,
     );
   }, [auth.userId, vaultOwnerToken]);
+
+  useEffect(() => {
+    handleLoadLocationAccountSettings();
+  }, [handleLoadLocationAccountSettings]);
 
   const handleLocationPrecisionChange = useCallback(
     async (precision: LocationPrecision) => {
@@ -13651,6 +14190,14 @@ export function OneLocationAgentPageContent({
   const handleTimedPauseLocationUpdates = useCallback(
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
+      const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      if (previousSettings) {
+        LocationAccountSettingsResource.write(auth.userId, {
+          ...previousSettings,
+          is_paused: true,
+          paused_until: new Date(Date.now() + hours * 3_600_000).toISOString(),
+        });
+      }
       setAccountSettingsBusy(true);
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
@@ -13661,9 +14208,12 @@ export function OneLocationAgentPageContent({
         }));
         setBackgroundShareEnabled(false);
         toast.success(
-          `Location updates paused for ${hours === 1 ? "1 hour" : `${hours} hours`}. Save My Soul stays ready.`,
+          `Location updates paused for ${hours === 1 ? "1 hour" : `${hours} hours`}. SMS stays ready.`,
         );
       } catch (error) {
+        if (previousSettings) {
+          LocationAccountSettingsResource.write(auth.userId, previousSettings);
+        }
         toast.error(
           oneLocationErrorMessage(error, "Could not pause location updates."),
         );
@@ -13676,6 +14226,14 @@ export function OneLocationAgentPageContent({
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
     if (!auth.userId || !vaultOwnerToken) return;
+    const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+    if (previousSettings) {
+      LocationAccountSettingsResource.write(auth.userId, {
+        ...previousSettings,
+        is_paused: false,
+        paused_until: null,
+      });
+    }
     setAccountSettingsBusy(true);
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
@@ -13686,6 +14244,9 @@ export function OneLocationAgentPageContent({
       }));
       toast.success("Location updates resumed.");
     } catch (error) {
+      if (previousSettings) {
+        LocationAccountSettingsResource.write(auth.userId, previousSettings);
+      }
       toast.error(
         oneLocationErrorMessage(error, "Could not resume location updates."),
       );
@@ -13694,8 +14255,36 @@ export function OneLocationAgentPageContent({
     }
   }, [auth.userId, vaultOwnerToken]);
 
+  useEffect(() => {
+    if (isWeb()) return;
+    const syncBackgroundPermissionOnResume = () => {
+      if (!backgroundAwaitingResumeRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void OneLocationService.getPermissionState()
+        .then((nextPerm) => {
+          if (nextPerm.background === "available") {
+            backgroundAwaitingResumeRef.current = false;
+            setBackgroundShareEnabled(true);
+            toast.success("Background sharing enabled.");
+          }
+        })
+        .catch(() => {
+          // Non-fatal; user can re-toggle at any time.
+        });
+    };
+    window.addEventListener("focus", syncBackgroundPermissionOnResume);
+    document.addEventListener("visibilitychange", syncBackgroundPermissionOnResume);
+    return () => {
+      window.removeEventListener("focus", syncBackgroundPermissionOnResume);
+      document.removeEventListener("visibilitychange", syncBackgroundPermissionOnResume);
+    };
+  }, []);
+
   const handleBackgroundShareChange = useCallback(async (next: boolean) => {
     if (!next) {
+      backgroundAwaitingResumeRef.current = false;
       setBackgroundShareEnabled(false);
       return;
     }
@@ -13706,22 +14295,53 @@ export function OneLocationAgentPageContent({
       return;
     }
     try {
-      const permission = await OneLocationService.requestAlwaysAuthorization();
-      if (permission.background === "available") {
+      const current = await OneLocationService.getPermissionState();
+      if (current.background === "available") {
+        setBackgroundShareEnabled(true);
+        toast.success("Background sharing enabled.");
+        return;
+      }
+    } catch {
+      // Fall through to prominent disclosure before requesting OS permission.
+    }
+    setBackgroundDisclosureOpen(true);
+  }, []);
+
+  const handleConfirmBackgroundDisclosure = useCallback(async () => {
+    setBackgroundDisclosurePending(true);
+    try {
+      let current = await OneLocationService.getPermissionState();
+      if (current.state !== "granted") {
+        current = await OneLocationService.requestLocationPermission();
+      }
+      if (current.background === "available") {
+        setBackgroundDisclosureOpen(false);
+        setBackgroundShareEnabled(true);
+        toast.success("Background sharing enabled.");
+        return;
+      }
+      const nextPermission = await OneLocationService.requestAlwaysAuthorization();
+      setBackgroundDisclosureOpen(false);
+      if (nextPermission.background === "available") {
+        backgroundAwaitingResumeRef.current = false;
         setBackgroundShareEnabled(true);
         toast.success("Background sharing enabled.");
       } else {
+        backgroundAwaitingResumeRef.current = true;
         toast.message(
-          "Set location access to Always in device Settings to keep sharing in the background.",
+          "Select Allow all the time in Location permissions, then return to Hussh One.",
         );
       }
     } catch (error) {
+      setBackgroundDisclosureOpen(false);
       toast.error(
         oneLocationErrorMessage(
           error,
           "Could not enable background sharing.",
         ),
       );
+    } finally {
+      setBackgroundDisclosurePending(false);
     }
   }, []);
 
@@ -13751,15 +14371,45 @@ export function OneLocationAgentPageContent({
       clearLocationOnboardingProgress();
       return;
     }
+    // Sync canonical server sharing consent when the owner finishes first-run
+    // onboarding directly on /one/location so Chat recognizes Location as ready
+    // without forcing a duplicate setup handoff.
+    if (
+      auth.userId &&
+      vaultOwnerToken &&
+      vaultKey &&
+      !shouldSkipReviewerBackgroundWritesForAutomation()
+    ) {
+      try {
+        await bootstrapCurrentUserLocationRecipientKey({
+          userId: auth.userId,
+          vaultOwnerToken,
+          vaultKey,
+        });
+        const existing = await getLocationAccountSettings(vaultOwnerToken);
+        if (existing.sharing_state === "unset" && !existing.sharing_consent_accepted_at) {
+          const { settings } = await updateLocationAccountSettings(vaultOwnerToken, {
+            sharingState: "on",
+            consentVersion: LOCATION_SHARING_CONSENT_VERSION,
+          });
+          LocationAccountSettingsResource.write(auth.userId, settings);
+        }
+      } catch {
+        // Non-blocking: the Location hub still opens and lets the owner toggle sharing.
+      }
+    }
     markLocationOnboardingSeen();
     clearLocationOnboardingProgress();
     setLocationOnboardingGate("hidden");
   }, [
+    auth.userId,
     clearContactInvitations,
     clearLocationOnboardingProgress,
     markLocationOnboardingSeen,
     mode,
     onSetupComplete,
+    vaultKey,
+    vaultOwnerToken,
   ]);
 
   const skipLocationOnboarding = useCallback(async () => {
@@ -13769,11 +14419,13 @@ export function OneLocationAgentPageContent({
       clearLocationOnboardingProgress();
       return;
     }
-    dismissLocationOnboarding();
+    markLocationOnboardingSeen();
+    clearLocationOnboardingProgress();
+    setLocationOnboardingGate("hidden");
   }, [
     clearContactInvitations,
     clearLocationOnboardingProgress,
-    dismissLocationOnboarding,
+    markLocationOnboardingSeen,
     mode,
     onSetupSkip,
   ]);
@@ -13845,22 +14497,35 @@ export function OneLocationAgentPageContent({
       setSavedPlaceCaptureBusy(true);
       let attempt: Promise<boolean>;
       attempt = (async (): Promise<boolean> => {
+        const controlNow = readOneLocationControlState(userId);
+        const alreadyHeldPoint: PlainLocationPoint | null =
+          activateLocation &&
+          !retryCapture &&
+          !controlNow.paused &&
+          controlNow.selfPreviewEnabled &&
+          !observedLocationDenialRef.current &&
+          myLocationPoint
+            ? myLocationPoint
+            : null;
         // One shared acquisition: browsers prompt through capture; native bridges
         // request their OS permission when needed. The returned fix is reused.
-        const readiness = await ensureForegroundLocationReady({
-          capturePoint: activateLocation,
-          requirePoint: true,
-          requireMeasurement: true,
-          isStale: () => !intentIsCurrent(),
-          autoOpenSettings: false,
-          announce: showModal,
-          ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
-        });
+        const readiness = alreadyHeldPoint
+          ? { ready: true as const, point: alreadyHeldPoint }
+          : await ensureForegroundLocationReady({
+              capturePoint: activateLocation,
+              requirePoint: true,
+              requireMeasurement: true,
+              fastNetworkFallback: true,
+              isStale: () => !intentIsCurrent(),
+              autoOpenSettings: false,
+              announce: showModal,
+              ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
+            });
         if (!intentIsCurrent()) return false;
         // Setup only previews the point until Save & continue. Recover a
         // recent same-session measurement if the next acquisition timed out.
-        const recent = !activateLocation && !retryCapture && readiness.failure === "no-fix"
-          ? LocationBus.getRecentMeasuredFix(userId, 30_000)
+        const recent = !retryCapture && readiness.failure === "no-fix"
+          ? LocationBus.getRecentMeasuredFix(userId, 5 * 60_000) ?? myLocationPoint
           : null;
         const point: PlainLocationPoint | null = readiness.point ?? (recent
           ? { ...recent, sourcePlatform: recent.sourcePlatform ?? "unknown" }
@@ -13937,7 +14602,7 @@ export function OneLocationAgentPageContent({
 
       savedLocationPromptInFlightRef.current = attempt;
       return attempt;
-    }, [auth.userId, savedLocationSessionUserId, vaultOwnerToken, ensureForegroundLocationReady]);
+    }, [auth.userId, myLocationPoint, savedLocationSessionUserId, vaultOwnerToken, ensureForegroundLocationReady]);
 
   const handleSaveBannerLocation = useCallback(
     async (
@@ -14021,6 +14686,7 @@ export function OneLocationAgentPageContent({
             paused: false,
             selfPreviewEnabled: true,
           }));
+          markExplicitLocationActivationAndSync();
         }
         if (typeof window !== "undefined") {
           try {
@@ -14060,6 +14726,16 @@ export function OneLocationAgentPageContent({
         ) {
           return false;
         }
+        if (mode === "setup" && error instanceof DuplicateSavedLocationError) {
+          // Owner re-entered Location setup with this place (e.g. Home) already saved in
+          // their vault: treat the place step as satisfied instead of blocking setup.
+          setOnboardingPlaceSavedForUser(savingUserId);
+          setOnboardingConfirmedPoint(selectedPoint);
+          setSaveLocationModalOpen(false);
+          dismissPlacesBanner(false);
+          toast.success(`${error.message} Continuing setup.`);
+          return true;
+        }
         toast.error(
           error instanceof DuplicateSavedLocationError
             ? error.message
@@ -14077,6 +14753,8 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
+      markExplicitLocationActivationAndSync,
+      mode,
       savedLocationSessionUserId,
       saveLocationAddress,
       saveLocationPoint,
@@ -14114,12 +14792,12 @@ export function OneLocationAgentPageContent({
       if (
         !auth.userId ||
         savedLocationSessionUserId !== auth.userId ||
-        savedLocationPointUserIdRef.current !== auth.userId ||
         !vaultOwnerToken ||
-        !saveLocationPoint
+        (!saveLocationPoint && !saveLocationModalOpen)
       ) {
         throw new Error("Capture a location before changing the place.");
       }
+      savedLocationPointUserIdRef.current = auth.userId;
       const sessionEpoch = savedLocationSessionEpochRef.current;
       const place = await OneLocationService.placeDetails({
         vaultOwnerToken,
@@ -14147,7 +14825,7 @@ export function OneLocationAgentPageContent({
       }
       savedLocationAddressResolutionIdRef.current += 1;
       const selectedPoint: PlainLocationPoint = {
-        ...saveLocationPoint,
+        ...(saveLocationPoint ?? { sourcePlatform: "web" as const }),
         latitude: place.latitude,
         longitude: place.longitude,
         accuracyM: null,
@@ -14162,6 +14840,7 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
+      saveLocationModalOpen,
       saveLocationPoint,
       savedLocationSessionUserId,
       vaultOwnerToken,
@@ -14281,6 +14960,7 @@ export function OneLocationAgentPageContent({
         if (next?.state === "granted") {
           observedLocationDenialRef.current = false;
           setLocationDenialObserved(false);
+          setLastLocationCheckedMessage(null);
           if (next.locationServicesEnabled !== false) {
             setOnboardingLocationResume((current) => current + 1);
           }
@@ -14454,6 +15134,7 @@ export function OneLocationAgentPageContent({
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
+            existingLocations: savedPlacesAvailability?.places ?? [],
             onSearchPlaces: vaultOwnerToken ? searchBannerSavedPlaces : undefined,
             onSelectPlace: vaultOwnerToken ? selectBannerSavedPlace : undefined,
             reverseGeocode: vaultOwnerToken ? reverseGeocodeForSavedLocation : undefined,
@@ -14561,14 +15242,17 @@ export function OneLocationAgentPageContent({
     mapPresenceEnabled,
     onMapPresenceChange: handleMapPresenceChange,
     locationPaused: locationControl.paused,
+    accountSharingOff: accountSettingsSnapshot.settings?.sharing_state === "off",
     locationAccuracyLimited,
     // The switch is already on and the device has not found us yet. This is the
     // honest replacement for the old disabled-and-pulsing switch: the control
     // stays live and the STATUS carries the waiting, instead of the person
     // being locked out of a control that looks stuck.
     locationAcquiring:
-      locationEnabled && !myLocationPoint && busy === "selfLocation",
+      busy === "selfLocation" && (!locationEnabled || !myLocationPoint),
     myLocationPoint,
+    myLocationAddress,
+    lastLocationCheckedMessage,
     myLocationError,
     recipients: shareRecipientPool,
     connectionGraphRevision,
@@ -14601,6 +15285,7 @@ export function OneLocationAgentPageContent({
     pendingOwnerRequests,
     requestedByMe,
     latestActivePublicInvite,
+    activePublicInviteCount: activePublicInvites.length,
     latestActiveCircleInvite,
     activityReceipts: (locationActivity?.events ?? []).map((event) => ({
       id: event.id,
@@ -14621,6 +15306,7 @@ export function OneLocationAgentPageContent({
     shareReviewOpen,
     publicInviteUrl,
     publicLinkDurationHours,
+    inviteDurationHours: circleInviteDurationHours,
     circleInviteUrl,
     setRecipientSearch,
     setShareRecipientSearch,
@@ -14628,6 +15314,7 @@ export function OneLocationAgentPageContent({
     setShareMessage,
     setDurationHours,
     setPublicLinkDurationHours,
+    setInviteDurationHours: setCircleInviteDurationHours,
     setRequestMessage,
     setShareReviewOpen,
     resetShareComposer,
@@ -14801,6 +15488,17 @@ export function OneLocationAgentPageContent({
     sosEmergencyStatus,
     onResolveSosLocation: resolveSosLocation,
     onTriggerSos: handleTriggerSos,
+    onTriggerSosWithoutLocation: handleTriggerSosWithoutLocation,
+    sosSentRecipientNames:
+      sosSentRecipientNames.length > 0
+        ? sosSentRecipientNames
+        : [
+            ...new Set(
+              activeSosGrants
+                .map((grant) => grantCounterpartyLabel(grant).trim())
+                .filter(Boolean),
+            ),
+          ],
     onPrepareSosSend: prepareSosSend,
     onStopSos: async () => { await handleStopSos(); },
     onAddSmsContact: (recipientUserId) =>
@@ -14839,7 +15537,7 @@ export function OneLocationAgentPageContent({
         className="relative isolate [--app-page-content-bottom-gap:0px]"
         nativeTest={nativeTestConfig}
       >
-        <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden">
+        <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-clip">
           {/* Only surface the load-failure banner on a genuine cold load (no
               data yet). Once `state` is populated the hub is fully usable, so a
               transient failure from the 5s background poll must NOT flash a
@@ -14946,6 +15644,12 @@ export function OneLocationAgentPageContent({
         <ContactDiscoverabilityConsentDialog
           {...contactDiscoverabilityConsentDialogProps}
         />
+        <BackgroundLocationDisclosureDialog
+          open={backgroundDisclosureOpen}
+          pending={backgroundDisclosurePending}
+          onOpenChange={setBackgroundDisclosureOpen}
+          onContinue={handleConfirmBackgroundDisclosure}
+        />
       </AppPageShell>
     );
   }
@@ -14984,7 +15688,7 @@ export function OneLocationAgentPageContent({
         />
       </AppPageHeaderRegion>
 
-      <AppPageContentRegion className="mx-auto w-full max-w-[720px] min-w-0 space-y-6 overflow-x-hidden pb-10 sm:pb-8">
+      <AppPageContentRegion className="mx-auto w-full max-w-[720px] min-w-0 space-y-6 overflow-x-clip pb-10 sm:pb-8">
         {loadError ? (
           <div className="rounded-[20px] border border-[#ff3b30]/30 bg-[#ff3b30]/10 p-4 text-sm text-[#ff3b30] dark:text-[#ff9f9a]">
             {loadError}

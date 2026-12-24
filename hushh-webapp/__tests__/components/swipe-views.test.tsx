@@ -10,7 +10,7 @@ import {
   SwipeViews,
   clampSwipePosition,
   measureFillViewportMinHeight,
-} from "@/lib/morphy-ux/ui/swipe-views";
+} from "@hushh/morphy/ui/swipe-views";
 import { setTopShellTabSwipeState, topShellTabSwipePositionVariable, requestTopShellTabSelection, useTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 
 const embla = vi.hoisted(() => ({

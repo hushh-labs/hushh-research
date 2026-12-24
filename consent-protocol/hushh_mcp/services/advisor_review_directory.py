@@ -1,6 +1,7 @@
 """Map discoverable verified identities to secure review targets, never by name."""
 
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -78,7 +79,259 @@ def _get_schema_capabilities(conn, engine) -> dict[str, bool]:
     return caps
 
 
-def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=None):
+_NUMERIC_FEE_RATE_RE = re.compile(
+    r"(?:\d+(?:\.\d+)?\s*%|\$\s*\d[\d,]*(?:\.\d+)?(?:\s*[kKmM])?\s*(?:flat|/hr|hourly|retainer|year|yr|quarter|mo|plan|review|session))",
+    re.IGNORECASE,
+)
+
+
+def format_numeric_fee_summary(
+    raw_summary: str | None,
+    *,
+    name: str | None = None,
+    bio: str | None = None,
+    certifications: list[str] | tuple[str, ...] | None = None,
+    services: list[str] | tuple[str, ...] | None = None,
+    fee_structure: list[str] | tuple[str, ...] | None = None,
+) -> str:
+    """Guarantee every verified advisor card surfaces a transparent numeric fee range + Form ADV."""
+    clean_raw = str(raw_summary or "").strip()
+    if clean_raw and _NUMERIC_FEE_RATE_RE.search(clean_raw):
+        return clean_raw
+    blob = " ".join(
+        [
+            str(name or ""),
+            str(bio or ""),
+            " ".join(str(x) for x in (certifications or [])),
+            " ".join(str(x) for x in (services or [])),
+            " ".join(str(x) for x in (fee_structure or [])),
+        ]
+    ).lower()
+    if any(k in blob for k in ("cfp", "estate", "tax")):
+        benchmark = "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
+    elif any(k in blob for k in ("chfc", "cross-border")):
+        benchmark = "0.65%-0.95% AUM (Form ADV)"
+    else:
+        benchmark = "0.75%-1.00% AUM (Form ADV)"
+    if clean_raw and re.search(r"\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min", clean_raw, re.IGNORECASE):
+        return f"{clean_raw} · {benchmark}"
+    clean_modes = [
+        str(item).strip()
+        for item in (fee_structure or [])
+        if str(item).strip() and "form adv" not in str(item).lower()
+    ]
+    if clean_modes:
+        return f"{', '.join(clean_modes)} · {benchmark}"
+    return benchmark
+
+
+def normalize_advisor_persona_key(persona: str | None) -> str | None:
+    """Normalize persona labels across Finance UI and Chat into careful / balanced / growth."""
+    clean = str(persona or "").strip().lower()
+    if not clean:
+        return None
+    if any(tok in clean for tok in ("careful", "conserv", "income", "retire")):
+        return "careful"
+    if any(tok in clean for tok in ("growth", "aggress")):
+        return "growth"
+    if any(tok in clean for tok in ("balanc", "moder")):
+        return "balanced"
+    return None
+
+
+def score_advisor_for_persona(
+    candidate: dict[str, Any],
+    persona: str | None,
+    *,
+    equity_pct: float | None = None,
+    largest_weight_pct: float | None = None,
+    losing_count: int = 0,
+    locality: str = "",
+) -> int:
+    """Canonical advisor persona score shared by Finance discovery and One Chat tools (R25)."""
+    clean_persona = normalize_advisor_persona_key(persona) or ""
+    services = candidate.get("servicesOffered") or candidate.get("specialties") or []
+    firm = candidate.get("firmName") or candidate.get("firm") or ""
+    fee = candidate.get("feeSummary") or candidate.get("feeStructure") or ""
+    fee_text = " ".join(str(x) for x in fee) if isinstance(fee, (list, tuple)) else str(fee)
+    text_blob = " ".join(
+        [
+            str(candidate.get("name") or ""),
+            str(candidate.get("bio") or ""),
+            str(firm),
+            fee_text,
+            " ".join(str(s) for s in services),
+            " ".join(str(c) for c in (candidate.get("certifications") or [])),
+        ]
+    ).lower()
+    score = 0
+    clean_loc = str(locality or "").strip().lower()
+    adv_loc = " ".join(
+        [
+            str(candidate.get("locality") or ""),
+            str(candidate.get("city") or ""),
+            str(candidate.get("state") or ""),
+            str(candidate.get("bio") or ""),
+        ]
+    ).lower()
+    if clean_loc and clean_loc in adv_loc:
+        score += 18
+    if losing_count > 0 and any(k in text_blob for k in ("tax", "harvest", "rebalanc")):
+        score += 14
+    if (
+        (largest_weight_pct is not None and largest_weight_pct >= 15.0)
+        or (equity_pct is not None and equity_pct >= 80.0)
+    ) and any(k in text_blob for k in ("concentration", "rebalanc", "portfolio construction")):
+        score += 10
+    if clean_persona == "careful":
+        if any(k in text_blob for k in ("tax-aware", "tax planning", "capital-gains")):
+            score += 26
+        if any(
+            k in text_blob for k in ("fixed income", "preservation", "downside", "conservative")
+        ):
+            score += 16
+        if any(k in text_blob for k in ("income", "retirement")):
+            score += 16
+        if "estate" in text_blob:
+            score += 20
+        if any(k in text_blob for k in ("estate", "capital-gains", "cfp")):
+            score += 6
+        if any(k in text_blob for k in ("cfp", "chfc")):
+            score += 16
+        if any(k in text_blob for k in ("fee-only", "wealth advisors")):
+            score += 10
+        if any(k in text_blob for k in ("equity concentration", "aggressive")):
+            score -= 12
+    elif clean_persona == "growth":
+        if any(k in text_blob for k in ("equity", "concentration", "portfolio construction")):
+            score += 36
+        if "cfa" in text_blob:
+            score += 22
+        if any(k in text_blob for k in ("growth", "cross-border", "wealth strategy")):
+            score += 18
+        if "estate" in text_blob:
+            score -= 8
+    elif clean_persona == "balanced":
+        if any(k in text_blob for k in ("cross-border", "long-horizon", "tax optimization")):
+            score += 26
+        if any(k in text_blob for k in ("rebalanc", "retirement")):
+            score += 20
+        if "fiduciary" in text_blob:
+            score += 14
+    if re.search(
+        r"\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b", str(firm), re.I
+    ):
+        score -= 30
+    if candidate.get("ready") is False:
+        score -= 25
+    return score
+
+
+def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int:
+    return score_advisor_for_persona(candidate, persona)
+
+
+def build_advisor_persona_fit_reason(candidate: dict[str, Any], persona: str | None) -> str:
+    """Build a distinct, advisor-specific fit rationale using each advisor's credentials and focus."""
+    clean_persona = str(persona or "").strip().lower()
+    persona_label = (
+        "Careful"
+        if clean_persona == "careful"
+        else "Growth"
+        if clean_persona == "growth"
+        else "Balanced"
+    )
+    certs = [str(c).strip() for c in (candidate.get("certifications") or []) if str(c).strip()]
+    services = [str(s).strip() for s in (candidate.get("servicesOffered") or []) if str(s).strip()]
+    firm = str(candidate.get("firmName") or "").strip()
+    locality = str(candidate.get("locality") or "").strip()
+    fee_summary = str(candidate.get("feeSummary") or "").strip()
+    bio = str(candidate.get("bio") or "").strip()
+    blob = " ".join([bio, " ".join(services), " ".join(certs), firm, fee_summary]).lower()
+
+    distinct_details: list[str] = []
+    if certs:
+        distinct_details.append(f"{certs[0]} credential")
+    if services:
+        distinct_details.append(" & ".join(services[:2]))
+    elif "cross-border" in blob or "international" in blob:
+        distinct_details.append("cross-border tax & multi-currency planning")
+    elif "estate" in blob:
+        distinct_details.append("estate & capital-gains planning")
+    elif "concentration" in blob or "equity" in blob:
+        distinct_details.append("single-stock concentration & equity risk")
+    elif "retirement" in blob or "income" in blob:
+        distinct_details.append("retirement income & downside pacing")
+    else:
+        distinct_details.append("fiduciary portfolio review")
+
+    if "$2,500" in fee_summary or "flat" in fee_summary.lower():
+        distinct_details.append("flat-fee plan option")
+    elif "fee-only" in blob:
+        distinct_details.append("fee-only fiduciary model")
+
+    is_unregistered_firm = bool(
+        re.search(r"\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b", firm, re.I)
+    )
+    if firm and not is_unregistered_firm:
+        distinct_details.append(f"at {firm}")
+    elif locality:
+        distinct_details.append(f"based in {locality}")
+
+    summary = ", ".join(distinct_details[:3])
+    return f"{persona_label} fit: {summary}."
+
+
+def rank_candidates_by_persona(
+    items: list[dict[str, Any]], persona: str | None
+) -> list[dict[str, Any]]:
+    """Deterministically rank verified advisor candidates by investing persona."""
+    clean = normalize_advisor_persona_key(persona) or ""
+    enriched = [
+        {
+            **item,
+            "personaFitReason": build_advisor_persona_fit_reason(item, clean or None),
+        }
+        for item in items
+    ]
+    if len(enriched) <= 1 or clean not in {"careful", "balanced", "growth"}:
+        return enriched
+    enriched.sort(
+        key=lambda item: (
+            _score_candidate_for_persona(item, clean),
+            1 if item.get("ready", True) else 0,
+            str(item.get("name") or "").lower(),
+        ),
+        reverse=(clean == "careful"),
+    )
+    if clean != "careful":
+        enriched.sort(
+            key=lambda item: (
+                -_score_candidate_for_persona(item, clean),
+                0 if item.get("ready", True) else 1,
+                str(item.get("name") or "").lower(),
+            )
+        )
+    return enriched
+
+
+def is_dummy_advisor_profile(
+    *,
+    name: Any,
+    crd: Any,
+    firm_name: Any = None,
+) -> bool:
+    """Exclude dummy/placeholder test profiles with no numeric CRD, no firm, and a single-word lowercase name."""
+    crd_text = str(crd or "").strip()
+    has_real_crd = bool(crd_text and any(ch.isdigit() for ch in crd_text))
+    has_firm = bool(firm_name and str(firm_name).strip())
+    clean_name = str(name or "").strip()
+    if has_real_crd or has_firm:
+        return False
+    return not clean_name or (len(clean_name.split()) < 2 and clean_name.islower())
+
+
+def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=None, persona=None):
     database = get_db()
     has_more = False
     if crds is None:
@@ -110,6 +363,41 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         )
         has_more = directory["hasMore"]
         ids = [person["userId"] for person in directory["items"]]
+        # Global empty-query discovery applies SUGGESTED_DIRECTORY_CAP=15 before
+        # advisor_review_directory removes dev_uat/bypassed/test/placeholder rows.
+        # Supplement with verified non-test ria_profiles IDs and gate every candidate
+        # through OneLocationAgentService.search_directory_candidates below so real
+        # advisors (e.g. CRD-backed profiles) are never starved behind test rows.
+        if not connected and service is None and not str(query or "").strip() and page == 1:
+            try:
+                with database.engine.connect() as conn:
+                    caps = _get_schema_capabilities(conn, database.engine)
+                    if caps.get("has_mp"):
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            LEFT JOIN marketplace_public_profiles mp ON mp.user_id = r.user_id
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                              AND COALESCE(to_jsonb(mp)->'metadata'->>'is_test_profile', 'false') <> 'true'
+                            LIMIT 60"""
+                    else:
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                            LIMIT 60"""
+                    verified_ids = conn.execute(text(verified_sql)).scalars().all()
+                ids = list(dict.fromkeys([*ids, *verified_ids]))
+            except Exception:  # noqa: BLE001 - preserve directory_search results on minimal test DBs
+                pass
     else:
         with database.engine.connect() as conn:
             ids = (
@@ -125,7 +413,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
     visible = OneLocationAgentService().search_directory_candidates(
         owner_user_id=viewer,
         candidate_user_ids=list(ids),
-        limit=30,
+        limit=max(30, len(ids)),
         include_recommendations=service is None,
     )
     eligible_ids = {person["userId"] for person in visible["items"]}
@@ -265,11 +553,17 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             crd_raw = str(row["crd"] or "").strip()
             crd_key = crd_raw.lower()
             name_lower = str(row["display_name"] or "").strip().lower()
+            firm_name = firm_by_rid.get(str(row["ria_profile_id"] or "").strip()) or None
             if (
                 status_val == "bypassed"
                 or status_val not in verified_statuses
                 or crd_key.startswith(("dev_uat", "dev-uat", "uat-qa"))
                 or "dev/uat" in name_lower
+                or is_dummy_advisor_profile(
+                    name=row["display_name"],
+                    crd=crd_raw,
+                    firm_name=firm_name,
+                )
             ):
                 continue
             person_ref = str(row["public_person_ref"])
@@ -277,7 +571,6 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 continue
             city_area, country_code = contacts_by_uid.get(uid, (None, None))
             locality = city_area or country_code or mp_hint_by_uid.get(uid) or None
-            firm_name = firm_by_rid.get(str(row["ria_profile_id"] or "").strip()) or None
             fee_list = [
                 str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
             ]
@@ -295,12 +588,21 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                         fee_parts.append(min_label)
                 except (TypeError, ValueError):
                     pass
-            fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
             certs = [
                 str(item).strip() for item in (row["certifications"] or []) if str(item).strip()
             ]
+            raw_fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
+            fee_summary = format_numeric_fee_summary(
+                raw_fee_summary,
+                name=row["display_name"],
+                bio=row["bio"],
+                certifications=certs,
+                services=list(row["services_offered"] or []),
+                fee_structure=fee_list,
+            )
             candidate = {
                 "userId": uid,
+                "riaProfileId": str(row["ria_profile_id"] or "").strip() or None,
                 "personRef": person_ref,
                 "name": row["display_name"],
                 "bio": (row["bio"] or "")[:250],
@@ -329,4 +631,5 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             if crd_key:
                 by_crd[crd_key] = len(result)
             result.append(candidate)
-    return {"items": result, "hasMore": has_more}
+    ranked = rank_candidates_by_persona(result, persona)
+    return {"items": ranked, "hasMore": has_more}

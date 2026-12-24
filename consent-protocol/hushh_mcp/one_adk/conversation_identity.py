@@ -30,11 +30,53 @@ def main_chat_role(session: Any, main_id: str = "") -> bool | None:
     return role
 
 
+def canonical_main_chat_id(sessions: list[Any], main_id: str = "") -> str | None:
+    """Deterministically select one canonical Main chat when >=1 session claims Main."""
+    mains = [
+        item
+        for item in sessions
+        if main_chat_role(item, main_id) is True
+        and isinstance(getattr(item, "id", None), str)
+        and item.id.strip()
+    ]
+    if not mains:
+        return None
+    winner = max(
+        mains,
+        key=lambda item: (
+            float(getattr(item, "last_update_time", 0.0) or 0.0),
+            str(item.id),
+        ),
+    )
+    return str(winner.id)
+
+
+def resolved_main_chat_role(session: Any, canonical_main_id: str | None) -> bool | None:
+    """Expose only the canonical Main as True; older conflicting legacy Mains stay readable."""
+    role = main_chat_role(session)
+    if role is True and canonical_main_id is not None:
+        return bool(session.id == canonical_main_id)
+    return role
+
+
+def chat_counts(listed: Any) -> dict[str, int]:
+    """All conversations, and all except the one canonical Main."""
+    total = getattr(listed, "total_count", len(listed.sessions))
+    has_main = canonical_main_chat_id(listed.sessions) is not None
+    return {"total_count": total, "focused_count": max(0, total - (1 if has_main else 0))}
+
+
 def recent_chats(sessions: list[Any], limit: int, main_id: str = "") -> list[Any]:
-    """Reserve a place for Main even when newer secondary chats fill the window."""
-    ordered = sorted(sessions, key=lambda item: item.last_update_time, reverse=True)
+    """Reserve a place for the canonical Main even when newer secondary chats fill the window."""
+    ordered = sorted(
+        sessions,
+        key=lambda item: (float(getattr(item, "last_update_time", 0.0) or 0.0), str(item.id)),
+        reverse=True,
+    )
     recent = ordered[:limit]
-    main = [item for item in ordered if main_chat_role(item, main_id) is True]
-    if len(main) == 1 and all(item.id != main[0].id for item in recent):
-        recent[-1:] = main
+    canonical_id = canonical_main_chat_id(ordered, main_id)
+    if canonical_id is not None and all(item.id != canonical_id for item in recent):
+        canonical = next((item for item in ordered if item.id == canonical_id), None)
+        if canonical is not None and recent:
+            recent[-1:] = [canonical]
     return recent

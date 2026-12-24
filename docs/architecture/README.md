@@ -19,7 +19,7 @@ flowchart TB
   clients["Owner Devices<br/>Web · iOS · Android · Local Replica"]
   control["hussh Control Plane<br/>Identity · Consent · Placement"]
   edge["Stateless TLS Edge Gateway"]
-  runtime["Unified Sovereign Agent Runtime<br/>Confidential Sandbox · BYOC · Local Puppy"]
+  runtime["Unified Sovereign Agent Runtime<br/>Private Sandbox · BYOC · Local Puppy"]
   one["One & Specialists<br/>Kai · Mail · Files · Browser · Terminal · Voice"]
   information["Encrypted Per-Owner Namespace<br/>PKM Mirror · Wiki · Chat · Files"]
   services["Sentinel Egress & Connected Services"]
@@ -44,9 +44,9 @@ flowchart TB
 | [Files and documents](modules/files.md) | Encrypted file explorer (`4 MiB` incremental CAS chunks) and bounded document workflows with separate processing approval |
 | [Connected services](modules/connections.md) | Multi-account OAuth and MCP connections mediated via stateless multi-replica Sentinel egress with prompt-injection quarantine |
 | [Sharing and MCP](modules/sharing.md) | Unified Zero-Knowledge Information Exchange, single-item Secrets sharing, paid escrow settlement, and `@hushh/mcp` |
-| [Hosting and lifecycle](modules/hosting.md) | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Confidential Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy |
+| [Hosting and lifecycle](modules/hosting.md) | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Private Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy |
 | [Browser](modules/browser.md) | Owner-supervised Chromium inside a qualified sandbox with direct takeover, saved Secrets login leases, and immediate stop controls |
-| [Puppy](modules/puppy.md) | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Confidential Sandbox Edge Gateway relay |
+| [Puppy](modules/puppy.md) | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Private Sandbox Edge Gateway relay |
 | [Finance specialist](modules/finance.md) | `Kai` financial analysis under One's task authority with explicit provenance and transparent degraded states |
 | [Delivery and operations](modules/delivery.md) | Exact-SHA validation, Merge Queue admission, and explicit environment promotion |
 
@@ -75,6 +75,7 @@ flowchart TB
 - [hussh Kai Index](finance/README.md)
 - [Frontend Native Surface Map](../development/contracts/frontend-native-surface-map.md)
 - [ADR: Proposed hosted Confidential Space memory runtime and key custody](hosted-confidential-memory-custody-adr.md)
+- [Proposed private managed tier: private, always on, resumable, operator cannot read](private-managed-tier-design.md)
 - [hussh Research: HushhTech UAT Client Disposition Matrix](hushh-tech-uat-client-disposition-matrix.md)
 - [HushhTech UAT Client](hushh-tech-uat-client.md)
 - [hussh IAM Reference](identity/README.md)
@@ -112,7 +113,7 @@ flowchart TB
 
 - Always inspect the owning module page (`docs/architecture/modules/*.md`) before modifying cross-surface contracts, trust boundaries, or storage schemas.
 - **Read Plane vs Compute Plane:** Passive UI reads hydrate from the owner-scoped encrypted IndexedDB replica (`hushh-webapp/lib/storage/encrypted-owner-ui-cache.ts`, `hushh-webapp/lib/files/files-cache.ts`, `hushh-webapp/lib/agent/agent-chat-history-cache.ts`) while sandboxes pre-warm silently behind the Edge Gateway.
-- **Active tracking tracks:** [Agent Sandbox microVM pool](../roadmap/personal-agent/agent-sandbox-microvm-plan.md) · [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9511](https://github.com/hushh-labs/hushh-research/issues/9511) · [#9736](https://github.com/hushh-labs/hushh-research/issues/9736) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#5507](https://github.com/hushh-labs/hushh-research/issues/5507).
+- **Active tracking tracks:** [Agent Sandbox plan](../roadmap/personal-agent/agent-sandbox-plan.md) · [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9511](https://github.com/hushh-labs/hushh-research/issues/9511) · [#9736](https://github.com/hushh-labs/hushh-research/issues/9736) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#5507](https://github.com/hushh-labs/hushh-research/issues/5507).
 - Verify Mermaid changes and links locally via `./bin/hushh docs verify`.
 
 </details>

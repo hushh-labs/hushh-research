@@ -11,7 +11,7 @@
   align-items: center;
   gap: 8px;
   color: var(--app-accent);
-  font-size: 14px;
+  font-size: var(--one-type-caption-size);
   line-height: 20px;
 }
 .mailbox span {
@@ -22,8 +22,8 @@
 }
 .heading {
   margin: 0;
-  font-size: 22px;
-  line-height: 28px;
+  font-size: var(--one-type-heading-size);
+  line-height: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
@@ -31,8 +31,8 @@
 .sub {
   margin: -8px 0 0;
   color: var(--app-secondary-label);
-  font-size: 15px;
-  line-height: 21px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 .status {
@@ -52,8 +52,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 4px 14px;
-  font-size: 15px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .status li + li {
   border-top: 1px solid var(--app-card-border-standard);
@@ -61,7 +61,7 @@
 .status small {
   display: block;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 .link {
@@ -71,7 +71,7 @@
   background: transparent;
   color: var(--app-accent);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   font-weight: 550;
   cursor: pointer;
 }
@@ -92,8 +92,8 @@
 .choices legend {
   padding: 0 0 8px;
   color: var(--app-secondary-label);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--one-type-label-size);
+  line-height: 20px;
   font-weight: 600;
 }
 .choice {
@@ -134,14 +134,14 @@
   gap: 1px;
 }
 .choice strong {
-  font-size: 16px;
+  font-size: var(--one-type-heading-size);
   line-height: 21px;
   font-weight: 600;
 }
 .choice small {
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 19px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .segmented {
   display: grid;
@@ -158,7 +158,7 @@
   background: transparent;
   color: var(--app-secondary-label);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -184,8 +184,8 @@
 }
 .fieldLabel {
   color: var(--app-secondary-label);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--one-type-label-size);
+  line-height: 20px;
 }
 .input,
 .textarea {
@@ -198,7 +198,7 @@
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .textarea {
   min-height: 88px;
@@ -212,7 +212,7 @@
 .hint {
   margin: 0;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 .footer {
@@ -228,11 +228,11 @@
   min-height: 52px;
   padding-inline: 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-accent);
   color: var(--app-accent-fg, #fff);
   font: inherit;
-  font-size: 17px;
+  font-size: var(--one-type-action-size);
   font-weight: 600;
   cursor: pointer;
   transition: opacity 120ms ease;
@@ -251,14 +251,14 @@
 .error {
   margin: 0;
   color: var(--app-danger, #b3261e);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .progress {
   margin: 0;
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .why {
   display: grid;
@@ -266,22 +266,22 @@
 }
 .why p {
   margin: 0;
-  font-size: 17px;
-  line-height: 24px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .quote {
   margin: 0;
   padding: 2px 0 2px 14px;
   border-left: 3px solid var(--app-accent);
   color: var(--app-secondary-label);
-  font-size: 15px;
-  line-height: 21px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 .letterHeading {
   margin: 0;
-  font-size: 20px;
-  line-height: 26px;
+  font-size: var(--one-type-heading-size);
+  line-height: 20px;
   font-weight: 700;
   letter-spacing: -0.015em;
   overflow-wrap: anywhere;
@@ -289,13 +289,13 @@
 .from {
   margin: -8px 0 0;
   color: var(--app-secondary-label);
-  font-size: 15px;
-  line-height: 21px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }
 .mailText {
   margin: 0;
-  font-size: 16px;
-  line-height: 23px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -316,7 +316,7 @@
 }
 .file strong {
   overflow: hidden;
-  font-size: 16px;
+  font-size: var(--one-type-heading-size);
   line-height: 21px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -324,7 +324,7 @@
 }
 .file small {
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 .skeleton {
@@ -336,8 +336,8 @@
   margin: 0;
   min-height: 48px;
   color: var(--app-secondary-label);
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

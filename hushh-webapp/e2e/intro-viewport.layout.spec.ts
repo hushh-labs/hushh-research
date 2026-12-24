@@ -36,7 +36,7 @@ for (const dark of [false, true]) {
         if (step === 1) {
           const heading = preview.getByRole("heading", { name: "Your private AI agent for everyday life." });
           await expect(heading).toBeVisible();
-          await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+          await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
           await expect(heading).toHaveCSS("font-weight", "600");
           if (viewport.width === 393 || viewport.width === 1440) {
             const size = await heading.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
@@ -105,19 +105,19 @@ for (const theme of ["light", "dark"]) {
       await expect(heading).toHaveCSS("font-size", "30px");
       await expect(heading).toHaveCSS("font-weight", "600");
       await expect(heading).toHaveCSS("line-height", "36px");
-      await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
       for (const provider of ["Apple", "Google"]) {
         const button = screen.getByRole("button", { name: `Continue with ${provider}`, exact: true });
         await expect(button).toBeVisible();
         await expect(button).toHaveCSS("border-top-width", "1px");
         await expect(button).toHaveCSS("border-top-style", "solid");
-        await expect(button).toHaveCSS("font-family", /Plus Jakarta Sans/);
+        await expect(button).toHaveCSS("font-family", /Google Sans Flex/);
         expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(52);
       }
       const footer = screen.locator("[data-auth-supporting-content]");
       await expect(footer.locator("p")).toHaveCSS("font-size", "13px");
       await expect(footer.locator("p")).toHaveCSS("line-height", "18px");
-      await expect(footer.locator("p")).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(footer.locator("p")).toHaveCSS("font-family", /Google Sans Flex/);
       if (viewport.width === 400) {
         await expect(footer).toBeInViewport();
         expect(await screen.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);

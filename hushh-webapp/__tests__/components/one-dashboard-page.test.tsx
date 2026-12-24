@@ -1,13 +1,17 @@
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
+import { nativeLauncherAgent, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { ScheduledTasksPanel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+
+vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
+  useConsentPendingSummaryCount: () => null,
+}));
 
 const schedule = vi.hoisted(() => ({
   owner: "owner",
@@ -53,7 +57,7 @@ describe("Scheduled tasks placement", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     schedule.hosting.mockReset();
     schedule.status.mockReset();
-    schedule.status.mockResolvedValue({ available: true, tasks: [] });
+    schedule.status.mockResolvedValue({ available: true, templates: [], tasks: [] });
   });
   it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
@@ -179,6 +183,39 @@ function countRosterMetrics(
 describe("OneDashboardPage", () => {
   beforeEach(() => {
     window.localStorage.clear();
+  });
+
+  it("leaves the first frame free and stops warming native routes when the launcher retires", () => {
+    const frames: FrameRequestCallback[] = [];
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => idle.push(fn));
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const router = { prefetch: vi.fn() };
+    const deadline = { didTimeout: false, timeRemaining: () => 10 };
+    try {
+      const { rerender, unmount } = renderHook((active: boolean) =>
+        useNativeLauncherPrefetch(router, active, [
+          { href: "/first" }, { href: "/first" }, { href: "/second" }, { href: "/third" },
+        ]), { initialProps: true });
+      expect(router.prefetch).not.toHaveBeenCalled();
+      frames.shift()!(0);
+      expect(router.prefetch).not.toHaveBeenCalled();
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first"]);
+      rerender(true);
+      frames.shift()!(16);
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first", "/second"]);
+      frames.shift()!(32);
+      rerender(false);
+      idle.shift()!(deadline);
+      expect(router.prefetch).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("admits the authored label-only Goals metric without inventing a count", () => {
@@ -310,13 +347,13 @@ describe("OneDashboardPage", () => {
       financeSetupFromOne,
     );
     const rosterOrder = [
+      "consent",
       "location",
       "gmail",
       "calendar",
       "finance",
       "ria",
       "wallet",
-      "consent",
       "pkm",
       "files",
       "messages",
@@ -388,13 +425,13 @@ describe("OneDashboardPage", () => {
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
-    // and Consent remain direct workspaces and do not inflate setup progress.
+    // and Access remain direct workspaces and do not inflate setup progress.
     expect(container.querySelectorAll('a[aria-label^="Open "]').length).toBe(12);
     expect(
       screen.getByRole("link", { name: "Open Memory" }).getAttribute("href"),
     ).toBe(ROUTES.PKM);
     expect(
-      screen.getByRole("link", { name: "Open Consent" }).getAttribute("href"),
+      screen.getByRole("link", { name: "Open Access" }).getAttribute("href"),
     ).toContain(ROUTES.CONSENTS);
     expect(
       screen.queryByRole("link", { name: "Open Information Marketplace" }),
@@ -519,6 +556,7 @@ describe("OneDashboardPage", () => {
     expect(gridContent.isConnected).toBe(false);
     expect(screen.queryByTestId("one-agents-grid")).toBeNull();
     const list = within(screen.getByTestId("one-agents-list"));
+    expect(list.getAllByRole("link")[0]).toBe(list.getByRole("link", { name: "Open Access" }));
     expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);
@@ -585,5 +623,79 @@ describe("OneDashboardPage", () => {
     expect(walletRow.getAttribute("href")).toBe("/one/wallet");
     expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
     expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
+  });
+
+  it("shows 0 actions for connected Mail (in-progress OAuth) and reflects live mailAttentionCount under gmail", () => {
+    const { rerender } = render(
+      <OneDashboardPage
+        userId="connected-mail-owner"
+        capabilityStatusById={buildStatusMap({
+          gmail: { state: "in-progress" },
+        })}
+      />,
+    );
+    const mailTile = screen.getByTestId("one-agent-tile-gmail");
+    expect(mailTile).toHaveTextContent("0");
+    expect(mailTile).toHaveTextContent("actions");
+    expect(mailTile).not.toHaveTextContent("1 action");
+
+    rerender(
+      <OneDashboardPage
+        userId="connected-mail-owner"
+        capabilityStatusById={buildStatusMap({
+          gmail: { state: "in-progress" },
+        })}
+        mailAttentionCount={4}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("4");
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("actions");
+  });
+
+  it("shows action counts for Goals like other subagents instead of static Goals and tasks copy", () => {
+    const { rerender } = render(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+      />,
+    );
+
+    const goalsTile = screen.getByTestId("one-agent-tile-goals");
+    expect(goalsTile).toHaveTextContent("0");
+    expect(goalsTile).toHaveTextContent("actions");
+    expect(goalsTile).not.toHaveTextContent("Goals and tasks");
+    expect(goalsTile).not.toHaveTextContent("1 action");
+
+    rerender(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+        goalsActionCount={1}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("1");
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("action");
+
+    rerender(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+        goalsActionCount={3}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("3");
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("actions");
+
+    fireEvent.click(screen.getByTestId("one-agents-view-list"));
+    const goalsRow = screen.getByTestId("one-agent-list-row-goals");
+    expect(goalsRow).toHaveTextContent("3");
+    expect(goalsRow).toHaveTextContent("actions");
+    expect(goalsRow).not.toHaveTextContent("Goals and tasks");
   });
 });

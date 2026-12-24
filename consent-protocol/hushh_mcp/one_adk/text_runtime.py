@@ -17,6 +17,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -45,6 +46,7 @@ from hushh_mcp.one_adk.agent_tree import (
     build_one_intro_text_agent,
     build_one_text_agent,
 )
+from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
 from hushh_mcp.runtime_providers import (
     ManagedGeminiRuntimeBinding,
     build_gemini_byok_adk_model,
@@ -53,6 +55,7 @@ from hushh_mcp.runtime_providers import (
 from hushh_mcp.runtime_providers.owner_openai import OWNER_HEADS, build_owner_adk_model
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 from hushh_mcp.services.action_gateway import get_action_gateway_action
+from hushh_mcp.services.pod_memory_document import has_memory_document
 
 if TYPE_CHECKING:
     # A TYPE ONLY. Importing `memory_review` at module scope would pull
@@ -69,6 +72,8 @@ OneTextEventKind = Literal[
 _FIRST_EVENT_TIMEOUT_SECONDS = 20.0
 _BETWEEN_EVENT_TIMEOUT_SECONDS = 30.0
 _TOTAL_TURN_TIMEOUT_SECONDS = 90.0
+_INTRO_TURN_TIMEOUT_SECONDS = _TOTAL_TURN_TIMEOUT_SECONDS
+_INTRO_MAX_LLM_CALLS = 8
 # One must allow the broker's bounded 95-second prefill plus settlement margin,
 # including a new model request after a tool event. The previous 70-second outer
 # waits cancelled requests before that inner first-frame budget expired.
@@ -362,6 +367,7 @@ _SPECIALIST_TOOL_SOURCES: dict[str, tuple[str, str]] = {
     "propose_calendar_event": ("agent_calendar", "Calendar"),
     "propose_calendar_reschedule": ("agent_calendar", "Calendar"),
     "propose_calendar_cancellation": ("agent_calendar", "Calendar"),
+    "confirm_prepared_calendar_proposal": ("agent_calendar", "Calendar"),
     "gmail_search_mail": ("agent_email", "Email"),
     "gmail_scan_receipts": ("agent_email", "Email"),
     "gmail_read_thread": ("agent_email", "Email"),
@@ -682,7 +688,9 @@ async def _stream_one_text_turn_once(
     session_service = InMemorySessionService()
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
-    memory_service = _resolve_pod_memory_service()
+    # Retired Wiki claims and saved chat memory still say what was removed from memory.md.
+    single_memory = await has_memory_document(clean_user_id)
+    memory_service = None if single_memory else _resolve_pod_memory_service()
     # Built once and shared: the memory review (catch-up below) runs on the SAME
     # model object as the conversation, never on a credential path of its own.
     model_object = _runtime_model(
@@ -701,7 +709,11 @@ async def _stream_one_text_turn_once(
     runner = Runner(
         app_name=ONE_APP_NAME,
         plugins=product_activity_plugins("agent_one"),
-        agent=build_one_text_agent(model=model_object, include_client_receipt_tools=False),
+        agent=build_one_text_agent(
+            model=model_object,
+            include_client_receipt_tools=False,
+            single_memory=single_memory,
+        ),
         session_service=session_service,
         # The pod's ONLY turn path runs through here, and this argument was absent --
         # so `resolve_pod_memory_service` had no caller inside a pod at all. Its only
@@ -741,8 +753,8 @@ async def _stream_one_text_turn_once(
         read_pod_wiki_migration_state,
     )
 
-    wiki_lib = optional_pod_wiki_library()
-    wiki_hot_digest = await read_fenced_pod_wiki_hot_digest()
+    wiki_lib = None if single_memory else optional_pod_wiki_library()
+    wiki_hot_digest = "" if single_memory else await read_fenced_pod_wiki_hot_digest()
     if not wiki_hot_digest and wiki_lib is not None:
         try:
             wiki_hot_digest = await build_wiki_hot_digest_context(wiki_lib)
@@ -812,8 +824,12 @@ async def _stream_one_text_turn_once(
         if turn_started_at is not None
         else time.time(),
     }
+    turn_state = dict(invocation_state) if runtime_provider == "puppy" else {}
+    if single_memory:
+        # Sent with the message: a new session drops keys that last one turn.
+        turn_state[STATE_SINGLE_MEMORY] = True
     source = runner.run_async(
-        state_delta=invocation_state if runtime_provider == "puppy" else None,
+        state_delta=turn_state or None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,
@@ -1219,25 +1235,32 @@ async def stream_one_intro_text_turn(
     )
     emitted_directives: set[str] = set()
     step_text = _StepText()
-    async for event in runner.run_async(
-        user_id=clean_user_id,
-        session_id=session.id,
-        new_message=new_message,
-        run_config=RunConfig(streaming_mode=StreamingMode.SSE),
-    ):
-        for directive in _event_directives(event):
-            fingerprint = _directive_fingerprint(directive)
-            if fingerprint in emitted_directives:
-                continue
-            emitted_directives.add(fingerprint)
-            yield OneTextStreamEvent(kind="directive", directive=directive)
+    async with asyncio.timeout(_INTRO_TURN_TIMEOUT_SECONDS):
+        async with aclosing(
+            runner.run_async(
+                user_id=clean_user_id,
+                session_id=session.id,
+                new_message=new_message,
+                run_config=RunConfig(
+                    streaming_mode=StreamingMode.SSE,
+                    max_llm_calls=_INTRO_MAX_LLM_CALLS,
+                ),
+            )
+        ) as events:
+            async for event in events:
+                for directive in _event_directives(event):
+                    fingerprint = _directive_fingerprint(directive)
+                    if fingerprint in emitted_directives:
+                        continue
+                    emitted_directives.add(fingerprint)
+                    yield OneTextStreamEvent(kind="directive", directive=directive)
 
-        for text_source in _event_sources(event):
-            yield OneTextStreamEvent(kind="source", source=text_source)
+                for text_source in _event_sources(event):
+                    yield OneTextStreamEvent(kind="source", source=text_source)
 
-        for outcome in _event_specialists(event):
-            yield OneTextStreamEvent(kind="specialist", specialist=outcome)
+                for outcome in _event_specialists(event):
+                    yield OneTextStreamEvent(kind="specialist", specialist=outcome)
 
-        text = step_text.take(event)
-        if text:
-            yield OneTextStreamEvent(kind="token", text=text)
+                text = step_text.take(event)
+                if text:
+                    yield OneTextStreamEvent(kind="token", text=text)

@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
@@ -14,7 +15,7 @@ const legacy = { schema: "receipt_canonical_index.v1", generated_at: "2026-10-01
 const current = () => ({ wishlists: { items: ["headphones"] }, receipts_memory: { _canonical_index: structuredClone(legacy),
   readable_summary: { text: "OLD_PRIVATE_DETAIL USD 12.10", updated_at: "2026-10-01T00:00:00Z" }, observed_facts: { recent_highlights: [{ merchant_label: "Amazon", amount: 12.1, currency: "USD", purchased_at: "2026-10-01", reason_code: "high_value", body: "RAW_BODY" }] },
   inferred_preferences: { preference_signals: ["Prefers reusable packaging", "Paid €54.60 on 12/08/2026", "PNR ABC123"] } } });
-async function snapshot() { return captureReceiptSnapshot([{ id: 1, source_id: "raw-provider", gmail_message_id: "raw-provider", subject: "RAW_SUBJECT", merchant_name: "Amazon", merchant_domain: "amazon.com", category: "Shopping", category_confidence: 1, amount: 1, amount_decimal: "1.00", currency: "USD", status: "paid", event_type: "purchase", transaction_date: "2026-10-02", identifiers: [{ kind: "order", value: "ORDER-2" }] } satisfies ReceiptListItem], "account", { partial: false, truncated: false, source_count: 1, window_from: null, window_to: null, source: "gmail_live" }); }
+async function snapshot() { return captureReceiptSnapshot([{ ...settledReceipt("USD 1.00"), source_kind: "gmail_live", id: 1, source_id: "raw-provider", gmail_message_id: "raw-provider", subject: "RAW_SUBJECT", merchant_name: "Amazon", merchant_domain: "amazon.com", category: "Shopping", category_confidence: 1, amount: 1, amount_decimal: "1.00", currency: "USD", status: "paid", event_type: "purchase", transaction_date: "2026-10-02", identifiers: [{ kind: "order", value: "ORDER-2" }] } satisfies ReceiptListItem], "account", { partial: false, truncated: false, source_count: 1, window_from: null, window_to: null, source: "gmail_live" }); }
 beforeEach(() => { vi.restoreAllMocks(); coordinator.mockReset(); Object.defineProperty(window, "indexedDB", { value: new IDBFactory(), configurable: true }); Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true }); });
 describe("authorized receipt memory migration", () => {
   it("verifies the encrypted permitted legacy projection before removing the old index, preserving shopping and safe preferences", async () => {

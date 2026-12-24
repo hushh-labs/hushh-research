@@ -14,7 +14,7 @@ import type { FeedItem } from "@/lib/services/feed-service";
  * owner's Feed as "Someone requested Preferences." -- no name, no reason, a
  * label that disagreed with the access it became, and one row per item. The
  * contract (C5) is one item per request, reading "<Name> wants your <labels> ·
- * <reason>", with Allow and Don't allow inline.
+ * <reason>", with Allow and Decline inline.
  *
  * Negative control (run by hand, 2026-09-28): making
  * `groupPendingConsentRequests` key every entry by its own request id instead
@@ -127,7 +127,7 @@ describe("owner consent request grouping", () => {
 });
 
 describe("the Feed row for one request", () => {
-  it("reads as one sentence with the reason, and offers Details, Don't allow and Allow", async () => {
+  it("reads as one sentence with the reason, and offers Details, Decline and Allow", async () => {
     const [request] = groupPendingConsentRequests([THREE_ITEMS[0]!]);
     const allow = vi.fn(async () => true);
     const deny = vi.fn(async () => false);
@@ -147,10 +147,10 @@ describe("the Feed row for one request", () => {
     expect(row.displayTimestamp).toBe(1790000000000);
     expect(row.actions.map((action) => [action.key, action.label])).toEqual([
       ["details", "Details"],
-      ["deny", "Don't allow"],
+      ["deny", "Decline"],
       ["allow", "Allow"],
     ]);
-    // Don't allow is one tap: its Undo toast (not an armed second tap) is
+    // Decline is one tap: its Undo toast (not an armed second tap) is
     // what keeps a stray tap from declining.
     expect(row.actions.find((action) => action.key === "deny")?.confirm).toBeFalsy();
 

@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth
-from api.routes.kai.support import router
+from api.routes.finance.support import router
 from hushh_mcp.services.support_email_service import (
     SupportEmailDeliveryUncertainError,
     SupportEmailNotConfiguredError,
@@ -53,7 +53,7 @@ class TestSupportNotConfiguredDoesNotLeak:
             raise SupportEmailNotConfiguredError("FIREBASE_ADMIN_CREDENTIALS_JSON not set")
 
         monkeypatch.setattr(
-            "api.routes.kai.support.get_support_email_service",
+            "api.routes.finance.support.get_support_email_service",
             _bad_service,
         )
         client = _build_client({require_firebase_auth: _auth_override("user123")})
@@ -73,7 +73,7 @@ class TestSupportNotConfiguredDoesNotLeak:
             raise SupportEmailNotConfiguredError("SECRET_API_KEY=abc123 missing")
 
         monkeypatch.setattr(
-            "api.routes.kai.support.get_support_email_service",
+            "api.routes.finance.support.get_support_email_service",
             _bad_service,
         )
         client = _build_client({require_firebase_auth: _auth_override("user123")})
@@ -92,7 +92,7 @@ class TestSupportGenericExceptionDoesNotLeak:
             raise RuntimeError("DB connection string: postgres://admin:pass@internal-host/db")
 
         monkeypatch.setattr(
-            "api.routes.kai.support.get_support_email_service",
+            "api.routes.finance.support.get_support_email_service",
             _bad_service,
         )
         client = _build_client({require_firebase_auth: _auth_override("user123")})
@@ -113,7 +113,7 @@ class TestSupportGenericExceptionDoesNotLeak:
             raise ValueError("Token: sk-proj-verysecrettoken123")
 
         monkeypatch.setattr(
-            "api.routes.kai.support.get_support_email_service",
+            "api.routes.finance.support.get_support_email_service",
             _bad_service,
         )
         client = _build_client({require_firebase_auth: _auth_override("user123")})
@@ -129,7 +129,7 @@ class TestSupportGenericExceptionDoesNotLeak:
             raise OSError("file not found")
 
         monkeypatch.setattr(
-            "api.routes.kai.support.get_support_email_service",
+            "api.routes.finance.support.get_support_email_service",
             _bad_service,
         )
         client = _build_client({require_firebase_auth: _auth_override("user123")})
@@ -152,7 +152,7 @@ class TestSupportGenericExceptionDoesNotLeak:
 def test_provider_failure_and_timeout_are_sanitized(monkeypatch, caplog, failure, status, code):
     from firebase_admin import auth as firebase_auth
 
-    from api.routes.kai import support as support_routes
+    from api.routes.finance import support as support_routes
 
     class FakeService:
         config = SimpleNamespace(configured=True)

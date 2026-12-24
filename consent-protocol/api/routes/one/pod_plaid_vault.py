@@ -22,8 +22,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException, Request, status
 
-from api.routes.kai.plaid_vault import (
-    _ITEM_ALREADY_REMOVED_CODES,
+from api.routes.finance.plaid_vault import (
     VaultExchangeRequest,
     VaultLinkTokenRequest,
     VaultRemoveRequest,
@@ -36,6 +35,7 @@ from hushh_mcp.integrations.plaid import PlaidApiError, PlaidRuntimeConfig
 from hushh_mcp.integrations.plaid.products import apply_new_vault_link_products
 from hushh_mcp.integrations.plaid.vault_snapshot import (
     clean_string,
+    is_already_removed_error,
     item_products,
     log_plaid_failure,
     read_vault_snapshot,
@@ -285,11 +285,15 @@ async def pod_vault_snapshot(payload: VaultSnapshotRequest, request: Request) ->
 
 @router.post("/remove")
 async def pod_remove_vault_item(payload: VaultRemoveRequest, request: Request) -> dict[str, Any]:
-    client, _env_name = await _admit_pod_plaid(request)
+    client, env_name = await _admit_pod_plaid(request)
     try:
         await client.post("/item/remove", {"access_token": payload.access_token})
     except PlaidApiError as exc:
-        if (exc.error_code or "") in _ITEM_ALREADY_REMOVED_CODES:
+        if is_already_removed_error(
+            exc,
+            access_token=payload.access_token,
+            plaid_environment=env_name,
+        ):
             return {"removed": True}
         raise _to_http_exception("remove", exc) from exc
     except Exception as exc:

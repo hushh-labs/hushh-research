@@ -1,6 +1,6 @@
 import index from "@/contracts/kai/one-route-orchestration-index.v1.json";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { describe, expect, it } from "vitest";
 
 describe("One route orchestration index", () => {
@@ -31,6 +31,7 @@ describe("One route orchestration index", () => {
       "auth.open_terms",
       "auth.sign_in_apple",
       "auth.sign_in_google",
+      "auth.sign_in_microsoft",
       "onboarding.back_to_intro",
     ]);
   });
@@ -43,10 +44,12 @@ describe("One route orchestration index", () => {
       // separately -- folding it into the path argument silently resolves the
       // base screen and hides exactly the distinction being asserted.
       const [routePath, routeQuery] = route.route_pattern.split("?");
-      const canonicalScreen = deriveVoiceRouteScreen(
-        routePath,
-        routeQuery,
-      ).screen;
+      // The root is Welcome when signed out and Chat when signed in; every
+      // other route resolves to one screen in both modes.
+      const canonicalScreens = [false, true].map(
+        (authenticated) =>
+          deriveVoiceRouteScreen(routePath, routeQuery, { authenticated }).screen,
+      );
       for (const actionId of route.action_ids) {
         const action = getKaiActionById(actionId);
         const routeIsTheActionSurface =
@@ -57,9 +60,9 @@ describe("One route orchestration index", () => {
           mismatches.push(`${route.route_pattern}: missing ${actionId}`);
           continue;
         }
-        if (!action.reachability.screens.includes(canonicalScreen)) {
+        if (!canonicalScreens.some((screen) => action.reachability.screens.includes(screen))) {
           mismatches.push(
-            `${route.route_pattern}: ${actionId} lacks canonical screen ${canonicalScreen}`,
+            `${route.route_pattern}: ${actionId} lacks canonical screen ${canonicalScreens.join(" or ")}`,
           );
         }
       }
@@ -75,6 +78,9 @@ describe("One route orchestration index", () => {
       action_ids: [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",

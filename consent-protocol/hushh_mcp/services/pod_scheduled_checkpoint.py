@@ -41,7 +41,7 @@ class ScheduledOneResult(BaseModel):
 
 class ScheduledModelBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
-    provider: Literal["gemini", "openai", "azure_openai", "puppy"]
+    provider: Literal["gemini", "openai", "anthropic", "azure_openai", "puppy"]
     model: str = Field(min_length=1, max_length=256)
     runtime_mode: str = Field(min_length=1, max_length=64)
     # Durable sealed selection replay floor; never the process-local cache counter.

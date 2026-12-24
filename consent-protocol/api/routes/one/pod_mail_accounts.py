@@ -38,24 +38,29 @@ async def account_inventory(
         consent_token, verifier=verifier, session=session, scope=SCOPE_POD_STATUS
     )
     try:
-        accounts = store.connector_account_credentials(checked, include_hub_bridge=True)
+        accounts = await store.read_login(
+            store.connector_account_credentials, checked, include_hub_bridge=True
+        )
     except store.ConnectorCredentialsUnavailable:
         await store.ensure_loaded(log, force=True)
         try:
-            accounts = store.connector_account_credentials(checked, include_hub_bridge=True)
+            accounts = await store.read_login(
+                store.connector_account_credentials, checked, include_hub_bridge=True
+            )
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}) from None
     durable_sources = pod_key_is_durable() if (checked == "gmail" and accounts) else False
     rows = []
     for item in accounts:
         bridged = item.client_profile == store.HUB_BRIDGED_PROFILE
+        effective_status = store.effective_credential_status(item)
         permissions = store.connector_permissions(item, connector_id=checked)
         row = {
             "accountId": public_account_id(item),
             "credentialId": None if bridged else item.credential_id,
             "email": item.account_email or None,
             "provider": "google",
-            "status": item.status,
+            "status": effective_status,
             "isDefault": not bool(item.account_id),
             **permissions,
         }
@@ -68,14 +73,6 @@ async def account_inventory(
             )
         rows.append(row)
     return {"accounts": rows}
-
-
-async def _forget_mail_sync(credential_id: str) -> None:
-    """A disconnected mailbox keeps no saved conversations or checkpoint."""
-    from hushh_mcp.services.pod_mail_sync_state import forget_mailbox
-    from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
-
-    await forget_mailbox(pod_owner_user_id(), credential_id)
 
 
 async def disconnect_account(
@@ -118,8 +115,6 @@ async def disconnect_account(
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
-    if checked == "gmail":
-        await _forget_mail_sync(held.credential_id)
     current = store.active_connector_account(checked, account_id)
     return {
         "accountId": account_id,

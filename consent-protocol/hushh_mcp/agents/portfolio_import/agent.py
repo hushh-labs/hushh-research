@@ -9,6 +9,7 @@ Supports:
 Uses Gemini 3 Flash for intelligent extraction when structured parsing fails.
 """
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ from hushh_mcp.runtime_providers import (
 )
 
 logger = logging.getLogger(__name__)
+_LLM_EXTRACTION_TIMEOUT_SECONDS = 75.0
 
 
 # ==================== Data Classes ====================
@@ -302,9 +304,7 @@ class PortfolioImportAgent(HushhAgent):
             # 6. Build result
             portfolio_data = self._build_portfolio_data(portfolio, kpis)
 
-            logger.info(
-                f"✅ Import complete: {len(portfolio.holdings)} holdings, ${portfolio.ending_value:,.2f}"
-            )
+            logger.info("Import complete: %d holdings", len(portfolio.holdings))
 
             return ImportResult(
                 success=True,
@@ -397,11 +397,12 @@ Document text:
                 max_output_tokens=8192,
             )
 
-            response = await self.gemini_client.aio.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=prompt,
-                config=config,
-            )
+            async with asyncio.timeout(_LLM_EXTRACTION_TIMEOUT_SECONDS):
+                response = await self.gemini_client.aio.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=prompt,
+                    config=config,
+                )
 
             # Parse response
             response_text = response.text.strip()

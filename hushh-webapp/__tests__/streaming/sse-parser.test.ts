@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
-import { isKaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
+import { isKaiStreamEnvelope } from "@/lib/streaming/finance-stream-types";
 
 describe("parseSSEBlocks", () => {
   it("parses canonical single event frames", () => {

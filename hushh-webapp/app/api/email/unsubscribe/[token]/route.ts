@@ -4,6 +4,7 @@ import { fetchPythonApi } from "@/app/api/_utils/backend";
 import { checkEmailUnsubscribeRateLimit } from "@/app/api/_utils/email-unsubscribe";
 import {
   classifyEmailUnsubscribeToken,
+  isLifecycleReminderCategory,
   isProductionEmailUnsubscribeEnv,
   manageHrefForCategory,
 } from "@/lib/services/email-unsubscribe-service";
@@ -307,7 +308,11 @@ export async function GET(
     );
   }
 
-  if (category === "activity" || category === "welcome") {
+  if (
+    category === "activity" ||
+    category === "welcome" ||
+    isLifecycleReminderCategory(category)
+  ) {
     return NextResponse.json(
       {
         version: 1,
@@ -489,7 +494,7 @@ export async function POST(
     }
   }
 
-  if (category === "welcome") {
+  if (category === "welcome" || isLifecycleReminderCategory(category)) {
     try {
       const upstream = await fetchPythonApi(
         `/api/account/welcome/unsubscribe?token=${encodeURIComponent(token)}`,
@@ -527,7 +532,7 @@ export async function POST(
         {
           version: 1,
           unsubscribed: true,
-          category: "welcome",
+          category,
           manageHref,
           preview: false,
         },

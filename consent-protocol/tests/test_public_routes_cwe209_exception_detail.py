@@ -46,6 +46,11 @@ def _tickers_client() -> TestClient:
 def _investors_client() -> TestClient:
     app = FastAPI()
     app.include_router(investors_router)
+
+    from api.middleware import require_firebase_auth
+
+    # POST /api/investors/ requires a Firebase identity; stand in a caller.
+    app.dependency_overrides[require_firebase_auth] = lambda: "firebase-test-uid"
     return TestClient(app, raise_server_exceptions=False)
 
 

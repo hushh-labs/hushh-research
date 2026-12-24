@@ -38,6 +38,11 @@ export type AgentCalendarProposalCardProps = {
   startAt: string | null;
   endAt: string | null;
   timeZone?: string;
+  /** The server's owner-local date and time window, the same words the chat reply uses. */
+  dateLabel?: string;
+  timeWindow?: string;
+  /** Why the meeting is on a later day than asked; a move is never silent. */
+  moveNote?: string;
   attendees: string[];
   location: string | null;
   description?: string | null;
@@ -140,6 +145,9 @@ export function AgentCalendarProposalCard({
   startAt,
   endAt,
   timeZone,
+  dateLabel,
+  timeWindow,
+  moveNote,
   attendees,
   location,
   description,
@@ -166,8 +174,16 @@ export function AgentCalendarProposalCard({
   const allDay = isCalendarCivilDate(startAt) && isCalendarCivilDate(endAt);
   const seconds = !allDay && startAt && endAt ? Math.round((Date.parse(endAt) - Date.parse(startAt)) / 1000) : 0;
   const duration = seconds > 0 ? `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} sec` : ""}` : "";
-  const offset = !allDay && displayZone && startAt ? endAt ? calendarTimeZoneOffsetRange(displayZone, startAt, endAt) : calendarTimeZoneOffset(displayZone, startAt) : undefined;
-  const range = allDay ? formatAllDayRange(startAt, endAt) : [formatRange(startAt, endAt, displayZone), offset, duration].filter(Boolean).join(" · ");
+  // A time is never shown without its zone: with no review zone the device's own zone is named.
+  const offsetZone = displayZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const offset = !allDay && offsetZone && startAt ? endAt ? calendarTimeZoneOffsetRange(offsetZone, startAt, endAt) : calendarTimeZoneOffset(offsetZone, startAt) : undefined;
+  // Prefer the server's local labels so the card reads exactly like the chat reply (R207-10).
+  const serverRange = !allDay && dateLabel && timeWindow ? `${dateLabel}, ${timeWindow}` : "";
+  const range = allDay
+    ? formatAllDayRange(startAt, endAt)
+    : serverRange
+      ? [serverRange, duration].filter(Boolean).join(" · ")
+      : [formatRange(startAt, endAt, displayZone), offset, duration].filter(Boolean).join(" · ");
   const attendeeText = attendeeSummary(attendees);
   const reviewError = validationError || (!title || !startAt || !endAt || !accountId ? "This Calendar review is incomplete. Ask One to show the meeting again." : null);
 
@@ -207,6 +223,9 @@ export function AgentCalendarProposalCard({
           </p>
           {range ? (
             <p className={`${calendarPresentation.chatSupporting} mt-1 text-foreground/75`}>{range}</p>
+          ) : null}
+          {moveNote ? (
+            <p data-testid="agent-calendar-move-note" className={`${calendarPresentation.chatSupporting} mt-1 text-muted-foreground`}>{moveNote}</p>
           ) : null}
         </div>
       </div>
@@ -310,7 +329,7 @@ export function AgentCalendarProposalCard({
           <SelectContent className={calendarPresentation.portal}>{timeOptions.map(start => <SelectItem key={start} value={start}>{formatDateTime(start, displayZone)}</SelectItem>)}</SelectContent>
         </Select> : <p className="text-sm text-muted-foreground">This window has passed. Ask One to find a new available time.</p>}
       </div> : null}
-      <div className="mt-5 space-y-2">
+      <div className="mt-5 space-y-2" data-chat-latest-controls="true">
         {onChangeTime && !isCancel ? (
           <div className="flex justify-end">
             <Button

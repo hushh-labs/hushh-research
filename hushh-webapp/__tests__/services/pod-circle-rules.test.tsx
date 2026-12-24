@@ -16,7 +16,7 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", async (original) => ({
+vi.mock("@hushh/morphy/ui/morphy", async (original) => ({
   ...(await original<object>()),
   morphyToast: { error: vi.fn(), success: vi.fn() },
 }));

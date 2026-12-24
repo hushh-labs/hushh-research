@@ -37,7 +37,7 @@ vi.mock("@/lib/cache/use-stale-resource", () => ({
   }),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 
@@ -124,7 +124,7 @@ vi.mock("@/components/ria/ria-page-shell", () => ({
   ),
 }));
 
-vi.mock("@/components/kai/advisor/advisor-review-hub", () => ({
+vi.mock("@/components/finance/advisor/advisor-review-hub", () => ({
   AdvisorReviewHub: () => null,
 }));
 

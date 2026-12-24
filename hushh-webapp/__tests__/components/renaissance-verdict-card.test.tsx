@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { RenaissanceVerdictCard } from "@/components/kai/cards/renaissance-verdict-card";
+import { RenaissanceVerdictCard } from "@/components/finance/cards/renaissance-verdict-card";
 import type { KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 
 function makeRow(

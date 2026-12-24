@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
  * `applinks:<domain>` in its entitlements, or iOS never asks for this file.
  */
 const OAUTH_LINK_PATHS = [
+  "/one/finance/plaid/oauth/return",
   "/one/kai/plaid/oauth/return",
   "/one/profile/google/oauth/return",
   "/one/profile/gmail/oauth/return",
@@ -31,6 +32,8 @@ export const SUBAGENT_DEEP_LINK_PATHS = [
   "/one/location/map",
   "/one/email",
   "/one/calendar",
+  "/one/finance",
+  "/one/finance/*",
   "/one/kai",
   "/one/kai/*",
   "/one/files",

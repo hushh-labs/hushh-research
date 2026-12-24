@@ -31,9 +31,9 @@ describe("canonical workspace hierarchy", () => {
     expect(backGraph).toContain('id: "consent-center"');
     expect(backGraph).toContain('{ label: "Consent Center" }');
     expect(topShellTabs).not.toContain("if (pathname === ROUTES.CONSENTS)");
-    expect(topShellTabs).toContain('label: "Consent Center"');
+    expect(topShellTabs).toContain('label: "Access"');
     expect(topShellTabs).toContain('label: "Requests"');
-    expect(topShellTabs).toContain('label: "Active"');
+    expect(topShellTabs).toContain('label: "Shared"');
     expect(topShellTabs).toContain('label: "History"');
     expect(topShellTabs).toContain('label: "Connections"');
     expect(consent).not.toContain('title="Your decision"');
@@ -43,7 +43,7 @@ describe("canonical workspace hierarchy", () => {
   });
 
   it("matches Finance's header and tabs to the Location agent column", () => {
-    const finance = read("components/kai/kai-market-hub-page.tsx");
+    const finance = read("components/finance/finance-market-hub-page.tsx");
 
     expect(finance).toContain('width="agent"');
     expect(finance).toContain("<AppPageHeaderRegion");
@@ -59,7 +59,7 @@ describe("canonical workspace hierarchy", () => {
   });
 
   it("keeps Finance bottom chrome clearance owned by the shared scroll root", () => {
-    const finance = read("components/kai/kai-market-hub-page.tsx");
+    const finance = read("components/finance/finance-market-hub-page.tsx");
     const tabs = read("components/app-ui/top-shell-tabs.tsx");
 
     expect(finance).toContain('data-finance-workspace="true"');
@@ -85,14 +85,14 @@ describe("canonical workspace hierarchy", () => {
 
   it("keeps Finance Portfolio and Analysis from adding route-local bottom reserves", () => {
     const portfolio = [
-      read("components/kai/kai-flow.tsx"),
-      read("components/kai/views/dashboard-master-view.tsx"),
+      read("components/finance/finance-flow.tsx"),
+      read("components/finance/views/dashboard-master-view.tsx"),
     ].join("\n");
     const analysis = [
       read("app/one/kai/analysis/page.tsx"),
-      read("components/kai/views/analysis-summary-view.tsx"),
-      read("components/kai/views/history-detail-view.tsx"),
-      read("components/kai/views/analysis-history-dashboard.tsx"),
+      read("components/finance/views/analysis-summary-view.tsx"),
+      read("components/finance/views/history-detail-view.tsx"),
+      read("components/finance/views/analysis-history-dashboard.tsx"),
     ].join("\n");
 
     expect(portfolio).not.toContain("pb-6");

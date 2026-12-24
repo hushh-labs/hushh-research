@@ -1055,6 +1055,11 @@
       "expiry_warning_days": [
         7,
         1
+      ],
+      "digest_times": [
+        "09:00",
+        "14:00",
+        "19:00"
       ]
     },
     "required_fields": [
@@ -1108,6 +1113,73 @@
       "connections": "relationships",
       "location": "location_permission",
       "one": "commands"
+    },
+    "commerce": {
+      "hussh_fee_bps": 300,
+      "processing_fee": "provider_actual_after_payment",
+      "seller_digest_days": 7
+    },
+    "context_windows": {
+      "morning": {
+        "hours": [6, 12],
+        "subagents": ["calendar", "email", "mail"]
+      },
+      "midday": {
+        "hours": [12, 18],
+        "subagents": ["location", "wallet"]
+      },
+      "evening": {
+        "hours": [18, 24],
+        "subagents": ["goals", "finance"]
+      }
+    },
+    "producers": {
+      "calendar_action_failed": { "intent": "calendar_change", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "calendar_event_canceled": { "intent": "calendar_change", "materiality": "change" },
+      "calendar_event_created": { "intent": "calendar_change", "materiality": "outcome" },
+      "calendar_event_rescheduled": { "intent": "calendar_change", "materiality": "change" },
+      "calendar_reconnect_required": { "intent": "reconnect", "materiality": "blocker", "actionability": "act", "next_action": "Reconnect" },
+      "circle_deleted": { "intent": "circle", "materiality": "change" },
+      "circle_invite_cancelled": { "intent": "circle", "materiality": "change" },
+      "circle_invite_declined": { "intent": "circle", "materiality": "change", "exception": true },
+      "circle_member_invited": { "intent": "circle", "materiality": "change" },
+      "circle_member_left": { "intent": "circle", "materiality": "change" },
+      "circle_membership_ended": { "intent": "circle", "materiality": "change" },
+      "connected_systems_failed": { "intent": "connected_app", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "connected_systems_mutation_partial": { "intent": "connected_app", "materiality": "blocker", "actionability": "act", "next_action": "Review remaining", "exception": true },
+      "connector_reconnect_required": { "intent": "reconnect", "materiality": "blocker", "actionability": "act", "next_action": "Reconnect" },
+      "consent_cancelled": { "intent": "consent", "materiality": "change", "exception": true },
+      "consent_denied": { "intent": "consent", "materiality": "change", "exception": true },
+      "consent_granted": { "intent": "consent", "materiality": "change" },
+      "consent_requested": { "intent": "consent", "materiality": "decision", "actionability": "approve", "next_action": "Review" },
+      "consent_revoked": { "intent": "consent", "materiality": "change", "exception": true },
+      "direct_message_received": { "intent": "reply", "materiality": "decision", "actionability": "act", "next_action": "Reply" },
+      "drive_bulk_completed": { "intent": "file_operation", "materiality": "outcome" },
+      "drive_bulk_failed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "drive_bulk_partial": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review remaining", "exception": true },
+      "drive_bulk_stopped": { "intent": "file_operation", "materiality": "change" },
+      "drive_question_retry_required": { "intent": "document_question", "materiality": "blocker", "actionability": "act", "next_action": "Retry", "exception": true },
+      "drive_share_failed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "drive_share_succeeded": { "intent": "file_operation", "materiality": "outcome" },
+      "drive_share_unconfirmed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Check status" },
+      "drive_trash_failed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "drive_trash_unconfirmed": { "intent": "file_operation", "materiality": "blocker", "actionability": "act", "next_action": "Check status" },
+      "followup_reminder": { "intent": "follow_up", "materiality": "decision", "actionability": "act", "next_action": "Follow up" },
+      "funding_transfer_status": { "intent": "transfer", "materiality": "outcome", "state_field": "user_facing_status", "blocker_states": ["failed", "returned"], "next_action": "Review transfer" },
+      "kai_analysis_completed": { "intent": "analysis", "materiality": "requested_result" },
+      "kai_analysis_failed": { "intent": "analysis", "materiality": "blocker", "actionability": "act", "next_action": "Retry", "exception": true },
+      "kyc_status_changed": { "intent": "kyc", "materiality": "change" },
+      "location_circle_message": { "intent": "reply", "materiality": "decision", "actionability": "act", "next_action": "Reply" },
+      "mail_delivery_unconfirmed": { "intent": "mail_send", "materiality": "blocker", "actionability": "act", "next_action": "Check delivery" },
+      "mail_mailbox_failed": { "intent": "mailbox", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "mail_message_failed": { "intent": "mail_send", "materiality": "blocker", "actionability": "act", "next_action": "Review send", "exception": true },
+      "mail_reconnect_required": { "intent": "reconnect", "materiality": "blocker", "actionability": "act", "next_action": "Reconnect" },
+      "personal_agent_failed": { "intent": "private_agent", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "personal_agent_ready": { "intent": "private_agent", "materiality": "outcome" },
+      "profile_discovery_failed": { "intent": "memory_review", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
+      "profile_discovery_needs_details": { "intent": "memory_review", "materiality": "decision", "actionability": "act", "next_action": "Add details" },
+      "profile_discovery_ready": { "intent": "memory_review", "materiality": "requested_result" },
+      "pwm_research": { "intent": "memory_review", "materiality": "requested_result" }
     }
   }
 }

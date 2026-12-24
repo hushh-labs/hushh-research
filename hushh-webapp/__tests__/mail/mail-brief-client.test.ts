@@ -162,6 +162,16 @@ describe("what comes back", () => {
     expect(parsed.updates[0]?.action).toEqual({ kind: "thank", sourceId: id("yes"), draft: "Thank you, Priya." });
   });
 
+  it("uses the optional received address separately from the sender label", () => {
+    const [card] = parseMailBrief(brief({ attention: [attention({ evidence: [
+      evidence({ from: "other@example.test", sender_address: "maya@example.test" }),
+      evidence({ from: "sender@example.test" }),
+      evidence({ direction: "sent", from: "You", sender_address: "owner@example.test" }),
+    ] })] })).attention;
+
+    expect(card?.evidence.map(row => row.senderAddress)).toEqual(["maya@example.test", undefined, undefined]);
+  });
+
   it("treats an answer that does not describe the brief as a failure, never as an empty brief", () => {
     const bad: unknown[] = [
       null,
@@ -427,23 +437,12 @@ describe("how much each item matters", () => {
 });
 
 describe("how far back a mailbox is read", () => {
-  it("reads that a new mailbox is waiting for the owner's choice", () => {
-    expect(parseMailBrief({ ...brief(), window: { days: null, needed: true } }).window).toEqual({ days: null, needed: true });
-  });
-
-  it("reads the window a mailbox is read with, including one set before the choice existed", () => {
-    expect(parseMailBrief({ ...brief(), window: { days: 7, needed: false } }).window).toEqual({ days: 7, needed: false });
-    expect(parseMailBrief({ ...brief(), window: { days: 21, needed: false } }).window).toEqual({ days: 21, needed: false });
-  });
-
-  it("has no window for a source that keeps none, and never invents one from a malformed value", () => {
-    expect(parseMailBrief(brief()).window).toBeUndefined();
-    expect(parseMailBrief({ ...brief(), window: { days: 7 } }).window).toBeUndefined();
-    expect(parseMailBrief({ ...brief(), window: "7" }).window).toBeUndefined();
-    expect(parseMailBrief({ ...brief(), window: { days: -3, needed: false } }).window).toEqual({ days: null, needed: false });
+  it("is read from the coverage, never from a window question an older hub still sends", () => {
+    const parsed = parseMailBrief({ ...brief(), window: { days: null, needed: true, choices: [1, 7, 30, 90] } });
+    expect(parsed.coverage.windowDays).toBe(parseMailBrief(brief()).coverage.windowDays);
+    expect(parsed).not.toHaveProperty("window");
   });
 });
-
 
 describe("what a later email changed in an earlier finding", () => {
   const reminder = (over: Record<string, unknown> = {}) => ({

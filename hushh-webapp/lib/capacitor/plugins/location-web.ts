@@ -134,7 +134,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // one path that recovers a device whose provider cannot produce a NEW fix.
     const LAST_RESORT_RESERVE_MS = 4_000;
 
-    const overallDeadlineAt = Date.now() + timeoutMs + OVERALL_GRACE_MS;
+    let overallDeadlineAt = Date.now() + timeoutMs + OVERALL_GRACE_MS;
     const remainingMs = () => Math.max(0, overallDeadlineAt - Date.now());
 
     // Always an Error (never a bare `{ code: 3 }` literal): downstream
@@ -169,7 +169,23 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // result it already had within a few hundred milliseconds.
     const REFINE_AFTER_FIRST_FIX_MS = 1_200;
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
-    const EARLY_NETWORK_ACCURACY_M = 100;
+    const EARLY_NETWORK_ACCURACY_M = 500;
+
+    // Clamp OS Wi-Fi cache timestamp lag or minor future clock skew on a freshly
+    // returned browser geolocation callback so desktop/laptop Location Services
+    // returning a valid stationary fix with an older cached `position.timestamp`
+    // doesn't trip downstream 55s-90s measurement freshness gates.
+    const resolveFreshCapturedAt = (rawTimestamp: number | undefined | null): string => {
+      const nowMs = Date.now();
+      if (typeof rawTimestamp !== "number" || !Number.isFinite(rawTimestamp) || rawTimestamp <= 0) {
+        return new Date(nowMs).toISOString();
+      }
+      const ageMs = nowMs - rawTimestamp;
+      if (ageMs < 0 || ageMs > LAST_RESORT_MAX_AGE_MS) {
+        return new Date(nowMs).toISOString();
+      }
+      return new Date(rawTimestamp).toISOString();
+    };
 
     const toFix = (position: GeolocationPosition): WebFix => ({
       latitude: position.coords.latitude,
@@ -177,7 +193,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
       accuracyM: Number.isFinite(position.coords.accuracy)
         ? position.coords.accuracy
         : null,
-      capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      capturedAt: resolveFreshCapturedAt(position.timestamp),
       sourcePlatform: "web",
     });
 
@@ -204,9 +220,12 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
       enableHighAccuracy: boolean,
       maximumAge = 0,
       reserveMs = 0,
+      maxBudgetMs?: number,
     ) =>
       new Promise<WebFix>((resolve, reject) => {
-        const budgetMs = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const rawBudget = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const budgetMs =
+          typeof maxBudgetMs === "number" ? Math.min(rawBudget, maxBudgetMs) : rawBudget;
         if (budgetMs <= 0) {
           reject(timeoutError());
           return;
@@ -242,7 +261,8 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // elapses.
     let earlyCoarseRead: Promise<WebFix> | null = null;
     let speculativeNetworkRead = false;
-    const readFreshNetwork = () => readOnce(false, 0, LAST_RESORT_RESERVE_MS);
+    const readFreshNetwork = () =>
+      readOnce(false, 0, LAST_RESORT_RESERVE_MS, options?.fastNetworkFallback ? 5_000 : undefined);
     const sampleBest = (enableHighAccuracy: boolean, budgetMs: number) =>
       new Promise<WebFix>((resolve, reject) => {
         let best: WebFix | null = null;
@@ -352,6 +372,32 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
           if (best) finish(best);
           else finish(null, timeoutError());
         }, budgetMs);
+
+        // If a real browser Permissions API confirms the geolocation prompt is
+        // currently awaiting user approval ("prompt"), extend the deadline so
+        // reading and clicking "Allow" never fails attempt 1 prematurely.
+        if (
+          !options?.knownGranted &&
+          typeof navigator !== "undefined" &&
+          "permissions" in navigator &&
+          typeof navigator.permissions?.query === "function"
+        ) {
+          void navigator.permissions
+            .query({ name: "geolocation" as PermissionName })
+            .then((status) => {
+              if (status.state === "prompt" && !settled && !best && timer !== null) {
+                clearTimeout(timer);
+                overallDeadlineAt = Math.max(overallDeadlineAt, Date.now() + 26_000);
+                timer = setTimeout(() => {
+                  if (best) finish(best);
+                  else finish(null, timeoutError());
+                }, Math.max(budgetMs, 20_000));
+              }
+            })
+            .catch(() => {
+              // Permissions API unavailable or unsupported; keep standard budget.
+            });
+        }
       });
 
     const attempt = (enableHighAccuracy: boolean) => {
@@ -384,9 +430,15 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // is holding a perfectly good one from seconds ago — the exact shape of the
     // "location is on but sharing says it is off" reports. Accept that cached
     // fix when it is recent enough to still be true, and only then give up.
+    const EXTENDED_CACHED_FALLBACK_MAX_AGE_MS = 2 * 60_000;
     const lastResortCachedFix = async (): Promise<WebFix> => {
       try {
-        return await readOnce(false, LAST_RESORT_MAX_AGE_MS);
+        // Bound the 30s cached read under fastNetworkFallback so the 2-minute
+        // extended cached fallback always retains enough budget to recover.
+        const firstCachedBudgetMs = options?.fastNetworkFallback
+          ? Math.min(2_000, Math.max(500, Math.floor(remainingMs() / 2)))
+          : undefined;
+        return await readOnce(false, LAST_RESORT_MAX_AGE_MS, 0, firstCachedBudgetMs);
       } catch (cachedRaw) {
         const cachedError = cachedRaw as
           | Partial<GeolocationPositionError>
@@ -397,6 +449,22 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
           );
           denied.name = "LocationPermissionDeniedError";
           throw denied;
+        }
+        if (options?.fastNetworkFallback && remainingMs() > 500) {
+          try {
+            return await readOnce(false, EXTENDED_CACHED_FALLBACK_MAX_AGE_MS);
+          } catch (extendedRaw) {
+            const extendedError = extendedRaw as
+              | Partial<GeolocationPositionError>
+              | undefined;
+            if (extendedError?.code === 1) {
+              const denied = new Error(
+                "Location permission is blocked for this site. Allow location access in your browser's site settings, then try again.",
+              );
+              denied.name = "LocationPermissionDeniedError";
+              throw denied;
+            }
+          }
         }
         throw new Error(
           "Could not get your location. Turn on Location for your device/browser and try again.",
@@ -490,6 +558,16 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
+        const nowMs = Date.now();
+        const rawTs = position.timestamp;
+        const clampedMs =
+          typeof rawTs === "number" &&
+          Number.isFinite(rawTs) &&
+          rawTs > 0 &&
+          nowMs - rawTs >= 0 &&
+          nowMs - rawTs <= 30_000
+            ? rawTs
+            : nowMs;
         callback(
           {
             latitude: position.coords.latitude,
@@ -497,7 +575,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
             accuracyM: Number.isFinite(position.coords.accuracy)
               ? position.coords.accuracy
               : null,
-            capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+            capturedAt: new Date(clampedMs).toISOString(),
             sourcePlatform: "web",
           },
           null,

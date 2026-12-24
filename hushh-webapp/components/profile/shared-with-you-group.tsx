@@ -14,7 +14,7 @@ import { parseSharedFieldSensitivities } from "@/lib/consent/field-sensitivity";
 import { readSharedWithMe } from "@/lib/consent/information-request-reads";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DriveSharingService, type ReceivedDriveBulkFilesPage, type ReceivedDriveBulkShare } from "@/lib/services/drive-sharing-service";
 import { ROUTES } from "@/lib/navigation/routes";

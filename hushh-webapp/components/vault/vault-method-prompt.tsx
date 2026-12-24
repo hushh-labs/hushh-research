@@ -13,20 +13,20 @@ import {
   VaultMethodService,
 } from "@/lib/services/vault-method-service";
 import { VaultMethodPromptLocalService } from "@/lib/services/vault-method-prompt-local-service";
-import { KaiNavTourLocalService } from "@/lib/services/kai-nav-tour-local-service";
+import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { resolvePasskeyRpId } from "@/lib/vault/passkey-rp";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { useHostname } from "@/lib/hooks/use-hostname";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 interface VaultMethodPromptProps {
@@ -200,7 +200,7 @@ export function VaultMethodPrompt({ enabled }: VaultMethodPromptProps) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen} modal>
-      <DialogContent className="sm:max-w-md">
+      <TaskDialogContent size="form" data-testid="vault-method-prompt">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icon
@@ -240,7 +240,7 @@ export function VaultMethodPrompt({ enabled }: VaultMethodPromptProps) {
             {busy ? "Enabling..." : "Enable now"}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </TaskDialogContent>
     </Dialog>
   );
 }

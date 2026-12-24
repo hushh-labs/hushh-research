@@ -37,8 +37,8 @@ test.beforeAll(async () => {
     // Match production React regardless of the parent process build mode.
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
-      ...["@/hooks/use-auth", "@/lib/services/api-service", "@/lib/services/personal-knowledge-model-service", "@/lib/services/vault-service", "@/lib/morphy-ux/morphy", "@/lib/services/kai-profile-service", "next/navigation", "next/image", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-unlock-dialog", "@/components/app-ui/native-test-beacon", "@/lib/services/pre-vault-user-state-service", "@/lib/services/initial-contacts-onboarding-service", "@/lib/services/cache-service", "@/lib/services/one-setup-exit-service", "@/lib/services/pre-vault-sensitive-draft-service", "@/lib/services/finance-setup-draft-service", "@/lib/services/post-unlock-sync-service", "@/lib/connections/gemini-runtime-configuration", "@/lib/agent/one-conversation-session", "@/lib/kai/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/ai-selection-boundaries.tsx") })),
-      { find: "@", replacement: root },
+      ...["@/hooks/use-auth", "@/lib/services/api-service", "@/lib/services/personal-knowledge-model-service", "@/lib/services/vault-service", "@hushh/morphy/ui/morphy", "@/lib/services/finance-profile-service", "next/navigation", "next/image", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-unlock-dialog", "@/components/app-ui/native-test-beacon", "@/lib/services/pre-vault-user-state-service", "@/lib/services/initial-contacts-onboarding-service", "@/lib/services/cache-service", "@/lib/services/one-setup-exit-service", "@/lib/services/pre-vault-sensitive-draft-service", "@/lib/services/finance-setup-draft-service", "@/lib/services/post-unlock-sync-service", "@/lib/connections/gemini-runtime-configuration", "@/lib/agent/one-conversation-session", "@/lib/finance/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/ai-selection-boundaries.tsx") })),
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
@@ -146,7 +146,7 @@ for (const viewport of [
       await page.screenshot({ path: testInfo.outputPath("ai-selection.png") });
       await next.click();
       await expect(page.locator("body")).toHaveAttribute("data-destination", "/one/setup");
-      await expect(page.getByText("Set a lock")).toHaveCount(0);
+      await expect(page.getByText("Create your vault")).toHaveCount(0);
     });
   }
 }

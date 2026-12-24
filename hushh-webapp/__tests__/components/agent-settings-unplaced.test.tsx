@@ -28,12 +28,12 @@ beforeEach(() => {
   });
 });
 
-it("labels an unplaced person honestly and offers Confidential Sandbox without Hussh Shared", () => {
+it("labels an unplaced person honestly and offers Private Sandbox without Hussh Shared", () => {
   render(<AgentSettingsPanel kind="hosting" userId="owner" />);
   expect(screen.getByText("Not chosen yet")).toBeInTheDocument();
   expect(screen.queryByText("Current")).toBeNull();
   expect(screen.queryByText("Hussh Shared")).toBeNull();
-  expect(screen.getByText("Hussh Confidential Sandbox")).toBeInTheDocument();
+  expect(screen.getByText("Hussh Private Sandbox")).toBeInTheDocument();
 });
 
 it("tells an unplaced person updates come after setup", () => {
@@ -47,10 +47,10 @@ it.each(["unplaced", "pending"])("keeps disabled BYOC non-actionable for %s whil
   expect(screen.getByText("Bring your own cloud")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Bring your own cloud/ })).toBeNull();
   expect(screen.queryByText("Hussh Shared")).toBeNull();
-  expect(screen.getByRole("button", { name: /Hussh Confidential Sandbox/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Hussh Private Sandbox/ })).toBeInTheDocument();
 });
 
-it.each([false, true])("native Hosting respects setup availability %s while Confidential Sandbox remains reachable", (featureEnabled) => {
+it.each([false, true])("native Hosting respects setup availability %s while Private Sandbox remains reachable", (featureEnabled) => {
   mocks.follow.mockReturnValue({ status: { hostingMode: "unplaced", featureEnabled }, update: NO_UPDATE, refresh: vi.fn() });
   const { result } = renderHook(() => useNativeAgentSettings(
     useAgentSettingsController({ kind: "hosting", userId: "owner" }), true, "owner", vi.fn(),

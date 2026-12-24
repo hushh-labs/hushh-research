@@ -5,7 +5,7 @@ import * as React from "react"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, Search, X } from "@/components/icons"
 import { Select as SelectPrimitive } from "radix-ui"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 import { useNativeOverlayCollisionPadding } from "@/lib/capacitor/native-presentation-regions"
@@ -158,11 +158,35 @@ function extractSelectNodeText(node: React.ReactNode): string {
   return ""
 }
 
+function countFlatSelectItems(
+  children: React.ReactNode,
+  maxIdleCount: number,
+): number | null {
+  if (!Array.isArray(children)) return null
+  let total = 0
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]
+    if (child == null || typeof child === "boolean") continue
+    if (!React.isValidElement(child) || child.type !== SelectItem) {
+      return null
+    }
+    total += 1
+    if (total >= maxIdleCount) return total
+  }
+  return total
+}
+
 function analyzeSelectItems(
   children: React.ReactNode,
   normalizedQuery: string,
   maxIdleCount = 5,
 ): { total: number; matching: number } {
+  if (normalizedQuery.length === 0) {
+    const flatCount = countFlatSelectItems(children, maxIdleCount)
+    if (flatCount !== null) {
+      return { total: flatCount, matching: flatCount }
+    }
+  }
   let total = 0
   let matching = 0
   const stopOnceThresholdMet = normalizedQuery.length === 0 && Number.isFinite(maxIdleCount)
@@ -208,6 +232,7 @@ function SelectContent({
   children,
   position = "popper",
   align = "center",
+  sideOffset = 4,
   collisionPadding,
   searchable = "auto",
   searchPlaceholder = "Search...",
@@ -253,13 +278,14 @@ function SelectContent({
         data-searchable={showSearch ? "true" : undefined}
         className={cn(
           typographyScope,
-          "bg-popover text-popover-foreground transform-gpu data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[side=bottom]:data-[state=closed]:slide-out-to-top-1 data-[side=left]:data-[state=closed]:slide-out-to-right-1 data-[side=right]:data-[state=closed]:slide-out-to-left-1 data-[side=top]:data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:duration-(--motion-popover-enter-duration) data-[state=closed]:duration-(--motion-popover-exit-duration) data-[state=open]:ease-[cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none relative z-(--z-transient) flex max-h-[min(19.5rem,calc(var(--radix-select-content-available-height,19.5rem)-12px))] min-w-[8.75rem] origin-(--radix-select-content-transform-origin) flex-col overflow-hidden rounded-[14px] border border-[color:var(--app-separator)] shadow-md",
+          "bg-popover text-popover-foreground transform-gpu relative z-(--z-transient) flex max-h-[min(19.5rem,calc(var(--radix-select-content-available-height,19.5rem)-12px))] min-w-[8.75rem] origin-(--radix-select-content-transform-origin) flex-col overflow-hidden rounded-[14px] border border-[color:var(--app-separator)] shadow-md",
           position === "popper" &&
-            "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
+            "min-w-[var(--radix-select-trigger-width)]",
           className
         )}
         position={position}
         align={align}
+        sideOffset={sideOffset}
         collisionPadding={nativePadding}
         {...props}
       >
@@ -320,7 +346,7 @@ function SelectContent({
             "flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain p-1.5",
             showSearch && "max-h-60 pt-1",
             position === "popper" &&
-              "w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1.5"
+              "w-full min-w-0 scroll-my-1.5"
           )}
         >
           <SelectSearchContext.Provider value={searchContextValue}>
@@ -375,7 +401,7 @@ function SelectItem({
       hidden={hiddenBySearch || undefined}
       aria-hidden={hiddenBySearch || undefined}
       className={cn(
-        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[8px] py-1.5 pr-8 pl-2.5 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2.5",
+        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[8px] py-1.5 pr-8 pl-2.5 text-sm transition-colors motion-reduce:transition-none outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2.5",
         hiddenBySearch && "hidden",
         className
       )}

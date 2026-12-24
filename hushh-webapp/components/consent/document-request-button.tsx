@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PersonConnectorAvailability } from "@/lib/connections/use-person-connector-features";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { UnlockedRequestButton, type RequestDraft } from "./unlocked-document-request-button";
 
 /**

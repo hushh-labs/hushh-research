@@ -9,7 +9,7 @@ import {
   publishVoiceCard,
   readVoiceCard,
   subscribeToVoiceCard,
-} from "@/lib/kai/actions/voice-action-card";
+} from "@/lib/finance/actions/voice-action-card";
 
 function payload(overrides: Record<string, unknown> = {}) {
   return {

@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -26,22 +27,26 @@ def shared_uat(monkeypatch):
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
     monkeypatch.setenv("K_SERVICE", "consent-protocol")
-    monkeypatch.setattr(identity, "_uat_credentials", ("", ""))
+    monkeypatch.setattr(identity, "_uat_key", "")
     monkeypatch.setattr(identity, "_uat_credential_refresh_at", 0.0)
     monkeypatch.setattr(
         identity,
         "get_app_runtime_settings",
         lambda: SimpleNamespace(app_frontend_origin="https://uat.one.hussh.ai"),
     )
-    provider = Mock(return_value=("sk_test_fixture", "whsec_fixture"))
-    monkeypatch.setattr(identity, "_read_uat_credentials", provider)
+    provider = Mock(return_value="rk_live_fixture")
+    monkeypatch.setattr(identity, "_read_uat_live_key", provider)
     return provider
 
 
 @pytest.mark.asyncio
-async def test_shared_uat_reads_and_reuses_the_sandbox_pair(shared_uat):
+async def test_shared_uat_uses_the_dedicated_live_key(shared_uat, monkeypatch):
+    monkeypatch.setenv("STRIPE_IDENTITY_SECRET_KEY", "sk_test_fixture")
+    monkeypatch.setenv("STRIPE_IDENTITY_WEBHOOK_SECRET", "whsec_fixture")
     config = await identity.identity_config()
-    assert config.mode == "test"
+    assert config.mode == "live"
+    assert config.key == "rk_live_fixture"
+    assert config.webhook_secret is None
     assert config.return_url == "https://uat.one.hussh.ai/one/identity-verification?stripe_return=1"
     assert await identity.identity_config() == config
     shared_uat.assert_called_once()
@@ -70,14 +75,14 @@ async def test_uat_secret_lookup_is_scoped(shared_uat, monkeypatch, name, value)
 async def test_uat_secret_lookup_recovers_after_a_temporary_failure(shared_uat, monkeypatch):
     clock = Mock(return_value=10.0)
     monkeypatch.setattr(identity, "monotonic", clock)
-    shared_uat.side_effect = [PermissionDenied("fixture"), ("sk_test_fixture", "whsec_fixture")]
+    shared_uat.side_effect = [PermissionDenied("fixture"), "rk_live_fixture"]
     for _ in range(2):
         with pytest.raises(IdentityVerificationError) as error:
             await identity.identity_config()
         assert error.value.status_code == 503
     shared_uat.assert_called_once()
     clock.return_value = 41.0
-    assert (await identity.identity_config()).mode == "test"
+    assert (await identity.identity_config()).mode == "live"
     assert shared_uat.call_count == 2
 
 
@@ -89,6 +94,77 @@ async def test_explicit_development_configuration_is_preserved(shared_uat, monke
     monkeypatch.setenv("STRIPE_IDENTITY_WEBHOOK_SECRET", "whsec_fixture")
     assert (await identity.identity_config()).mode == "test"
     shared_uat.assert_not_called()
+
+
+@asynccontextmanager
+async def _context(value=None):
+    yield value
+
+
+@pytest.mark.asyncio
+async def test_shared_uat_reconciles_the_owners_bound_live_session(monkeypatch):
+    row = {
+        "session_id": "vs_owner",
+        "status": "processing",
+        "error_code": None,
+        "verified_at": None,
+    }
+    connection = SimpleNamespace(
+        fetchrow=AsyncMock(side_effect=[row, {**row, "status": "verified"}]),
+        transaction=_context,
+    )
+    pool = SimpleNamespace(acquire=lambda: _context(connection))
+    sessions = SimpleNamespace(retrieve_async=AsyncMock(return_value=object()))
+    client = SimpleNamespace(
+        v1=SimpleNamespace(identity=SimpleNamespace(verification_sessions=sessions))
+    )
+    monkeypatch.setattr(identity, "get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(identity, "_stripe_client", lambda _config: _context(client))
+    monkeypatch.setattr(identity, "_stripe_state", AsyncMock(return_value=("verified", None)))
+    save = AsyncMock()
+    monkeypatch.setattr(identity, "_save", save)
+
+    cfg = IdentityConfig(key="", webhook_secret=None, mode="live", return_url="")
+    result = await identity.verification_status("owner", cfg)
+
+    assert result["status"] == "verified"
+    assert connection.fetchrow.await_args_list[0].args[1:] == ("owner", "live")
+    sessions.retrieve_async.assert_awaited_once_with("vs_owner")
+    save.assert_awaited_once_with(connection, "owner", "vs_owner", "live", "verified", None)
+
+
+@pytest.mark.asyncio
+async def test_shared_uat_replaces_an_old_test_session_without_importing_its_badge(monkeypatch):
+    row = {"mode": "test", "session_id": "vs_old_test", "status": "verified", "error_code": None}
+    connection = SimpleNamespace(fetchrow=AsyncMock(return_value=row), transaction=_context)
+    pool = SimpleNamespace(acquire=lambda: _context(connection))
+    url = "https://verify.stripe.com/start/example"
+    session = stripe.identity.VerificationSession.construct_from(
+        {
+            "id": "vs_NewLive",
+            "type": "document",
+            "livemode": True,
+            "status": "requires_input",
+            "url": url,
+            "options": {"document": {"require_matching_selfie": True, "require_id_number": True}},
+        },
+        None,
+    )
+    sessions = SimpleNamespace(
+        retrieve_async=AsyncMock(), create_async=AsyncMock(return_value=session)
+    )
+    client = SimpleNamespace(
+        v1=SimpleNamespace(identity=SimpleNamespace(verification_sessions=sessions))
+    )
+    monkeypatch.setattr(identity, "get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(identity, "_stripe_client", lambda _config: _context(client))
+    save = AsyncMock()
+    monkeypatch.setattr(identity, "_save", save)
+
+    cfg = IdentityConfig(key="", webhook_secret=None, mode="live", return_url="")
+    assert await identity.start_verification("owner", cfg) == url
+    sessions.retrieve_async.assert_not_called()
+    save.assert_awaited_once_with(connection, "owner", "vs_NewLive", "live", "requires_input", None)
 
 
 @pytest.mark.asyncio

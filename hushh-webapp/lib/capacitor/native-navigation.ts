@@ -11,7 +11,7 @@ import type { NativeNavigationColumn } from "@/lib/capacitor/native-navigation-c
 import { setNativeBaseAperture, removeNativeBaseAperture } from "./native-base-apertures";
 import type { ChromeFrame } from "./native-chrome";
 import { nativePresentationAdmission, setNativePresentationRegionIsolation, syncNativePresentationRegions, useNativePresentationRegionRevision } from "./native-presentation-regions";
-import { bottomChromeScrollTravel, snapKaiBottomChromeVisible, subscribeKaiBottomChromeProgress } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { bottomChromeScrollTravel, snapKaiBottomChromeVisible, subscribeKaiBottomChromeProgress } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { NativeNavigationScrollDelivery, type NativeNavigationScroll, type NativeNavigationScrollReset } from "./native-navigation-scroll";
 
 export const NATIVE_NAVIGATION_CONTRACT_VERSION = 3;
@@ -118,6 +118,17 @@ export function useNativeNavigationBlocked(active: boolean, owningLayer?: string
     publish();
     return () => { if (overlays.delete(blocker)) publish(); };
   }, [active, owningLayer]);
+}
+
+/** Imperative token for gesture owners. A drag claims isolation from a
+ * scheduled task outside React, so the first moved frame never commits React
+ * or wakes shell subscribers. Same registry as the hook above; idempotent release. */
+export function acquireNativeNavigationBlock(owningLayer: string): () => void {
+  if (!isNativeIOS()) return () => undefined;
+  const blocker = Symbol("native-navigation-gesture");
+  overlays.set(blocker, owningLayer);
+  publish();
+  return () => { if (overlays.delete(blocker)) publish(); };
 }
 
 /** Keep the existing overlay token through the actual panel exit, including

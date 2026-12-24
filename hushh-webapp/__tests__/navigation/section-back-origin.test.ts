@@ -13,8 +13,8 @@ import {
   resolveTopShellBackAction,
 } from "@/lib/navigation/top-shell-back";
 
-const KAI = "/one/kai";
-const KAI_ANALYSIS = "/one/kai/analysis";
+const KAI = "/one/finance";
+const KAI_ANALYSIS = "/one/finance/analysis";
 const LOCATION = "/one/location";
 const LOCATION_PEOPLE = "/one/location?view=people";
 const CONNECT = "/one/connect";
@@ -88,14 +88,15 @@ describe("recording crossings", () => {
     ["/one/todos", "/one/tasks"],
     ["/marketplace/connections?tab=previous", "/one/consent"],
     ["/ria/requests", "/one/consent"],
-    ["/kai", "/one/kai"],
-    ["/kai/analysis", "/one/kai"],
-    ["/kai/dashboard", "/one/kai"],
-    ["/kai/dashboard/analysis", "/one/kai"],
-    ["/kai/investments", "/one/kai"],
-    ["/kai/funding-trade", "/one/kai"],
-    ["/kai/portfolio", "/one/kai"],
-    ["/kai/optimize", "/one/kai"],
+    ["/one/kai", "/one/finance"],
+    ["/kai", "/one/finance"],
+    ["/kai/analysis", "/one/finance"],
+    ["/kai/dashboard", "/one/finance"],
+    ["/kai/dashboard/analysis", "/one/finance"],
+    ["/kai/investments", "/one/finance"],
+    ["/kai/funding-trade", "/one/finance"],
+    ["/kai/portfolio", "/one/finance"],
+    ["/kai/optimize", "/one/finance"],
   ])("keeps %s out of the return path", (bookmark, destination) => {
     recordDestinationEntry(bookmark);
     recordDestinationEntry(destination);

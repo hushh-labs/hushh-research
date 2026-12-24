@@ -8,7 +8,7 @@ import { useAccent, writeAccent } from "@/lib/theme/accent";
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { NotificationSettingsService } from "@/lib/services/notification-settings-service";
 import { useSettings } from "@/lib/services/settings-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { nativeDrawers, type NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import type { NativeProfileStyleScenePort } from "@/lib/capacitor/native-profile-style-scene";
 import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presentation";
@@ -31,8 +31,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     useConsentNotificationState();
   const openDeviceSettings = deliveryMode === "push_active" || deliveryMode === "push_blocked" ||
     ["native_alerts_disabled", "native_sound_disabled", "native_emergency_sound_disabled"].includes(deliveryDetail ?? "");
-  const [savingHaptics, setSavingHaptics] = useState(false);
-  const pendingHaptics = useRef(false);
+  const hapticsRevision = useRef(0);
   const mounted = useRef(true);
   const [styleOpen, setStyleOpen] = useState(false);
   const style = useCommunicationPreferencesEditor(retainDraft ? credentials : { userId: null, vaultKey: null, vaultOwnerToken: null });
@@ -40,13 +39,23 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
   useEffect(() => { if (!enabled) setStyleOpen(false); }, [enabled]);
   useEffect(() => { if (enabled && style.ready && style.suggested) setStyleOpen(true); }, [enabled, style.ready, style.suggested]);
   const changeHaptics = async (value: boolean) => {
-    if (!enabled || !settings || pendingHaptics.current || settings.hapticFeedback === value) return;
-    pendingHaptics.current = true;
-    setSavingHaptics(true);
-    const operation = updateSettings({ hapticFeedback: value });
-    void morphyToast.promise(operation, { loading: "Saving…", success: "Saved", error: "Couldn’t save app haptics." });
-    try { await operation; }
-    finally { pendingHaptics.current = false; if (mounted.current) setSavingHaptics(false); }
+    if (!enabled || !settings) return;
+    const revision = ++hapticsRevision.current;
+    try {
+      await updateSettings({ hapticFeedback: value });
+    } catch {
+      if (mounted.current && revision === hapticsRevision.current) {
+        morphyToast.error("Couldn’t save app haptics.");
+      }
+    }
+  };
+  const openNotificationSettings = async () => {
+    try {
+      if ((await NotificationSettingsService.open())?.opened) return;
+    } catch {
+      // Both refused and failed opens leave the user on Preferences.
+    }
+    if (mounted.current) morphyToast.error("Couldn’t open notification settings.");
   };
   const page: NativeProfilePage = { id: "preferences", title: "Preferences", sections: [
     { id: "preferences-appearance", rows: [
@@ -59,7 +68,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
         { id: "accent-blue", label: "Blue", ...(palette ? { colorHex: palette.blue } : {}), selected: accent === "blue" },
         { id: "accent-gold", label: "Molten Gold", ...(palette ? { colorHex: palette.gold } : {}), selected: accent === "gold" },
       ] },
-      { id: "preferences-haptics", label: "App haptics", enabled: !!settings && !savingHaptics, pending: savingHaptics, toggle: true,
+      { id: "preferences-haptics", label: "App haptics", enabled: !!settings, toggle: true,
         artworkId: "devices", options: [
           { id: "haptics-on", label: "On", selected: settings?.hapticFeedback === true },
           { id: "haptics-off", label: "Off", selected: settings?.hapticFeedback !== true },
@@ -89,7 +98,10 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
   const rows: NativeDrawerActions["rows"] = new Map<string, () => void | Promise<void>>([
     ["theme-light", () => selectTheme("light")], ["theme-dark", () => selectTheme("dark")], ["theme-system", () => selectTheme("system")],
     ["accent-blue", () => { writeAccent("blue"); }], ["accent-gold", () => { writeAccent("gold"); }],
-    ["haptics-on", () => changeHaptics(true)], ["haptics-off", () => changeHaptics(false)],
+    // Native holds the entire drawer until the handler returns. The settings
+    // service publishes the tap immediately and rolls back failed persistence.
+    ["haptics-on", () => { void changeHaptics(true); }],
+    ["haptics-off", () => { void changeHaptics(false); }],
     ["native-interface-on", () => nativeInterface.change(true)], ["native-interface-off", () => nativeInterface.change(false)],
     ["preferences-native-interface-undo", () => nativeInterface.change(nativeInterface.active)],
     ["preferences-notifications", async () => {
@@ -99,8 +111,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
           const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
           const current = await FirebaseMessaging.checkPermissions();
           if (current.receive === "denied") {
-            await NotificationSettingsService.open();
-            return;
+            return openNotificationSettings();
           }
           if (current.receive !== "granted") {
             const requested = await FirebaseMessaging.requestPermissions();
@@ -112,11 +123,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
         retryPushRegistration();
         return;
       }
-      try {
-        await NotificationSettingsService.open();
-      } catch {
-        morphyToast.error("Couldn’t open notification settings.");
-      }
+      return openNotificationSettings();
     }],
     ["preferences-gemini", onGemini], ["preferences-voice", onVoice], ["preferences-style", () => setStyleOpen(true)],
   ]);

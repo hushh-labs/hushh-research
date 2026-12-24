@@ -50,16 +50,22 @@ const SHEET_CONSUMERS = [
   "components/agent/agent-text-attachment-viewer.tsx",
   "components/agent/agent-thought-process-sheet.tsx",
   "components/agent/drive-background-search.tsx",
+  "components/agent/model-runtime-combobox.tsx",
   "components/agent/puppy-resource-monitor.tsx",
   "components/app-ui/action-menu.tsx",
   "components/app-ui/settings-ui.tsx",
+  "components/calendar/calendar-account-board.tsx",
+  "components/calendar/calendar-insights-sheets.tsx",
+  "components/calendar/calendar-invitation-detail-dialog.tsx",
+  "components/calendar/calendar-offer-time-dialogs.tsx",
   "components/computer-use/computer-use-task-card.tsx",
   "components/connect/circles/circle-photo-editor.tsx",
   "components/connections/contact-invitation-sheet.tsx",
   "components/design-system/core-lab-specimens.tsx",
+  "components/files/edit-memory-sheet.tsx",
   "components/files/files-markdown-document-sheet.tsx",
-  "components/kai/onboarding/KaiPreferencesSheet.tsx",
-  "components/kai/share/portfolio-share-sheet.tsx",
+  "components/finance/onboarding/FinancePreferencesSheet.tsx",
+  "components/finance/share/portfolio-share-sheet.tsx",
   "components/one-location/contact-sync-results-sheet.tsx",
   "components/one-location/nearby-check-in/nearby-check-in-sheet.tsx",
   "components/one-location/onboarding/onboarding-option-sheet.tsx",
@@ -70,12 +76,12 @@ const SHEET_CONSUMERS = [
   "components/todos/todo-add-item-sheet.tsx",
   "components/todos/todo-task-sources.tsx",
   "components/ui/sidebar.tsx",
-  "lib/morphy-ux/ui/task-surfaces.tsx",
+  "packages/morphy/src/ui/task-surfaces.tsx",
 ] as const;
 
 describe("the shared bottom sheet stays shared", () => {
   it("still has exactly the consumers this change was checked against", () => {
-    const discovered = ["app", "components", "lib"].flatMap(root =>
+    const discovered = ["app", "components", "lib", "packages"].flatMap(root =>
       readdirSync(path.join(REPO_ROOT, root), { recursive: true, encoding: "utf8" })
         .map(file => file.split(path.sep).join("/"))
         .filter(file => file.endsWith(".tsx") && !file.includes("__tests__/") && !file.endsWith(".test.tsx"))
@@ -491,7 +497,10 @@ describe("useSheetDragHandle", () => {
       fireEvent.pointerMove(body, { clientY: 140, pointerId: 1 });
       fireEvent.pointerMove(body, { clientY: 300, pointerId: 1 });
       fireEvent.pointerUp(body, { clientY: 300, pointerId: 1 });
-      vi.advanceTimersByTime(150);
+      vi.advanceTimersToNextTimer();
+      for (let step = 0; step < 100 && onOpenChange.mock.calls.length === 0; step += 1) {
+        vi.advanceTimersToNextTimer();
+      }
       expect(onOpenChange).toHaveBeenCalledWith(false);
       expect(surface.style.transform).toBe("translate3d(0, 100%, 0)");
       vi.advanceTimersByTime(1_000);
@@ -501,6 +510,54 @@ describe("useSheetDragHandle", () => {
 
     expect(surface).toHaveAttribute("data-state", "open");
     expect(surface.style.transform).toBe("");
+  });
+
+  it("continues from where a sliding sheet is caught, and a short release there settles it open", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Sheet open onOpenChange={onOpenChange}>
+        <SheetContent side="bottom" aria-label="Caught">
+          <p data-testid="caught-body">Body</p>
+        </SheetContent>
+      </Sheet>,
+    );
+    const surface = document.querySelector<HTMLElement>('[data-slot="sheet-content"]')!;
+    Object.defineProperty(surface, "offsetHeight", { value: 600 });
+    const handle = screen.getByRole("button", { name: "Drag down to close" });
+    const offset = () => Number(/translate3d\(0, ([\d.]+)px/.exec(surface.style.transform)?.[1]);
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(handle, { clientY: 100, pointerId: 1 });
+      fireEvent.pointerMove(handle, { clientY: 180, pointerId: 1 });
+      fireEvent.pointerCancel(handle, { clientY: 180, pointerId: 1 });
+      vi.advanceTimersByTime(48);
+      fireEvent.pointerDown(handle, { clientY: 300, pointerId: 2 });
+      const caught = offset();
+      expect(caught).toBeGreaterThan(0);
+      expect(caught).toBeLessThan(80);
+      fireEvent.pointerMove(handle, { clientY: 310, pointerId: 2 });
+      expect(offset()).toBeCloseTo(caught + 10, 1);
+      vi.advanceTimersByTime(500);
+      fireEvent.pointerCancel(handle, { clientY: 310, pointerId: 2 });
+      vi.advanceTimersByTime(1_500);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(surface.style.transform).toBe("");
+  });
+
+  it("times modal sheets on the route springs and leaves side panes on theirs", () => {
+    const { unmount } = render(<Sheet open modal><SheetContent side="bottom" aria-label="Modal">x</SheetContent></Sheet>);
+    for (const slot of ["sheet-content", "sheet-overlay"]) {
+      expect(document.querySelector(`[data-slot="${slot}"]`)?.className).toContain("--morphy-spring-route-modal-duration");
+    }
+    unmount();
+    render(<Sheet open modal><SheetContent side="right" aria-label="Side">x</SheetContent></Sheet>);
+    for (const slot of ["sheet-content", "sheet-overlay"]) {
+      expect(document.querySelector(`[data-slot="${slot}"]`)?.className).not.toContain("--morphy-spring-route-modal-duration");
+    }
   });
 
   it("closes on the handle's keyboard affordance, as before", () => {

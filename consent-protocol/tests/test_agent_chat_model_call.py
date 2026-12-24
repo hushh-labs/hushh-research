@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hushh_mcp.operons.kai import llm as _llm
+from hushh_mcp.operons.finance import llm as _llm
 
 
 class _FakeModels:

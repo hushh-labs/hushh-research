@@ -20,6 +20,7 @@ from hushh_mcp.one_adk.owner_ai_run_errors import (
     owner_ai_bridge_error,
     owner_ai_error_for_exception,
 )
+from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionCapacityReached
 from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
 from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RECEIPT_ANSWER
 from hushh_mcp.one_adk.run_errors import (
@@ -48,6 +49,17 @@ CHAT_HISTORY_UPGRADING_RUN_ERROR = RunErrorEvent(
     message=CHAT_HISTORY_UPGRADING_MESSAGE,
     code=CHAT_HISTORY_UPGRADING,
 )
+CHAT_LIMIT_REACHED_CODE = "CHAT_LIMIT_REACHED"
+# The fixed text PodAdkSessionRepository raises when no new chat fits.
+_SESSION_CAPACITY_MESSAGE = "Pod conversation capacity reached."
+# Nothing was created and nothing ran, so the way on is to reuse or remove a chat.
+CHAT_LIMIT_RUN_ERROR = RunErrorEvent(
+    message=(
+        "You have 1,000 chats, the most One can keep. "
+        "Open an older chat to continue it, or delete one to start a new chat."
+    ),
+    code=CHAT_LIMIT_REACHED_CODE,
+)
 
 
 def normalize_history_error(event: BaseEvent) -> BaseEvent:
@@ -57,6 +69,9 @@ def normalize_history_error(event: BaseEvent) -> BaseEvent:
             return CHAT_HISTORY_UPGRADING_RUN_ERROR
         if event.message in CHAT_KEY_ERROR_MESSAGES:
             return CHAT_KEY_RUN_ERROR
+        # The AG-UI bridge reports a failed session create as str(exception).
+        if event.message == _SESSION_CAPACITY_MESSAGE:
+            return CHAT_LIMIT_RUN_ERROR
     # The owner's own key refused first: a 429 there is their quota, not our capacity.
     return (
         content_filtered_error(event)
@@ -73,6 +88,8 @@ def safe_exception_event(exc: Exception) -> RunErrorEvent:
         return CHAT_HISTORY_UPGRADING_RUN_ERROR
     if isinstance(exc, CHAT_KEY_ERRORS):
         return CHAT_KEY_RUN_ERROR
+    if isinstance(exc, PodAdkSessionCapacityReached):
+        return CHAT_LIMIT_RUN_ERROR
     return (
         content_filtered_error(exc)
         or managed_authority_error(exc)
@@ -98,8 +115,11 @@ _PRIVATE_STATE_KEYS = frozenset(
         "hussh:calendar_list_read_offer",
         "hussh:calendar_opening_read_offer",
         "hussh:calendar_guest_clarification",
+        "temp:hussh:chat_trace",
+        "temp:hussh:calendar_review_withdrawn",
         "temp:hussh:calendar_guest_recovery",
         "temp:hussh:calendar_request_scope",
+        "temp:hussh:calendar_participant_intake",
         "temp:hussh:turn_started_at",
         "hussh:calendar_events_page",
         "hussh:calendar_event_attendees",
@@ -312,6 +332,27 @@ def _replay_placeholder(part: Any, role: Any, answered: set[str]) -> bool:
     )
 
 
+_COMPLETED_PRIVATE_TURN_MARKER = (
+    "[Earlier turn completed privately on device; do not repeat or re-answer it.]"
+)
+
+
+def _is_plain_user_text_content(content: Any) -> bool:
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None)
+    if not isinstance(parts, list) or not parts:
+        return False
+    has_text = False
+    for part in parts:
+        if getattr(part, "function_response", None) is not None:
+            return False
+        text = getattr(part, "text", None)
+        if isinstance(text, str) and text.strip():
+            has_text = True
+    return has_text
+
+
 def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     """Keep stored-history placeholders out of the outgoing model request.
 
@@ -322,9 +363,11 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     became an ``ask_email_agent`` call with no request, and spending questions
     were answered with that sentence. A call that never got its result, such as
     a receipt handback the device did not answer, also made every later Azure
-    request invalid. The owner's questions and earlier visible answers stay.
-    Only this request changes; stored history is untouched. Returns the number
-    of parts removed.
+    request invalid. When an entire earlier model turn is dropped between two
+    plain user turns, insert a minimal zero-data boundary marker so Gemini does
+    not merge consecutive user turns into one combined multi-turn request. The
+    owner's questions and earlier visible answers stay. Only this request
+    changes; stored history is untouched. Returns the number of parts removed.
     """
     contents = getattr(llm_request, "contents", None)
     if not isinstance(contents, list):
@@ -342,10 +385,12 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     }
     removed = invalid_results
     kept_contents = []
+    dropped_private_portfolio_since_last_user = False
     for content in contents:
         parts = getattr(content, "parts", None)
         if not isinstance(parts, list):
             kept_contents.append(content)
+            dropped_private_portfolio_since_last_user = False
             continue
         role = getattr(content, "role", None)
         drop = [_replay_placeholder(part, role, answered) for part in parts]
@@ -355,10 +400,34 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
             pairs = [(gone or _signature_only(part), part) for gone, part in pairs]
         kept = [part for gone, part in pairs if not gone]
         removed += len(parts) - len(kept)
-        if len(kept) == len(parts):
-            kept_contents.append(content)
-        elif kept:
-            kept_contents.append(content.model_copy(update={"parts": kept}))
+        if not kept:
+            if role == "model" and any(
+                getattr(part, "text", None) in {PRIVATE_PORTFOLIO_ANSWER, PRIVATE_ACCOUNT_ANSWER}
+                or getattr(getattr(part, "function_call", None), "name", None)
+                in {"read_portfolio_context", "read_account_context"}
+                for part in parts
+            ):
+                dropped_private_portfolio_since_last_user = True
+            continue
+        next_content = (
+            content if len(kept) == len(parts) else content.model_copy(update={"parts": kept})
+        )
+        if (
+            dropped_private_portfolio_since_last_user
+            and kept_contents
+            and _is_plain_user_text_content(kept_contents[-1])
+            and _is_plain_user_text_content(next_content)
+        ):
+            from google.genai import types
+
+            kept_contents.append(
+                types.Content(
+                    role="model",
+                    parts=[types.Part(text=_COMPLETED_PRIVATE_TURN_MARKER)],
+                )
+            )
+        kept_contents.append(next_content)
+        dropped_private_portfolio_since_last_user = False
     llm_request.contents = kept_contents
     if removed:
         logger.info("one.history_hygiene removed=%d", removed)

@@ -5,7 +5,7 @@ description: Google Drive search, document reading, file creation/organization, 
 
 # Drive, Private Files, and Personal Wiki Playbook
 
-Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`, `style.md`), or Personal Wiki topic pages.
+Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`), or Personal Wiki topic pages.
 
 ## Private Files vs Google Drive Routing
 - For current work on uploads, chat attachments, or private documents in `/one/files`, call `files`. When the person explicitly asks to organize a private file later, use `propose_file_schedule` if available and wait for confirmation. Keep `/one/files` work within the private library tools.
@@ -17,16 +17,15 @@ Use this playbook when working across Google Drive, the private `/one/files` enc
 - Distinguish Core files cleanly:
   1. `memory.md` holds the owner's saved Facts, Preferences, and Commitments (historically `Soul.md`).
   2. `identity.md` holds Owner Profile, Context & Work, and Current Goals.
-  3. `soul.md` defines One's persona and operating principles (never conflate `soul.md` with `memory.md`).
-  4. `style.md` defines how One formats and writes chat replies (tone, length, language, punctuation, and standing note), synced through the closed style settings channel.
+  3. `soul.md` defines One's persona, operating principles, and how One writes (never conflate `soul.md` with `memory.md`).
 - Compiled Personal Wiki pages live in `Files > Personal Wiki` and are queried via `search_wiki`, `read_wiki_page`, and `trace_claim`.
 
 ## Google Drive Search & Reading
-- When `DRIVE READ ADMISSION` is enabled, call `ask_documents_agent` with the owner's exact wording, preserving stated date windows, file types, and created/modified qualifiers.
+- Follow this turn's `DRIVE READ ADMISSION`. Preserve the owner's wording, date windows, file types, and created/modified qualifiers.
 - Preserve the requested operation: a presence or link lookup (`"is Explain For Product in my Drive?"`, `"open the Summary of Q3 file"`) returns numbered filenames and Drive opening links without summarizing contents or calling app navigation discovery.
 - Live Drive access needs no selected-file index. Use `inspect_selected_drive_files` only for connection status or explicit selected-file processing questions; never infer disconnection or missing files from an empty selected library.
-- When `OWNER-SELECTED DRIVE RESULT` is present, call `read_selected_drive_search_result` once (`mode="metadata"` for links/existence/sharing, `mode="content"` only when asked to read or summarize).
-- With live Workspace tools admitted, search across Drive via `read_workspace_tool` (`search_files`, `read_file_content`) using only exact returned schemas and verified file IDs from the current conversation.
+- When `OWNER-SELECTED DRIVE RESULT` is present and `read_selected_drive_search_result` is offered, call it once (`mode="metadata"` for links/existence/sharing, `mode="content"` only when asked to read or summarize).
+- In a Private Pod use the offered `read_google_drive` directly. If access or the operation schema is unknown, first use `discover_workspace_tools(provider="drive")` when offered. Discovery lists capabilities only. Pass the exact operation name and arguments from its schema. Outside the Pod use the admitted Documents route or the offered `read_workspace_tool` with `provider="drive"`. Use only verified file IDs from this conversation. Missing tools do not prove disconnection.
 
 ## Drive Organization, Sharing, and Attachment Boundaries
 - Direct Drive organization tools (`create_drive_file`, `copy_drive_file`, `move_drive_file`, `comment_on_drive_file`) act only on exact verified file IDs from this conversation and write only into private folders (`destination_shared` means offer sharing instead; `outcome_unknown` means ask the owner to check Drive rather than retrying).

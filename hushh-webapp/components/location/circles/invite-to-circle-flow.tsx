@@ -19,19 +19,22 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { INPUT_CLASSNAME } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   AvatarBubble,
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
-import { circleInviteSelectionLimit } from "@/lib/one-location/circle-invite-contract";
+} from "@hushh/morphy/ui/surface-primitives";
+import {
+  circleInviteSelectionLimit,
+  formatCircleSkipReason,
+} from "@/lib/one-location/circle-invite-contract";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationCircleEligibleConnection,
@@ -54,7 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const SCREEN_ID = "one_location_circle";
 const VOICE_ACTIONS = deriveLocationVoiceActions(SCREEN_ID);
@@ -332,7 +335,7 @@ export function InviteToCircleFlow({
         invited: result.invited,
         skipped: result.skipped.map((skippedId) => ({
           userId: skippedId,
-          reason: result.skippedReasons[skippedId] ?? "Couldn't be added",
+          reason: formatCircleSkipReason(result.skippedReasons[skippedId]),
         })),
       });
       setSelected([]);

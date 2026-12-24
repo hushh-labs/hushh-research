@@ -120,7 +120,7 @@ LANES = {
         "mcp-package-check",
         "integration-check",
     ),
-    "ios": ("ios-native-check",),
+    "ios": ("ios-web-export", "ios-native-check"),
     "android": ("android-native-check",),
     "editor": (),
     "document": ("integration-check",),
@@ -135,13 +135,24 @@ AUTHORITY = (
     "dco-check",
 )
 PULL_REQUEST_ONLY = ("pr-base-policy",)
+# Backup compute: skipped unless Preflight Gate chose Cloud Build or shadow.
+BACKUP_COMPUTE = ("cloudbuild-lanes",)
 ALL_JOBS = sorted(
-    {*AUTHORITY, *PULL_REQUEST_ONLY, *(lane for lanes in LANES.values() for lane in lanes)}
+    {
+        *AUTHORITY,
+        *PULL_REQUEST_ONLY,
+        *BACKUP_COMPUTE,
+        *(lane for lanes in LANES.values() for lane in lanes),
+    }
 )
 
 EXPRESSION_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 NEEDS_RESULT_RE = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.result")
 PATHS_OUTPUT_RE = re.compile(r"needs(?:\.paths|\['preflight-gate'\])\.outputs\.(\w+)")
+# A Linux lane's result: the Cloud Build verdict when it ran there, else the GitHub job.
+LANE_RESULT_RE = re.compile(
+    r"needs\['cloudbuild-lanes'\]\.outputs\['([\w-]+)'\] \|\| needs\['([\w-]+)'\]\.result"
+)
 
 
 @dataclass(frozen=True)
@@ -154,6 +165,8 @@ class Run:
     inputs: dict[str, str] = field(default_factory=dict)
     outputs: dict[str, str] = field(default_factory=dict)
     results: dict[str, str] = field(default_factory=dict)
+    # Per-lane verdicts Cloud Build Lanes published; empty when it was skipped.
+    cloudbuild_outputs: dict[str, str] = field(default_factory=dict)
 
     def with_result(self, job: str, result: str) -> Run:
         return replace(self, results={**self.results, job: result})
@@ -164,6 +177,7 @@ def _selected(**outputs: bool) -> Run:
     selected = {name: bool(outputs.get(name)) for name in LANES}
     required = {lane for name, on in selected.items() if on for lane in LANES[name]}
     results = {job: "success" for job in (*AUTHORITY, *PULL_REQUEST_ONLY)}
+    results.update({job: "skipped" for job in BACKUP_COMPUTE})
     for lanes in LANES.values():
         for lane in lanes:
             results[lane] = "success" if lane in required else "skipped"
@@ -173,9 +187,60 @@ def _selected(**outputs: bool) -> Run:
         outputs={
             **{name: "true" if on else "false" for name, on in selected.items()},
             "auth_health_only": "false",
+            "database": "true",
+            "backend_tests": "all",
+            "mcp_lane": "true",
+            "integration_lane": "true",
         },
         results=results,
     )
+
+
+DATABASE_SHARDS = (
+    "protocol-database-check",
+    "protocol-database-check-two",
+    "protocol-database-check-three",
+    "protocol-database-check-four",
+)
+
+
+def _database_deferred(run: Run) -> Run:
+    """A pull request to dev whose changes touch no database input."""
+    deferred = replace(
+        run,
+        base_ref="dev",
+        outputs={
+            **run.outputs,
+            "database": "false",
+            "database_reason": "no database input changed",
+        },
+    )
+    for shard in DATABASE_SHARDS:
+        deferred = deferred.with_result(shard, "skipped")
+    return deferred
+
+
+# Lanes a pull request to dev may leave to the merge queue, with their job.
+DEFERRABLE_LANES = {"mcp_lane": "mcp-package-check", "integration_lane": "integration-check"}
+
+
+def _lane_deferred(run: Run, lane: str) -> Run:
+    """A pull request to dev that changes none of the lane's own inputs."""
+    return replace(run, base_ref="dev", outputs={**run.outputs, lane: "false"}).with_result(
+        DEFERRABLE_LANES[lane], "skipped"
+    )
+
+
+# Full-run shards that an affected-only backend run does not need.
+EXTRA_SHARDS = ("protocol-check-two", "protocol-check-three", *DATABASE_SHARDS[1:])
+
+
+def _affected_only(run: Run) -> Run:
+    """A pull request to dev that runs only the backend tests it can affect."""
+    run = replace(run, base_ref="dev", outputs={**run.outputs, "backend_tests": "affected"})
+    for shard in EXTRA_SHARDS:
+        run = run.with_result(shard, "skipped")
+    return run
 
 
 def _dispatch(run: Run) -> Run:
@@ -201,6 +266,9 @@ def _gate() -> dict:
 def _resolve(text: str, run: Run) -> str:
     def value(match: re.Match[str]) -> str:
         expression = match.group(1)
+        if lane := LANE_RESULT_RE.fullmatch(expression):
+            assert lane.group(1) == lane.group(2), expression
+            return run.cloudbuild_outputs.get(lane.group(1)) or run.results[lane.group(2)]
         if needs := NEEDS_RESULT_RE.fullmatch(expression):
             return run.results[needs.group(1) or needs.group(2)]
         if output := PATHS_OUTPUT_RE.fullmatch(expression):
@@ -265,6 +333,9 @@ def _verdict(run: Run, tmp_path: Path) -> tuple[bool, str]:
             conditions = {
                 "github.event_name == 'workflow_dispatch'": run.event == "workflow_dispatch",
                 "github.run_attempt > 1": run.attempt > 1,
+                "needs['preflight-gate'].outputs.compute == 'shadow'": (
+                    run.outputs.get("compute") == "shadow"
+                ),
                 "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/New_memory_architecutre'": (
                     run.event == "workflow_dispatch"
                     and run.ref == "refs/heads/New_memory_architecutre"
@@ -310,7 +381,55 @@ def _failing_runs() -> list[tuple[str, Run]]:
         ("dispatch-frontend-scope", replace(DISPATCH, scope="frontend")),
         ("dispatch-backend-scope", replace(DISPATCH, scope="backend")),
         ("dispatch-unknown-scope", replace(DISPATCH, scope="unknown")),
+        (
+            "database-selection-undecided",
+            replace(EVERYTHING, outputs={**EVERYTHING.outputs, "database": ""}),
+        ),
+        # Deferral exists only for pull requests to dev; everything else runs them.
+        (
+            "database-deferred-in-merge-queue",
+            replace(_database_deferred(EVERYTHING), event="merge_group"),
+        ),
+        ("database-deferred-on-dispatch", _dispatch(_database_deferred(EVERYTHING))),
+        ("database-deferred-into-main", replace(_database_deferred(EVERYTHING), base_ref="main")),
+        ("database-deferred-into-uat", replace(_database_deferred(EVERYTHING), base_ref="uat")),
     ]
+    for shard in DATABASE_SHARDS:
+        runs.append(
+            (
+                f"database-deferred-but-{shard}-failed",
+                _database_deferred(EVERYTHING).with_result(shard, "failure"),
+            )
+        )
+    affected = _affected_only(EVERYTHING)
+    runs += [
+        (
+            "backend-tests-undecided",
+            replace(EVERYTHING, outputs={**EVERYTHING.outputs, "backend_tests": ""}),
+        ),
+        ("affected-tests-in-merge-queue", replace(affected, event="merge_group")),
+        ("affected-tests-on-dispatch", _dispatch(affected)),
+        ("affected-tests-into-main", replace(affected, base_ref="main")),
+        ("affected-tests-into-uat", replace(affected, base_ref="uat")),
+        ("affected-tests-failed", affected.with_result("protocol-check", "failure")),
+        ("affected-tests-skipped", affected.with_result("protocol-check", "skipped")),
+        ("affected-database-skipped", affected.with_result(DATABASE_SHARDS[0], "skipped")),
+        *(
+            (f"all-tests-but-{shard}-skipped", EVERYTHING.with_result(shard, "skipped"))
+            for shard in EXTRA_SHARDS
+        ),
+    ]
+    for lane, job in DEFERRABLE_LANES.items():
+        deferred = _lane_deferred(EVERYTHING, lane)
+        runs += [
+            (f"{lane}-undecided", replace(EVERYTHING, outputs={**EVERYTHING.outputs, lane: ""})),
+            (f"{lane}-deferred-in-merge-queue", replace(deferred, event="merge_group")),
+            (f"{lane}-deferred-on-dispatch", _dispatch(deferred)),
+            (f"{lane}-deferred-into-main", replace(deferred, base_ref="main")),
+            (f"{lane}-deferred-into-uat", replace(deferred, base_ref="uat")),
+            (f"{lane}-deferred-but-failed", deferred.with_result(job, "failure")),
+            (f"{lane}-skipped-without-deferral", EVERYTHING.with_result(job, "skipped")),
+        ]
     return runs
 
 
@@ -339,6 +458,18 @@ def _passing_runs() -> list[tuple[str, Run]]:
         (
             "release-without-native-impact",
             replace(_dispatch(_selected(frontend=True, backend=True, document=True)), scope="all"),
+        ),
+        ("database-deferred-on-pr-to-dev", _database_deferred(EVERYTHING)),
+        ("database-deferred-backend-only", _database_deferred(_selected(backend=True))),
+        *(
+            (f"{lane}-deferred-on-pr-to-dev", _lane_deferred(EVERYTHING, lane))
+            for lane in DEFERRABLE_LANES
+        ),
+        ("affected-backend-tests", _affected_only(EVERYTHING)),
+        ("affected-backend-tests-without-database", _database_deferred(_affected_only(EVERYTHING))),
+        (
+            "integration-deferred-frontend-only",
+            _lane_deferred(_selected(frontend=True), "integration_lane"),
         ),
     ]
     return runs
@@ -739,3 +870,140 @@ def test_operator_preflight_binds_gate_to_current_canonical_attempt(monkeypatch,
             run()
     else:
         assert run()["attempt"] == 2
+
+
+def test_deferred_database_contracts_say_the_merge_queue_runs_them(tmp_path: Path) -> None:
+    passed, output = _verdict(_database_deferred(EVERYTHING), tmp_path)
+    assert passed, output
+    assert "They run in the merge queue" in output
+    assert (
+        "| Database contracts | deferred to the merge queue | no database input changed |" in output
+    )
+    # Negative control: a selected database lane prints no deferral.
+    passed, output = _verdict(replace(EVERYTHING, base_ref="dev"), tmp_path)
+    assert passed, output
+    assert "deferred to the merge queue" not in output
+
+
+def test_database_shards_defer_only_on_explicit_false_selection() -> None:
+    jobs = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    for shard in DATABASE_SHARDS:
+        assert "needs['preflight-gate'].outputs.database != 'false'" in jobs[shard]["if"]
+    for other in (
+        "protocol-check",
+        "protocol-check-two",
+        "protocol-check-three",
+        "mcp-package-check",
+        "integration-check",
+    ):
+        assert "outputs.database" not in jobs[other]["if"]
+    for shard in EXTRA_SHARDS:
+        assert "outputs.backend_tests != 'affected'" in jobs[shard]["if"]
+    for first in ("protocol-check", DATABASE_SHARDS[0]):
+        assert "backend_tests" not in jobs[first]["if"]
+    selector = next(step for step in jobs["paths"]["steps"] if step.get("id") == "backend-tests")
+    assert "github.event_name == 'pull_request' && github.base_ref == 'dev'" in selector["if"]
+    # A protected pull request takes the owner route and runs every backend test.
+    assert "steps.owner-route.outputs.owner_route == 'false'" in selector["if"]
+    assert jobs["paths"]["outputs"]["backend_tests"] == (
+        "${{ steps.backend-tests.outputs.backend_tests || 'all' }}"
+    )
+    assert jobs["preflight-gate"]["outputs"]["database"] == "${{ needs.paths.outputs.database }}"
+    # Outside a pull request, on the owner route, or when the selector did not
+    # answer, the lane runs.
+    assert jobs["paths"]["outputs"]["database"] == (
+        "${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && "
+        "(steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}"
+    )
+    record = next(
+        step
+        for step in jobs["ci-status"]["steps"]
+        if step.get("name") == "Record tested merge inputs"
+    )
+    expression = record["env"]["QUEUE_LANES_DEFERRED"]
+    assert expression.startswith("${{") and expression.endswith("}}")
+
+    def deferred(base_ref: str = "uat", **outputs: str) -> str:
+        text = re.sub(
+            r"needs\['preflight-gate'\]\.outputs\.(\w+)",
+            lambda match: repr(outputs.get(match.group(1), "")),
+            expression[3:-2].replace("github.base_ref", repr(base_ref)),
+        )
+        text = " ".join(text.split()).replace("&&", "and").replace("||", "or")
+        return eval(text, {"__builtins__": {}})  # noqa: S307 - the workflow's own expression
+
+    ran = {
+        "database": "true",
+        "backend_tests": "all",
+        "mcp_lane": "true",
+        "integration_lane": "true",
+    }
+    both = {"frontend": "true", "backend": "true", "document": "false", **ran}
+    web = {**both, "backend": "false"}
+    docs = {**web, "frontend": "false"}
+    # Complete: every selected lane ran, or nothing selected it.
+    assert deferred(**both) == "false"
+    assert deferred(**{**web, "database": "false", "mcp_lane": "false"}) == "false"
+    assert deferred(**{**docs, **dict.fromkeys(ran, "false")}) == "false"
+    # Incomplete or unknown: never queue proof.
+    for lane in ran:
+        for value in ("false", ""):
+            assert deferred(**{**both, lane: value}) == "true", (lane, value)
+    assert deferred(**{**web, "integration_lane": "false"}) == "true"
+    assert deferred() == "true"
+    # Frontend unit tests are narrowed on every pull request to dev.
+    assert deferred("dev", **both) == "true"
+    assert deferred("dev", **{**both, "frontend": ""}) == "true"
+    assert deferred("dev", **{**both, "frontend": "false"}) == "false"
+
+
+# iOS stays on GitHub in every mode: the macOS build and the Linux web export
+# it consumes as an artifact are never Cloud Build lanes.
+GITHUB_ONLY_LANES = frozenset({"ios-native-check", "ios-web-export"})
+CLOUD_BUILD_LANES = tuple(
+    lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES
+)
+
+
+def _on_cloud_build(run: Run, verdict: str = "success", lanes_job: str = "success") -> Run:
+    """The same run with its Linux lanes on Cloud Build: the GitHub jobs are skipped."""
+    lanes = {lane for lane in CLOUD_BUILD_LANES if run.results.get(lane) == "success"}
+    return replace(
+        run,
+        outputs={**run.outputs, "compute": "cloudbuild"},
+        results={
+            **run.results,
+            "cloudbuild-lanes": lanes_job,
+            **{lane: "skipped" for lane in lanes},
+        },
+        cloudbuild_outputs={lane: verdict for lane in lanes},
+    )
+
+
+def test_cloud_build_verdicts_stand_in_for_skipped_github_lanes(tmp_path):
+    passed, output = _verdict(_on_cloud_build(EVERYTHING), tmp_path)
+    assert passed, output
+    assert "web-core-check=success" in output
+
+
+@pytest.mark.parametrize("lanes_job", ["failure", "cancelled", "skipped"])
+def test_cloud_build_mode_fails_closed_when_cloud_build_lanes_did_not_succeed(tmp_path, lanes_job):
+    passed, output = _verdict(_on_cloud_build(EVERYTHING, lanes_job=lanes_job), tmp_path)
+    assert not passed, output
+    assert f"Cloud Build Lanes reported {lanes_job}" in output
+
+
+def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(tmp_path):
+    run = _on_cloud_build(EVERYTHING)
+    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, "protocol-check": "failure"})
+    passed, output = _verdict(run, tmp_path)
+    assert not passed, output
+    assert "protocol-check=failure" in output
+
+
+def test_github_mode_ignores_cloud_build_outputs(tmp_path):
+    """Without the switch, a stray Cloud Build verdict cannot turn a failed GitHub lane green."""
+    run = EVERYTHING.with_result("protocol-check", "failure")
+    run = replace(run, cloudbuild_outputs={"protocol-check": "success"})
+    passed, output = _verdict(run, tmp_path)
+    assert not passed, output

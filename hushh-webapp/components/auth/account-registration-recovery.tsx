@@ -41,7 +41,7 @@ export function registrationRecoveryCopy(recovery: AccountRegistrationRecovery, 
   }
   switch (recovery.state) {
     case "ready":
-      return { title: "Start fresh?", body: "Your previous account was deleted. You can create a new account with this sign-in. Deleted information stays deleted." };
+      return { title: "Welcome back", body: "Your old account is deleted. Start fresh and set up One like new." };
     case "fresh_identity_required":
       return { title: "Verify it’s you", body: "Verify your sign-in before creating a new account. Refreshing a session does not replace this check." };
     case "action_required":
@@ -80,7 +80,6 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [busy, setBusy] = useState(false);
-  const [acceptedDigest, setAcceptedDigest] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [uncertainReview, setUncertainReview] = useState<AccountRegistrationRecovery | null>(null);
   const [trace] = useState(() => startJourneyTrace("registration"));
@@ -96,8 +95,10 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
     && verification !== "here";
   const reason = recovery.state === "action_required" ? recovery.reason : null;
   const session = signInProvider === null ? "unknown" : SESSION_KINDS.has(signInProvider) ? signInProvider : "other";
+  // Refresh is offered only after an unconfirmed attempt; it is the one way to learn the outcome.
+  const needsCheck = Boolean(review) && uncertainReview === recovery;
   const controls = [...(review ? ["create_account"] : []), ...(recovery.state === "fresh_identity_required" ? providers.map(provider => provider.id) : []),
-    ...(recovery.state === "action_required" ? ["email_support"] : []), ...(review ? ["refresh"] : []), "sign_out"].join(",");
+    ...(recovery.state === "action_required" ? ["email_support"] : []), ...(needsCheck ? ["refresh"] : []), "sign_out"].join(",");
   // One line per distinct screen: which state the person sees and exactly which controls it offers.
   useEffect(() => {
     trace("shown", { state: recovery.state, reason, verification, session, controls: controls.split(",") });
@@ -106,7 +107,8 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
   async function operate(provider?: typeof PROVIDERS[number]["id"]) {
     const episode = snapshotAuthSessionGeneration();
     if (!episode || running.current) return;
-    if (!provider && (!review || acceptedDigest !== review.digest || uncertainReview === recovery)) return;
+    // The tap on "Start fresh" is the person's confirmation of exactly this review.
+    if (!provider && (!review || uncertainReview === recovery)) return;
     const isCurrent = () => mounted.current && isValidatedAuthSessionOwnerCurrent(episode)
       && current.current.user.uid === user.uid && current.current.recovery === recovery;
     running.current = true;
@@ -130,7 +132,6 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
         if (!isCurrent()) return;
         trace("create_response", { status: response.status, duration_ms: Math.round(performance.now() - started) });
         if (response.status === 409) {
-          setAcceptedDigest(null);
           setUncertainReview(null);
           onRetry();
           return;
@@ -151,7 +152,7 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
         ? error instanceof Error && error.message === "native_identity_unavailable"
           ? "Verify this sign-in in One on the web."
           : "We couldn’t verify your sign-in. Try again."
-        : "We couldn’t confirm the result. Refresh status before trying again.");
+        : "We couldn’t confirm that just now. Check again before starting fresh.");
     } finally {
       running.current = false;
       if (mounted.current) setBusy(false);
@@ -162,24 +163,19 @@ export function AccountRegistrationRecoveryPanel({ user, recovery, onRetry, onSi
     <section aria-labelledby="registration-recovery-title" className="w-full max-w-md rounded-3xl border border-border/70 bg-card p-7 shadow-sm" role="alert">
       <h1 id="registration-recovery-title" className="text-xl font-semibold tracking-tight text-foreground">{title}</h1>
       <p className="mt-3 text-sm leading-6 text-muted-foreground">{body}</p>
-      {recovery.state !== "action_required" && <RegistrationProgress recovery={signInElsewhere ? NEEDS_VERIFICATION : recovery} />}
-      {review && <label className="mt-5 flex items-start gap-3 text-sm leading-6 text-foreground">
-        <input type="checkbox" className="mt-1 size-4 shrink-0" disabled={busy} checked={acceptedDigest === review.digest}
-          onChange={event => setAcceptedDigest(event.target.checked ? review.digest : null)} />
-        <span>Create a new account. I’ll set up my vault, cloud and connections again.</span>
-      </label>}
+      {recovery.state !== "action_required" && recovery.state !== "ready" && <RegistrationProgress recovery={signInElsewhere ? NEEDS_VERIFICATION : recovery} />}
       {failure && <p className="mt-3 text-sm text-destructive" role="status">{failure}</p>}
       {/* Pending labels must not re-announce the whole alert. */}
       <div aria-live="off" className="mt-6 flex flex-col gap-3">
-        {review && <button className={PRIMARY} type="button" disabled={busy || acceptedDigest !== review.digest || uncertainReview === recovery}
-          onClick={() => void operate()}>{busy ? "Creating your account…" : "Create new account"}</button>}
+        {review && <button className={PRIMARY} type="button" disabled={busy || uncertainReview === recovery}
+          onClick={() => void operate()}>{busy ? "Starting…" : "Start fresh"}</button>}
         {recovery.state === "fresh_identity_required" && providers.map(provider => <button key={provider.id} className={PRIMARY}
           type="button" disabled={busy} onClick={() => void operate(provider.id)}>{busy ? "Verifying…" : provider.label}</button>)}
         {recovery.state === "action_required" && <a className={`${PRIMARY} flex items-center justify-center`}
           href={`mailto:${LEGAL_CONTACT_EMAIL}`}>Email {LEGAL_CONTACT_EMAIL}</a>}
-        {/* Only a review can change on refresh; every other state re-checks alone or needs another step. */}
-        {review && <button className={SECONDARY} type="button" disabled={busy || checking} onClick={refresh}>
-          {checking ? "Checking…" : "Refresh status"}</button>}
+        {/* Only an unconfirmed attempt needs a re-check; every other state re-checks alone or needs another step. */}
+        {needsCheck && <button className={SECONDARY} type="button" disabled={busy || checking} onClick={refresh}>
+          {checking ? "Checking…" : "Check again"}</button>}
         <button className={signInElsewhere ? PRIMARY : SECONDARY} type="button" onClick={onSignOut}>Sign out</button>
       </div>
     </section>

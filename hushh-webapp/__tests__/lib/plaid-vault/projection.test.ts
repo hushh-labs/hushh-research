@@ -7,9 +7,9 @@ import {
   recomputeDerived,
   removeConnection,
   toPortfolioData,
-} from "@/lib/kai/plaid-vault/projection";
-import { scanSummaryForLeaks, scorePlaidVaultQuality } from "@/lib/kai/plaid-vault/quality";
-import type { FinancialDomain, PlaidVaultSnapshot } from "@/lib/kai/plaid-vault/types";
+} from "@/lib/finance/plaid-vault/projection";
+import { scanSummaryForLeaks, scorePlaidVaultQuality } from "@/lib/finance/plaid-vault/quality";
+import type { FinancialDomain, PlaidVaultSnapshot } from "@/lib/finance/plaid-vault/types";
 import { resolvePkmMemoryLevel, type PkmMemoryLevelView } from "@/lib/pkm/pkm-memory-level";
 import {
   shouldSkipPkmAgentContextKey,

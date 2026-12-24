@@ -5,7 +5,7 @@ import { AgentVoiceWaveform } from "@/components/agent/agent-voice-waveform";
 
 const reducedMotionMock = vi.hoisted(() => ({ value: false }));
 
-vi.mock("@/lib/morphy-ux/gsap", () => ({
+vi.mock("@hushh/morphy/ui/gsap", () => ({
   prefersReducedMotion: () => reducedMotionMock.value,
 }));
 

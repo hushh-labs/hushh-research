@@ -22,16 +22,16 @@ describe("top shell contextual tabs", () => {
 
   it("keeps Finance tabs below its route-owned header", () => {
     expect(TOP_SHELL_TAB_REGISTRY.finance.tabs.map(({ label }) => label)).toEqual(["Market", "Portfolio", "Stocks"]);
-    expect(TOP_SHELL_TAB_REGISTRY.finance.tabs[2].href).toBe("/one/kai?tab=analysis");
-    expect(resolveTopShellTabSet("/one/kai")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai?tab=analysis")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai/?tab=portfolio")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai/portfolio/holdings")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai/portfolio/allocation")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai/portfolio/performance")).toBeNull();
-    expect(resolveTopShellTabSet("/one/kai/portfolio/sources")).toBeNull();
+    expect(TOP_SHELL_TAB_REGISTRY.finance.tabs[2].href).toBe("/one/finance?tab=analysis");
+    expect(resolveTopShellTabSet("/one/finance")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance?tab=analysis")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance/?tab=portfolio")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance/portfolio/holdings")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance/portfolio/allocation")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance/portfolio/performance")).toBeNull();
+    expect(resolveTopShellTabSet("/one/finance/portfolio/sources")).toBeNull();
     expect(
-      resolveTopShellRouteProfile("/one/kai/?tab=analysis").model,
+      resolveTopShellRouteProfile("/one/finance/?tab=analysis").model,
     ).toMatchObject({
       mode: "bar",
     });

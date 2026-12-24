@@ -125,7 +125,7 @@ const BUILT_IN_CONNECTOR_TITLES: Record<string, string> = {
   gmail: "Gmail",
   google_drive: "Google Drive",
   drive: "Google Drive",
-  calendar: "Calendar",
+  calendar: "Google Calendar",
   contacts: "Google Contacts",
   plaid: "Plaid",
   stripe: "Stripe",
@@ -515,7 +515,10 @@ export function resolveProfileRouteState(
   if (normalizedPath === ROUTES.PROFILE_PREFERENCES) {
     return { panel: "preferences", detail: null };
   }
-  if (normalizedPath === ROUTES.PROFILE_PREFERENCES_KAI) {
+  if (
+    normalizedPath === ROUTES.PROFILE_PREFERENCES_FINANCE ||
+    normalizedPath === ROUTES.LEGACY_PROFILE_PREFERENCES_KAI
+  ) {
     return { panel: "preferences", detail: "kai-preferences" };
   }
   if (normalizedPath === ROUTES.PROFILE_PREFERENCES_GEMINI) {

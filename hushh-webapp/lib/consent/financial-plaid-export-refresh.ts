@@ -1,7 +1,7 @@
 import {
   hasVaultConnections,
   refreshVaultConnections,
-} from "@/lib/kai/plaid-vault/vault-sync";
+} from "@/lib/finance/plaid-vault/vault-sync";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 
 export class PlaidExportRefreshError extends Error {

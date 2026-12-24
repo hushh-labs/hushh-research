@@ -80,11 +80,13 @@ describe("PublicLocationViewPageClient", () => {
     );
 
     const map = await screen.findByTitle("Live location map");
+    expect(map).toHaveAttribute("data-viewport-reset-key", "0");
     fireEvent.click(
       screen.getByRole("button", { name: "Recenter live location map" }),
     );
 
-    expect(screen.getByTitle("Live location map")).not.toBe(map);
+    expect(screen.getByTitle("Live location map")).toBe(map);
+    expect(map).toHaveAttribute("data-viewport-reset-key", "1");
     expect(mocks.resolvePublicInvite).toHaveBeenCalledTimes(1);
     expect(screen.queryByPlaceholderText("Your name")).toBeNull();
     expect(screen.queryByPlaceholderText("Phone number")).toBeNull();
@@ -208,7 +210,9 @@ describe("PublicLocationViewPageClient", () => {
 
     expect(mocks.resolvePublicInvite.mock.calls.length).toBeGreaterThan(1);
     expect(
-      screen.getByTitle("Live location map").getAttribute("src") || "",
+      screen.getByTitle("Live location map").getAttribute("data-map-query") ||
+        screen.getByTitle("Live location map").getAttribute("src") ||
+        "",
     ).toContain("25.144100");
   });
 

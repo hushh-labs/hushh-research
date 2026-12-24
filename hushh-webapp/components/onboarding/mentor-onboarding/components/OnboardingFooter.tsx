@@ -1,4 +1,4 @@
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { STORIES } from "../content";
 import { Icon } from "./Icons";
 

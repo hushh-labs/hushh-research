@@ -133,9 +133,10 @@
     ],
     "portfolio_viewed": [],
     "profile_picks_loaded": [],
+    "puppy_setup_completed": [],
     "recommendation_viewed": [],
     "ria_activation_completed": []
   },
-  "sourceDigest": "ba6ff15b6f7e524a574a514a165d2ed68b25c2a6ec58dada21b7e27c86ffcc60",
+  "sourceDigest": "5cadba997526074f468421361bda4bf82e65a9b6391f345a3556628b78cbab4c",
   "version": 1
 }

@@ -11,7 +11,7 @@ import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CONSENT_ACTION_COMPLETE_EVENT } from "@/lib/consent/consent-events";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import {
   BodyText,
@@ -516,7 +516,7 @@ function UnlockedDriveQueryCard({
             {name ? `${name} gets` : "They get"} Viewer access. Google emails new access links.
             You can remove access anytime.
           </HelperText>
-          <Button data-consent-role="primary-action"
+          <Button data-consent-role="primary-action" data-one-type-role="action"
             size="prominent"
             disabled={phase !== "idle" || selectedRefs.length === 0}
             onClick={shareFiles}
@@ -543,7 +543,7 @@ function UnlockedDriveQueryCard({
           </HelperText>
           <FlowActionGroup
             primary={
-              <Button data-consent-role="primary-action"
+              <Button data-consent-role="primary-action" data-one-type-role="action"
                 size="prominent"
                 disabled={!canDecide}
                 onClick={() => decide("allow")}

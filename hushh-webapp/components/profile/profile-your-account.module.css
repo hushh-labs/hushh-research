@@ -44,6 +44,8 @@
     margin: 0 !important;
     padding: 4px 0 20px;
     font-family: var(--font-app-body);
+    max-width: 100%;
+    overflow-x: hidden;
   }
 
   :is(:global(.profile-pane-scroll-root)
@@ -202,6 +204,8 @@
     letter-spacing: 0 !important;
     line-height: 1.3 !important;
     margin-top: 3px !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   :is(:global(.profile-pane-scroll-root)
@@ -274,9 +278,12 @@
   }
 
   .paneEditor {
-    padding: 10px 12px 10px 53px !important;
+    padding: 10px 12px !important;
     border-top: 1px solid var(--account-hair);
     background: color-mix(in srgb, var(--account-card) 50%, transparent);
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: hidden;
   }
 
   .paneEditor :global([data-testid="display-name-editor"]) {
@@ -325,6 +332,12 @@
     padding: 0 16px !important;
     font-size: 12px !important;
     line-height: 16px !important;
+  }
+
+  @media (max-width: 639px), (pointer: coarse) {
+    .paneEditor :global([data-display-name-actions] > button) {
+      min-height: 44px !important;
+    }
   }
 
   /* These management panes reuse the account rows above. Supporting copy,

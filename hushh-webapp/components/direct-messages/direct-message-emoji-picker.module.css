@@ -44,7 +44,7 @@
 .content {
   --emoji-picker-columns: 9;
   position: relative;
-  z-index: var(--z-popover, 420);
+  z-index: var(--z-transient, 10100);
   isolation: isolate;
   display: flex;
   flex-direction: column;
@@ -53,8 +53,8 @@
   padding: 0.625rem;
   border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
   border-radius: 1.125rem;
-  background: var(--popover);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  background: var(--app-card-surface-default-solid, var(--popover));
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
   overflow: hidden;
 }
 
@@ -180,7 +180,7 @@
   margin: 0;
   padding: 1.25rem 0.5rem;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   text-align: center;
 }
@@ -204,4 +204,4 @@
   }
 }
 
-.more { grid-column: 1 / -1; min-height: 44px; color: var(--app-accent); font-size: 0.875rem; }
+.more { grid-column: 1 / -1; min-height: 44px; color: var(--app-accent); font-size: var(--one-type-caption-size); }

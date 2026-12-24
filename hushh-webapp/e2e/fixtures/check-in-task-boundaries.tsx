@@ -27,8 +27,16 @@ export const trackOneLocationJourneyAction = noop;
 export const trackReviewHandoffOpened = noop;
 export const trackVisitRated = noop;
 export const readLastKnownFix = async () => null;
+export const readLocationGrant = () => null;
+export const LAST_KNOWN_FIX_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const rememberLastKnownFix = noop;
 export const rememberLocationGrant = noop;
+export const forgetLocationMemory = noop;
+export function defaultLabelForCategory(category: "home" | "work" | "other"): string {
+  if (category === "home") return "Home";
+  if (category === "work") return "Work";
+  return "Other";
+}
 export const loadSavedLocations = async () => [];
 export const addSavedLocation = noop;
 export const findDuplicateSavedLocation = () => null;

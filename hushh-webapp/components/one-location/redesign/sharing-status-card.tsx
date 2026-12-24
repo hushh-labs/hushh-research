@@ -16,7 +16,7 @@ import { Clock, Loader2, Lock, Navigation } from "@/components/icons";
 import { LiveMap } from "@/components/one-location/live-map";
 import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 

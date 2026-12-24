@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
 import { NetWorthScoreCard } from "@/components/profile/net-worth-score-card";
-import { computePlaidNwsV1, type NwsAccount } from "@/lib/kai/plaid-vault/nws-score";
+import { computePlaidNwsV1, type NwsAccount } from "@/lib/finance/plaid-vault/nws-score";
 
 it("opens the unlinked score detail without starting a bank connection", () => {
   const connect = vi.fn();

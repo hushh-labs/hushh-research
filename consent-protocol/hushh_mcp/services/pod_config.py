@@ -18,6 +18,7 @@ compatibility) and refused on write (a typo must not silently do nothing).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -55,6 +56,8 @@ class PodConfig:
     background_prep_contacts: bool = True
     background_prep_mcp: bool = True
     background_daily_wake_cap: int = 24
+    # The owner's text model from the served catalog. Empty follows the deployment default.
+    text_model: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -103,6 +106,14 @@ def _coerce(name: str, value: Any) -> Any:
         if isinstance(value, bool):
             return value
         raise PodConfigError(f"{name} must be true or false")
+    if name == "text_model":
+        from hushh_mcp.runtime_providers.model_catalog import (  # noqa: PLC0415
+            is_selectable_text_model,
+        )
+
+        if value == "" or (isinstance(value, str) and is_selectable_text_model(value)):
+            return value.strip()
+        raise PodConfigError("text_model is not one of the offered models")
     if isinstance(default, int):
         if isinstance(value, bool) or not isinstance(value, int):
             raise PodConfigError(f"{name} must be an integer")
@@ -161,6 +172,36 @@ def config_from_records(records: Any, *, hushh_id: str) -> PodConfig:
 _LOG_CONFIG_CACHE: weakref.WeakKeyDictionary[Any, dict[str, tuple[Any, PodConfig]]] = (
     weakref.WeakKeyDictionary()
 )
+# Settings routes open a fresh log object per request, so a cache on the object
+# alone is always cold and every save rereads the owner's whole history. This
+# one is keyed by where the sealed log lives. It is never trusted by itself:
+# ``fold_since`` checks the cursor against the live chain and the erasure fence.
+_LOCATION_CONFIG_CACHE: dict[tuple[str, str], tuple[Any, PodConfig]] = {}
+
+
+def _location_key(log: Any, hushh_id: str) -> Optional[tuple[str, str]]:
+    """Name one owner's durable log, or ``None`` when its store has no location."""
+    from hushh_mcp.services.pod_memory_replay import _location  # noqa: PLC0415
+
+    if getattr(log, "_store", None) is None:
+        return None
+    location = _location(log)
+    return (hushh_id, json.dumps(location, sort_keys=True)) if location is not None else None
+
+
+async def _recovered_config(log: Any, *, hushh_id: str) -> tuple[Any, PodConfig]:
+    """Start from the verified startup projection instead of the whole history."""
+    from hushh_mcp.services.pod_recovery_projection import (  # noqa: PLC0415
+        replay_owner_records_with_cursor,
+    )
+
+    recovered = await replay_owner_records_with_cursor(log)
+    if recovered is None:
+        return None, _DEFAULT
+    records, cursor = recovered
+    if cursor is None:
+        return None, _DEFAULT
+    return cursor, config_from_records(records, hushh_id=hushh_id)
 
 
 async def resolve_pod_config(log: Any, *, hushh_id: str) -> PodConfig:
@@ -187,6 +228,11 @@ async def resolve_pod_config(log: Any, *, hushh_id: str) -> PodConfig:
         cached_cursor, base_config = (
             by_owner.get(hushh_id, (None, _DEFAULT)) if by_owner is not None else (None, _DEFAULT)
         )
+        location_key = _location_key(log, hushh_id)
+        if cached_cursor is None and location_key is not None:
+            cached_cursor, base_config = _LOCATION_CONFIG_CACHE.get(location_key, (None, _DEFAULT))
+            if cached_cursor is None:
+                cached_cursor, base_config = await _recovered_config(log, hushh_id=hushh_id)
         newest_stored: Optional[Mapping[str, Any]] = None
         skipped_foreign = 0
 
@@ -211,6 +257,8 @@ async def resolve_pod_config(log: Any, *, hushh_id: str) -> PodConfig:
             _LOG_CONFIG_CACHE.setdefault(log, {})[hushh_id] = (next_cursor, resolved)
         except TypeError:
             pass
+        if location_key is not None and next_cursor is not None:
+            _LOCATION_CONFIG_CACHE[location_key] = (next_cursor, resolved)
         return resolved
 
     return config_from_records(await log.replay(), hushh_id=hushh_id)

@@ -3,22 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Search } from "@/components/icons";
-import { FinanceSharingHistoryAction } from "@/components/kai/sharing/finance-sharing-history-action";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { FinanceSharingHistoryAction } from "@/components/finance/sharing/finance-sharing-history-action";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
-import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 const FinanceShareFlow = dynamic(() =>
-  import("@/components/kai/sharing/finance-share-flow").then(module => module.FinanceShareFlow),
+  import("@/components/finance/sharing/finance-share-flow").then(module => module.FinanceShareFlow),
 );
 const AdvisorRequestFlow = dynamic(() =>
-  import("@/components/kai/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
+  import("@/components/finance/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
 );
 const AdvisorWorkspace = dynamic(() =>
-  import("@/components/kai/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
+  import("@/components/finance/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
 );
 
 export function FinanceShareProposal({ audience }: { audience: "connection" | "verified_advisor" | "received" }) {

@@ -145,6 +145,7 @@ def _owner_and_refund(
     if current.get("viewer_is_owner") is True and row.get("event_type") in {
         "document_share_request",
         "document_share_outcome",
+        "document_share_files_sent",
     }:
         status = current.get("owner_payout_status")
         if isinstance(status, str):

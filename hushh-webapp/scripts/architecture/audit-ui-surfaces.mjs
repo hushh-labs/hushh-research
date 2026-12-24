@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const scanRoots = [
   path.join(repoRoot, "components/app-ui"),
-  path.join(repoRoot, "lib/morphy-ux"),
+  path.join(repoRoot, "packages/morphy/src"),
 ];
 const filePattern = /\.(ts|tsx)$/;
 
@@ -36,6 +36,7 @@ const allFiles = [
   ...listFiles(path.join(repoRoot, "components")),
   ...listFiles(path.join(repoRoot, "lib")),
   ...listFiles(path.join(repoRoot, "app")),
+  ...listFiles(path.join(repoRoot, "packages")),
   ...listFiles(path.join(repoRoot, "__tests__")),
 ];
 
@@ -48,7 +49,9 @@ for (const root of scanRoots) {
       .replace(/^hushh-webapp\//, "")
       .replace(/\.(ts|tsx)$/, "")
       .replace(/\/index$/, "");
-    const aliasPath = `@/${importPath}`;
+    const aliasPath = importPath.startsWith("packages/morphy/src")
+      ? importPath.replace(/^packages\/morphy\/src/, "@hushh/morphy")
+      : `@/${importPath}`;
     let referenceCount = 0;
 
     for (const file of allFiles) {

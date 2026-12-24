@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { SecureResourceCacheService } from "./secure-resource-cache-service";
+import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { ApiService } from "./api-service";
 import { DurableResourceError } from "./durable-resource-error";
 import type { PrivateReceiptMailbox } from "./gmail-receipts-service";
@@ -28,14 +29,28 @@ async function request(
 ) {
   const current = receiptStoreGuard(session);
   if (!current()) throw new DurableResourceError("authority_changed", "authority", "Mail session changed.");
-  const response = await ApiService.ownerPodRequest(
-    `connectors/gmail/accounts/${mailbox.accountId}/state/${kind}/${operation}`,
-    {
-      method: "POST", cache: "no-store", signal: session.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, credential_id: mailbox.credentialId }),
+  const response = await sendWhileAgentWakes(
+    () => {
+      if (!current()) {
+        return Promise.reject(
+          new DurableResourceError("authority_changed", "authority", "Mail session changed."),
+        );
+      }
+      return ApiService.ownerPodRequest(
+        `connectors/gmail/accounts/${mailbox.accountId}/state/${kind}/${operation}`,
+        {
+          method: "POST", cache: "no-store", signal: session.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, credential_id: mailbox.credentialId }),
+        },
+        false, undefined, undefined, current,
+      );
     },
-    false, undefined, undefined, current,
+    {
+      onWaking: () => undefined,
+      isOwnerAgent: async () => true,
+      signal: session.signal,
+    },
   );
   if (response.status === 409) {
     const code = (await response.json().catch(() => null))?.detail?.code;

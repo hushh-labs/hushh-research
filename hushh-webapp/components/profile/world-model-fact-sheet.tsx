@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { SettingsDetailPanel } from "@/components/profile/settings-ui";
 import { HelperText, RowDescription, SectionLabel } from "@/components/app-ui/typography";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import type { PwmClaim, PwmTopic } from "@/lib/services/world-model-decision-service";
 import type { ProfileReport } from "@/lib/services/profile-research-service";

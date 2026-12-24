@@ -13,9 +13,9 @@ import { ExternalLink, Star } from "@/components/icons";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { NearbyEvidencePanel } from "@/components/ria/nearby/nearby-evidence-panel";
 import { NearbyScoreExplainer } from "@/components/ria/nearby/nearby-score-explainer";
-import { Button } from "@/lib/morphy-ux/button";
-import { AvatarBubble, StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
-import { EYEBROW, MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { Button } from "@hushh/morphy/ui/button";
+import { AvatarBubble, StatusPill } from "@hushh/morphy/ui/surface-primitives";
+import { EYEBROW, MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import {
   associationCategoryLabel,
   factTypeLabel,
@@ -79,7 +79,7 @@ export function NearbyRecordSheet({
         </Button>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div data-one-type-scale="16-14-12" className="flex flex-col gap-4">
         <div className={cn(SUBCARD_SURFACE, "flex items-baseline gap-4 p-4")}>
           <span className="type-display tabular-nums">
             {formatScore(record.nearbyRankScore)}

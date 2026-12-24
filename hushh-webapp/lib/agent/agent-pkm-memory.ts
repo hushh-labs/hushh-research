@@ -43,7 +43,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { peekLiveMirror } from "@/lib/pkm/memory-refresh";
-import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
+import { summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
 import {
   appendLiveMirrorPacket,
   buildLiveMirrorFactsPacket,

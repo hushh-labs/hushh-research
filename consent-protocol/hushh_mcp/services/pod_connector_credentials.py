@@ -22,7 +22,8 @@ import os
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, ParamSpec, TypeVar
+from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
@@ -51,7 +52,7 @@ STATUS_CONNECTED = "connected"
 STATUS_NEEDS_REAUTH = "needs_reauth"
 STATUS_ABSENT = "absent"
 HUB_BRIDGED_PROFILE = "hub_bridged"
-_HUB_GRANT_TTL_S = 15.0
+_HUB_GRANT_TTL_S = 0.0
 _HUB_GRANT_CACHE: dict[str, tuple[Optional["ConnectorCredential"], float]] = {}
 _APPEND_ATTEMPTS = 3
 
@@ -84,6 +85,12 @@ class ConnectorCredential:
     mcp: Optional[dict[str, Any]] = field(default=None, repr=False)
     account_id: str = ""
     account_email: str = field(default="", repr=False)
+    gmail_mailbox_lineage: str = ""
+
+    @property
+    def gmail_mailbox_id(self) -> str:
+        """Stable identity within a Gmail connection, independent of its current OAuth grant."""
+        return self.gmail_mailbox_lineage or self.credential_id
 
 
 def _now_ms() -> int:
@@ -113,6 +120,7 @@ def _from_payload(payload: Mapping[str, Any]) -> Optional[ConnectorCredential]:
             mcp=dict(payload["mcp"]) if isinstance(payload.get("mcp"), Mapping) else None,
             account_id=str(payload.get("accountId") or ""),
             account_email=str(payload.get("accountEmail") or ""),
+            gmail_mailbox_lineage=str(payload.get("gmailMailboxLineage") or ""),
         )
     except (KeyError, TypeError, ValueError):
         logger.warning("pod_connector_credentials.stored_record_ignored")
@@ -125,6 +133,18 @@ def credentials_from_records(
     """(newest credential per connector, newest ``issuedAtMs`` per connector)."""
     current: dict[str, ConnectorCredential] = {}
     floors: dict[str, int] = {}
+    _apply_credential_records(current, floors, records, hushh_id=hushh_id)
+    return current, floors
+
+
+def _apply_credential_records(
+    current: dict[str, ConnectorCredential],
+    floors: dict[str, int],
+    records: Any,
+    *,
+    hushh_id: str,
+) -> None:
+    """Advance ``current`` and ``floors`` in place over ``records``, oldest first."""
     for record in records or []:
         kind = str((record or {}).get("kind") or "")
         if kind not in CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS:
@@ -147,7 +167,29 @@ def credentials_from_records(
             current.pop(key, None)
         else:
             current[key] = credential
-    return current, floors
+
+
+_CredentialState = tuple[dict[str, ConnectorCredential], dict[str, int]]
+
+
+async def _folded_credentials(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
+    """Credentials folded incrementally from the log; same result as a full replay."""
+    from hushh_mcp.services.pod_log_fold import fold_kinds
+
+    def _reduce(state: _CredentialState, batch: Any) -> _CredentialState:
+        current, floors = dict(state[0]), dict(state[1])
+        _apply_credential_records(current, floors, batch, hushh_id=hushh_id)
+        return current, floors
+
+    (current, floors), last_seq = await fold_kinds(
+        log,
+        kinds=CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS,
+        key=("connector_credentials", hushh_id),
+        initial=({}, {}),
+        reducer=_reduce,
+    )
+    # Callers may edit what they receive; the cached state stays untouched.
+    return dict(current), dict(floors), last_seq
 
 
 async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
@@ -161,16 +203,15 @@ async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
         log, authority_log, hushh_id
     )
     recovered = await replay_owner_records_with_cursor(log) if shared else None
-    if recovered is not None:
-        records, cursor = recovered
-        # Unrelated commits advance the CAS head even when no records were retained.
-        last_seq = cursor.seq if cursor else 0
-    else:
-        records = await log.replay()
+    if recovered is None:
+        folded = await _folded_credentials(log, hushh_id=hushh_id)
         if shared:
-            # The projection budget can force a long full replay after its lease check.
+            # The projection budget can force a long history fold after its lease check.
             await authority.require_held()
-        last_seq = int(records[-1]["seq"]) if records else 0
+        return folded
+    records, cursor = recovered
+    # Unrelated commits advance the CAS head even when no records were retained.
+    last_seq = cursor.seq if cursor else 0
     current, floors = credentials_from_records(records, hushh_id=hushh_id)
     return current, floors, last_seq
 
@@ -240,6 +281,11 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
         "mcp": credential.mcp,
         "accountId": credential.account_id,
         "accountEmail": credential.account_email,
+        **(
+            {"gmailMailboxLineage": credential.gmail_mailbox_lineage}
+            if credential.gmail_mailbox_lineage
+            else {}
+        ),
         "generation": credential.generation,
         "status": credential.status,
         "connectedAtMs": credential.connected_at_ms,
@@ -292,6 +338,14 @@ async def record_connector_credential(
                     public_account_id(existing), opened.connector_id
                 ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
+        gmail_mailbox_lineage = ""
+        if opened.connector_id == "gmail":
+            # Only the verified same-subject credential in this slot can carry the lineage.
+            if previous and account_subject and previous.account_subject == account_subject:
+                gmail_mailbox_lineage = previous.gmail_mailbox_id
+            else:
+                # A new or explicitly disconnected mailbox has no connection to earlier references.
+                gmail_mailbox_lineage = f"mailbox-{uuid4().hex}"
         credential = ConnectorCredential(
             credential_id=opened.credential_id,
             connector_id=opened.connector_id,
@@ -309,6 +363,7 @@ async def record_connector_credential(
             mcp=opened.mcp,
             account_id=account_id,
             account_email=account_email,
+            gmail_mailbox_lineage=gmail_mailbox_lineage,
         )
         return (
             ACCOUNT_RECORD_KIND if credential.account_id else RECORD_KIND,
@@ -412,25 +467,21 @@ _LOAD_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKe
 
 
 def _refresh_active(*, connector: str, credential: Optional[ConnectorCredential]) -> None:
-    global _ACTIVE_VERSION
+    global _ACTIVE, _ACTIVE_VERSION, _KNOWN_CONNECTORS
     _ACTIVE_VERSION += 1
-    _KNOWN_CONNECTORS.add(connector)
-    if credential is None:
-        _ACTIVE.pop(connector, None)
-    else:
-        _ACTIVE[connector] = credential
+    _KNOWN_CONNECTORS = _KNOWN_CONNECTORS | {connector}
+    # Replace, never edit in place: ``read_login`` may be reading from a worker thread.
+    remaining = {name: held for name, held in _ACTIVE.items() if name != connector}
+    _ACTIVE = remaining if credential is None else {**_ACTIVE, connector: credential}
 
 
 def set_active_connector_credentials(
     credentials: Mapping[str, ConnectorCredential], *, known_connector_ids: Iterable[str] = ()
 ) -> None:
-    global _ACTIVE_VERSION, _LOAD_FAILED
+    global _ACTIVE, _ACTIVE_VERSION, _KNOWN_CONNECTORS, _LOAD_FAILED
     _ACTIVE_VERSION += 1
-    _ACTIVE.clear()
-    _ACTIVE.update(credentials)
-    _KNOWN_CONNECTORS.clear()
-    _KNOWN_CONNECTORS.update(credentials)
-    _KNOWN_CONNECTORS.update(known_connector_ids)
+    _ACTIVE = dict(credentials)
+    _KNOWN_CONNECTORS = {*credentials, *known_connector_ids}
     _LOAD_FAILED = False
 
 
@@ -449,28 +500,49 @@ def clear_hub_bridged_credential_cache(
         _HUB_GRANT_CACHE.pop(key, None)
 
 
-def _hub_bridged_credential(
-    connector_id: str, *, account_id: str = ""
-) -> Optional[ConnectorCredential]:
-    if connector_id not in {"calendar", "gmail", "drive"}:
-        return None
-    from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-        PodHubClient,
-        PodHubUnavailable,
-        hub_base_url,
-    )
+def _hub_bridge_active() -> bool:
+    """Whether a login this agent does not hold is looked up at the hub."""
+    from hushh_mcp.services.pod_hub_client import hub_base_url  # noqa: PLC0415
     from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
         hosted_ace_runtime,
         owner_cloud_agent,
     )
 
-    if not hosted_ace_runtime() or owner_cloud_agent() or not hub_base_url():
+    return bool(hosted_ace_runtime() and not owner_cloud_agent() and hub_base_url())
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+async def read_login(read: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
+    """Run a login read without holding the agent's loop.
+
+    A hub-bridged login is looked up on every read so a revocation applies at once,
+    and that lookup is a blocking request of up to ten seconds. Async callers must
+    come through here: one slow lookup on the loop stalls every stream and the lease.
+    """
+    if not _hub_bridge_active():
+        return read(*args, **kwargs)
+    return await asyncio.to_thread(read, *args, **kwargs)
+
+
+def _hub_bridged_credential(
+    connector_id: str, *, account_id: str = ""
+) -> Optional[ConnectorCredential]:
+    if connector_id not in {"calendar", "gmail", "drive"} or not _hub_bridge_active():
         return None
+    from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
+        PodHubClient,
+        PodHubUnavailable,
+    )
+
     slot = credential_key(connector_id, account_id)
     now = time.monotonic()
-    cached = _HUB_GRANT_CACHE.get(slot)
-    if cached is not None and cached[1] > now:
-        return cached[0]
+    if _HUB_GRANT_TTL_S > 0.0:
+        cached = _HUB_GRANT_CACHE.get(slot)
+        if cached is not None and cached[1] > now:
+            return cached[0]
     try:
         body = PodHubClient().broker_google_connector_token(
             service=connector_id,
@@ -481,7 +553,10 @@ def _hub_bridged_credential(
         raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
-        _HUB_GRANT_CACHE[slot] = (None, now + 5.0)
+        if _HUB_GRANT_TTL_S > 0.0:
+            _HUB_GRANT_CACHE[slot] = (None, now + min(5.0, _HUB_GRANT_TTL_S))
+        else:
+            _HUB_GRANT_CACHE.pop(slot, None)
         return None
     bridged = ConnectorCredential(
         credential_id=str(body.get("credentialId") or f"hub-{connector_id}"),
@@ -499,7 +574,10 @@ def _hub_bridged_credential(
         account_id=account_id or "",
         account_email=str(body.get("accountEmail") or ""),
     )
-    _HUB_GRANT_CACHE[slot] = (bridged, now + _HUB_GRANT_TTL_S)
+    if _HUB_GRANT_TTL_S > 0.0:
+        _HUB_GRANT_CACHE[slot] = (bridged, now + _HUB_GRANT_TTL_S)
+    else:
+        _HUB_GRANT_CACHE.pop(slot, None)
     return bridged
 
 
@@ -509,24 +587,28 @@ def active_connector_credential(
     """The login a connector uses now, or None. Raises when the logins could not be read."""
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
+    active = _ACTIVE
     normalized_account = "" if account_id == "default" else account_id
-    local = _ACTIVE.get(credential_key(connector_id, normalized_account))
+    local = active.get(credential_key(connector_id, normalized_account))
     if normalized_account:
         if local is None:
-            local = find_account(_ACTIVE, normalized_account, connector_id)
+            local = find_account(active, normalized_account, connector_id)
         if local is not None:
             return local
         return _hub_bridged_credential(connector_id, account_id=normalized_account)
-    if local is not None and local.status == STATUS_CONNECTED:
+    if local is not None and effective_credential_status(local) == STATUS_CONNECTED:
         return local
     extras = [
         item
-        for key, item in _ACTIVE.items()
+        for key, item in active.items()
         if item.connector_id == connector_id and key != connector_id
     ]
     if connector_id == "calendar" and extras:
         return local
-    connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
+    connected_extra = next(
+        (item for item in extras if effective_credential_status(item) == STATUS_CONNECTED),
+        None,
+    )
     if connected_extra is not None:
         return connected_extra
     if local is not None:
@@ -541,10 +623,11 @@ def connector_account_credentials(
 ) -> tuple[ConnectorCredential, ...]:
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    primary = _ACTIVE.get(connector_id)
+    active = _ACTIVE
+    primary = active.get(connector_id)
     extras = [
         item
-        for key, item in _ACTIVE.items()
+        for key, item in active.items()
         if item.connector_id == connector_id and key != connector_id
     ]
     ordered = ([primary] if primary is not None else []) + extras
@@ -597,6 +680,54 @@ def known_connector_ids() -> tuple[str, ...]:
     return tuple(_KNOWN_CONNECTORS)
 
 
+def _validate_google_client_configuration(credential: ConnectorCredential) -> bool:
+    from hushh_mcp.services import pod_google_oauth as google  # noqa: PLC0415
+
+    return google.client_matches_active_configuration(
+        credential.client_profile, credential.client_id
+    )
+
+
+_PROVIDER_CLIENT_VALIDATORS: dict[str, Callable[[ConnectorCredential], bool]] = {
+    "google": _validate_google_client_configuration,
+}
+
+
+def register_provider_client_validator(
+    provider: str, validator: Callable[[ConnectorCredential], bool]
+) -> None:
+    """Register an active OAuth client-configuration validator for a connector provider."""
+    normalized = str(provider or "").strip().lower()
+    if not normalized:
+        raise ValueError("provider name is required")
+    _PROVIDER_CLIENT_VALIDATORS[normalized] = validator
+
+
+def effective_credential_status(credential: Optional[ConnectorCredential]) -> str:
+    """Project live usability across any provider without mutating sealed records when env is unset."""
+    if credential is None:
+        return STATUS_ABSENT
+    status = getattr(credential, "status", STATUS_ABSENT)
+    if status != STATUS_CONNECTED:
+        return status
+    profile = getattr(credential, "client_profile", None)
+    if profile is None or profile == HUB_BRIDGED_PROFILE:
+        return STATUS_CONNECTED
+    if not getattr(credential, "refresh_token", None):
+        return STATUS_NEEDS_REAUTH
+    client_id = getattr(credential, "client_id", "")
+    provider = str(getattr(credential, "provider", "") or "google").strip().lower()
+    if profile == "owner_client":
+        owner = _ACTIVE.get(f"{provider}_owner_client")
+        if owner is None or owner.client_id != client_id or not owner.client_secret:
+            return STATUS_NEEDS_REAUTH
+        return STATUS_CONNECTED
+    validator = _PROVIDER_CLIENT_VALIDATORS.get(provider)
+    if validator is not None and not validator(credential):
+        return STATUS_NEEDS_REAUTH
+    return STATUS_CONNECTED
+
+
 def connector_states() -> Optional[dict[str, str]]:
     """``connected|needs_reauth|absent`` per Google connector; None while unreadable."""
     if _LOAD_FAILED:
@@ -604,9 +735,10 @@ def connector_states() -> Optional[dict[str, str]]:
     result: dict[str, str] = {}
     for name in GOOGLE_CONNECTORS:
         accounts = connector_account_credentials(name)
-        if any(item.status == STATUS_CONNECTED for item in accounts):
+        statuses = [effective_credential_status(item) for item in accounts]
+        if any(status == STATUS_CONNECTED for status in statuses):
             result[name] = STATUS_CONNECTED
-        elif any(item.status == STATUS_NEEDS_REAUTH for item in accounts):
+        elif any(status == STATUS_NEEDS_REAUTH for status in statuses):
             result[name] = STATUS_NEEDS_REAUTH
         else:
             result[name] = STATUS_ABSENT
@@ -625,7 +757,7 @@ def connector_permissions(
     capabilities = {"read": False, "manage": False}
     if (
         credential is not None
-        and credential.status == STATUS_CONNECTED
+        and effective_credential_status(credential) == STATUS_CONNECTED
         and (credential.refresh_token or credential.client_profile == HUB_BRIDGED_PROFILE)
     ):
         for level in capabilities:
@@ -719,5 +851,6 @@ __all__ = [
     "load_connector_credentials",
     "read_connector_credentials",
     "record_connector_credential",
+    "register_provider_client_validator",
     "set_active_connector_credentials",
 ]

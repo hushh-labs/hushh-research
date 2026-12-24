@@ -280,6 +280,17 @@ def build_request_progress(
     decided = [state["decided_ms"] for state in states if state["decided_ms"] is not None]
     access_ends = [state["ends_ms"] for state in states if state["ends_ms"] is not None]
     ended = [state["ended_ms"] for state in states if state["ended_ms"] is not None]
+    item_ids = {str(item["request_id"]) for item in items}
+    cancellations = [
+        stamp
+        for row in ledger_rows
+        if str(row.get("action") or "").upper() == "CANCELLED"
+        and str(row.get("request_id") or "") in item_ids
+        and (stamp := _int_or_none(row.get("issued_at"))) is not None
+    ]
+    cancelled_at = _iso_any(bundle.get("cancelled_at"))
+    if cancelled_at is None and cancellations:
+        cancelled_at = _iso_ms(max(cancellations))
 
     # Summarize server-authoritative coin reservation / paid status from the
     # bundle's ledger metadata so the requester card shows clear money state.
@@ -339,6 +350,7 @@ def build_request_progress(
         "delivered_at": first("NOTIFICATION_SENT"),
         "seen_at": None,
         "decided_at": _iso_ms(max(decided)) if decided and outcome != "pending" else None,
+        "cancelled_at": cancelled_at if outcome == "cancelled" else None,
         "outcome": outcome,
         "access_ends_at": _iso_ms(max(access_ends)) if access_ends else None,
         "ended_at": _iso_ms(max(ended)) if ended else None,

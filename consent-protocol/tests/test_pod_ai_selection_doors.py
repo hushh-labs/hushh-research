@@ -190,6 +190,9 @@ async def test_a_checked_selection_is_sealed_into_the_log_and_never_echoed(
         "provider": "openai",
         "model": None,
         "checkedAtMs": checked,
+        # An owner key carries its own model, so no Gemini choice is offered beside it.
+        "selectedTextModel": None,
+        "textModelChoices": [],
         "savedProviders": [
             {
                 "provider": "openai",

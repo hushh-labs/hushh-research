@@ -27,6 +27,7 @@ from .puppy_transport import (
     UNSUPPORTED_CAPABILITY_CODE,
     PuppyCapabilityUnsupported,
     PuppyCatalogStale,
+    PuppyDeviceRefused,
     PuppyInferenceTimedOut,
     PuppyModelUnavailable,
     PuppyRelayProtocolError,
@@ -59,6 +60,15 @@ def declared_capability_map(
         return None
     declared = set(names)
     return {name: (name in declared) for name in DEVICE_CAPABILITY_NAMES}
+
+
+# Broker and device codes the owner can act on, as the app's public code.
+_DEVICE_REFUSALS = {
+    "PUPPY_OFFLINE": "PUPPY_OFFLINE",
+    "PUPPY_REVOKED": "PUPPY_REVOKED",
+    "PUPPY_BUSY": "PUPPY_BUSY",
+    "DEVICE_BUSY": "PUPPY_BUSY",
+}
 
 
 class PuppyLocalBrokerTransport(PuppyRelayTransport):
@@ -140,12 +150,14 @@ class PuppyLocalBrokerTransport(PuppyRelayTransport):
                             raise PuppyModelUnavailable("selected local model unavailable")
                         if code == "STALE_MODEL_CATALOG" or code == "PUPPY_CATALOG_STALE":
                             raise PuppyCatalogStale("selected model catalog changed")
+                        if code in _DEVICE_REFUSALS:
+                            raise PuppyDeviceRefused(_DEVICE_REFUSALS[code])
                         raise PuppyRelayUnavailable("Puppy inference was refused")
                     yield frame
                     if kind in {"inference.done", "inference.result"}:
                         return
         except PuppyBrokerOffline as exc:
-            raise PuppyRelayUnavailable("Puppy inference connection unavailable") from exc
+            raise PuppyDeviceRefused("PUPPY_OFFLINE") from exc
         except PuppyBrokerFenced as exc:
             raise PuppyRelayUnavailable("this pod incarnation no longer serves inference") from exc
 

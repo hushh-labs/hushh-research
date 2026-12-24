@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -32,7 +33,7 @@ const BOUNDARY_MODULES = [
 ];
 
 let css = "";
-let script = "";
+let script: BrowserFixtureModule;
 let walletHero: Buffer;
 
 test.use({ hasTouch: true });
@@ -67,7 +68,7 @@ test.beforeAll(async () => {
             find,
             replacement: path.join(root, "e2e/fixtures/wallet-workspace-boundaries.tsx"),
           })),
-          { find: "@", replacement: root },
+          { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
         ],
       },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
@@ -77,12 +78,12 @@ test.beforeAll(async () => {
         lib: {
           entry: path.join(root, "e2e/fixtures/wallet-workspace.tsx"),
           name: "Fixture",
-          formats: ["iife"],
+          formats: ["es"],
           fileName: () => "fixture.js",
         },
       },
     });
-    script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+    script = readBrowserFixtureModule(outDir);
     const { compile } = await import("tailwindcss");
     const compiler = await compile(
       fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -228,7 +229,7 @@ async function open(
 }
 
 async function mount(page: Page, enter = true) {
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await expect(page.locator("#root")).not.toBeEmpty();
   const next = page.getByRole("button", { name: "Continue", exact: true });
   if (enter) { await expect(next).toBeVisible(); await next.click(); }

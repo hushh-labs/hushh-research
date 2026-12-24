@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
-import { DecisionCard } from "@/components/kai/views/decision-card";
-import { OneMarketMovers } from "@/components/kai/cards/one-market-movers";
-import { StockDetailContent } from "@/components/kai/cards/stock-detail-content";
-import { PriceHistoryChart } from "@/components/kai/charts/price-history-chart";
+import { AnalysisSummaryView } from "@/components/finance/views/analysis-summary-view";
+import { DecisionCard } from "@/components/finance/views/decision-card";
+import { OneMarketMovers } from "@/components/finance/cards/one-market-movers";
+import { StockDetailContent } from "@/components/finance/cards/stock-detail-content";
+import { PriceHistoryChart } from "@/components/finance/charts/price-history-chart";
 import {
   clearPortfolioReviewMemoryCache,
   readSavedPortfolioReview,
@@ -15,49 +15,49 @@ import {
   resetMarketCurrency,
   setMarketCurrencyRate,
   setMarketCurrencyRegion,
-} from "@/lib/kai/market-currency-store";
-import { toMoverGroups } from "@/lib/kai/market-mover-rows";
+} from "@/lib/finance/market-currency-store";
+import { toMoverGroups } from "@/lib/finance/market-mover-rows";
 import type { KaiHomeInsightsV2, KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
 import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
-import type { AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+import type { AnalysisHistoryEntry } from "@/lib/services/finance-history-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
+import { prepareStockDebate } from "@/lib/finance/prepare-stock-debate";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
-import { KaiProfileService } from "@/lib/services/kai-profile-service";
+import { KaiProfileService } from "@/lib/services/finance-profile-service";
 import {
   getEffectiveInvestingPersona,
   inferPortfolioBehaviorPersona,
-} from "@/lib/kai/investing-persona";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
+} from "@/lib/finance/investing-persona";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { PortfolioAgentReview } from "@/components/finance/advisor/portfolio-agent-review";
 import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
 import { CacheProvider, useCache } from "@/lib/cache/cache-context";
-import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
-import { getActiveStatementSnapshotId, getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
-import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
-import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
-import { PortfolioValueCard } from "@/components/kai/cards/portfolio-value-card";
-import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
-import { ConcentrationCard } from "@/components/kai/performance/performance-cards";
-import { PortfolioAllocationBreakdown } from "@/components/kai/charts/portfolio-allocation-breakdown";
-import { RiaPicksList } from "@/components/kai/cards/renaissance-market-list";
-import { marketNewsImageUrl } from "@/components/kai/cards/market-news-briefing";
-import { resolvePortfolioCurrency } from "@/lib/kai/market-value-format";
+import { applyStatementHoldingsEdit } from "@/lib/finance/brokerage/statement-holdings-edit";
+import { getActiveStatementSnapshotId, getStatementPortfolio } from "@/lib/finance/brokerage/financial-sources";
+import { HoldingGainLoss } from "@/components/finance/holdings/holding-gain-loss";
+import type { HoldingMobileCardViewModel } from "@/components/finance/holdings/holding-mobile-card";
+import { PortfolioValueCard } from "@/components/finance/cards/portfolio-value-card";
+import { PerformanceStrip } from "@/components/finance/performance/performance-strip";
+import { ConcentrationCard } from "@/components/finance/performance/performance-cards";
+import { PortfolioAllocationBreakdown } from "@/components/finance/charts/portfolio-allocation-breakdown";
+import { RiaPicksList } from "@/components/finance/cards/renaissance-market-list";
+import { marketNewsImageUrl } from "@/components/finance/cards/market-news-briefing";
+import { resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
 
 describe("Finance revamp regressions", () => {
-  it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
+  it("maps committee decisions to plain Buy, Hold, and Sell labels (never bare REDUCE)", () => {
     expect(toInvestorDecisionLabel("buy", false).label).toBe("BUY");
     expect(toInvestorDecisionLabel("hold", false).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", null).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", true).label).toBe("HOLD");
-    expect(toInvestorDecisionLabel("reduce", true).label).toBe("REDUCE");
+    expect(toInvestorDecisionLabel("reduce", true).label).toBe("SELL");
     expect(toInvestorDecisionLabel("sell", false).label).toBe("SELL");
-    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*reducing/);
-    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*exiting/);
+    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*selling part or all/);
+    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*selling/);
   });
 
   it("renders decisive verdict, targets, bull/bear cases, action plan, and strips committee boilerplate", () => {
@@ -140,7 +140,7 @@ describe("Finance revamp regressions", () => {
     // Clear BUY / HOLD / SELL call (never WATCH)
     expect(screen.getAllByText("HOLD").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("WATCH")).toBeNull();
-    expect(screen.getByText("72% conviction")).toBeVisible();
+    expect(screen.getByText("72% confidence")).toBeVisible();
 
     // Committee votes & thesis
     expect(screen.getByText("Fundamentals:")).toBeVisible();
@@ -948,7 +948,7 @@ describe("Finance revamp regressions", () => {
     expect(screen.getByTestId("analysis-public-only-upsell")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Connect portfolio/i })).toHaveAttribute(
       "href",
-      "/one/kai/import",
+      "/one/finance/import",
     );
 
     rerender(

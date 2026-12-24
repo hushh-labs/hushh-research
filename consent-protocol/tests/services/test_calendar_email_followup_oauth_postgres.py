@@ -99,6 +99,7 @@ def followup_pg(connector_postgres_url, monkeypatch):  # noqa: F811 - imported p
             "444_calendar_email_followup_delivery.sql",
             "445_calendar_email_followup_relevance.sql",
             "454_calendar_email_followup_temporal.sql",
+            "498_calendar_followup_same_subject_mail.sql",
         ):
             sql = (MIGRATIONS / name).read_text().replace("BEGIN;", "").replace("COMMIT;", "")
             sql = sql.replace("SELECT install_account_deletion_write_guards();", "")
@@ -185,6 +186,7 @@ def test_followup_migrations_roll_back_without_live_state(followup_pg):
     _, _, engine = followup_pg
     with engine.begin() as connection:
         for name in (
+            "498_calendar_followup_same_subject_mail.rollback.sql",
             "454_calendar_email_followup_temporal.rollback.sql",
             "445_calendar_email_followup_relevance.rollback.sql",
             "444_calendar_email_followup_delivery.rollback.sql",
@@ -484,6 +486,64 @@ async def test_primary_account_mail_is_recorded_without_any_background_work(one_
     assert row["last_sync_status"] == "idle" and row["last_sync_at"] is None
     assert await account.selected_mail_status(user_id=OWNER, account_id="default")
     assert _row(engine, "SELECT count(*) AS n FROM calendar_email_followup_monitors")["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_additional_calendar_can_use_only_matching_primary_mail(one_consent_pg, monkeypatch):
+    from hushh_mcp.services.gmail_receipts_service import _CLEAR_PRIMARY_FOLLOWUPS
+
+    service, engine = one_consent_pg
+    _, first = await _consent(service, subject="synthetic-b", granted=_NO_MAIL, additional=True)
+    _, second = await _consent(service, subject="synthetic-c", granted=_FULL, additional=True)
+    selected = first["completed_account_id"]
+    dedicated = second["completed_account_id"]
+    gmail = account.get_gmail_receipts_service()
+    monkeypatch.setattr(gmail, "get_read_access_token", AsyncMock(return_value="synthetic-read"))
+    with engine.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO kai_gmail_connections
+                (user_id, google_sub, scope_csv, status, auto_sync_enabled)
+                VALUES (:owner, 'synthetic-b', :scope, 'connected', FALSE)"""),
+            {"owner": OWNER, "scope": _GMAIL_READ},
+        )
+
+    for account_id in (selected, dedicated):
+        result = await routes.preferences(
+            routes.PreferenceChange(
+                user_id=OWNER,
+                account_id=account_id,
+                enabled=True,
+                historical_start_at=datetime(2026, 10, 1, tzinfo=UTC),
+                time_zone="Asia/Kolkata",
+            ),
+            response=Response(),
+            firebase_uid=OWNER,
+        )
+        assert result["monitoring_enabled"] is True
+
+    with engine.begin() as conn:
+        params = {"user_id": OWNER, "account_id": selected}
+        current = text("""SELECT calendar_email_followup_grant_current(m)
+            FROM calendar_email_followup_monitors m
+            WHERE user_id=:user_id AND account_id=:account_id""")
+        assert conn.execute(current, params).scalar_one()
+        for change in (
+            "UPDATE kai_gmail_connections SET revoked=TRUE",
+            "UPDATE kai_gmail_connections SET followup_read_generation=gen_random_uuid()",
+            "UPDATE kai_gmail_connections SET google_sub='someone-else'",
+            "UPDATE kai_gmail_connections SET scope_csv='openid'",
+            """UPDATE google_calendar_additional_accounts SET gmail_read_enabled=TRUE,
+               gmail_read_generation=gen_random_uuid(), scope_csv=scope_csv || ' ' || :scope
+               WHERE account_id=:account_id""",
+        ):
+            step = conn.begin_nested()
+            conn.execute(text(change), {**params, "scope": _GMAIL_READ})
+            assert not conn.execute(current, params).scalar_one()
+            step.rollback()
+        conn.execute(text("UPDATE kai_gmail_connections SET revoked=TRUE"))
+        conn.execute(text(_CLEAR_PRIMARY_FOLLOWUPS), params)
+        assert conn.execute(current, params).first() is None
+        assert conn.execute(current, {**params, "account_id": dedicated}).scalar_one()
 
 
 @pytest.mark.asyncio

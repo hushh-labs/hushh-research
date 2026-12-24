@@ -8,17 +8,17 @@ import type {
   VoiceSurfaceConceptDefinition,
   VoiceSurfaceControlDefinition,
   VoiceSurfaceSectionDefinition,
-} from "@/lib/kai/actions/voice-types";
+} from "@/lib/finance/actions/voice-types";
 import {
   getKaiActionById,
   getKaiActionsForControlId,
-} from "@/lib/kai/actions/kai-action-gateway";
-import { listInvestorKaiActionsForSurface } from "@/lib/kai/actions/investor-kai-action-registry";
+} from "@/lib/finance/actions/finance-action-gateway";
+import { listInvestorKaiActionsForSurface } from "@/lib/finance/actions/investor-finance-action-registry";
 import {
   getVoiceSurfaceMetadata,
   type VoiceInteractionLayerV1,
   type VoiceSurfaceMetadata,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import {
   createVoiceTurnId,

@@ -171,7 +171,7 @@ describe("ApiService authentication recovery", () => {
     mockFetch.mockResolvedValueOnce(jsonResponse({ points: [{ t: 1792000000, p: 230 }], stale: true, retrieved_at: "2026-10-20T20:00:00Z" }));
     const history = await ApiService.getKaiStockPriceHistory("owner", "BRK-B");
     expect(history).toEqual({ points: [{ date: new Date(1792000000 * 1000).toISOString(), value: 230 }], stale: true, retrievedAt: "2026-10-20T20:00:00Z" });
-    expect(String(mockFetch.mock.calls[0][0])).toContain("/api/kai/market/history/owner?symbol=BRK-B");
+    expect(String(mockFetch.mock.calls[0][0])).toContain("/api/finance/market/history/owner?symbol=BRK-B");
     expect(new Headers(mockFetch.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer firebase-id-token");
     vi.mocked(AuthService.getIdToken).mockResolvedValueOnce(null);
     await expect(ApiService.getKaiStockPriceHistory("owner", "AAPL")).rejects.toThrow("Missing authentication");

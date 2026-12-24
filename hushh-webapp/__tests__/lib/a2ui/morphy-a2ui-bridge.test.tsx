@@ -5,6 +5,7 @@ import {
   A2uiSurfaceView,
   type A2uiAgentBridgeInstance,
 } from "@/components/a2ui/a2ui-surface-view";
+import { A2uiFollowUpsRetiredContext } from "@/components/a2ui/a2ui-input-primitives";
 import { A2uiCatalogMatrixSpecimen } from "@/components/design-system/a2ui-catalog-matrix-specimen";
 import {
   ONE_A2UI_CATALOG,
@@ -507,5 +508,50 @@ describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
       },
     });
     expect(badOpt.size).toBe(0);
+  });
+
+  it("hides an older message's follow-up chips instead of leaving a dead disabled bar", () => {
+    // UAT QA 2026-12-18: Read top thread, Draft reply and Extract tasks stayed
+    // as a permanently disabled row once a newer message arrived.
+    const surface = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "mail_brief",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          { id: "root", component: "SurfaceCard", title: "Matched mail", children: ["chips"] },
+          {
+            id: "chips",
+            component: "FollowUpChips",
+            chips: [
+              { label: "Read top thread", prompt: "Read thread 1 in full" },
+              { label: "Draft reply", prompt: "Draft a reply to email 1" },
+            ],
+          },
+        ],
+      },
+    }).get("mail_brief")!;
+    const onFollowUpPrompt = vi.fn();
+
+    const latest = render(
+      <A2uiSurfaceView surfaceId="mail_brief" surface={surface} onFollowUpPrompt={onFollowUpPrompt} />,
+    );
+    fireEvent.click(latest.getByRole("button", { name: "Read top thread" }));
+    expect(onFollowUpPrompt).toHaveBeenCalledWith("Read thread 1 in full");
+    latest.unmount();
+
+    // The latest message mid-turn keeps its chips in place, only disabled.
+    const inFlight = render(<A2uiSurfaceView surfaceId="mail_brief" surface={surface} />);
+    expect(inFlight.getByRole("button", { name: "Draft reply" })).toBeDisabled();
+    inFlight.unmount();
+
+    const retired = render(
+      <A2uiFollowUpsRetiredContext.Provider value>
+        <A2uiSurfaceView surfaceId="mail_brief" surface={surface} />
+      </A2uiFollowUpsRetiredContext.Provider>,
+    );
+    expect(retired.container.querySelector('[data-slot="a2ui-follow-up-chips"]')).toBeNull();
+    expect(retired.queryByRole("button", { name: "Read top thread" })).toBeNull();
+    expect(retired.getByText("Matched mail")).toBeInTheDocument();
   });
 });

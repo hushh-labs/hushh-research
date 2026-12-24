@@ -5,7 +5,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { listenForAzureCleanupReturn } from "@/lib/one/azure-cleanup-return";
 import { cloudCleanupErrorMessage, cloudCleanupNotStarted, readCloudCleanup, type CloudCleanupPurpose, type CloudCleanupView } from "@/lib/services/account-cloud-cleanup";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 type Owner = { userId: string; token: string | null; purpose?: CloudCleanupPurpose };
 type Current = () => boolean;

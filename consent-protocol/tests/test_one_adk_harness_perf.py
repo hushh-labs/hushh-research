@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from contextlib import nullcontext
 from datetime import datetime
 from types import SimpleNamespace
@@ -15,10 +16,8 @@ from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.events import Event
 from google.adk.events.event_actions import EventActions
 from google.adk.models.google_llm import Gemini
-from google.adk.models.llm_request import LlmRequest
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
-from google.adk.tools.base_tool import BaseTool
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk import pod_agui_lifetime as pod
@@ -26,7 +25,6 @@ from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
 from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config, build_chat_adk_app
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
-from hushh_mcp.one_adk.tool_scoping import scope_leaf_tools_before_model
 from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission, PodUpgradeInProgress
 from tests.helpers.agui_lifetime import DETACHED_ANSWER, _input, _slow_answer_agent
 
@@ -146,9 +144,16 @@ async def test_native_runner_streams_and_settles_with_chat_app():
             settle=snapshot,
             admission=admission,
             incarnation="native-probe",
+            announce_start=True,
         )
         events = []
+        settling = []
         async for frame in stream:
+            if frame.startswith(b"event: start"):
+                continue
+            if frame.startswith(b"event: settling"):
+                settling.append(json.loads(frame.removeprefix(b"event: settling\ndata: ")))
+                continue
             if frame.startswith(b"event: done"):
                 snapshot.assert_awaited_once()
                 break
@@ -159,6 +164,7 @@ async def test_native_runner_streams_and_settles_with_chat_app():
     finally:
         await runner.close()
     assert any(event["author"] == "one" and event.get("partial") for event in events)
+    assert settling == [{"messageId": events[-1]["id"]}]
     settled = await sessions.get_session(
         app_name=app.name, user_id=session.user_id, session_id=session.id
     )
@@ -631,10 +637,185 @@ async def test_native_followup_reads_the_active_portfolio_inside_a_fresh_runner(
     stored = await sessions.get_session(app_name="one", user_id="owner", session_id="thread")
     assert stored is not None
     redacted = durable_external_read_projection(stored).model_dump_json()
-    assert PRIVATE_PORTFOLIO_ANSWER in redacted
-    assert "SYNTHETIC_PORTFOLIO" not in redacted
+    assert PRIVATE_PORTFOLIO_ANSWER not in redacted
+    assert "SYNTHETIC_PORTFOLIO answered" in redacted
     assert private_marker not in redacted
     assert "one_secret_ref:" not in redacted
+
+
+@pytest.mark.parametrize("failure", [None, "snapshot", "checkpoint", "final_access"])
+async def test_native_turn_timing_tracks_completed_boundaries_only(monkeypatch, caplog, failure):
+    from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, run_native_pod_chat
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services import sandbox_timing
+
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_custody_mcp.custody_configurations", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.native_pod_chat.supersede_unanswered_reviews", AsyncMock()
+    )
+    marker = "private-timing-fixture"
+    owner = PodChatContext.__new__(PodChatContext)
+    owner.owner = marker
+    owner.sessions = InMemorySessionService()
+    owner.runtime_scope = nullcontext
+    owner.require_access = AsyncMock()
+    owner._mcp_owner_admission = AsyncMock(return_value=False)
+
+    async def snapshot(*, force_save):
+        if failure == ("checkpoint" if force_save else "snapshot"):
+            raise RuntimeError(marker)
+        if force_save and failure == "final_access":
+            owner.require_access.side_effect = PermissionError(marker)
+
+    owner.projection = SimpleNamespace(snapshot=AsyncMock(side_effect=snapshot))
+    state = {"hussh:user_id": marker, "hussh:conversation_id": marker}
+    turn = AdmittedNativePodTurn(marker, "timing-run", state, marker)
+
+    async def prepare():
+        app = build_chat_adk_app(_slow_answer_agent(delay=0), app_name="one")
+        return app, None, AsyncMock()
+
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    token = sandbox_timing.bind_pod_request("edge_" + "a" * 32)
+    try:
+        frames = [
+            frame
+            async for frame in run_native_pod_chat(
+                owner,
+                turn,
+                prepare=prepare,
+                settle=owner._finish_turn,
+                admission=PodUpgradeAdmission(log_resolver=lambda: None),
+                incarnation="timing",
+            )
+        ]
+    finally:
+        sandbox_timing.reset_pod_request(token)
+    assert frames[-1].startswith(b"event: error" if failure else b"event: done")
+    saves = [call.kwargs["force_save"] for call in owner.projection.snapshot.await_args_list]
+    assert saves == ([False] if failure == "snapshot" else [False, True])
+    messages = [r.getMessage() for r in caplog.records if r.name == sandbox_timing.__name__]
+    assert all(marker not in message and DETACHED_ANSWER not in message for message in messages)
+    # First-turn setup is measured phase by phase (#9744 rule 3), numbers only.
+    expected = [
+        "native_app_setup",
+        "native_connector_setup",
+        "native_review_settle",
+        "native_memory_setup",
+        "native_session_check",
+        "native_first_output",
+        "native_runner_close",
+        "native_source_closed",
+        "native_settle_started",
+    ]
+    if failure != "snapshot":
+        expected.append("chat_snapshot")
+    if failure not in ("snapshot", "checkpoint"):
+        expected.extend(["chat_checkpoint", "native_settle_returned"])
+    if not failure:
+        expected.append("native_session_settled")
+    assert [message.split("phase=")[1].split()[0] for message in messages] == expected
+
+
+@pytest.mark.parametrize("fail_save", [False, True])
+async def test_native_settling_ends_cancellation_only_after_the_runner_exits(fail_save):
+    saving, release, signaled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    exhausted = False
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+
+    async def source():
+        nonlocal exhausted
+        yield Event(
+            id="answer",
+            author="one",
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="Answer")]),
+        )
+        exhausted = True
+
+    async def settle():
+        saving.set()
+        await release.wait()
+        if fail_save:
+            raise RuntimeError("synthetic save failure")
+
+    frames = []
+
+    async def read():
+        async for frame in native_chat_frames(
+            source,
+            owner_id="fixture-owner",
+            conversation_id="save-test",
+            require_access=AsyncMock(),
+            settle=settle,
+            admission=admission,
+            incarnation="save-test",
+            announce_start=True,
+        ):
+            if frame.startswith(b"event: settling"):
+                assert exhausted
+                signaled.set()
+            frames.append(frame)
+
+    reader = asyncio.create_task(read())
+    try:
+        await asyncio.wait_for(saving.wait(), 2)
+        assert (await admission.status(incarnation="save-test"))["activeWork"] == 1
+        await asyncio.wait_for(signaled.wait(), 2)
+        assert len(frames) == 3
+        assert frames[0].startswith(b"event: start")
+        assert b"Answer" in frames[1]
+        assert frames[2] == b'event: settling\ndata: {"messageId":"answer"}\n\n'
+    finally:
+        release.set()
+        await asyncio.wait_for(reader, 2)
+    assert len(frames) == 4
+    assert frames[-1].startswith(b"event: error" if fail_save else b"event: done")
+
+
+@pytest.mark.parametrize("tail", ["review", "tool", "error", "unfinished", "partial", "revoked"])
+async def test_native_settling_requires_an_admitted_final_answer(tail):
+    async def source():
+        yield Event(
+            author="one",
+            partial=tail == "partial",
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="Text")]),
+        )
+        if tail in ("review", "tool"):
+            name = "adk_request_confirmation" if tail == "review" else "calendar_free_slots"
+            yield Event(
+                author="one",
+                content=genai_types.Content(
+                    role="model", parts=[genai_types.Part.from_function_call(name=name, args={})]
+                ),
+            )
+        elif tail == "error":
+            yield Event(author="one", error_code="FAILED")
+        elif tail == "unfinished":
+            yield Event(author="one", long_running_tool_ids={"waiting"})
+
+    access = AsyncMock(
+        side_effect=[None, None, None, PermissionError()] if tail == "revoked" else None
+    )
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="fixture-owner",
+            conversation_id="admission-test",
+            require_access=access,
+            settle=AsyncMock(),
+            announce_start=True,
+            admission=PodUpgradeAdmission(log_resolver=lambda: None),
+            incarnation="admission-test",
+        )
+    ]
+    assert b"event: settling" not in b"".join(frames)
+    if tail == "review":
+        assert frames[-1].startswith(b"event: review")
+    elif tail in ("error", "unfinished", "revoked"):
+        assert frames[-1].startswith(b"event: error")
 
 
 async def test_native_stream_refuses_to_complete_when_access_ends_before_settlement():
@@ -704,7 +885,7 @@ async def test_native_stream_does_not_offer_review_for_an_unfinished_operation()
             settle=snapshot,
         )
     ]
-    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_RUNTIME_UNFINISHED_WORK"}\n\n'
     snapshot.assert_not_awaited()
 
 
@@ -992,6 +1173,89 @@ def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
     assert propose_goal_plan(*args, approaches=[primary, too_many]) == {
         "status": "invalid_proposal"
     }
+
+
+def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
+    from google.adk.tools.function_tool import FunctionTool
+
+    from hushh_mcp.one_adk.agent_tree import _one_roster_tools
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        SAVED_GOALS_TOOL,
+        goal_conversation_instruction,
+        review_saved_goal_workspace,
+    )
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace not in _one_roster_tools(specialist_model="test-model")
+    roster = _one_roster_tools(specialist_model="test-model", allow_planning_review=True)
+    (review,) = [tool for tool in roster if tool is review_saved_goal_workspace]
+    declaration = FunctionTool(review)._get_declaration()
+    assert declaration.name == SAVED_GOALS_TOOL
+    description = " ".join(declaration.description.split())
+    assert "typed Chat only" in description
+    assert 'intent="view"' in description and "progress" in description
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    for environment in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+        planning = goal_conversation_instruction(context.state.get)
+        assert bool(planning) is (environment == "dev")
+        assert SAVED_GOALS_TOOL not in planning
+        assert review("goal", "view", tool_context=context) == {
+            "status": "workspace_requested",
+            "type": "goals.workspace",
+            "workspace": {"target": "goal", "intent": "view", "query": ""},
+        }
+    for surface in ("voice", "scheduled_task"):
+        context.state[STATE_EXECUTION_SURFACE] = surface
+        assert review("goal", "view", tool_context=context) == {"status": "invalid_proposal"}
+
+
+def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monkeypatch):
+    """#10928: UAT One told the owner to tap a card that never rendered, then looped.
+
+    The Dev-only goal conversation gate stays as it is. The schedule review rule
+    (never point at a card, re-propose when the owner confirms in words) is a
+    truthfulness invariant, so it reaches typed Chat on every environment.
+    """
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_conversation_enabled,
+        goal_conversation_instruction,
+    )
+    from hushh_mcp.one_adk.pod_schedule_proposal import (
+        SCHEDULE_REVIEW_INSTRUCTION,
+        schedule_review_instruction,
+    )
+
+    class _Context:
+        def __init__(self, surface: str) -> None:
+            self.state = {STATE_EXECUTION_SURFACE: surface}
+
+    for rule in (
+        "proposal_ready",
+        "Never mention a card",
+        "nothing is scheduled yet",
+        "call propose_pod_schedule once with the agreed terms",
+        "review_pod_schedule_control",
+    ):
+        assert rule in SCHEDULE_REVIEW_INSTRUCTION
+    for environment in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+        typed = _Context("typed_chat")
+        assert goal_conversation_enabled(typed.state.get) is (environment == "dev")
+        assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
+        rendered = agent_tree._one_runtime_instruction(typed)
+        assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1
+        # The gated Dev planning text must not carry a second, divergent card rule.
+        assert "Confirm schedule" not in goal_conversation_instruction(typed.state.get)
+        for surface in ("voice", "scheduled_task"):
+            other = _Context(surface)
+            assert schedule_review_instruction(other.state.get) == ""
+            assert SCHEDULE_REVIEW_INSTRUCTION not in agent_tree._one_runtime_instruction(other)
+    assert schedule_review_instruction(None) == ""
 
 
 def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
@@ -1291,121 +1555,6 @@ def test_context_cache_config_targets_native_gemini_only(monkeypatch):
 
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "1")
     assert _adk_context_cache_config(SimpleNamespace(model=gemini_model)) is None
-
-
-def test_scope_leaf_tools_prunes_unrelated_domains_and_keeps_history(monkeypatch):
-    core_padding = [f"core_tool_{i}" for i in range(25)]
-    all_names = [
-        *core_padding,
-        "run_app_action",
-        "ask_consent_agent",
-        "calendar_summary",
-        "propose_calendar_event",
-        "list_my_location_circles",
-        "create_drive_file",
-        "list_active_grants",
-    ]
-    tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(name=name, description=name) for name in all_names
-        ]
-    )
-
-    class _StubTool(BaseTool):
-        def __init__(self, tool_name: str) -> None:
-            super().__init__(name=tool_name, description=tool_name)
-
-    def make_request(text: str, *, history_tool: str | None = None) -> LlmRequest:
-        parts = [genai_types.Part(text=text)]
-        contents = [genai_types.Content(role="user", parts=parts)]
-        if history_tool:
-            contents.insert(
-                0,
-                genai_types.Content(
-                    role="model",
-                    parts=[
-                        genai_types.Part(
-                            function_call=genai_types.FunctionCall(name=history_tool, args={})
-                        )
-                    ],
-                ),
-            )
-        return LlmRequest(
-            model="gemini-2.5-flash",
-            contents=contents,
-            config=genai_types.GenerateContentConfig(tools=[tool]),
-            tools_dict={name: _StubTool(name) for name in all_names},
-        )
-
-    # Prefix-cache default: without opt-in flag, tool declarations stay stable across turns.
-    monkeypatch.delenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", raising=False)
-    default_req = make_request("analyze NVDA stock price")
-    scope_leaf_tools_before_model(None, default_req)
-    assert {d.name for d in default_req.config.tools[0].function_declarations} == set(all_names)
-
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
-    generic_req = make_request("analyze NVDA stock price")
-    scope_leaf_tools_before_model(None, generic_req)
-    kept_generic = {d.name for d in generic_req.config.tools[0].function_declarations}
-    expected = {
-        *core_padding,
-        "run_app_action",
-        "ask_consent_agent",
-        "calendar_summary",
-        "propose_calendar_event",
-    }
-    assert kept_generic == expected
-    assert set(generic_req.tools_dict) == expected
-    # Calendar interpretation belongs to One, including fresh turns with no
-    # lexical calendar marker and short same-conversation references.
-    for wording in (
-        "Am I free Friday afternoon?",
-        "What calls do I have Monday?",
-        "Block 30 minutes Friday",
-        "kal khaali hoon?",
-        "move that one",
-        "shfit the 2nd one",
-        "मेरे पास सोमवार को क्या है?",
-    ):
-        request = make_request(wording)
-        scope_leaf_tools_before_model(None, request)
-        kept = {
-            decl.name for tool in request.config.tools for decl in tool.function_declarations or []
-        }
-        assert {"calendar_summary", "propose_calendar_event"} <= kept
-        assert {"calendar_summary", "propose_calendar_event"} <= set(request.tools_dict)
-        assert "create_drive_file" not in kept
-
-    cal_req = make_request("what meetings are on my calendar tomorrow?")
-    scope_leaf_tools_before_model(None, cal_req)
-    kept_cal = {d.name for d in cal_req.config.tools[0].function_declarations}
-    assert "calendar_summary" in kept_cal
-    assert "propose_calendar_event" in kept_cal
-    assert "create_drive_file" not in kept_cal
-
-    hist_req = make_request("thanks!", history_tool="list_active_grants")
-    scope_leaf_tools_before_model(None, hist_req)
-    kept_hist = {d.name for d in hist_req.config.tools[0].function_declarations}
-    assert "list_active_grants" in kept_hist
-
-    # Small synthetic fixture requests (<= 25 declarations) stay untouched.
-    small_tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(
-                name="create_drive_file", description="create_drive_file"
-            )
-        ]
-    )
-    small_req = LlmRequest(
-        model="gemini-2.5-flash",
-        contents=[genai_types.Content(role="user", parts=[genai_types.Part(text="hi")])],
-        config=genai_types.GenerateContentConfig(tools=[small_tool]),
-        tools_dict={"create_drive_file": _StubTool("create_drive_file")},
-    )
-    scope_leaf_tools_before_model(None, small_req)
-    assert [d.name for d in small_req.config.tools[0].function_declarations] == [
-        "create_drive_file"
-    ]
 
 
 async def test_pod_chat_context_and_app_handle_fenced_pod_session_refused(monkeypatch):

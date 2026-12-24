@@ -29,7 +29,7 @@ import { retrieveApprovedMemoryScopes } from "@/lib/pkm/memory-scope-retrieval";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DocumentRequestPriceSheet } from "@/components/consent/document-request-price-sheet";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { Label } from "@/components/ui/label";
@@ -206,9 +206,9 @@ export function AnswerRequestReview({
             ) : null}
           </div>
 
-          <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model…"}</HelperText>
           {matched ? (
             <>
+              <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model…"}</HelperText>
               {!coverage ? <HelperText as="p" role="status">Checking what is recorded in your memory…</HelperText> : (
                 <div role="status" className="space-y-1">
                   {coverage.available.length > 0 && <HelperText as="p">Available for this answer: {coverage.available.map(scope => scopeLabel(scope, request.proposedScopes)).join(", ")}</HelperText>}
@@ -245,7 +245,7 @@ export function AnswerRequestReview({
 
           <FlowActionGroup
             primary={
-              <Button data-consent-role="primary-action"
+              <Button data-consent-role="primary-action" data-one-type-role="action"
                 type="button"
                 size="prominent"
                 disabled={busy || !matched || !runtime || !consented || chosen.length === 0}

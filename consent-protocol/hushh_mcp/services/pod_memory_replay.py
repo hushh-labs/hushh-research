@@ -43,6 +43,25 @@ class _BudgetExceeded(Exception):
     pass
 
 
+async def _memory_records(log: Any, kinds: frozenset[str] | set[str]) -> list[dict[str, Any]]:
+    """Over-budget path: verify the whole chain but hold only memory records.
+
+    ``log.replay()`` would hand back every record of every subsystem (mail
+    receipts, PKM, config) on each call for the largest pods. ``fold_since``
+    from the origin verifies the same chain, anchor and erasure fence while
+    walking with bounded memory, so only the records the caller reads are kept.
+    """
+    newest_first: list[dict[str, Any]] = []
+
+    def visit(record: dict[str, Any]) -> None:
+        if record.get("kind") in kinds:
+            newest_first.append(record)
+
+    await log.fold_since(None, visit)
+    newest_first.reverse()
+    return newest_first
+
+
 class PodMemoryReplay:
     """One owner/incarnation cache; fresh custody and verified tails on every use.
 
@@ -65,8 +84,10 @@ class PodMemoryReplay:
             raise PodLogTampered("memory projection owner mismatch")
         location = _location(log)
         async with self._lock:
-            if self._uncached or location is None:
+            if location is None:
                 return await log.replay()
+            if self._uncached:
+                return await _memory_records(log, MEMORY_RECORD_KINDS)
             binding = {
                 "kind": _KIND,
                 "owner": self.owner,
@@ -94,9 +115,8 @@ class PodMemoryReplay:
             try:
                 cursor = await log.fold_since(self._cursor, visit)
             except _BudgetExceeded:
-                complete = await log.replay()
                 self._uncached, self._sealed, self._cursor = True, None, None
-                return complete
+                return await _memory_records(log, MEMORY_RECORD_KINDS)
             # No cache/cursor mutation before verified ancestry and final erasure.
             records.extend(reversed(tail))
             sealed = log._seal({**binding, "records": records})

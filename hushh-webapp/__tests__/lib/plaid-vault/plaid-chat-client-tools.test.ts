@@ -20,13 +20,13 @@ vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   refreshVaultConnections: resourceMocks.refreshVaultConnections,
   vaultConnections: (financial: Record<string, unknown> | null | undefined) =>
     ((financial?.connections_v1 as Record<string, unknown> | undefined) ?? {}),
 }));
 
-vi.mock("@/lib/kai/plaid-vault/wiki-posture-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/wiki-posture-sync", () => ({
   syncPlaidPostureToPersonalWikiBestEffort: resourceMocks.wikiSync,
 }));
 
@@ -35,7 +35,7 @@ import {
   buildAgentTurnPlaidPosture,
   executePlaidConnectorClientTool,
   normalizePlaidToolRequest,
-} from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
+} from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { WIKI_TOOL_DECLARATIONS } from "@/lib/files/wiki/recall-client-tools";
 import {
   clientWikiRecallVersion,

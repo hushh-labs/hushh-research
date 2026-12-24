@@ -98,7 +98,7 @@ describe("the circle row's second line", () => {
     ]);
 
     expect(screen.getByText("SMS")).toBeTruthy();
-    expect(screen.getByText("Save My Soul · 2 people")).toBeTruthy();
+    expect(screen.getByText("SMS · 1 contact")).toBeTruthy();
     expect(screen.queryByTestId("siren")).toBeNull();
 
     // 36px here, because these rows are 60px tall with their own padding
@@ -154,7 +154,7 @@ describe("the circle row's second line", () => {
     expect(within(owned).getByText("Close Friends")).toBeTruthy();
     expect(within(owned).getByText("Trusted")).toBeTruthy();
     expect(within(owned).getByText("Emergency Circle")).toBeTruthy();
-    expect(within(owned).getByText("Save My Soul · Only you")).toBeTruthy();
+    expect(within(owned).getByText("SMS · 0 contacts")).toBeTruthy();
     expect(within(owned).queryByText("Road Trip")).toBeNull();
 
     expect(within(joined).getByText("Joined circles")).toBeTruthy();

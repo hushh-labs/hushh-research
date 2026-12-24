@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@/components/ui/button";
 import { DriveSharingService, type TrustedDocumentRule } from "@/lib/services/drive-sharing-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -66,7 +66,7 @@ export function TrustedDocumentRulesView({ model }: { model: TrustedDocumentRule
       <p data-consent-role="body" className="text-muted-foreground">Same request purpose and these exact files while their contents stay unchanged:</p>
       <ul className="list-inside list-disc">{rule.fileNames.map((name, index) => <li key={`${index}:${name}`} className="break-all">{name}</li>)}</ul></>}
       {rule.readiness === "background_off" ? <p data-consent-role="body">Enable background preparation to handle requests while away.</p> : rule.readiness === "reconnect_required" ? <p data-consent-role="body">Reconnect Drive to resume.</p> : null}
-      <Button data-consent-role="compact-action" size="standard" variant="none" disabled={busy} onClick={() => void revoke(rule)}>Revoke document trust</Button>
+      <Button size="action" variant="danger" disabled={busy} onClick={() => void revoke(rule)}>Revoke document trust</Button>
     </li>)}</ul>
     {message ? <p data-consent-role="status" role="status" className="text-sm">{message}</p> : null}
   </section>;

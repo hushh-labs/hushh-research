@@ -1,7 +1,9 @@
 import { Capacitor } from "@capacitor/core";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
+import type { ApiFetchOptions } from "./api-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import {
@@ -79,7 +81,12 @@ const OWNER_POD_ROUTES = new Set([
   "files/chat-staging/complete",
   "files/chat-staging/content",
   "files/chat-staging/promote",
+  "files/chat-staging/unpromote",
   "files/mutate",
+  "files/recent",
+  "files/search",
+  "files/replace",
+  "files/purge",
   "files/settings",
   "files/jobs",
   "files/usage",
@@ -104,12 +111,14 @@ const OWNER_POD_ROUTES = new Set([
   "live/session",
   "memory/proposals",
   "memory/rewrite",
+  "memory/document",
   "answers/compose",
   "information-exchange/prepare",
   "memory/status",
   "memory/provider-consent",
   "status",
   "config",
+  "chat-tasks",
   "agent-chat/search",
   "agent-chat/browser-activity",
   "circle-rules",
@@ -140,10 +149,13 @@ const OWNER_POD_ROUTES = new Set([
   "tasks/review",
   "tasks/continue",
   "calendar/events",
+  "calendar/booking/owner-grant",
+  "calendar/booking/owner-review",
   "calendar/schedule/today",
   "calendar/schedule/availability",
   "calendar/schedule/event",
   "calendar/schedule/brief",
+  "calendar/insights",
   "calendar/meetings/library",
   "calendar/meetings/files",
   "calendar/meetings/file-link",
@@ -153,6 +165,8 @@ const OWNER_POD_ROUTES = new Set([
   "calendar/invitations/decision",
   "calendar/invitations/day-view",
   "calendar/invitations/draft",
+  "gmail/draft",
+  "gmail/reveal-ephemeral",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -187,6 +201,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^actions\/(gcal|gmod)_[A-Za-z0-9_-]{16,64}\/status$/,
   /^actions\/(gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}\/confirm$/,
+  /^actions\/gcal_[A-Za-z0-9_-]{16,64}\/cancel$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|tabs|events|control|release-control|input|review|session(\/export)?))?$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
@@ -198,6 +213,8 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   new RegExp(`^puppy/conversations/${UUID}$`),
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
+  /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/clear$/,
+  /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/messages\/[A-Za-z0-9_.:-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
   /^agent-chat\/connectors\/[A-Za-z0-9_-]{1,128}\/mcp\/review$/,
@@ -210,18 +227,30 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
 ];
 const PLAID_CHAT_RESULT = "agent-chat/plaid-context";
+const RECEIPT_CHAT_RESULT = "agent-chat/receipt-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
   "agent-chat/portfolio-context",
+  RECEIPT_CHAT_RESULT,
   "agent-chat/feedback",
   "agent-chat/proposals",
   "agent-chat/proposals/typed",
 ]);
 
 /** The only pod routes this app reaches directly. */
+const FIRST_TOOL_REPLAY = "first-tool-replay";
+
 export function isOwnerPodRoute(route: string): boolean {
-  if (route === PLAID_CHAT_RESULT) return resolveAppEnvironment() === "development";
+  if (route === FIRST_TOOL_REPLAY) {
+    return typeof window !== "undefined" && window.location.origin === "https://uat.one.hussh.ai" &&
+      process.env.NEXT_PUBLIC_APP_ENV === "uat" && resolveDiagnosticEnvironment() === "uat" &&
+      !Capacitor.isNativePlatform();
+  }
+  if (route === PLAID_CHAT_RESULT) {
+    const env = resolveAppEnvironment();
+    return env === "development" || env === "uat";
+  }
   if (OWNER_POD_ROUTES.has(route) || OWNER_POD_AGENT_ROUTES.has(route))
     return true;
   return OWNER_POD_ROUTE_PATTERNS.some((pattern) => pattern.test(route));
@@ -265,6 +294,9 @@ export async function ownerPodRequest(
   const route = path.split("?")[0] ?? "";
   if (!isOwnerPodRoute(route) || path.includes("#"))
     throw new Error("POD_APP_ROUTE_REFUSED");
+  if (route === FIRST_TOOL_REPLAY && (path !== route || init.method !== "POST")) {
+    throw new Error("POD_APP_ROUTE_REFUSED");
+  }
   const admittedOwner = capturePodOwner();
   const uid = admittedOwner.ownerId;
   if (expectedUserId && expectedUserId !== uid)
@@ -278,6 +310,19 @@ export async function ownerPodRequest(
   // Admission is shared, so a cancelled caller stops waiting without cancelling it.
   const connect = async () => {
     const pinned = await ownerPod.loadPinnedEndpoint(uid);
+    if (route === FIRST_TOOL_REPLAY) {
+      if (!pinned || pinned.environment !== "uat" || pinned.verificationVersion !== 1 ||
+          !pinned.url.startsWith("https://"))
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      const origin = new URL(pinned.url).origin;
+      if (pinned.url !== origin && pinned.url !== `${origin}/u/${encodeURIComponent(pinned.hushhId)}`)
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      const bound = await untilCancelled(ownerPod.currentPodConnection(uid, transport), init.signal);
+      if (bound.endpoint.hushhId !== pinned.hushhId || bound.endpoint.url !== pinned.url ||
+          bound.endpoint.endpointVersion !== pinned.endpointVersion || bound.endpoint.podKeyId !== pinned.podKeyId)
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      return bound;
+    }
     if (!pinned) {
       await untilCancelled(
         ownerPod.refreshEndpointFromHub(uid, transport),
@@ -340,6 +385,38 @@ export async function ownerPodRequest(
     throw new Error("POD_DIRECT_OWNER_MISMATCH");
   if (!podOwnerIsCurrent(admittedOwner))
     throw new Error("POD_OWNER_CHANGED");
+  if (route === FIRST_TOOL_REPLAY) {
+    // No chat grants, session-refresh replay, redirects or caller-defined headers.
+    const key = new Headers(init.headers).get("X-Hussh-Chat-Key");
+    const replayBody = init.body;
+    const { validReplayBody } = await import("./pod-first-tool-replay");
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!isOwnerPodRoute(route) || !podOwnerIsCurrent(admittedOwner) ||
+        !isVaultSessionEpochCurrent(vaultEpoch) || endpoint.environment !== "uat" ||
+        endpoint.verificationVersion !== 1 || !endpoint.url.startsWith("https://") ||
+        session.role !== "app" || !session.session?.startsWith("pst1.") || !Array.isArray(session.scopes) ||
+        !session.scopes.includes("pkm.read") || !session.scopes.includes("pod.status") ||
+        !key || !/^hck1\.[a-f0-9]{64}$/.test(key) || !validReplayBody(replayBody)) {
+      throw new Error("POD_APP_ROUTE_REFUSED");
+    }
+    const request: ApiFetchOptions = {
+      timeoutMs: 100_000,
+      method: "POST", body: replayBody, signal: init.signal, credentials: "omit",
+      cache: "no-store", redirect: "error", authRefreshRetry: "never",
+      headers: {
+        Authorization: `Bearer ${session.session}`,
+        "Content-Type": "application/json",
+        "X-Hussh-Chat-Key": key,
+      },
+    };
+    const response = await ports.fetch(`${endpoint.url}/api/one/pod/${FIRST_TOOL_REPLAY}`, request);
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!podOwnerIsCurrent(admittedOwner) || !isVaultSessionEpochCurrent(vaultEpoch))
+      throw new Error("POD_OWNER_CHANGED");
+    return response;
+  }
   let body = init.body;
   let liveConsentToken: string | null = null;
   if (chatTurn) {
@@ -406,6 +483,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (["calendar/booking/owner-grant", "calendar/booking/owner-review"].includes(route) &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pod.act"))) {
+    throw new Error("POD_CALENDAR_BOOKING_APPROVAL_REFUSED");
+  }
   if (route === "information-exchange/prepare" &&
       (path !== route || method !== "POST" || session.role !== "app" ||
        !session.scopes.includes("pkm.read"))) {
@@ -435,8 +517,8 @@ export async function ownerPodRequest(
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
-    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/insights", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/draft", "gmail/reveal-ephemeral", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "gmail/draft" || route === "gmail/reveal-ephemeral" || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {
       throw new Error("POD_TASK_SOURCE_READ_REFUSED");
@@ -478,7 +560,11 @@ export async function ownerPodRequest(
   const validateBrowserSession = (session: OwnerPodConnection["session"]) => {
     // The existing Chat callback returns to the Pod that admitted this turn.
     // Recheck on credential refresh before any result leaves the browser.
-    if (route === PLAID_CHAT_RESULT) {
+    if (route === "chat-tasks" && (path !== route || method !== "POST" || session.role !== "app" ||
+      !session.scopes.includes("pod.act") || !session.scopes.includes("pkm.read"))) {
+      throw new Error("POD_CHAT_REQUEST_INVALID");
+    }
+    if (route === PLAID_CHAT_RESULT || route === RECEIPT_CHAT_RESULT) {
       if (!expectedHushhId || path !== route || method !== "POST" ||
           session.role !== "app" || !session.scopes.includes("pkm.read")) {
         throw new Error("POD_CHAT_REQUEST_INVALID");
@@ -575,6 +661,12 @@ export async function ownerPodRequest(
     ) {
       throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
+  }
+  if (
+    route === "memory/document" &&
+    (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config"))
+  ) {
+    throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   }
   if (GOOGLE_CONNECTOR_ROUTE.test(route)) {
     if (
@@ -686,7 +778,7 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
-  if (!chatTurn && method === "GET" && isAgentStillWaking(response)) {
+  if (!chatTurn && method === "GET" && isAgentStillWaking(response) && !gatewaySaidAsleep(response)) {
     await untilCancelled(
       new Promise<void>((resolve) => setTimeout(resolve, 1_200)),
       init.signal,
@@ -711,7 +803,11 @@ export async function ownerPodRequest(
         ? await untilCancelled(
             ownerPod.refreshEndpointFromHub(uid, transport),
             init.signal,
-          ).catch(() => null)
+          ).catch((error: unknown) => {
+            // Reopening after a refused refresh would submit the same enrollment again.
+            if (error instanceof OwnerPodEnrollmentError) throw error;
+            return null;
+          })
         : null;
     const versionAdvanced = Boolean(
       refreshed &&
@@ -775,6 +871,16 @@ export async function ownerPodRequest(
   if (response.ok && route === "agent-chat")
     ports.onChatAdmission?.(endpoint.hushhId);
   return response;
+}
+
+/**
+ * A background read never wakes an agent, so the gateway answers a sleeping one with a long
+ * `Retry-After` (a starting agent has none, a busy one a short one). Asking again in 1.2 s cannot
+ * change that answer; the caller decides when to ask again.
+ */
+function gatewaySaidAsleep(response: Response): boolean {
+  const seconds = Number(response.headers?.get?.("retry-after"));
+  return Number.isFinite(seconds) && seconds >= 5;
 }
 
 /** Stop waiting when the caller cancels; the shared work itself keeps running. */

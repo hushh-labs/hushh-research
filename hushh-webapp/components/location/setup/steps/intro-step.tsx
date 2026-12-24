@@ -8,7 +8,7 @@ import {
   RowDescription,
 } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
-import { CARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { cn } from "@/lib/utils";
 
 export type IntroStepProps = {

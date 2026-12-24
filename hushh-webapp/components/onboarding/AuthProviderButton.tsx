@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { cn } from "@/lib/utils";
 
 type AuthProviderButtonProps = {

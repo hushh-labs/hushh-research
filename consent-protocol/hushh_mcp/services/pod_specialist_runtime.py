@@ -206,14 +206,15 @@ _HUB_ONLY = "Registered on the hub with no owner adapter; service_for refuses it
 #: not a claim of pod execution.
 POD_SPECIALIST_EXECUTION: dict[str, dict[str, Any]] = {
     "agent_chat_stm": _declare(
-        executes_in_pod=False,
-        information_source="hub",
+        executes_in_pod=True,
+        information_source="none",
         write_scope="none",
-        confirmation_owner="hub",
+        confirmation_owner="none",
         why=(
-            "Tool-free summarization uses the encrypted hub session checkpoint. "
-            "Pod text turns use in-memory sessions without commit_chat_summary, "
-            "so the summary scheduler does not run there."
+            "Tool-free summarization of the open chat only. In a Confidential "
+            "Sandbox that runs on the owner's single memory.md, the pod keeps the "
+            "summary in its own encrypted chat storage; it reads no other "
+            "information. It is not a dispatchable specialist."
         ),
     ),
     "agent_chat_memory_manager": _declare(

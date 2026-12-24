@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FinanceStockPreviewCard } from "@/components/agent/finance-stock-preview-card";
 import type { DebateRunManagerState, DebateRunTask } from "@/lib/services/debate-run-manager";
-import type { KaiStreamEnvelope } from "@/lib/streaming/kai-stream-types";
+import type { KaiStreamEnvelope } from "@/lib/streaming/finance-stream-types";
 
 const ports = vi.hoisted(() => ({
   preview: vi.fn(), prepare: vi.fn(), start: vi.fn(), resume: vi.fn(), reconnect: vi.fn(), result: vi.fn(),
@@ -18,14 +18,14 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: ports.isVaultUnlocked, vaultOwnerToken: "owner-token", vaultKey: "key" }),
 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getKaiStockPreview: ports.preview } }));
-vi.mock("@/lib/kai/prepare-stock-debate", () => ({ prepareStockDebate: ports.prepare }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: vi.fn() }));
+vi.mock("@/lib/finance/prepare-stock-debate", () => ({ prepareStockDebate: ports.prepare }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: vi.fn() }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({
   useLocalOnboardingActionHandler: (_id: string, handler: typeof ports.handler, options: { enabled: boolean }) => {
     ports.handler = options.enabled ? handler : null;
   },
 }));
-vi.mock("@/components/kai/views/history-detail-view", () => ({
+vi.mock("@/components/finance/views/history-detail-view", () => ({
   HistoryDetailView: () => <p>Saved decision record</p>,
 }));
 vi.mock("@/lib/services/debate-run-manager", () => ({

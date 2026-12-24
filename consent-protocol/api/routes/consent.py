@@ -60,6 +60,7 @@ from hushh_mcp.constants import ConsentScope
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_center_service import ConsentCenterService
 from hushh_mcp.services.consent_db import ConsentDBService, VaultOwnerRenewalRejected
+from hushh_mcp.services.consent_history_clear import save_cleared_at
 from hushh_mcp.services.consent_lifecycle_service import (
     ConsentLifecycleError,
     ConsentLifecycleService,
@@ -1291,7 +1292,7 @@ async def get_consent_center_summary(
     mode: str = Query(default="consents", max_length=50),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    service = ConsentCenterService(read_only=True)
+    service = ConsentCenterService(read_only=True, hide_cleared_history=True)
     return await service.get_center_summary(firebase_uid, actor=actor, mode=mode)
 
 
@@ -1323,7 +1324,11 @@ async def get_consent_center_list(
     source_read: bool = Query(default=False),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
-    service = ConsentCenterService(require_complete=True) if source_read else ConsentCenterService()
+    service = (
+        ConsentCenterService(require_complete=True)
+        if source_read
+        else ConsentCenterService(hide_cleared_history=True)
+    )
     return await service.list_center(
         firebase_uid,
         actor=actor,
@@ -1337,17 +1342,15 @@ async def get_consent_center_list(
     )
 
 
-@router.post("/history/clear-system-logs")
-async def clear_consent_history_system_logs(
-    firebase_uid: str = Depends(require_firebase_auth),
-):
-    """Delete legacy routine personal_agent POD_ACCESS_ALLOWED noise from owner history.
-
-    Preserves all real consent grants, denials, revocations, fail-closed denials,
-    and the immutable consent_audit_receipts chain.
-    """
-    result = await ConsentDBService().clear_system_pod_access_logs(firebase_uid)
-    return result
+@router.post("/history/clear")
+async def clear_consent_history(firebase_uid: str = Depends(require_firebase_auth)):
+    """Hide the signed-in owner's finished History entries. No record is deleted."""
+    try:
+        cleared_at = await run_in_threadpool(save_cleared_at, firebase_uid)
+    except Exception as exc:
+        logger.warning("consent.history_clear_failed type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="History could not be cleared") from None
+    return {"cleared_at": cleared_at}
 
 
 @router.get("/requests/outgoing")
@@ -1708,7 +1711,12 @@ async def revoke_consent(
                 export_cache=_consent_exports,
             )
         except ConsentLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+            # The stable code lets the app tell "no live grant matched" apart
+            # from a missing route or proxy, which also answers 404.
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         # Return special flag for VAULT_OWNER revocation so client knows to lock vault
         return {
             "status": result["status"],

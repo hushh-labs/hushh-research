@@ -8,7 +8,7 @@ import { PersonProfileHero, PersonProfileTaskContent, PersonProfileEmptyState } 
 import { PersonInformationRequestDialog } from "@/components/connections/person-information-request-dialog";
 import { FileText, MessageCircle, ShieldCheck, CreditCard, Share2, Settings, ChevronRight, ChevronDown, LockKeyhole, Mail, Phone } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { ConsentScopeItem } from "@/lib/consent/consent-scope-items";
 import type { RequestablePersonScope } from "@/lib/services/person-profile-service";
 import styles from "@/components/connections/person-profile-page.module.css";
@@ -51,7 +51,14 @@ function Fixture() {
           </DropdownMenuContent>
         </DropdownMenu>}
         contacts={<><a href="mailto:aarav@example.test"><Mail aria-hidden="true" /><span dir="auto">aarav@example.test</span></a><a href="tel:+14155550100"><Phone aria-hidden="true" /><span dir="auto">+14155550100</span></a></>}
-        primaryActions={<><Button size="compact" data-id="request"><FileText aria-hidden="true" />Browse</Button><Button size="compact" variant="none" effect="fade" className={styles.share} aria-label="Share profile" data-id="share"><Share2 aria-hidden="true" />Share</Button></>}
+        primaryActions={<>
+          <Button size="standard" variant="blue-gradient" effect="fill" className="min-h-11" aria-label="Browse available information" data-id="request">
+            <FileText className="h-5 w-5" aria-hidden="true" />Browse
+          </Button>
+          <Button size="compact" variant="none" effect="fade" className={styles.share} aria-label="Share profile" data-id="share">
+            <span className="inline-flex items-center gap-2"><Share2 className="h-5 w-5" aria-hidden="true" /><span>Share</span></span>
+          </Button>
+        </>}
         tasks={<>{[
           { id: "request-files", label: "Request files", Icon: FileText, tone: "blue" as const },
           { id: "ask-about-files", label: "Ask about files", Icon: MessageCircle, tone: "pink" as const },

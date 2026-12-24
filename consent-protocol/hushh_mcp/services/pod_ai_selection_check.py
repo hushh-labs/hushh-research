@@ -31,8 +31,19 @@ BAD_ENVELOPE = "BAD_ENVELOPE"
 
 
 def selection_model(provider: str, model: Optional[str], *, gemini_default: str) -> str:
-    """The model a selection runs on; each provider's default when none was named."""
+    """The model a selection runs on; each provider's default when none was named.
+
+    Every door that runs a sealed selection (turns, Browser, the live check, scheduled
+    work) resolves its model here, so a retired Gemini id stored in an older selection
+    is normalized to the lane default in this one place.
+    """
     if model:
+        if provider == "gemini":
+            from hushh_mcp.runtime_providers.gemini_config import (  # noqa: PLC0415
+                normalize_retired_text_model,
+            )
+
+            return normalize_retired_text_model(model)
         return model
     if provider == "openai":
         from hushh_mcp.runtime_providers.owner_openai import (  # noqa: PLC0415
@@ -40,6 +51,12 @@ def selection_model(provider: str, model: Optional[str], *, gemini_default: str)
         )
 
         return OWNER_OPENAI_DEFAULT_MODEL
+    if provider == "anthropic":
+        from hushh_mcp.runtime_providers.owner_anthropic import (  # noqa: PLC0415
+            OWNER_ANTHROPIC_DEFAULT_MODEL,
+        )
+
+        return OWNER_ANTHROPIC_DEFAULT_MODEL
     return gemini_default
 
 
@@ -66,6 +83,17 @@ def selection_client(selection: Any) -> Any:
 
         return build_owner_openai_transport(
             runtime_provider="openai", runtime_mode=OWNER_OPENAI_MODE, credential=selection.api_key
+        )
+    if selection.provider == "anthropic":
+        from hushh_mcp.runtime_providers.owner_anthropic import (  # noqa: PLC0415
+            OWNER_ANTHROPIC_MODE,
+            build_owner_anthropic_transport,
+        )
+
+        return build_owner_anthropic_transport(
+            runtime_provider="anthropic",
+            runtime_mode=OWNER_ANTHROPIC_MODE,
+            credential=selection.api_key,
         )
     from hushh_mcp.runtime_providers.factory import build_runtime_client  # noqa: PLC0415
 
@@ -104,13 +132,21 @@ def _names_an_invalid_key(exc: BaseException) -> bool:
     return "api_key_invalid" in text or "api key not valid" in text
 
 
+def _names_exhausted_quota(exc: BaseException) -> bool:
+    """Anthropic answers a valid key with $0 credits as 400 'Your credit balance is too low'."""
+    text = (
+        f"{getattr(exc, 'message', '')} {getattr(exc, 'body', '')} {getattr(exc, 'details', '')}"
+    ).lower()
+    return "credit balance is too low" in text
+
+
 def provider_refusal(exc: BaseException) -> Optional[str]:
     """``KEY_REFUSED`` or ``QUOTA_EXCEEDED`` when the provider refused the owner's key."""
     for candidate in _chain(exc):
         status = _http_status(candidate)
         if status in {401, 403} or (status == 400 and _names_an_invalid_key(candidate)):
             return KEY_REFUSED
-        if status == 429:
+        if status == 429 or (status == 400 and _names_exhausted_quota(candidate)):
             return QUOTA_EXCEEDED
     return None
 
@@ -159,6 +195,13 @@ async def live_check(
             type(exc).__name__,
         )
         return code
+    finally:
+        if client is None:
+            from hushh_mcp.runtime_providers.lifecycle import (  # noqa: PLC0415
+                close_owned_model_client,
+            )
+
+            await close_owned_model_client(runtime)
     return None
 
 

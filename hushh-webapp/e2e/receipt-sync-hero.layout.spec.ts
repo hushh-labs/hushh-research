@@ -1,3 +1,4 @@
+import { readBrowserFixtureModule, serveBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,8 +10,8 @@ import {
   stripAppFontFaces,
 } from "./fixtures/product-font";
 
-let script: string;
-let brandingScript: string;
+let script: BrowserFixtureModule;
+let brandingScript: BrowserFixtureModule;
 let css: string;
 
 test.beforeAll(async () => {
@@ -30,7 +31,7 @@ test.beforeAll(async () => {
         lib: {
           entry: path.join(root, "e2e/fixtures/receipt-sync-hero.tsx"),
           fileName: () => "fixture.js",
-          formats: ["iife"],
+          formats: ["es"],
           name: "Fixture",
         },
         outDir,
@@ -75,12 +76,12 @@ test.beforeAll(async () => {
           { find: "@/lib/services/private-mail-state-service", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
           { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
           { find: path.join(root, "lib/firebase/config"), replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
-          { find: "@", replacement: root },
+          { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
         ],
       },
     });
 
-    const bundledScript = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+    const bundledScript = readBrowserFixtureModule(outDir);
     if (branding) brandingScript = bundledScript;
     else script = bundledScript;
   }
@@ -125,15 +126,10 @@ for (const width of [320, 390, 1440]) {
       height: width >= 1024 ? 832 : 900,
       width,
     });
-    await page.route("http://localhost/receipt-sync-hero.js", (route) =>
-      route.fulfill({
-        body: script,
-        contentType: "application/javascript; charset=utf-8",
-      }),
-    );
+    const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
     await page.route("http://localhost/receipt-sync-hero-fixture", (route) =>
       route.fulfill({
-        body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt sync onboarding fixture</title><style>${css}</style></head><body><div id="root"></div><script src="/receipt-sync-hero.js"></script></body></html>`,
+        body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt sync onboarding fixture</title><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>`,
         contentType: "text/html",
       }),
     );
@@ -147,6 +143,7 @@ for (const width of [320, 390, 1440]) {
     const hero = page.getByTestId("receipt-sync-hero");
     const title = page.getByRole("heading", { name: "Your receipts" });
     const cta = page.getByRole("button", { name: "Start sync" });
+    await expect(cta).toHaveCSS("border-radius", "9999px");
     const categories = page.getByRole("list", { name: "Receipt categories" });
     const categoryCard = categories.locator("..");
     const heroColumns = hero.locator(":scope > div").locator(":scope > div");
@@ -165,8 +162,12 @@ for (const width of [320, 390, 1440]) {
     await expect(
       recent.getByRole("searchbox", { name: "Search receipts" }),
     ).toBeVisible();
-    await expect(recent.getByTestId("receipt-type-filter")).toHaveValue("all");
-    await expect(recent.getByTestId("receipt-type-filter").getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    const typeFilter = recent.getByTestId("receipt-type-filter");
+    await typeFilter.click();
+    const types = page.getByRole("listbox");
+    await expect(types.getByRole("option", { name: "All types", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(types.getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(recent.getByText("October 2026", { exact: true })).toBeVisible();
     await expect(
       recent.getByText("September 2026", { exact: true }),
@@ -327,21 +328,24 @@ for (const width of [320, 390, 1440]) {
     await receiptSearch.fill("");
     await expect(recent.getByText("Myntra")).toHaveCount(3);
 
-    const typeFilter = recent.getByTestId("receipt-type-filter");
-    await typeFilter.selectOption("paid");
-    await expect(receiptRows).toHaveCount(4);
+    const chooseType = async (name: string) => {
+      await typeFilter.click();
+      await types.getByRole("option", { name, exact: true }).click();
+    };
+    await chooseType("Paid");
+    await expect(receiptRows).toHaveCount(3);
 
-    await typeFilter.selectOption("overdue");
+    await chooseType("Overdue");
     await expect(receiptRows).toHaveCount(1);
     await expect(receiptRows.first().locator('[data-receipt-status="overdue"]')).toBeVisible();
 
-    await typeFilter.selectOption("upcoming");
+    await chooseType("Upcoming");
     await expect(receiptRows).toHaveCount(2);
 
-    await typeFilter.selectOption("cancelled");
+    await chooseType("Cancelled");
     await expect(receiptRows).toHaveCount(1);
 
-    await typeFilter.selectOption("all");
+    await chooseType("All types");
     await expect(receiptRows).toHaveCount(10);
     await recent.getByRole("button", { name: "Next" }).click();
     await expect(recent.getByText("2 / 2")).toBeVisible();
@@ -375,12 +379,9 @@ async function openBrandingFixture(page: Page, reference = false): Promise<strin
       errors.push(message.text());
     }
   });
-  await page.route("http://localhost/receipt-branding.js", (route) => route.fulfill({
-    body: brandingScript,
-    contentType: "application/javascript; charset=utf-8",
-  }));
+  const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", brandingScript);
   await page.route("http://localhost/receipt-branding-fixture?*", (route) => route.fulfill({
-    body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt merchant branding fixture</title><style>${css}</style></head><body><div id="root"></div><script src="/receipt-branding.js"></script></body></html>`,
+    body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt merchant branding fixture</title><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>`,
     contentType: "text/html",
   }));
   await page.goto(`http://localhost/receipt-branding-fixture?branding=true&reference=${reference}`, {
@@ -479,7 +480,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog.getByRole("heading", { name: "Plaid", exact: true })).toBeVisible();
     await expect(dialog.locator('[data-logo-kind="brand"] img')).toHaveAttribute("src", "https://receipt-logo.test/plaid.com.svg");
     await expect(detail.locator("dl dt")).toHaveText([
-      "Amount", "Status", "Attention", "Category", "Document", "Recurrence",
+      "Invoice total", "Status", "Attention", "Category", "Document", "Recurrence",
       "Invoice", "Details", "Date", "Received", "Confidence", "Sender", "Subject",
     ]);
     await expect(detail.locator("dl dd").nth(0)).toHaveText("Not available");
@@ -606,12 +607,11 @@ for (const width of process.env.RECEIPT_QA_PLAID_LOGO_PATH ? [390, 1440] : []) {
 for (const nested of [false, true]) {
   test(`returning receipts retain focus, row identity and scroll while updating (${nested ? "app" : "document"} scroll)`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
     await page.route("http://localhost/receipt-return**", route => route.fulfill({
       contentType: "text/html",
-      body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}${nested ? "html,body{height:100%;overflow:hidden}.test-scroll{height:100dvh;overflow:auto}" : "html,body{height:auto;overflow:visible}"}</style></head><body><div ${nested ? 'class="test-scroll" data-app-scroll-root="true"' : ""}><div id="root"></div></div><script src="/receipt-return.js"></script></body></html>`,
+      body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}${nested ? "html,body{height:100%;overflow:hidden}.test-scroll{height:100dvh;overflow:auto}" : "html,body{height:auto;overflow:visible}"}</style></head><body><div ${nested ? 'class="test-scroll" data-app-scroll-root="true"' : ""}><div id="root"></div></div><script type="module" src="${fixtureUrl}"></script></body></html>`,
     }));
-    // The more specific script route must win over the document wildcard.
-    await page.route("http://localhost/receipt-return.js", route => route.fulfill({ body: script, contentType: "application/javascript" }));
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
     await page.goto("http://localhost/receipt-return?returning=true"); await awaitProductFont(page);
     await expect(page.getByTestId("receipt-sync-toolbar")).toBeVisible();

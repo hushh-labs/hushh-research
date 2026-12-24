@@ -100,6 +100,7 @@ _STORE: Optional[Any] = None
 _OWNER: Optional[str] = None
 _STATS: Optional[RebuildStats] = None
 _INITIALIZATION: Optional[asyncio.Task[Optional[Any]]] = None
+_BACKGROUND: set[asyncio.Task[Optional[Any]]] = set()
 
 
 def local_pkm_enabled() -> bool:
@@ -166,6 +167,28 @@ async def resolve_pod_pkm_store(owner_user_id: str, *, log: Any = None) -> Optio
     return await asyncio.shield(_INITIALIZATION)
 
 
+def _background_done(task: asyncio.Task[Optional[Any]]) -> None:
+    _BACKGROUND.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        # An erasure fence or another owner: the next caller that waits is refused.
+        logger.warning("pod_pkm.background_build_refused")
+
+
+async def ready_pod_pkm_store(owner_user_id: str, *, log: Any = None) -> Optional[Any]:
+    """The store if it is already built; otherwise start building it and return None.
+
+    For a chat turn about to start: the first build reads the person's saved history,
+    and a reply must not wait for it. A finance tool that needs the store still waits
+    through :func:`resolve_pod_pkm_store`, which joins this same build.
+    """
+    if _STORE is not None:
+        return await resolve_pod_pkm_store(owner_user_id, log=log)
+    task = asyncio.create_task(resolve_pod_pkm_store(owner_user_id, log=log))
+    _BACKGROUND.add(task)
+    task.add_done_callback(_background_done)
+    return None
+
+
 async def _initialize_pod_pkm_store(owner: str, *, log: Any) -> Optional[Any]:
     global _STORE, _STATS
 
@@ -177,7 +200,9 @@ async def _initialize_pod_pkm_store(owner: str, *, log: Any) -> Optional[Any]:
                 resolve_pod_storage,
             )
 
-            storage = resolve_pod_storage()
+            # Off the event loop: resolving storage unwraps the log key over
+            # the network (broker_dek_envelope), which froze the agent 1.3 s.
+            storage = await asyncio.to_thread(resolve_pod_storage)
             if getattr(storage, "backend_id", "") != BACKEND_COMMIT_LOG:
                 # No durable log means there is nothing to rebuild an index FROM.
                 # Not an error: a pod without durable storage has always been
@@ -305,6 +330,14 @@ async def local_grounding(owner_user_id: str, *, log: Any = None) -> Optional[st
         summary = (summaries.get(domain) or {}).get("readable_summary")
         if summary:
             lines.append(f"{domain}: {summary}")
+    from hushh_mcp.services.pod_memory_document import current_deletion_fence  # noqa: PLC0415
+
+    # A summary can be older than a deletion, and nothing rewrites it. An unreadable
+    # fence matches every line, so none is used.
+    fence = await current_deletion_fence(
+        owner_user_id, hushh_id=str(getattr(store._log, "_owner_id", "") or ""), log=store._log
+    )
+    lines = [line for line in lines if fence is None or not fence.matches_text(line)]
     if not lines:
         return None
 
@@ -327,6 +360,7 @@ async def local_grounding(owner_user_id: str, *, log: Any = None) -> Optional[st
 
 __all__ = [
     "PodPkmOwnerMismatch",
+    "ready_pod_pkm_store",
     "RebuildStats",
     "local_grounding",
     "local_pkm_enabled",

@@ -15,8 +15,8 @@ from hushh_mcp.constants import ConsentScope
 
 
 @pytest.fixture(autouse=True)
-def explicit_shared_placement(monkeypatch):
-    """Existing hub invocation fixtures select Shared explicitly."""
+def explicit_shared_placement(monkeypatch, active_account_lifecycle):
+    """Existing hub invocation fixtures select Shared explicitly for a live owner."""
     from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)

@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   WalletCardAccessService,
@@ -52,11 +52,17 @@ export function WalletCardRequestReview({
   cards,
   getContext,
   onClose,
+  cardsLoading = false,
+  cardsError = false,
+  onRetryCards,
 }: {
   requestId: string;
   cards: readonly WalletCardSummary[];
   getContext: (cardId: string) => CardShareContext | null;
   onClose: () => void;
+  cardsLoading?: boolean;
+  cardsError?: boolean;
+  onRetryCards?: () => void;
 }) {
   const [request, setRequest] = useState<WalletCardRequest | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -277,6 +283,7 @@ export function WalletCardRequestReview({
       }}
     >
       <DialogContent
+        data-one-type-scale="16-14-12"
         className={`${presentationStyles.walletDialog} max-h-[85dvh] overflow-y-auto sm:max-w-lg`}
         onInteractOutside={(event) => {
           if (busy) event.preventDefault();
@@ -314,14 +321,14 @@ export function WalletCardRequestReview({
           <p role="status">{STATUS_COPY[request.status]}</p>
         ) : null}
         {request?.role === "requester" && request.status === "pending" ? (
-          <p role="status" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+          <p role="status" className="text-one-caption text-[color:var(--app-secondary-label)]">
             Waiting for them to choose a card.
           </p>
         ) : null}
         {pendingOwner ? (
           <>
             <fieldset disabled={busy} className="space-y-3">
-              <legend className="mb-2 text-[15px] leading-[22px] font-[550]">Card</legend>
+              <legend className="mb-2 text-one-label font-[550]" data-one-type-role="label">Card</legend>
               {profileId ? (
                 <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm leading-[21px] font-[550]">
                   <input
@@ -334,6 +341,9 @@ export function WalletCardRequestReview({
                   Agent One Profile
                 </label>
               ) : null}
+              {cardsLoading ? <p role="status">Opening your cards…</p> : null}
+              {cardsError ? <div role="alert"><p>Could not load your cards.</p>
+                <Button type="button" variant="secondary" onClick={onRetryCards}>Retry cards</Button></div> : null}
               {cards.map((card) => (
                 <label
                   key={card.cardId}
@@ -353,7 +363,7 @@ export function WalletCardRequestReview({
                 </label>
               ))}
               {profileState === "loading" ? (
-                <p role="status" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                <p role="status" className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Checking your Profile Card…
                 </p>
               ) : null}
@@ -370,13 +380,13 @@ export function WalletCardRequestReview({
                   </Button>
                 </div>
               ) : null}
-              {profileState === "ready" && !profileId && !cards.length ? (
-                <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+              {profileState === "ready" && !cardsLoading && !cardsError && !profileId && !cards.length ? (
+                <p className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Add a card to Wallet, then reopen this request to share it.
                 </p>
               ) : null}
-              <div className="flex flex-col gap-2 text-[15px] leading-[22px] font-[550]">
-                <label htmlFor="wallet-card-request-duration">
+              <div className="flex flex-col gap-2 text-one-label font-[550]">
+                <label htmlFor="wallet-card-request-duration" data-one-type-role="label">
                   Access duration
                 </label>
                 <MorphyCombobox
@@ -391,13 +401,13 @@ export function WalletCardRequestReview({
                 />
               </div>
             </fieldset>
-            <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+            <p className="text-one-caption text-[color:var(--app-secondary-label)]">
               Only {request.requesterName} will receive this card.
             </p>
           </>
         ) : null}
         {error ? (
-          <p role="alert" className="text-[13px] leading-[18px] text-destructive">
+          <p role="alert" className="text-one-caption text-destructive">
             {error}
           </p>
         ) : null}

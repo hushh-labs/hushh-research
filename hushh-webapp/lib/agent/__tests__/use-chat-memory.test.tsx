@@ -7,6 +7,9 @@ const runtimeMocks = vi.hoisted(() => ({
   peekPendingMessages: vi.fn(() => []),
   recordUsage: vi.fn(async () => undefined),
   trigger: vi.fn(async () => true),
+  hydrateAndFlush: vi.fn(async () => false),
+  flush: vi.fn(async () => true),
+  waitForCommit: vi.fn(async () => undefined),
   activity: vi.fn(),
   clear: vi.fn(),
 }));
@@ -209,6 +212,77 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     expect(cache.get(CACHE_KEYS.DOMAIN_DATA("owner-1", "identity"))).toBeNull();
     expect(cache.get("pkm_domain_resource_owner-1_one_memory_all")).toBeNull();
     expect(cache.get(CACHE_KEYS.DOMAIN_DATA("owner-2", "one_memory"))).toEqual({ markdown: "other-owner" });
+  });
+
+  it.each([
+    "Please delete my favorite color from memory",
+    "Remove that I live in Mumbai",
+    "Erase my peanut allergy",
+    "Clear my preference for window seats",
+  ])("triggers remember immediately for explicit delete cue: %s", async (text) => {
+    renderHook(() =>
+      useChatMemory({
+        userId: "owner-1",
+        vaultKey: "vault-key",
+        vaultEpoch: 1,
+        vaultOwnerToken: "vault-token",
+        getToken: () => "vault-token",
+        conversationId: "chat-delete-cue",
+        messages: [{ id: "d1", role: "user", text }],
+      }),
+    );
+
+    await vi.waitFor(() => expect(runtimeMocks.registerSnapshot).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(runtimeMocks.trigger).toHaveBeenCalledWith("remember"));
+  });
+
+  it("does not fire remember on non-memory phrases like clearing a coding doubt", async () => {
+    renderHook(() =>
+      useChatMemory({
+        userId: "owner-1",
+        vaultKey: "vault-key",
+        vaultEpoch: 1,
+        vaultOwnerToken: "vault-token",
+        getToken: () => "vault-token",
+        conversationId: "chat-non-memory-clear",
+        messages: [{ id: "c1", role: "user", text: "Can you clear my doubt about recursion?" }],
+      }),
+    );
+
+    await vi.waitFor(() => expect(runtimeMocks.registerSnapshot).toHaveBeenCalledOnce());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(runtimeMocks.trigger).not.toHaveBeenCalled();
+  });
+
+  it("hydrates and flushes pending encrypted turns on cold mount and awaits in-flight explicit commits", async () => {
+    let releaseTrigger!: (value: boolean) => void;
+    runtimeMocks.trigger.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { releaseTrigger = resolve; }),
+    );
+    const { result } = renderHook(() =>
+      useChatMemory({
+        userId: "owner-1",
+        vaultKey: "vault-key",
+        vaultEpoch: 1,
+        vaultOwnerToken: "vault-token",
+        getToken: () => "vault-token",
+        conversationId: "chat-cold-mount",
+        messages: [{ id: "m1", role: "user", text: "Delete my old address from memory" }],
+      }),
+    );
+
+    await vi.waitFor(() => expect(runtimeMocks.hydrateAndFlush).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(runtimeMocks.trigger).toHaveBeenCalledWith("remember"));
+    let settled = false;
+    const waiting = result.current.waitForCommit().then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    releaseTrigger(true);
+    await waiting;
+    expect(settled).toBe(true);
+    expect(runtimeMocks.waitForCommit).toHaveBeenCalledOnce();
   });
 });
 

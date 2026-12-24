@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  format: vi.fn(async () => "v1"),
   ownerContentIsPrivate: vi.fn(async () => false),
   ownerPodRequest: vi.fn(async (_path: string, _init: RequestInit, _stream?: boolean) => new Response(JSON.stringify({ ok: true }), { status: 200 })),
   refreshHotDigest: vi.fn(async () => undefined),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({
   ownerContentIsPrivate: mocks.ownerContentIsPrivate,
 }));
+vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: mocks.format }));
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     ownerPodRequest: mocks.ownerPodRequest,
@@ -36,7 +38,7 @@ vi.mock("@/lib/files/wiki/writer", () => ({
 import {
   buildPlaidWikiPostureSummary,
   syncPlaidPostureToPersonalWiki,
-} from "@/lib/kai/plaid-vault/wiki-posture-sync";
+} from "@/lib/finance/plaid-vault/wiki-posture-sync";
 
 const SYNTHETIC_FINANCIAL = {
   connections_v1: {
@@ -71,6 +73,14 @@ const SYNTHETIC_FINANCIAL = {
 };
 
 describe("syncPlaidPostureToPersonalWiki", () => {
+  it("writes no wiki page for an owner whose memory is the one memory.md", async () => {
+    mocks.format.mockResolvedValueOnce("v2");
+    await expect(syncPlaidPostureToPersonalWiki({ userId: "owner", vaultKey: "key", vaultOwnerToken: "token",
+      financial: SYNTHETIC_FINANCIAL })).resolves.toBe(false);
+    expect(mocks.ownerPodRequest).not.toHaveBeenCalled();
+    expect(mocks.createPage).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

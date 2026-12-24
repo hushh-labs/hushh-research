@@ -21,7 +21,7 @@ describe("the owner-cloud question", () => {
   });
 
   it("labels pooled ACE confidential sandboxes cleanly without advertising legacy GCP->Azure migration", () => {
-    expect(hostedPodDisplayLabel("ace")).toBe("Hussh Confidential Sandbox");
+    expect(hostedPodDisplayLabel("ace")).toBe("Hussh Private Sandbox");
     expect(hostedPodProvider("ace")).toBeNull();
   });
 
@@ -140,7 +140,7 @@ describe("the owner-cloud question", () => {
     }
   });
 
-  it("retires legacy Azure hosted-pod migration whenever Confidential Sandbox cutover is active", () => {
+  it("retires legacy Azure hosted-pod migration whenever Private Sandbox cutover is active", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     vi.stubEnv("NEXT_PUBLIC_HOSTED_AZURE_MIGRATION_ENABLED", "1");
     expect(isHostedAzureMigrationAvailable()).toBe(false);

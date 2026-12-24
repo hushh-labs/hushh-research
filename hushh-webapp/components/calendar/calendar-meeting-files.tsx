@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FileText } from "@/components/icons";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { buildInviteToOneUrl } from "@/lib/connect/invite-to-one";
-import { coalescedInsightsRead, insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
+import { coalescedInsightsRead, insightsResourceKey, mergeLibrary } from "@/lib/calendar/calendar-insights-resource";
 import { markCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
 import { eventInterval, occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
 import { privateMeetingFileLink, readPrivateMeetingFiles } from "@/lib/calendar/calendar-schedule-reads";
@@ -24,15 +24,34 @@ const RECHECK_MS = [30_000, 60_000, 120_000, 240_000];
 
 /** The library row for one exact occurrence: same calendar and event id, never the same title. */
 export function meetingFor(library: MeetingLibrary | null, event: CalendarEventSummary): Meeting | null {
-  return library?.meetings.find(meeting => meeting.calendar_id === event.calendar_id &&
-    (meeting.id === event.id || meeting.sources.some(source => source.calendar_id === event.calendar_id && source.event_id === event.id))) ?? null;
+  return library?.meetings.find(meeting =>
+    (meeting.calendar_id === event.calendar_id && meeting.id === event.id) ||
+    meeting.sources.some(source => source.calendar_id === event.calendar_id && source.event_id === event.id)) ?? null;
 }
 
 /** One account's meeting library for a civil day, shared with Insights through the same cache. */
 export function readLibrary(userId: string, accountId: string, date: string, zone: string, getIdToken: () => Promise<string>, signal: AbortSignal): Promise<MeetingLibrary> {
   const key = insightsResourceKey(userId, ["schedule-library", accountId, date, zone]);
-  return coalescedInsightsRead(key, signal, async inner => CalendarInsightsService.read<MeetingLibrary>("meetings",
-    { account_id: accountId, date, time_zone: zone, cursor: null, query: "", kind: "all" }, await getIdToken(), inner));
+  return coalescedInsightsRead(key, signal, async inner => {
+    const token = await getIdToken();
+    const page = async (cursor: string | null) => {
+      const result = await CalendarInsightsService.read<MeetingLibrary>("meetings",
+        { account_id: accountId, date, time_zone: zone, cursor, query: "", kind: "all" }, token, inner);
+      if (result.account_id !== accountId || result.date !== date || result.time_zone !== zone) {
+        throw new Error("The calendar selection changed. Refresh and try again.");
+      }
+      return result;
+    };
+    let library = await page(null);
+    const seen = new Set<string>();
+    while (library.next_cursor && seen.size < 10 && !seen.has(library.next_cursor) && library.meeting_file_access === "ready") {
+      seen.add(library.next_cursor);
+      const next = await page(library.next_cursor);
+      if (next.meeting_file_access !== "ready") return next;
+      library = mergeLibrary(library, next);
+    }
+    return library;
+  });
 }
 
 /**
@@ -43,7 +62,7 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
 export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
-  userId: string; account: GoogleCalendarAccount; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
+  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording" | "brief";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
@@ -51,6 +70,7 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
 }) {
   const privateOwner = knownConnectorCustody(userId) === true;
   const current = { event, date };
+  const fileSources = useRef(new WeakMap<MeetingArtifact, VerifiedMeetingSelection>());
   const [state, setState] = useState<{ key: string; meeting: Meeting | null; detail: MeetingDetail | null; error: string; done: boolean }>({ key: "", meeting: null, detail: null, error: "", done: false });
   const [sent, setSent] = useState<MeetingRequestState[]>([]);
   const [recheck, setRecheck] = useState(0);
@@ -67,7 +87,7 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
       try {
         if (privateOwner) {
           if (!current.event.id) { setState({ key, meeting: null, detail: null, error: "Meeting files could not be checked.", done: true }); return; }
-          const files = await readPrivateMeetingFiles({ firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
+          const files = await readPrivateMeetingFiles({ accountId: account.account_id, firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
           if (!valid()) return;
           const detail = { event: current.event as Meeting, calendar_id: current.event.calendar_id ?? "", discovery: files.discovery ?? "unverified", complete: files.complete, availability: files.availability,
             artifacts: files.artifacts.map(item => ({ file_id: item.artifact_ref, kind: item.kind, state: item.state, title: item.title, url: item.url ?? undefined, mime_type: item.mime_type,
@@ -90,7 +110,13 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
               : await CalendarInsightsService.read<MeetingDetail>("meetings/detail", selection, idToken, controller.signal);
             if (!valid()) return;
             first ??= detail; complete &&= detail.complete;
-            for (const artifact of detail.artifacts) if (!artifacts.has(`${artifact.kind}:${artifact.file_id}`) || artifact.state === "available") artifacts.set(`${artifact.kind}:${artifact.file_id}`, artifact);
+            for (const artifact of detail.artifacts) {
+              const id = `${artifact.kind}:${artifact.file_id}`;
+              if (!artifacts.has(id) || artifact.state === "available") {
+                artifacts.set(id, artifact);
+                fileSources.current.set(artifact, selection);
+              }
+            }
           } catch (failure) {
             if (failure instanceof CalendarInsightsRequestError && [401, 403, 409].includes(failure.status)) throw failure;
             complete = false;
@@ -138,9 +164,9 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const resolveLink = useCallback(async (item: MeetingArtifact, action: "open" | "download"): Promise<string> => {
     const token = await tokenGetter.current(), vaultToken = vaultGetter.current?.() ?? null;
     let url: string;
-    if (privateOwner) url = await privateMeetingFileLink({ firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
+    if (privateOwner) url = await privateMeetingFileLink({ accountId: account.account_id, firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
     else {
-      const selection = { ...selectionOf(meeting!, account.account_id, current.date, zone), file_id: item.file_id };
+      const selection = { ...(fileSources.current.get(item) ?? selectionOf(meeting!, account.account_id, current.date, zone)), file_id: item.file_id };
       url = item.provenance === "approved_request" && vaultToken ? await CalendarInsightsService.approvedFileAction(action, selection, token, vaultToken) : await CalendarInsightsService.fileAction(action, selection, token);
     }
     const target = new URL(url);
@@ -161,6 +187,20 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
   const mine = files.filter(item => item.kind === kind);
   const embeddable = !privateOwner ? Boolean(meeting) : Boolean(current.event.id);
+  if (kind === "brief") {
+    if (!files.length) return null;
+    return <div className={styles.fileStack}>
+      {here?.error ? <p role="status">{here.error}</p> : null}
+      <ul className={styles.fileList}>{files.map(item =>
+      <li key={item.kind + item.file_id}>
+        <button type="button" className={styles.fileRow} onClick={() => open(item, "open")}>
+          <FileText aria-hidden size={16} />
+          <span className={styles.fileName}>{item.title || (item.kind === "notes" ? "Meeting notes" : "Recording")}</span>
+          <ExternalLink aria-hidden size={14} />
+        </button>
+      </li>)}</ul>
+    </div>;
+  }
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
     {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}

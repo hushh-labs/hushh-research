@@ -457,3 +457,38 @@ def test_names_are_masked_if_member_or_viewer_retires_during_the_provider_read(
     assert result["entries"][0]["handle"] == leaderboard_service.ANONYMOUS_PLACEHOLDER
     assert result["entries"][0]["display_name"] is None
     assert result["entries"][0]["points"] == 500
+
+
+def test_duplicate_display_names_for_same_identity_are_collapsed(monkeypatch):
+    conn = MagicMock()
+
+    def execute(query, params=None):
+        sql = str(query)
+        if "FROM one_referral_leaderboard_snapshots" in sql:
+            return _Result([SimpleNamespace(snapshot_id=SNAPSHOT_ID, generated_at=GENERATED_AT)])
+        if "rank >" in sql:
+            return _Result(
+                [
+                    SimpleNamespace(user_id="dup_primary", cumulative_points=260, rank=2),
+                    SimpleNamespace(user_id="dup_secondary", cumulative_points=160, rank=5),
+                ]
+            )
+        if "user_id = :uid" in sql:
+            return _Result([])
+        raise AssertionError(sql)
+
+    conn.execute.side_effect = execute
+    monkeypatch.setattr(leaderboard_service, "get_display_handles", lambda ids: {})
+    monkeypatch.setattr(
+        leaderboard_service,
+        "get_leaderboard_profiles",
+        lambda *args, **kwargs: {
+            "dup_primary": {"display_name": "Neelesh Meena", "photo_url": None},
+            "dup_secondary": {"display_name": "Neelesh Meena", "photo_url": None},
+        },
+    )
+    with patch.object(leaderboard_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = leaderboard_service.get_individual_leaderboard(viewer_user_id="someone_else")
+
+    assert [entry["points"] for entry in result["entries"]] == [260]
+    assert [entry["display_name"] for entry in result["entries"]] == ["Neelesh Meena"]

@@ -72,6 +72,7 @@ class ReceiptRead(BaseModel):
     receipt_keys: list[str] = Field(default_factory=list, max_length=40)
     prior: list[PriorNotice] = Field(default_factory=list, max_length=12)
     source_id: str | None = Field(default=None, max_length=1024)
+    invoice_index: int | None = Field(default=None, ge=0, le=1)
     owner_category_vocabulary: list[str] = Field(
         default_factory=list, max_length=MAX_OWNER_VOCABULARY
     )
@@ -267,6 +268,8 @@ async def receipt_read(
     # The admission disconnect watcher also consumes ASGI receive. Finish the
     # bounded body read before it starts, while rejecting non-owners first.
     body = await _read_body(request)
+    if body.invoice_index is not None and operation != "detail":
+        raise HTTPException(422, detail={"code": "GMAIL_RECEIPT_INVALID_RESPONSE"})
     if operation == "scan" and _SCANS.locked():
         return JSONResponse(
             status_code=409,
@@ -358,6 +361,11 @@ async def receipt_read(
                         result = await service.detail(
                             user_id=claims["user_id"],
                             source_id=body.source_id,
+                            **(
+                                {"invoice_index": body.invoice_index}
+                                if body.invoice_index is not None
+                                else {}
+                            ),
                             consent_token="pod-owner-receipts",  # noqa: S106 -- invocation label, not a credential
                             require_access=current,
                         )

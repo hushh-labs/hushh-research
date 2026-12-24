@@ -270,7 +270,7 @@ class InformationChatService:
             self._types = genai_types
             self._ready = ready or (lambda: True)
         else:
-            from hushh_mcp.operons.kai import llm as _llm
+            from hushh_mcp.operons.finance import llm as _llm
 
             self._types = genai_types or _llm.types
             self._ready = ready or _llm._require_gemini_ready
@@ -456,7 +456,7 @@ class InformationChatService:
         payloads staged by propose_publish.
         """
         types = self._types
-        from hushh_mcp.operons.kai.llm import build_kai_generation_config
+        from hushh_mcp.operons.finance.llm import build_kai_generation_config
 
         config = build_kai_generation_config(
             types,

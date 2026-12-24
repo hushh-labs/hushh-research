@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from api.routes.kai.stream import (
+from api.routes.finance.stream import (
     _DEBATE_SESSION_ID_MAX_LEN,
     _RISK_PROFILE_MAX_LEN,
     _RUN_ID_MAX_LEN,
@@ -132,23 +132,24 @@ class TestStartAnalyzeRunRequestBounds:
                 pick_source="p" * (_RUN_ID_MAX_LEN + 1),
             )
 
-    def test_oversized_pick_source_label_rejected(self):
-        with pytest.raises(ValidationError):
-            StartAnalyzeRunRequest(
-                user_id="uid123",
-                debate_session_id="sess123",
-                ticker="AAPL",
-                pick_source_label="l" * 257,
-            )
+    def test_caller_pick_source_label_and_kind_are_discarded(self):
+        """pick_source_label and pick_source_kind are no longer body fields
+        (1c2f5104ac): the server resolves them from pick_source, so an oversized
+        caller value must be dropped at validation, never carried forward."""
+        assert "pick_source_label" not in StartAnalyzeRunRequest.model_fields
+        assert "pick_source_kind" not in StartAnalyzeRunRequest.model_fields
+        assert StartAnalyzeRunRequest.model_config.get("extra", "ignore") == "ignore"
 
-    def test_oversized_pick_source_kind_rejected(self):
-        with pytest.raises(ValidationError):
-            StartAnalyzeRunRequest(
-                user_id="uid123",
-                debate_session_id="sess123",
-                ticker="AAPL",
-                pick_source_kind="k" * 65,
-            )
+        req = StartAnalyzeRunRequest(
+            user_id="uid123",
+            debate_session_id="sess123",
+            ticker="AAPL",
+            pick_source_label="l" * 100_000,
+            pick_source_kind="k" * 100_000,
+        )
+        dumped = req.model_dump()
+        assert "pick_source_label" not in dumped
+        assert "pick_source_kind" not in dumped
 
     def test_valid_request_accepted(self):
         req = StartAnalyzeRunRequest(

@@ -1,5 +1,19 @@
+.rail.rail {
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
 .body.body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px var(--task-surface-pad) max(16px, env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 767px) {
+  .rail.rail {
+    bottom: 0 !important;
+    margin-bottom: 0 !important;
+  }
 }
 
 .extension {
@@ -22,5 +36,15 @@
 @media (min-width: 768px) {
   .rail.rail.rail {
     border-radius: 24px 0 0 24px;
+  }
+}
+
+
+/* The framed desktop rail enters from the side. The sheet's phone transition
+   must not carry its full height into the desktop translation. */
+@media (min-width: 768px) {
+  .framedRail {
+    --tw-enter-translate-y: 0px;
+    --tw-exit-translate-y: 0px;
   }
 }

@@ -19,7 +19,7 @@ import {
   type A2uiBridgeActResult,
   type A2uiBridgeSnapshot,
 } from "@/lib/a2ui/agent-bridge";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 
 type MatrixTab = "journeys" | "inputs" | "display" | "overlays" | "charts";
 type JourneyTab = "ria_statement" | "computer_use" | "daily_owner";

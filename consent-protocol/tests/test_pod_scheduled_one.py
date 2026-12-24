@@ -728,6 +728,64 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
     assert "one_secret_ref:" not in serialized_checkpoint
 
 
+@pytest.mark.asyncio
+async def test_scheduled_run_reads_the_one_memory_copy_instead_of_the_pods_old_memory(
+    one_scheduler, monkeypatch
+):
+    from hushh_mcp.one_adk import text_runtime, wiki_recall_tools
+    from hushh_mcp.services import pod_memory_service
+    from hushh_mcp.services.pod_memory_document import write_memory_document
+
+    world = one_scheduler
+    assert await write_memory_document(
+        world.task.world.log,
+        hushh_id=world.task.runtime.access.pod_id,
+        owner_user_id=world.task.runtime.access.owner_id,
+        markdown=(
+            "<!-- PAGE: memory -->\n# memory.md\n- Prefers window seats\n\n"
+            "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n"
+        ),
+        updated_at="2026-12-19T10:00:00.000Z",
+    )
+    old_memory = Mock(side_effect=AssertionError("old pod memory must not be opened"))
+    old_read = AsyncMock(side_effect=AssertionError("old pod memory must not be read"))
+    monkeypatch.setattr(pod_memory_service, "resolve_pod_memory_service", old_memory)
+    monkeypatch.setattr(wiki_recall_tools, "optional_pod_wiki_library", old_memory)
+    monkeypatch.setattr(wiki_recall_tools, "read_fenced_pod_wiki_hot_digest", old_read)
+    monkeypatch.setattr(text_runtime, "_memory_digest", old_read)
+
+    seen: list[tuple[str, set[str]]] = []
+
+    class InspectingModel(_ScriptedModel):
+        async def generate_content_async(self, llm_request, stream=False):
+            text = "\n".join(
+                str(getattr(part, "text", "") or "")
+                for content in (llm_request.contents or [])
+                for part in (getattr(content, "parts", None) or [])
+            )
+            seen.append((text, set(llm_request.tools_dict)))
+            async for response in super().generate_content_async(llm_request, stream=stream):
+                yield response
+
+    finish = types.FunctionCall(
+        name="finish_task", args={"outcome": "completed", "summary": "Synthetic brief is ready."}
+    )
+    model = InspectingModel(
+        [LlmResponse(content=types.Content(role="model", parts=[types.Part(function_call=finish)]))]
+    )
+    monkeypatch.setattr(ScheduledModel, "build", lambda _self: model)
+
+    created, delivery = await _create(world)
+    result = await world.task.runtime.run(*delivery)
+
+    assert result["last_run"]["state"] == "completed"
+    [(prompt, tools)] = seen
+    assert "Prefers window seats" in prompt
+    assert not {name for name in tools if "wiki" in name or name == "load_memory"}
+    rows, _ = await world.task.runtime.journal.snapshot()
+    assert "Prefers window seats" not in str(rows[created["id"]]["checkpoint"])
+
+
 async def test_goals_projection_enforces_plane_c_secret_guard_owner_isolation_and_lockdown(
     tmp_path,
 ):

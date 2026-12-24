@@ -1,8 +1,8 @@
 """Selected Calendar account plus separately authorized Gmail read grant.
 
-This adapter deliberately does not select the user's default Gmail mailbox for
-an additional Calendar account. It binds both grants before yielding a token
-and checks the same epochs after every provider request.
+Prefer the selected account's own Gmail read grant. Reuse primary Mail only
+for the same verified Google subject. Bind both grants before yielding a token
+and check the same epochs after every provider request.
 """
 
 from __future__ import annotations
@@ -71,6 +71,27 @@ class SelectedMailGrant:
             raise SelectedMailAccessError("mail_grant_changed")
 
 
+def _primary_gmail_matches_subject(row: dict | None, provider_subject: str) -> str | None:
+    """Return a stable grant generation when the user's connected Gmail matches this exact Google sub."""
+    if (
+        not row
+        or row.get("status") != "connected"
+        or row.get("revoked") is not False
+        or row.get("google_sub") != provider_subject
+        or "https://www.googleapis.com/auth/gmail.readonly"
+        not in str(row.get("scope_csv") or "").replace(",", " ").split()
+    ):
+        return None
+    generation = (
+        row.get("followup_read_generation")
+        or row.get("grant_generation")
+        or row.get("updated_at")
+        or row.get("connected_at")
+        or "connected"
+    )
+    return str(generation)
+
+
 async def _bindings(user_id: str, account_id: str) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     google = get_google_connection_service()
     calendar = await google.read_calendar_grant_identity(user_id=user_id, account_id=account_id)
@@ -79,22 +100,15 @@ async def _bindings(user_id: str, account_id: str) -> tuple[str, tuple[str, ...]
     if account_id == "default":
         gmail = get_gmail_receipts_service()
         row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
-        if (
-            not row
-            or row.get("status") != "connected"
-            or row.get("revoked") is not False
-            or row.get("google_sub") != calendar.provider_subject
-            or "https://www.googleapis.com/auth/gmail.readonly"
-            not in str(row.get("scope_csv") or "").replace(",", " ").split()
-            or not row.get("followup_read_generation")
-        ):
+        generation = _primary_gmail_matches_subject(row, calendar.provider_subject)
+        if not generation:
             raise SelectedMailAccessError("selected_mail_permission_required")
         mail_binding = (
             user_id,
             "gmail",
-            account_id,
-            str(row["google_sub"]),
-            str(row["followup_read_generation"]),
+            "default",
+            str(calendar.provider_subject),
+            generation,
         )
     else:
         mail_binding = await google.read_grant_binding(
@@ -106,7 +120,23 @@ async def _bindings(user_id: str, account_id: str) -> tuple[str, tuple[str, ...]
             account_id,
             calendar.provider_subject,
         ):
-            raise SelectedMailAccessError("selected_mail_permission_required")
+            # Reuse the user's already-connected primary Gmail grant ONLY when its verified
+            # google_sub matches this exact Calendar account's provider_subject (never crosses accounts).
+            try:
+                gmail = get_gmail_receipts_service()
+                row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
+            except Exception:  # noqa: BLE001
+                row = None
+            generation = _primary_gmail_matches_subject(row, calendar.provider_subject)
+            if not generation:
+                raise SelectedMailAccessError("selected_mail_permission_required")
+            mail_binding = (
+                user_id,
+                "gmail",
+                "default",
+                str(calendar.provider_subject),
+                generation,
+            )
     return calendar.provider_subject, calendar.binding, mail_binding
 
 
@@ -114,7 +144,10 @@ async def open_selected_mail_grant(
     *, user_id: str, account_id: str, force_refresh: bool = False
 ) -> SelectedMailGrant:
     subject, calendar_binding, mail_binding = await _bindings(user_id, account_id)
-    if account_id == "default":
+    uses_primary_gmail = account_id == "default" or (
+        len(mail_binding) >= 3 and mail_binding[2] == "default"
+    )
+    if uses_primary_gmail:
         token = await get_gmail_receipts_service().get_read_access_token(
             user_id=user_id, **({"force_refresh": True} if force_refresh else {})
         )

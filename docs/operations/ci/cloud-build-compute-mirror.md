@@ -1,0 +1,321 @@
+# Cloud Build Compute Mirror
+
+[Operations](../README.md) · [CI and releases](../releases/ci.md)
+
+**Status:** Provisioned and smoke-verified, off by default | **Intent:** How-To + Reference | **Audience:** All Contributors and Coding Agents
+
+When GitHub runners are busy, PR Validation can send its Linux lanes to
+Google Cloud Build. Both backends use the same commit, lanes, shards, check
+names and pass or fail rules.
+
+## The rules
+
+1. **GitHub Actions is the only verdict issuer.** Cloud Build never posts a
+   check or status. The `Cloud Build Lanes` job reads each build's result and
+   hands it to `CI Status Gate` under the original lane job names.
+2. **Same entrypoint.** Each build runs the lane's job definition from
+   `.github/workflows/ci.yml` at the tested commit: its env, steps, services and
+   timeouts are read from that file, not restated. A step the mirror cannot
+   reproduce fails the lane; nothing is skipped silently.
+3. **Same commit.** Pull requests use GitHub's merge commit; merge queue entries
+   use their own queue commit.
+4. **Same lane selection and shards.** Lanes are chosen by evaluating the same
+   `if:` conditions over the same Preflight Gate outputs. Web unit runs 1/3 to
+   3/3 (or the UI contract plan), protocol runs three partitions and protocol
+   database runs four shards with a pgvector service.
+5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
+   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
+   no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
+   change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
+   adds `NODE_OPTIONS` to hide it.
+6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
+   every mode.
+7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`
+   decides. Unset or `github` is exactly today's behaviour.
+8. **Every build is labelled** with the commit, event, lane, pull request,
+   GitHub run and an idempotency key, and links back from the job summary.
+9. **Pull request code on Cloud Build never sees Secret Manager, Cloud Run,
+   Cloud SQL or KMS.** The lane worker can write CI logs and results.
+   Its access to the optional CI image repository is read-only.
+
+## The switch
+
+| `CI_COMPUTE_BACKEND` | What happens |
+| --- | --- |
+| unset or `github` | Today's behaviour. The planner steps and `Cloud Build Lanes` are skipped. |
+| `cloudbuild` | Linux lanes run on Cloud Build; their GitHub jobs show as skipped. |
+| `auto` | Use Cloud Build when any Ubuntu load threshold below is met. |
+| `shadow` | Both run. GitHub's result counts; the gate summary compares the two. |
+
+To roll back, set the variable to `github` or delete it. The next run uses
+GitHub runners. Running builds finish or are cancelled with their GitHub run.
+
+Forks, runs without cloud credentials, manual runs and exact-source
+qualifications stay on GitHub. The planner also keeps GitHub if it cannot
+read Cloud Build inventory or if ongoing builds plus selected lanes exceed 24.
+
+### How auto chooses a backend
+
+Use the policy from the trusted base commit. Once that base includes
+[PR #11837](https://github.com/hushh-labs/hushh-research/pull/11837), any one
+of these conditions sends eligible Linux lanes to Cloud Build.
+
+- `queued >= 6` Ubuntu jobs.
+- `oldest >= 120s` for a queued Ubuntu job.
+- `in_progress + queued + planned_lanes > 16`. Each selected Linux shard counts
+  as one lane. Exactly 16 stays on GitHub unless another condition fires.
+
+With 14 Ubuntu jobs running and none queued, 11 incoming lanes bring the
+projected load to 25. Preflight Gate logs the three counts, the oldest wait
+and `compute=cloudbuild` for this example.
+
+The planner samples this repository only, with up to four concurrent requests,
+30 distinct active runs and 100 latest jobs per run. A failed read discards the
+sample and keeps GitHub. Check `ci_compute_backend.auto` in
+`config/ci-governance.json` for the thresholds on an older base.
+
+```mermaid
+flowchart TB
+  pf["Preflight Gate<br/>chooses compute"] -->|github| gh["Linux lane jobs<br/>on GitHub runners"]
+  pf -->|cloudbuild| cb["Cloud Build Lanes<br/>one build per lane or shard"]
+  gh --> gate["CI Status Gate<br/>same names, same rules"]
+  cb --> gate
+  ios["iOS Native<br/>always GitHub"] --> gate
+```
+
+## Parallel queues
+
+GitHub and Cloud Build can both be busy at once. These rules keep one lane from
+running twice and keep stale work from wasting quota.
+
+- **Run once.** Each lane gets an idempotency key: a hash of the event, commit,
+  base, lane, shard, the Preflight outputs the job reads, and the build config.
+  Before submitting, the coordinator looks for builds with that key.
+  - Succeeded: reuse it.
+  - Queued or running: wait for it.
+  - Failed its checks: fail the lane. An explicit GitHub re-run submits once more.
+  - Timed out, cancelled or infrastructure error: retry once, then fail.
+- **Never trust a label alone.** Anyone who can create builds can add labels.
+  A build is reused only when it ran as the CI worker identity, its steps equal
+  `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
+  its commit, base, event, pull request, lane, log and result destinations equal
+  the request, with no uploaded source and no extra build environment. Anything else is
+  ignored, logged, and run fresh.
+- **Pull request results never satisfy the merge queue.** The event is part of
+  the key and is checked again before reuse.
+- **Cancellation parity.** A cancelled GitHub run cancels the builds it started.
+  A new head on a pull request cancels that pull request's older builds.
+- **Trusted tooling.** The coordinator, the policy, the build config and the lane
+  runner come from the base commit. Only the job definition (`ci.yml`) and the
+  code under test come from the tested commit, exactly as on GitHub.
+
+## Who can use it
+
+Any member of `developers@hushh.ai` can run lanes ahead of the official run with
+their own Google sign-in. No shared secret, no copied token.
+
+```bash
+gcloud auth application-default login            # once
+./bin/hushh ci cloudbuild --pr 1234 --lane all    # or --lane protocol-check
+./bin/hushh ci cloudbuild --pr 1234 --lane web-full-suite-check@2/3 --wait
+```
+
+The builds carry the same key, so the official PR Validation run reuses a
+matching success instead of running again. If your access is missing, the
+command stops and says: ask to be added to `developers@hushh.ai`. That group
+membership is the only thing to request; nobody gets individual grants.
+
+Without a terminal, open Cloud Build in the Cloud Console for `hussh-ci-compute`
+with your own Google sign-in to watch builds and read logs.
+
+## Cost and quota
+
+- `e2-standard-4` private pool workers bill per build minute. A full pull
+  request is about 13 builds.
+- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
+  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
+  machines fit only 4 at once and further builds wait in the Cloud Build queue,
+  so create the private pool before using the mirror at scale.
+- Logs and results live in `gs://hussh-ci-cloudbuild-logs-ci` for 14 days.
+
+## One-time setup (provisioned)
+
+The dedicated zero-secret GCP CI compute project `hussh-ci-compute` (project
+number `834516781809`) is provisioned and smoke-verified (build
+`ac4e4636-4da0-4090-8447-3bd2d7f27fe9`). Isolating CI compute in its own
+zero-secret project keeps pull request code away from `hushh-pda-dev`,
+production/UAT secrets, Cloud Run, Cloud SQL, and KMS without changing existing
+triggers on `hushh-pda-dev`. Any future infrastructure or IAM changes still
+follow the
+[safe infra preflight](../../../.agents/skills/repo-operations/references/safe-infra-change-preflight.md).
+Names match `ci_compute_backend` in `config/ci-governance.json`.
+
+The worker service account requires both `roles/storage.objectUser` and
+`roles/storage.legacyBucketWriter` strictly on `gs://hussh-ci-cloudbuild-logs-ci`
+(bare `roles/storage.objectCreator` is insufficient for Cloud Build `GCS_ONLY`
+log bucket validation and flushing).
+
+```bash
+P=hussh-ci-compute; R=us-central1; N=834516781809
+BUCKET=gs://hussh-ci-cloudbuild-logs-ci
+WORKER=hussh-ci-cloudbuild-worker@$P.iam.gserviceaccount.com
+SUBMITTER=hussh-ci-cloudbuild-submitter@$P.iam.gserviceaccount.com
+GROUP=group:developers@hushh.ai
+
+# Log bucket: uniform access, no public access, 14 day lifecycle.
+gcloud storage buckets create "$BUCKET" --project="$P" --location="$R" \
+  --uniform-bucket-level-access --public-access-prevention
+printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":14}}]}' > lifecycle.json
+gcloud storage buckets update "$BUCKET" --lifecycle-file=lifecycle.json
+
+# Worker: runs pull request code; scoped strictly to the CI log bucket.
+# Cloud Build GCS_ONLY log buckets require roles/storage.objectUser plus
+# roles/storage.legacyBucketWriter on the bucket to validate and flush logs.
+gcloud iam service-accounts create hussh-ci-cloudbuild-worker --project="$P"
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member="serviceAccount:$WORKER" --role=roles/storage.objectUser
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member="serviceAccount:$WORKER" --role=roles/storage.legacyBucketWriter
+
+# Submitter: what PR Validation signs in as.
+gcloud iam service-accounts create hussh-ci-cloudbuild-submitter --project="$P"
+gcloud projects add-iam-policy-binding "$P" --condition=None \
+  --member="serviceAccount:$SUBMITTER" --role=roles/cloudbuild.builds.editor
+gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
+  --member="serviceAccount:$SUBMITTER" --role=roles/iam.serviceAccountUser
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member="serviceAccount:$SUBMITTER" --role=roles/storage.objectViewer
+
+# Dedicated identity pool: only ci.yml, only pull_request and merge_group.
+gcloud iam workload-identity-pools create github-actions-ci-mirror \
+  --project="$P" --location=global
+gcloud iam workload-identity-pools providers create-oidc hushh-research-ci \
+  --project="$P" --location=global --workload-identity-pool=github-actions-ci-mirror \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.event_name=assertion.event_name,attribute.job_workflow_ref=assertion.job_workflow_ref \
+  --attribute-condition="assertion.repository == 'hushh-labs/hushh-research' && assertion.job_workflow_ref.startsWith('hushh-labs/hushh-research/.github/workflows/ci.yml@') && assertion.event_name in ['pull_request', 'merge_group']"
+gcloud iam service-accounts add-iam-policy-binding "$SUBMITTER" --project="$P" \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github-actions-ci-mirror/attribute.repository/hushh-labs/hushh-research"
+
+# Developers: group bindings only, never user: bindings.
+gcloud projects add-iam-policy-binding "$P" --condition=None --member="$GROUP" --role=roles/cloudbuild.builds.editor
+gcloud iam service-accounts add-iam-policy-binding "$WORKER" --project="$P" \
+  --member="$GROUP" --role=roles/iam.serviceAccountUser
+gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="$GROUP" --role=roles/storage.objectViewer
+
+# Private pool matching GitHub's runner size.
+gcloud builds worker-pools create hussh-ci-mirror --project="$P" --region="$R" \
+  --worker-machine-type=e2-standard-4 --worker-disk-size=100
+
+# Turn it on in shadow first; roll back by setting github.
+gh variable set CI_COMPUTE_BACKEND --repo hushh-labs/hushh-research --body shadow
+```
+
+Do not reuse `github-actions-dev/providers/hushh-research-dev` or
+`github-actions-dev-deployer`: they carry deploy powers and are bound to other
+events. Onboarding a developer means adding them to `developers@hushh.ai` in
+Google Workspace, nothing else.
+
+## Pre-baked CI image (release owner only)
+
+PR #11837 adds a build recipe. The default lane image remains
+`mirror.gcr.io/library/ubuntu:24.04` until a reviewed digest change lands.
+Use a reviewed checkout containing the recipe. Confirm the Artifact Registry
+Docker repository `ci` exists in `hussh-ci-compute`, region `us-central1`.
+Set `CI_IMAGE_PUBLISHER` to the dedicated publisher service account email.
+It needs source read, logging and repository write access. Keep publisher
+credentials and write access out of lane jobs.
+
+From the repository root, run the recipe in Bash. The temporary build context
+contains only the four inputs so repository ignore rules cannot drop the
+bootstrap script or Gradle wrapper.
+
+```bash
+( set -eu; context=$(mktemp -d); trap 'rm -rf "$context"' EXIT
+  cp deploy/ci-base.Dockerfile scripts/ci/cloudbuild-lane-bootstrap.sh \
+    hushh-webapp/android/gradle/wrapper/gradle-wrapper.{jar,properties} "$context/"
+  gcloud builds submit "$context" --project=hussh-ci-compute --region=us-central1 \
+    --service-account="projects/hussh-ci-compute/serviceAccounts/${CI_IMAGE_PUBLISHER:?}" \
+    --config=deploy/ci-base-image.cloudbuild.yaml --format='value(results.images[0].digest)' )
+```
+
+1. Record the successful build ID and returned digest. Smoke-test that exact
+   digest in isolated Web Core, Protocol and Android lanes. Check for
+   `Verified CI base image, skipping package installation.` and compare
+   results and artifacts with the Ubuntu lanes. A missing or stale tool cache
+   triggers normal Ubuntu setup. A successful fallback alone does not prove
+   the image is ready.
+2. After smoke passes, change only `ci_compute_backend.lane_image` in
+   `config/ci-governance.json` through review. Use
+   `us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:<64 hex digits>`
+   with the returned digest. Never pin a tag. Run
+   `python3 scripts/ci/test_ci_compute_backend.py`.
+3. Compare cold pulls, setup and total elapsed time on equivalent runs.
+   Restore the prior Ubuntu image value through review if results diverge.
+   Changing the image leaves the backend switch and verdict authority intact.
+
+## Target state and full outage mode
+
+Today GitHub is primary (`primary: github` in the policy). The target is the
+reverse: Cloud Build runs the lanes first and GitHub Actions is the automatic
+backup, so a runner shortage or a GitHub Actions outage needs no manual step.
+This section is design only; nothing in it is built or applied.
+
+**What stops when GitHub Actions is down.** The required `CI Status Gate` check
+is pinned to the GitHub Actions app (id 15368), merge queue `merge_group` runs
+never start, the deploy workflows cannot run, and TestFlight uploads stop.
+
+**Design answers (not built yet).**
+
+1. **One verdict identity.** A dedicated "Hussh CI" GitHub App publishes
+   `CI Status Gate` from real exit codes, whichever engine ran the lanes. Both
+   engines publish as that one App, so the ruleset pin moves once, at cutover,
+   and never again. Its private key lives only in Secret Manager, readable only
+   by a separate verdict publisher identity (never the worker, which runs pull
+   request code), and in a protected Actions environment unavailable to forks.
+   Lane config is always read from the base branch.
+2. **Backup trigger.** If Cloud Build has not started a lane within 10 minutes,
+   Actions runs it.
+3. **Deploys.** `scripts/ops/cloudbuild_release.sh` (to be written) runs the dev, uat
+   and dark production lanes on Cloud Build. Dark production deploys at 0%
+   traffic under the stage tag. Production, dark and live, is limited to the
+   `deploy-production` team; shifting live traffic also needs the founder's
+   explicit yes and respects any production freeze.
+4. **iOS.** A documented local command on a team Mac with the same scripts and
+   signing inputs builds the app. Upload stays a separately approved step.
+
+**Cutover, in order.**
+
+1. Run `shadow` until about 20 consecutive runs match.
+2. Create the Hussh CI App and re-pin the rulesets (founder yes).
+3. Teach `scripts/ci/require-deploy-sha-on-main.sh` (checks app id 15368) and
+   `scripts/ci/queue_combined_result.py` (reads Actions jobs and artifacts) to
+   accept the Hussh CI App.
+4. Set `primary` to `cloudbuild`.
+
+Until then, if GitHub Actions is down, follow this section; never bypass the
+required check by hand.
+
+## Known gaps
+
+- In `cloudbuild` mode the queue cannot reuse a large pull request's receipt,
+  because `queue_combined_result.py` expects the lane jobs to have run on
+  GitHub. It reruns combined checks instead (safe, slower).
+- GitHub Actions caches still miss on Cloud Build. The optional image only
+  preloads tools. Explicit workflow setup steps still run.
+- Artifacts go to the log bucket, not the GitHub run.
+- Pull request code can make its own lane pass on either engine; code review
+  and the base-branch tooling are the guard, as today.
+
+<details>
+<summary><strong>For coding agents: contracts</strong></summary>
+
+- Policy: `config/ci-governance.json` key `ci_compute_backend`. Code reads names from it; never hardcode identities.
+- Coordinator: `scripts/ci/ci_compute_backend.py` (`plan`, `run`, `cancel`, `submit`, `identity`, `lanes`).
+- Build: `deploy/ci.cloudbuild.yaml`, one build per lane or shard, no publish step, no secrets.
+- Lane runner: `scripts/ci/cloudbuild_lane_runner.py` with `scripts/ci/gha_workflow.py` (GitHub expression rules) and `scripts/ci/cloudbuild-lane-bootstrap.sh`.
+- Contracts: `python3 scripts/ci/test_ci_compute_backend.py` proves selection parity, the unchanged default graph, gate wiring, the decision tables and adoption trust.
+- Adding an action to a Linux lane needs an equivalent in the lane runner, or the parity test fails.
+
+</details>

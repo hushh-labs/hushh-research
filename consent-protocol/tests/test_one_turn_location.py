@@ -113,6 +113,20 @@ async def test_without_a_turn_location_the_tool_asks_for_the_missing_permission(
         assert result["permission"] == expected
         assert result["message"]
         assert "Open Location in One" not in result["message"]
+        # The permission card may not render (voice, history, other clients),
+        # so the guidance names the action, never a card (#11252).
+        assert "card" not in result["message"].lower()
+
+
+def test_one_never_points_to_a_card_below_it_may_not_render():
+    from pathlib import Path
+
+    import hushh_mcp.one_adk.action_tools as action_tools_module
+    import hushh_mcp.one_adk.turn_location as turn_location_module
+
+    for module in (turn_location_module, action_tools_module):
+        source = Path(module.__file__).read_text(encoding="utf-8").lower()
+        assert "card below" not in source, module.__name__
 
 
 def test_history_projects_inline_turn_location_permission_card_without_redirect_copy():

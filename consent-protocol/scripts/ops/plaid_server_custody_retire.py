@@ -2,7 +2,7 @@
 """Retire server-held Plaid custody: disconnect every stored Item at Plaid, then delete it.
 
 Plaid access tokens now live sealed in each person's vault (see
-api/routes/kai/plaid_vault.py). The old server-held connections in
+api/routes/finance/plaid_vault.py). The old server-held connections in
 kai_plaid_items and kai_funding_plaid_items are disconnected at Plaid with
 /item/remove and their rows deleted; people re-link through the vault flow.
 Run this before migration 239 drops the tables.

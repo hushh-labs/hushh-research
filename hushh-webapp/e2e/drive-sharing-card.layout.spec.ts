@@ -1,3 +1,4 @@
+import { readBrowserFixtureModule, serveBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import {
   productFontStyle,
   stripAppFontFaces,
 } from "./fixtures/product-font";
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/connectors", (route) =>
@@ -67,7 +68,7 @@ test.beforeAll(async () => {
           "@/lib/profile/pkm-agent-lab-capture",
           "@/lib/pkm/pkm-natural-language-ingestion",
         ].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/drive-memory-boundaries.ts") })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {
@@ -84,12 +85,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/drive-sharing-card.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -135,9 +136,9 @@ async function mount(page: Page, dark: boolean, active = false, sidebar = false)
   const mutations: string[] = [];
   const runtimeErrors: string[] = [];
   page.on("pageerror", error => runtimeErrors.push(error.message));
-  await page.route("http://localhost/drive-card.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
+  const fixtureUrl = await serveBrowserFixtureModule(page, "http://localhost", script);
   await page.route("http://localhost/drive-card-fixture**", route => route.fulfill({ contentType: "text/html",
-    body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/drive-card.js"></script></body></html>` }));
+    body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script type="module" src="${fixtureUrl}"></script></body></html>` }));
   await page.route("**/icons/connectors/drive.svg", route => route.fulfill({ contentType: "image/svg+xml",
     body: fs.readFileSync(path.join(process.cwd(), "public/icons/connectors/drive.svg"), "utf8") }));
   await page.route("**/api/connectors/google_drive/sharing/bulk**", route => {

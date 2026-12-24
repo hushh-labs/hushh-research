@@ -38,6 +38,7 @@ from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_
 from hushh_mcp.services.pod_connector_tokens import (
     NEEDS_REAUTH,
     NOT_CONNECTED,
+    SCOPE_NOT_GRANTED,
     ConnectorTokenError,
     google_token_source,
 )
@@ -67,7 +68,7 @@ class _HubOAuthRefused:
 
 
 def held_drive(account_id: str = "") -> Optional[store.ConnectorCredential]:
-    """The agent's Drive login, or None. An unreadable store is ``reconnect_required``."""
+    """The agent's Drive login, or None. An unreadable store is ``connector_unavailable``."""
     try:
         if account_id:
             return store.active_connector_account(DRIVE, account_id, include_hub_bridge=True)
@@ -116,7 +117,10 @@ def connected_drive_credentials(
 def _token_error(exc: ConnectorTokenError) -> DriveOAuthError:
     if exc.code in {NOT_CONNECTED, NEEDS_REAUTH}:
         return DriveOAuthError("reconnect_required", status_code=401)
-    return DriveOAuthError("connector_unavailable", status_code=403)
+    if exc.code == SCOPE_NOT_GRANTED:
+        return DriveOAuthError("insufficient_scope", status_code=403)
+    # A failed lookup or upstream outage says nothing about the owner's grant.
+    return DriveOAuthError("connector_unavailable", status_code=503)
 
 
 class PodDriveRestTransport(GoogleDriveRestTransport):
@@ -151,9 +155,11 @@ class PodDriveRestTransport(GoogleDriveRestTransport):
         except ConnectorTokenError as exc:
             raise _token_error(exc) from None
         ready = (
-            store.active_connector_credential(DRIVE, account_id=before.account_id)
+            await store.read_login(
+                store.active_connector_credential, DRIVE, account_id=before.account_id
+            )
             if before.account_id
-            else held_drive()
+            else await store.read_login(held_drive)
         )
         if (
             ready is None
@@ -163,9 +169,11 @@ class PodDriveRestTransport(GoogleDriveRestTransport):
             raise DriveOAuthError("connection_changed", status_code=409)
         payload: dict[str, Any] = await getattr(self, operations[tool_name])(clean_args, token)
         after = (
-            store.active_connector_credential(DRIVE, account_id=before.account_id)
+            await store.read_login(
+                store.active_connector_credential, DRIVE, account_id=before.account_id
+            )
             if before.account_id
-            else held_drive()
+            else await store.read_login(held_drive)
         )
         if (
             after is None
@@ -208,11 +216,11 @@ class PodDriveRestTransport(GoogleDriveRestTransport):
             raise DriveOAuthError("invalid_argument", status_code=400)
         writes = operations is _WRITE_OPERATIONS
 
-        candidates = connected_drive_credentials(account_hint)
+        candidates = await store.read_login(connected_drive_credentials, account_hint)
         if account_hint and not candidates:
             raise DriveOAuthError("reconnect_required", status_code=401)
         if len(candidates) <= 1 or writes or expected_generation is not None:
-            before = candidates[0] if candidates else held_drive()
+            before = candidates[0] if candidates else await store.read_login(held_drive)
             if before is None or before.status != store.STATUS_CONNECTED:
                 raise DriveOAuthError("reconnect_required", status_code=401)
             payload = await self._run_for_credential(
@@ -482,7 +490,7 @@ async def propose_drive_review(
     proposals: Optional[PodActionProposalStore] = None,
 ) -> PodDriveReview:
     """Keep one reviewed share or trash in the owner's log, bound to this Drive login."""
-    held = held_drive()
+    held = await store.read_login(held_drive)
     if held is None or held.status != store.STATUS_CONNECTED:
         raise DriveOAuthError("reconnect_required", status_code=401)
     issued = await (proposals or pod_action_proposals()).issue(
@@ -521,7 +529,7 @@ async def execute_drive_review(
         if action not in REVIEWED_ACTIONS or proposal.get("tool") != REVIEWED_ACTIONS[action][1]:
             raise DriveWriteError("invalid_argument")
         exact = normalized_arguments(action, proposal.get("arguments"))
-        held = held_drive()
+        held = await store.read_login(held_drive)
         if held is None or held.credential_id != proposal.get("credential_id"):
             # Reviewed under another Drive login: refuse before anything is sent.
             raise DriveOAuthError("connection_changed", status_code=409)

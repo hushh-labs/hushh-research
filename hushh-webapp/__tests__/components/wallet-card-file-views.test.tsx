@@ -9,7 +9,7 @@ vi.mock("@/lib/wallet/wallet-card-file", () => ({ readEncryptedCardFile: mocks.r
 vi.mock("@/lib/services/wallet-card-access-service", () => ({ CardAccessUnavailableError: class CardAccessUnavailableError extends Error {}, WalletCardAccessService: { state: mocks.state, recipients: mocks.directory, share: mocks.share } }));
 vi.mock("@/lib/services/wallet-service", () => ({ WalletService: { prepareCardSharing: mocks.prepare, listCardShareReceipts: async () => [] } }));
 vi.mock("@/lib/share/app-origin", () => ({ resolveShareableAppOrigin: mocks.origin }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { success: mocks.success, error: mocks.error } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { success: mocks.success, error: mocks.error } }));
 vi.mock("@/components/app-ui/native-test-beacon", () => ({ NativeTestBeacon: () => null }));
 import { WalletEncryptedCardViewer } from "@/components/wallet/wallet-encrypted-card-viewer";
 import { CardAccessUnavailableError } from "@/lib/services/wallet-card-access-service";

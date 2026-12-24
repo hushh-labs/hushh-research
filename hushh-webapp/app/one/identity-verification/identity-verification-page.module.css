@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
-  padding-block: clamp(16px, 4vw, 56px) 36px;
+  padding-block: 6px 36px;
 }
 
 .heading {
@@ -12,8 +12,8 @@
 .heroIcon {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   margin-block-end: 14px;
   border-radius: var(--app-radius-lg);
   background: var(--app-accent-tint);
@@ -59,7 +59,7 @@
 
 .checklist {
   gap: 0;
-  padding: 16px;
+  padding: 18px;
   outline: 1px solid var(--app-card-border-standard);
   outline-offset: -1px;
 }
@@ -85,9 +85,9 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
   background: var(--app-neutral-fill);
   color: var(--foreground);
 }
@@ -136,7 +136,7 @@
 
 .error {
   margin-block-start: 12px;
-  color: var(--destructive);
+  color: var(--app-secondary-label);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -145,7 +145,7 @@
   display: grid;
   justify-items: center;
   text-align: center;
-  padding-block: clamp(30px, 8vw, 108px) 36px;
+  padding-block: 6px 36px;
 }
 
 .result .heroIcon,
@@ -166,14 +166,11 @@
   }
 
   .heroIcon {
-    width: 66px;
-    height: 66px;
     margin-block-end: 18px;
-    font-size: 34px;
   }
 
   .checklist {
-    padding: 22px;
+    padding: 18px;
   }
 }
 

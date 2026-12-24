@@ -44,7 +44,7 @@ Non-owned surfaces:
 ## Read First
 
 1. `.agents/skills/reviewer-app-testing/references/byok-reviewer-browser-contract.md`
-2. `.agents/skills/reviewer-app-testing/references/reviewer-rehearsal-preflight.md`
+2. `.agents/skills/reviewer-app-testing/references/reviewer-rehearsal-preflight.md` and `.agents/skills/reviewer-app-testing/references/test-surface-identity.md`
 3. `hushh-webapp/scripts/testing/reviewer-test-identity.mjs`
 4. `hushh-webapp/lib/testing/native-test.ts`
 5. `hushh-webapp/components/app-ui/native-test-bootstrap.tsx`

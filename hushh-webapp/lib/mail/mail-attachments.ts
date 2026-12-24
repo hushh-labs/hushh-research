@@ -118,3 +118,38 @@ export function attemptWords(body: string, attachments: ReadonlyArray<Pick<MailA
 export function sentFiles(attachments: ReadonlyArray<Pick<MailAttachment, "name" | "size">> | undefined) {
   return (attachments ?? []).map(({ name, size }) => ({ name, size }));
 }
+
+/** Stable across restaging. Mirrors the pod's ordered, owner-scoped review terms. */
+export async function mailReviewHash(input: {
+  owner: string;
+  box: { account: string; connection: string; address: string };
+  source: string;
+  replyAll?: boolean;
+  handOver?: boolean;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body: string;
+  htmlBody?: string;
+  attachments?: readonly MailAttachment[];
+}): Promise<string> {
+  const addresses = (values: string[] = []) => values.map((value) => value.trim().toLowerCase());
+  const terms = [
+    input.owner, input.box.account, input.box.connection, input.box.address.toLowerCase(),
+    input.source, !!input.replyAll, !!input.handOver, addresses(input.to), addresses(input.cc), addresses(input.bcc),
+    input.subject, input.body, input.htmlBody ?? "",
+    (input.attachments ?? []).map((file) => [file.name, file.mime, file.size, file.sha256]),
+  ];
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(terms)));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function replyReviewHash(
+  owner: string, box: import("./mail-followup-model").FollowupMailbox,
+  source: string, draft: NonNullable<import("./mail-followup-model").MailFollowup["draft"]>,
+) {
+  return mailReviewHash({
+    ...draft, owner, box, to: [draft.to], source: draft.delegate ? "" : source,
+  });
+}

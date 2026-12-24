@@ -68,8 +68,8 @@ describe("VaultUnlockDialog", () => {
         setupPresentation
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
-        title="Set a lock"
-        description="Only you can open what you save."
+        title="Create your vault"
+        description="This password keeps your private information locked. Only you can open it."
       />,
     );
 
@@ -198,7 +198,7 @@ describe("VaultUnlockDialog", () => {
     );
     expect(overlay?.getAttribute("style")).toContain("opacity: 1");
     expect(content).toHaveAttribute("data-vault-layout", "top-centered-flat");
-    expect(content).toHaveStyle({ transform: "translateX(-50%)" });
+    expect(content).toHaveStyle({ transform: "translateX(-50%)", maxWidth: "28rem" });
     expect(content).toHaveStyle({ background: "transparent", boxShadow: "none" });
     expect(content?.className).not.toContain("bottom-[var(--kb-height,0px)]");
   });
@@ -213,12 +213,12 @@ describe("VaultUnlockDialog", () => {
         setupPresentation
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
-        title="Set a lock"
-        description="Only you can open what you save."
+        title="Create your vault"
+        description="This password keeps your private information locked. Only you can open it."
       />,
     );
 
-    const content = screen.getByRole("dialog", { name: "Set a lock" });
+    const content = screen.getByRole("dialog", { name: "Create your vault" });
     expect(content).toHaveAttribute("data-setup-v10-vault", "true");
     expect(content).toHaveStyle({ inset: "0", transform: "none" });
     expect(screen.getByTestId("vault-flow")).toHaveAttribute("data-setup-presentation", "true");

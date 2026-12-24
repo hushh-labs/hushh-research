@@ -267,7 +267,6 @@ def _browser_presentations() -> dict[str, dict[str, str]]:
 # trace table even when omitted from the static default roster snapshot.
 _LIVE_ONLY_TOOLS = {
     "adk_request_confirmation",
-    "activate_capability_pack",
     "start_browser_task",
     "read_google_drive",
     "discover_google_drive_tools",

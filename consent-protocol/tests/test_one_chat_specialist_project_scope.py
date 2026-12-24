@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hushh_mcp.runtime_providers import bind_managed_vertex_project
+from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
 from hushh_mcp.services.information_chat_service import InformationChatService
 from hushh_mcp.services.location_chat_service import LocationChatService
 
@@ -45,10 +46,16 @@ def test_lazy_chat_heads_forward_the_managed_project(monkeypatch, intro):
 async def test_reused_specialist_service_builds_model_for_current_project(
     monkeypatch: pytest.MonkeyPatch, service_type: type, first_surface: str
 ) -> None:
-    """The bridge's lazy service singleton must not pin its first caller's model."""
+    """The bridge's lazy service singleton must not pin its first caller's model.
+
+    Since 6a2004e1b2 a hosted revision has exactly one managed project from the
+    checked-in profile, so a per-surface split only exists where explicit
+    overrides are honoured (local development). The hosted contract is covered
+    by test_hosted_specialist_service_uses_only_the_central_project.
+    """
     fleet_project = "hushh-vertex-personal54"
     chat_project = "hussh-511311"
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "local")
     monkeypatch.setenv("HUSHH_GENAI_AUTH_MODE", "vertex_adc")
     monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
     monkeypatch.setenv("GENAI_GOOGLE_CLOUD_PROJECT", fleet_project)
@@ -95,6 +102,45 @@ async def test_reused_specialist_service_builds_model_for_current_project(
     )
     assert first["isComplete"] and second["isComplete"]
     assert first["response"] == second["response"] == "Scoped response"
+
+
+@pytest.mark.parametrize("service_type", [LocationChatService, InformationChatService])
+async def test_hosted_specialist_service_uses_only_the_central_project(
+    monkeypatch: pytest.MonkeyPatch, service_type: type
+) -> None:
+    """A hosted revision ignores a stray project in the environment and refuses a split."""
+    from hushh_mcp.managed_ai_config import load_profile
+
+    central_project = load_profile("uat")["project"]
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSHH_GENAI_AUTH_MODE", "vertex_adc")
+    monkeypatch.setenv("GENAI_GOOGLE_CLOUD_PROJECT", "hushh-vertex-personal54")
+    monkeypatch.delenv("HUSHH_LOCAL_GCLOUD_ACCOUNT", raising=False)
+
+    projects = []
+
+    async def run(**kwargs):
+        projects.append(kwargs["agent"].model.client_kwargs["project"])
+        return SimpleNamespace(final_text="Scoped response", tool_results=[])
+
+    monkeypatch.setattr(
+        importlib.import_module(service_type.__module__), "run_specialist_adk_turn", run
+    )
+    store = SimpleNamespace(
+        prepare_turn=AsyncMock(
+            return_value=SimpleNamespace(history=[], conversation_id="conversation")
+        ),
+        add_message=AsyncMock(),
+    )
+    service = service_type(chat_store=store, ready=lambda: True)
+    await service.handle_turn(
+        user_id="owner", message="Show my information", consent_token=_CONSENT
+    )
+    assert projects == [central_project]
+
+    with pytest.raises(ValueError, match="must match the central configuration"):
+        with bind_managed_vertex_project("hussh-511311"):
+            ManagedGeminiRuntimeBinding.from_environment()
 
 
 @pytest.mark.parametrize("service_type", [LocationChatService, InformationChatService])

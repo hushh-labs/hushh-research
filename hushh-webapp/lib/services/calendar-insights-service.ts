@@ -1,10 +1,16 @@
+import { privateScheduleRead } from "./google-calendar-service";
 import { ApiService } from "@/lib/services/api-service";
+import { calendarReadQuery } from "./google-calendar-transport";
 import type { CalendarEventSummary } from "./google-calendar-service";
 
 export type CalendarInsights = {
   complete: boolean; days: { date: string; minutes: number; meetings: number }[];
   meeting_count: number; meeting_minutes: number; overlaps: number; back_to_back: number;
   recurring: { title: string; minutes: number }[]; focus: { start_at: string; end_at: string }[]; time_zone: string;
+};
+export type PastMeetings = {
+  account_id: string; complete: boolean; next_offset: number | null;
+  meetings: (Pick<CalendarEventSummary, "id" | "calendar_id" | "title" | "start" | "end" | "status"> & { cancel_reason?: string | null })[];
 };
 export type MeetingSource = { calendar_id: string; event_id: string };
 export type MeetingFileState = "available" | "upcoming" | "in_progress" | "processing" |
@@ -168,8 +174,25 @@ export class CalendarInsightsService {
     if (!url) throw new Error("Google did not return a safe file link.");
     return url;
   }
+  static async privateOverview(body: { date: string; account_id: string; time_zone: string }, signal: AbortSignal): Promise<CalendarInsights> {
+    const result = await privateScheduleRead<CalendarInsights & { account_id: string }>("calendar/meetings/library", { ...body, mode: "overview" }, { signal });
+    if (result.account_id !== body.account_id || !Array.isArray(result.days) || !Array.isArray(result.recurring))
+      throw new Error("Calendar returned an incomplete summary.");
+    return result;
+  }
+
+  static async pastMeetings(body: { date: string; account_id: string; time_zone: string; query: string; history_offset: number }, privateOwner: boolean, idToken: string, signal: AbortSignal): Promise<PastMeetings> {
+    const input = { ...body, mode: "history" };
+    const result = privateOwner
+      ? await privateScheduleRead<PastMeetings>("calendar/meetings/library", input, { signal })
+      : await this.read<PastMeetings>("meetings", input, idToken, signal);
+    if (result.account_id !== body.account_id || !Array.isArray(result.meetings) || typeof result.complete !== "boolean")
+      throw new Error("Calendar returned an incomplete meeting history.");
+    return result;
+  }
+
   static async read<T>(path: "insights" | "meetings" | "meetings/detail" | "meetings/context", body: object, idToken: string, signal?: AbortSignal, vaultOwnerToken?: string): Promise<T> {
-    const response = await ApiService.apiFetch(`/api/one/calendar/${path}`, {
+    const response = await ApiService.apiFetch(`/api/one/calendar/${path}${calendarReadQuery(path)}`, {
       method: "POST", cache: "no-store", signal,
       headers: { Authorization: `Bearer ${idToken}`, ...(vaultOwnerToken ? { "X-Hushh-Consent": `Bearer ${vaultOwnerToken}` } : {}), "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -182,7 +205,7 @@ export class CalendarInsightsService {
       );
     }
     const value: unknown = await response.json();
-    if ((path === "meetings" && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
+    if ((path === "meetings" && (!record(body) || !["activity", "archive", "history"].includes(String(body.mode))) && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
       throw new Error("Meeting information was incomplete. Refresh and try again.");
     }
     return value as T;

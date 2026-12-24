@@ -1,0 +1,144 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  background: var(--card, #ffffff);
+  color: var(--foreground, #0f172a);
+}
+
+.topRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  flex: none;
+}
+
+.badge[data-connector="mail"] {
+  background: #eff6ff;
+  color: var(--app-accent-deep);
+}
+
+.badge[data-connector="drive"] {
+  background: #fff3cc;
+  color: #b45309;
+}
+
+:global(.dark) .badge[data-connector="mail"] {
+  background: color-mix(in srgb, var(--app-accent-bright) 18%, var(--card));
+  color: var(--app-accent-bright);
+}
+
+:global(.dark) .badge[data-connector="drive"] {
+  background: rgb(251 191 36 / 0.16);
+  color: #fbbf24;
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -10px -10px 0 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground, #64748b);
+  cursor: pointer;
+  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.closeBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--one-type-heading-size, 16px);
+  line-height: 22px;
+  font-weight: 700;
+  color: var(--foreground, #0f172a);
+}
+
+.body {
+  margin: 0;
+  font-size: var(--one-type-body-size, 14px);
+  line-height: 20px;
+  color: var(--muted-foreground, #475569);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
+  font: inherit;
+  font-size: var(--one-type-label-size, 14px);
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: var(--app-accent-hover);
+}
+
+.secondaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--foreground, #0f172a);
+  font: inherit;
+  font-size: var(--one-type-label-size, 14px);
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+}
+
+.secondaryBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 11%, transparent);
+}
+
+.primaryBtn:disabled,
+.secondaryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

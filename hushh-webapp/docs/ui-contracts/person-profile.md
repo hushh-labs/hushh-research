@@ -280,15 +280,15 @@ Sources: [global typography](../../app/globals.css),
 | **Manage access** | Authenticated viewer loaded | Navigates to `/one/consent`, without person filtering or return query. |
 | **Connect** | Relationship `none` | POST connection request with fresh Firebase ID token and no requested/offered information scopes. Busy disables it; acknowledgement changes state. Error allows retry. |
 | **Cancel request** | `pending_outgoing` | POST withdrawal of the outgoing connection request. Same acknowledgement/error behavior. |
-| **Profile options → Remove connection** | Connected | DELETE connection immediately after menu selection. Busy disables item; no UI confirmation dialog. Success clears contact values and invalidates graph state. Existing information grants retain their separate consent lifecycle. |
+| **Accept / Decline** | `pending_incoming` with active `requestId` | Calls `ConnectionsService.accept` or `ConnectionsService.reject` with a fresh Firebase ID token, updates relationship state, and invalidates connection caches. |
+| **Profile options → Remove / Block / Report** | Authenticated viewer (`Remove connection` when connected; `Block user` on relationship profiles; `Report user` only for an incoming request) | `Remove connection` calls DELETE connection; `Block user` confirms in dialog then calls `DirectMessagesService.blockUser`; `Report user` opens the reason dialog, then `ConnectionsService.report` sends it, declines the request and blocks the sender. |
 | **Sign in** | Guest | `/login`. |
 | **Try again** | Viewer read failure | Re-reads current viewer state; no mutation. |
 
 Relationship labels are **Connected / Request pending / Not connected**.
-`pending_incoming` shows the pending label but has no Accept/Respond/Deny CTA
-on this page. There is no general-purpose Message button here; Connect owns
+`pending_incoming` exposes inline **Accept** and **Decline** actions in the hero footer alongside the **Request pending** status pill. There is no general-purpose Message button here; Connect owns
 the direct-message icon. Removal through the separate voice handler requires
-confirmation; the UI menu currently does not.
+confirmation; blocking from profile options confirms in dialog before calling the messaging block endpoint.
 
 ## Shared with you
 
@@ -608,8 +608,8 @@ handle is present). Phone close target44×44; drag dismissal is handle-only.
 The primitive handle occupies44px with a40×4 grip below 640px, hidden at640–767.
 Short-height/keyboard conditions can switch to whole-frame scrolling. Packet
 groups radius17/border1; rows min58/padding9px12px/gap10; ≤380 uses10px side
-padding/gap7. Sources: [task surfaces](../../lib/morphy-ux/ui/task-surfaces.tsx),
-[task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css), and
+padding/gap7. Sources: [task surfaces](../../packages/morphy/src/ui/task-surfaces.tsx),
+[task CSS](../../packages/morphy/src/ui/task-surfaces.module.css), and
 [account/packet styling](../../components/profile/profile-your-account.module.css).
 
 ### Dialog fonts and fields

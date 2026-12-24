@@ -353,7 +353,7 @@ test.describe("Inline renderer access on the live map", () => {
         }
       } }],
       oxc: { jsx: { runtime: "automatic", development: false } },
-      resolve: { alias: { "@": root } },
+      resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/map-renderer-access.tsx"), name: "MapAccessFixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });

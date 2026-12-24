@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { loadWalletCardArtwork } from "@/lib/services/wallet-card-artwork-service";
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 
 /** Prepare Wallet while its launcher is visible; never delay navigation. */
 export function WalletEntryWarmup() {

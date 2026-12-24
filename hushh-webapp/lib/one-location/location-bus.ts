@@ -202,7 +202,7 @@ function isFresh(snapshot: LocationSnapshot | null, maxAgeMs: number): boolean {
   const capturedMs = Date.parse(snapshot.capturedAt);
   if (!Number.isFinite(capturedMs)) return false;
   const age = Date.now() - capturedMs;
-  return age >= 0 && age <= maxAgeMs;
+  return age >= -5_000 && age <= maxAgeMs;
 }
 
 function toSnapshot(point: {
@@ -392,7 +392,7 @@ export const LocationBus = {
     ) return null;
     const measuredAt = Date.parse(state.snapshot.capturedAt);
     const age = Date.now() - measuredAt;
-    return measuredAt >= earliestAccountMeasurementMs && age >= 0 && age <= maxAgeMs
+    return measuredAt >= earliestAccountMeasurementMs && age >= -5_000 && age <= maxAgeMs
       ? state.snapshot
       : null;
   },

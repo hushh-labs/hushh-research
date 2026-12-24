@@ -1,5 +1,5 @@
 /**
  * Re-export cn from morphy-ux for backward compatibility.
- * Prefer importing directly from @/lib/morphy-ux for new code.
+ * Prefer importing directly from @hushh/morphy for new code.
  */
-export { cn } from "./morphy-ux/cn";
+export { cn } from "../packages/morphy/src/ui/cn";

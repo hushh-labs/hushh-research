@@ -8,7 +8,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
 import { WalletService, type WalletCardInput, type WalletCardSummary } from "@/lib/services/wallet-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { MainLocationTarget } from "@/lib/agent/main-chat-location";
 import { OneLocationService } from "@/lib/one-location/service";
+import { isShareableLocationCircle, isSmsSystemCircle } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary, OneLocationRecipientPage } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 
@@ -75,10 +76,32 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     if (!circles || !suggestedCircles?.length) return;
     const unresolved: string[] = [];
     const ready = suggestedCircles.flatMap((name) => {
-      const exact = circles.filter((circle) => normalized(circle.name) === normalized(name));
+      const stripped = normalized(name).replace(/\s+circle$/u, "");
+      const isSmsAlias = ["sms", "emergency", "emergency contacts"].includes(stripped);
+      const smsMatch = isSmsAlias
+        ? circles.find((circle) => isSmsSystemCircle(circle) && circle.role === "owner")
+        : undefined;
+      const exact = smsMatch
+        ? [smsMatch]
+        : circles.filter(
+            (circle) =>
+              normalized(circle.name) === normalized(name) ||
+              normalized(circle.name).replace(/\s+circle$/u, "") === stripped,
+          );
       const match = exact.length === 1 ? exact[0] : undefined;
       if (!match) unresolved.push(name);
-      return match ? [[`circle:${match.id}`, { label: match.name, circleId: match.id }] as const] : [];
+      return match
+        ? [
+            [
+              `circle:${match.id}`,
+              {
+                label: match.name,
+                circleId: match.id,
+                ...(match.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+              },
+            ] as const,
+          ]
+        : [];
     });
     setUnresolvedCircles(unresolved);
     if (!edited.current && ready.length) setSelected((previous) => ({ ...previous, ...Object.fromEntries(ready) }));
@@ -92,7 +115,15 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     let current = true;
     setFailedCircles(false);
     void OneLocationService.listCircles(token).then((rows) => {
-      if (current) setCircles(rows.filter((circle) => !circle.isSystem));
+      if (current) {
+        setCircles(
+          rows.filter(
+            (circle) =>
+              isShareableLocationCircle(circle) &&
+              !(typeof circle.memberCount === "number" && circle.memberCount <= 1),
+          ),
+        );
+      }
     }, () => { if (current) setFailedCircles(true); });
     return () => { current = false; };
   }, [circlesRetry, token]);
@@ -164,7 +195,17 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     <div className="max-h-72 space-y-3 overflow-y-auto overscroll-contain">
       <section aria-label="Circles">
         <h4 className="px-2 text-xs font-semibold text-muted-foreground">Circles</h4>
-        {shownCircles.map((circle) => audienceButton(`circle:${circle.id}`, { label: circle.name, circleId: circle.id }, undefined))}
+        {shownCircles.map((circle) =>
+          audienceButton(
+            `circle:${circle.id}`,
+            {
+              label: circle.name,
+              circleId: circle.id,
+              ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+            },
+            undefined,
+          ),
+        )}
         {!shownCircles.length && circles ? <p className="px-2 py-1 text-sm text-muted-foreground">No matching Circles.</p> : null}
         {failedCircles ? <Button variant="ghost" onClick={() => setCirclesRetry((count) => count + 1)}>Retry Circles</Button> : null}
       </section>
@@ -186,7 +227,7 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     </div> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     <div className="flex flex-wrap justify-end gap-2">
-      <Button type="button" variant="ghost" disabled={busy} onClick={onBack}>Back</Button>
+      <Button type="button" variant="ghost" disabled={busy} onClick={onBack}>{checkIn ? "Cancel" : "Back"}</Button>
       <Button type="button" disabled={busy || !selectedTargets.length} onClick={() => onContinue(mode, selectedTargets)}>Continue</Button>
     </div>
   </section>;

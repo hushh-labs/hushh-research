@@ -20,7 +20,7 @@ vi.mock("@/lib/services/email-delivery-service", async (importOriginal) => {
 });
 
 import { deliveryFailure } from "@/components/agent/email-draft-delivery";
-import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
+import { createSourceBoundEmailReply, openPreparedEmailReview } from "@/lib/chat/email-draft-review";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import type { MailReplyRenewal } from "@/lib/mail/mail-reply-binding";
 import { EmailDeliveryError, type EmailDraft } from "@/lib/services/email-delivery-service";
@@ -220,5 +220,46 @@ describe("only an expired reference is renewed", () => {
       sourceMailRef: REF_NEW,
       body: expect.stringContaining("I'll pay this on Friday"),
     });
+  });
+});
+
+describe("a reply to all", () => {
+  const COPIED = "mia@example.com, lee@example.com";
+  const open: EmailDraft = { ...envelope, cc: COPIED, body: WRITTEN };
+
+  it("sends the Cc the person reviewed", async () => {
+    prepare.mockResolvedValue({ actionId: "action-1" });
+    send.mockResolvedValue({ outcomeUnknown: false });
+    await attempt(createSourceBoundEmailReply({ workflowId: null, sourceMailRef: REF_OLD, envelope: open })!);
+    expect(prepare.mock.calls[0]![0].draft.cc).toBe(COPIED);
+    expect(send.mock.calls[0]![0].draft.cc).toBe(COPIED);
+  });
+
+  it.each([
+    ["keeps showing who is copied when One revises it", envelope.to, open, COPIED],
+    ["copies no one on a reply to someone else", "bob@example.com", open, ""],
+    ["copies no one when a new email was open", envelope.to, { ...open, sourceMailRef: undefined }, ""],
+  ] as const)("%s", (_name, to, openDraft, cc) => {
+    const setDraft = vi.fn();
+    const ignore = () => undefined;
+    openPreparedEmailReview(
+      {
+        delegateAgentId: "agent_email",
+        directive: {
+          kind: "action",
+          payload: {
+            type: "gmail.review_requested",
+            operation: "reply_to_thread",
+            draft: { to, cc: "", bcc: "", subject: envelope.subject, body: "Shorter.", sourceMailRef: REF_NEW },
+          },
+        },
+      } as unknown as Parameters<typeof openPreparedEmailReview>[0],
+      "message-1",
+      {
+        openDraft, hasChatAccess: true, requireAccess: ignore, resetKyc: ignore, setInstruction: ignore,
+        setDraft, setAutoDraft: ignore, setGmailSend: ignore, setAnchor: ignore, setOpen: ignore,
+      },
+    );
+    expect(setDraft).toHaveBeenCalledWith(expect.objectContaining({ body: "Shorter.", cc }));
   });
 });

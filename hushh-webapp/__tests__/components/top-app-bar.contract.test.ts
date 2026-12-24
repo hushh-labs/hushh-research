@@ -52,7 +52,8 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain(
       'pathname === ROUTES.RIA_ONBOARDING && target === "investor"',
     );
-    expect(source).toContain("router.push(nextRoute);");
+    expect(source).toContain("openPersonaRoute(nextRoute);");
+    expect(source).not.toContain("router.push(");
   });
 
   it("owns route-provided tabs inside the single AppTopShell", () => {
@@ -124,7 +125,7 @@ describe("Top app bar responsive contract", () => {
     expect(providers).toContain("const topShellScrollResetKey =");
     expect(providers).toContain("topShellModel.tabs.activeValue");
     expect(providers).toContain("useScrollReset(topShellScrollResetKey");
-    expect(providers).toContain("}, [topShellScrollResetKey]);");
+    expect(providers).toContain("useRevealBottomChromeOnNavigation(topShellScrollResetKey, profilePaneOpen);");
     expect(providers).not.toContain("<TopAppBar />");
   });
 
@@ -182,7 +183,7 @@ describe("Top app bar responsive contract", () => {
     expect(back).toContain('return action(breadcrumb.backHref, "replace")');
     expect(back).toContain("params.navigate(action);");
     expect(source).toContain('replace: action.mode === "replace"');
-    expect(source).toContain('source: "tap"');
+    expect(source).toContain('source: "back"');
     // The resolver owns whether back is a screen change or an in-place close.
     // Both call sites pass its answer through; neither hardcodes a mode.
     expect(back).toContain('? "contextual"');
@@ -211,6 +212,14 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain('data-testid="top-app-bar-nav-slot"');
     expect(source).toContain("resolveCommonRouteBreadcrumb");
     expect(source).not.toContain("AgentSectionDropdown");
+  });
+
+  it("uses the shared Back visibility policy", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+
+    expect(source).toContain("showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb)");
+    expect(source).toContain("{showBackArrow ? (");
+    expect(source).not.toContain("{topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (");
   });
 
   it("renders the One home brand in the left slot without duplicating navigation", () => {
@@ -321,9 +330,9 @@ describe("Top app bar responsive contract", () => {
     expect(read("app/one/pkm/page.tsx")).toContain(
       '<PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">',
     );
-    expect(read("app/one/pkm/recent/page.tsx")).toMatch(
-      /<PkmSettingsShell\s+title="Recently learned"\s+titleVisuallyHidden/,
-    );
+    const recentMemory = read("app/one/pkm/recent/page.tsx");
+    expect(recentMemory).toMatch(/<PkmSettingsShell\s+title="Recently learned"/);
+    expect(recentMemory).not.toContain("titleVisuallyHidden");
     expect(read("components/profile/pkm-settings-shell.tsx")).toContain(
       "titleVisuallyHidden={titleVisuallyHidden}",
     );
@@ -606,7 +615,7 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain("dark:bg-white/[0.13]");
     expect(read("app/globals.css")).toContain("--app-segmented-active-surface: rgba(255, 255, 255, 0.13)");
     for (const file of [
-      "components/kai/kai-market-hub-page.tsx",
+      "components/finance/finance-market-hub-page.tsx",
       "components/wallet/wallet-workspace.tsx",
       "components/one-location/redesign/location-redesign-hub.tsx",
       "components/calendar/calendar-connected-workspace.tsx",

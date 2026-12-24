@@ -33,8 +33,8 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
   },
 }));
 
-import { getActiveStatementSnapshotId, getFinancialCompatibilityView, getStatementSnapshotOptions } from "@/lib/kai/brokerage/financial-sources";
-import { commitStatementPortfolio } from "@/lib/kai/import/commit-statement-portfolio";
+import { getActiveStatementSnapshotId, getFinancialCompatibilityView, getStatementSnapshotOptions } from "@/lib/finance/brokerage/financial-sources";
+import { commitStatementPortfolio } from "@/lib/finance/import/commit-statement-portfolio";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
 
 describe("FinanceSetupDraftService", () => {

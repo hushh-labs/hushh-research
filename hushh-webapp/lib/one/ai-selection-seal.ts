@@ -20,7 +20,11 @@ const X25519_PKCS8_PREFIX = [
   0x22, 0x04, 0x20,
 ];
 
-export type AiSelectionProvider = "openai" | "gemini" | "azure_openai";
+export type AiSelectionProvider =
+  | "openai"
+  | "gemini"
+  | "anthropic"
+  | "azure_openai";
 export type AiSelectionTransport = "developer_api" | "vertex_api_key";
 
 export type AiSelectionPlaintext = {
@@ -105,6 +109,7 @@ export function normalizeAiSelection(value: unknown): AiSelectionPlaintext {
   if (
     provider !== "openai" &&
     provider !== "gemini" &&
+    provider !== "anthropic" &&
     provider !== "azure_openai"
   )
     throw new AiSelectionSealError("SELECTION_INVALID");
@@ -113,9 +118,11 @@ export function normalizeAiSelection(value: unknown): AiSelectionPlaintext {
     throw new AiSelectionSealError("SELECTION_INVALID");
   const transport = input.transport ?? null;
   const transportValid =
-    provider !== "gemini"
-      ? transport === null
-      : transport === "developer_api" || transport === "vertex_api_key";
+    provider === "gemini"
+      ? transport === "developer_api" || transport === "vertex_api_key"
+      : provider === "anthropic"
+        ? transport === null || transport === "developer_api"
+        : transport === null;
   if (!transportValid) throw new AiSelectionSealError("SELECTION_INVALID");
   const vertexProject = optionalText(input.vertexProject, 64);
   const vertexLocation = optionalText(input.vertexLocation, 64);

@@ -2,18 +2,44 @@
 
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { useRef, useState, type ReactNode } from "react";
-import { MoreHorizontal, Trash2 } from "@/components/icons";
+import {
+  Archive,
+  ArchiveRestore,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Trash2,
+} from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import styles from "./direct-messages-page.module.css";
 
-export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelete, children }: {
+export function DirectMessageInboxRow({
+  label,
+  active,
+  disabled,
+  pinned = false,
+  archived = false,
+  onOpen,
+  onPrefetch,
+  onTogglePin,
+  onToggleArchive,
+  onDelete,
+  children,
+  actions,
+}: {
   label: string;
   active: boolean;
   disabled: boolean;
+  pinned?: boolean;
+  archived?: boolean;
   onOpen: () => void;
+  onPrefetch?: () => void;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
   onDelete: () => void;
   children: ReactNode;
+  actions?: ReactNode | ((closeMenu: () => void) => ReactNode);
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const held = useRef(false);
@@ -23,6 +49,8 @@ export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelet
       <PersonSelectionSurface type="button" className={styles.conversationRow} aria-label={label} data-active={active ? "true" : undefined}
         aria-current={active ? "true" : undefined}
         disabled={disabled}
+        onPointerEnter={() => { if (!disabled && !active) onPrefetch?.(); }}
+        onFocus={() => { if (!disabled && !active) onPrefetch?.(); }}
         onPointerDown={(event) => {
           held.current = false;
           hold.start(event, () => { held.current = true; setMenuOpen(true); });
@@ -41,7 +69,28 @@ export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelet
         </button>
       </DropdownMenuTrigger>
     </div>
-    <DropdownMenuContent align="end" data-messages-type-scale>
+    <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
+      {typeof actions === "function" ? actions(() => setMenuOpen(false)) : actions}
+      {onTogglePin && !archived ? (
+        <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
+          {pinned ? (
+            <PinOff className="size-4" aria-hidden="true" />
+          ) : (
+            <Pin className="size-4" aria-hidden="true" />
+          )}
+          {pinned ? "Unpin chat" : "Pin chat"}
+        </DropdownMenuItem>
+      ) : null}
+      {onToggleArchive ? (
+        <DropdownMenuItem disabled={disabled} onSelect={onToggleArchive}>
+          {archived ? (
+            <ArchiveRestore className="size-4" aria-hidden="true" />
+          ) : (
+            <Archive className="size-4" aria-hidden="true" />
+          )}
+          {archived ? "Unarchive chat" : "Archive chat"}
+        </DropdownMenuItem>
+      ) : null}
       <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
         <Trash2 className="size-4" aria-hidden="true" /> Delete chat
       </DropdownMenuItem>

@@ -22,8 +22,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { buildRiaConsentManagerHref } from "@/lib/consent/consent-sheet-route";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { Button } from "@/lib/morphy-ux/button";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   buildRiaClientAccountRoute,
   buildRiaClientWorkspaceRoute,
@@ -39,7 +39,7 @@ import {
   type RiaRequestScopeTemplate,
 } from "@/lib/services/ria-service";
 import { useRiaClientWorkspaceState } from "@/components/ria/use-ria-client-workspace-state";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type WorkspaceTab = "overview" | "access" | "kai" | "explorer";
 
@@ -345,7 +345,7 @@ export function RiaClientWorkspace({
         selected_account_ids: activeTemplate.requires_account_selection ? selectedAccountIds : [],
         reason: requestReason.trim() || undefined,
       });
-      toast.success("Access request sent. The client can review it in Access Manager.");
+      toast.success("Request sent. The client can review it in Access.");
       setRequestReason("");
       await refreshWorkspace();
     } catch (error) {
@@ -880,7 +880,7 @@ export function RiaClientWorkspace({
                           className="rounded-[var(--radius-md)] bg-[color:var(--app-card-surface-compact)] p-4 shadow-[var(--app-card-shadow-standard)]"
                         >
                           <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-                          <p className="mt-2 text-lg font-semibold text-foreground">{String(value)}</p>
+                          <p className="mt-2 text-one-title font-semibold text-foreground">{String(value)}</p>
                         </div>
                       ))}
                     </div>

@@ -1,6 +1,9 @@
-import { useState, type CSSProperties } from "react";
-import { Button } from "@/lib/morphy-ux/button";
-import { kaiAppCardTitleClassName } from "@/components/kai/shared/kai-typography";
+import { useState, type ComponentProps, type CSSProperties } from "react";
+import { Button } from "@hushh/morphy/ui/button";
+import { Button as UiButton } from "@/components/ui/button";
+import { ChevronRightIcon } from "@/components/icons";
+import { repeatsPhoneConflictTitle } from "@/lib/auth/phone-conflict-copy";
+import { kaiAppCardTitleClassName } from "@/components/finance/shared/finance-typography";
 import type { LinkedDeletionPreparation } from "@/lib/services/phone-recovery-service";
 import { cn } from "@/lib/utils";
 
@@ -32,29 +35,37 @@ type Props = {
 export function PhoneConflictRecovery(props: Props) {
   const { busy, submissionBlocked, transferEligible, transferUnavailable, transferPending, conflict } = props;
   if (conflict === "delete") return <LinkedDeletionReview {...props} />;
-  return <div className={cn("space-y-4", props.className)} style={props.style}>
-    <h2 className={kaiAppCardTitleClassName}>{conflict === "choices" ? "This number is linked to another account" : "Use this number on this account?"}</h2>
-    {transferUnavailable ? null : <p className="text-sm text-muted-foreground">Moving the phone link keeps both accounts, files and vaults.</p>}
-    {props.operationError ? <p role="alert" className="text-sm text-destructive">{props.operationError}</p> : null}
+  const error = props.operationError && !repeatsPhoneConflictTitle(props.operationError) ? props.operationError : null;
+  return <div data-phone-conflict className={cn("space-y-4", props.className)} style={props.style}>
+    <h2 data-phone-conflict-title className={kaiAppCardTitleClassName}>{conflict === "choices" ? "Number already linked" : "Use this number on this account?"}</h2>
     {conflict === "choices" ? <>
+      {transferUnavailable ? null : <p className="text-sm text-muted-foreground">{transferEligible ? "Moving it keeps both accounts." : "To move it here, verify with a real SMS code."}</p>}
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {transferUnavailable ? null : <Button type="button" className="w-full" disabled={busy || submissionBlocked || !transferEligible} data-voice-control-id="phone-flow-transfer-review" onClick={props.reviewTransfer}>Use this number on this account</Button>}
-      {!transferEligible && !transferUnavailable ? <>
-        <p className="text-sm text-muted-foreground">Transfers require a fresh real SMS code. Test codes cannot transfer a number.</p>
-        <Button type="button" variant="none" className="w-full" disabled={busy || submissionBlocked} data-voice-control-id="phone-flow-fresh-sms" onClick={() => void props.startFreshSms()}>Send a real SMS code</Button>
-      </> : null}
-      <p className="text-sm text-muted-foreground">Recovery opens your previous account after sign-in.</p>
-      <Button type="button" variant="none" className="w-full" disabled={busy} data-voice-control-id="phone-flow-recover" onClick={() => void props.recoverPrevious(false)}>Recover my previous account</Button>
-      <p className="text-sm text-muted-foreground">Deletion is permanent and needs a separate review.</p>
-      <Button type="button" variant="none" className="w-full" disabled={busy} data-voice-control-id="phone-flow-delete-previous" onClick={() => void props.deletePrevious()}>Delete my previous account</Button>
-      <p className="text-sm text-muted-foreground">Revoke access for a selected device after verifying your previous account.</p>
-      <Button type="button" variant="none" className="w-full" disabled={busy} data-voice-control-id="phone-flow-revoke-previous" onClick={() => void props.recoverPrevious("revoke")}>Review previous device access</Button>
-      <Button type="button" variant="none" disabled={busy} data-voice-control-id="phone-flow-change-number" onClick={props.returnToPhoneNumber}>Use a different number</Button>
+      {!transferEligible && !transferUnavailable ? <Button type="button" variant="none" className="w-full" disabled={busy || submissionBlocked} data-voice-control-id="phone-flow-fresh-sms" onClick={() => void props.startFreshSms()}>Send a real SMS code</Button> : null}
+      <div className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[var(--app-radius-lg)] border border-[color:var(--app-separator)]">
+        <ChoiceRow disabled={busy} data-voice-control-id="phone-flow-recover" onClick={() => void props.recoverPrevious(false)}>Recover my previous account</ChoiceRow>
+        <ChoiceRow disabled={busy} data-voice-control-id="phone-flow-revoke-previous" onClick={() => void props.recoverPrevious("revoke")}>Review previous device access</ChoiceRow>
+        <ChoiceRow destructive disabled={busy} data-voice-control-id="phone-flow-delete-previous" onClick={() => void props.deletePrevious()}>Delete my previous account</ChoiceRow>
+      </div>
+      <div className="text-center">
+        <UiButton type="button" variant="link" size="action" disabled={busy} data-voice-control-id="phone-flow-change-number" onClick={props.returnToPhoneNumber}>Use a different number</UiButton>
+      </div>
     </> : <>
-      <p className="text-sm text-muted-foreground">Confirm using your fresh SMS verification. Previous phone-based access will be revoked. This does not delete either account.</p>
+      <p className="text-sm text-muted-foreground">Moving the phone link keeps both accounts, files and vaults. Previous phone access is removed.</p>
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <Button type="button" className="w-full" disabled={busy || submissionBlocked} data-voice-control-id="phone-flow-transfer-confirm" onClick={() => void props.handleTransfer()}>{busy ? "Checking transfer…" : transferPending ? "Check transfer progress" : "Confirm phone transfer"}</Button>
       <Button type="button" variant="none" disabled={busy || transferPending} data-voice-control-id="phone-flow-transfer-cancel" onClick={props.returnToPhoneNumber}>Cancel</Button>
     </>}
   </div>;
+}
+
+function ChoiceRow({ destructive, className, children, ...props }: ComponentProps<typeof UiButton> & { destructive?: boolean }) {
+  return <UiButton type="button" variant="plain" size="action" {...props}
+    className={cn("h-12 w-full justify-between rounded-none", destructive && "text-destructive", className)}>
+    <span className="min-w-0 truncate">{children}</span>
+    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+  </UiButton>;
 }
 
 /** One permanent decision: the number's proof plus an explicit acknowledgement. */

@@ -1024,11 +1024,10 @@ async def test_browser_first_checkpoint_reconciles_unknown_ack_before_retry(monk
     await f.runtime.drain()
 
 
-@pytest.mark.parametrize("fault", ["owner", "pod", "binding", "rebound", "after_close"])
+@pytest.mark.parametrize("fault", ["owner", "pod", "binding", "rebound"])
 async def test_browser_recovery_still_rejects_untrusted_history(monkeypatch, fault):
     from hushh_mcp.services.pod_browser.contracts import BrowserRefused
     from hushh_mcp.services.pod_browser.task_recovery import (
-        CLOSED_KIND,
         KIND,
         recover_browser_tasks,
     )
@@ -1047,14 +1046,52 @@ async def test_browser_recovery_still_rejects_untrusted_history(monkeypatch, fau
         raw["binding"]["pod_id"] = "another"
     elif fault == "binding":
         raw["binding"]["incarnation"] = "another"
-    elif fault == "rebound":
-        raw["binding"]["task_id"] = "another"
     else:
-        raw.update(phase="cancelled", control_owner="stopped")
-        await f.log.append(CLOSED_KIND, payload)
+        raw["binding"]["task_id"] = "another"
     await f.log.append(KIND, payload)
     with pytest.raises(BrowserRefused, match="TASK_LOG_INVALID"):
         await recover_browser_tasks(f.log, "owner", "pod", incarnation="epoch")
+
+
+async def test_record_after_close_isolates_only_that_task(monkeypatch):
+    """A checkpoint written after a close (pre checkpoint_lock writers) must not
+    block every browser task of the person; only that task becomes uncertain."""
+    from hushh_mcp.services.pod_browser.task_recovery import (
+        CLOSED_KIND,
+        KIND,
+        recover_browser_tasks,
+    )
+
+    f = task_runtime_fixture(monkeypatch)
+    first = await f.runtime.start(f.owner, f.request)
+    await f.runtime.drain()
+    f.log.records.clear()
+    raw = first.model_dump(mode="json")
+    raw.update(phase="running", review=None, summary=None, approved_origins=[], revision=3)
+    await f.log.append(KIND, {"request_id": "request_1", "snapshot": dict(raw)})
+    raw.update(phase="completed", control_owner="stopped", summary="seen", revision=4)
+    await f.log.append(CLOSED_KIND, {"request_id": "request_1", "snapshot": dict(raw)})
+    raw.update(phase="running", control_owner="agent", summary=None, revision=5)
+    await f.log.append(KIND, {"request_id": "request_1", "snapshot": dict(raw)})
+
+    recovered, requests = await recover_browser_tasks(f.log, "owner", "pod", incarnation="epoch")
+    damaged = recovered[first.binding.task_id]
+    assert (damaged.phase, damaged.control_owner, damaged.summary) == (
+        "outcome_uncertain",
+        "stopped",
+        None,
+    )
+    assert damaged.code == "BROWSER_TASK_RECOVERED_NO_REPLAY"
+    assert requests == {"request_1": first.binding.task_id}
+
+    fresh = task_runtime_fixture(monkeypatch, log=f.log)
+    listed = await fresh.runtime.list_tasks(fresh.owner)
+    assert first.binding.task_id in {item.binding.task_id for item in listed}
+    new = await fresh.runtime.start(
+        fresh.owner, fresh.request.model_copy(update={"request_id": "request_9"})
+    )
+    assert new.binding.task_id != first.binding.task_id
+    await fresh.runtime.drain()
 
 
 async def test_browser_checkpoint_publication_keeps_revision_order(monkeypatch):

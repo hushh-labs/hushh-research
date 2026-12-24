@@ -6,12 +6,12 @@ import {
   readChatStatementImport,
   startChatStatementImport,
   tryStartAttachedPortfolioImport,
-} from "@/lib/kai/import/chat-statement-import";
+} from "@/lib/finance/import/chat-statement-import";
 
 const ports = vi.hoisted(() => ({ extract: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { importPortfolioStream: ports.extract } }));
 vi.mock("@/lib/services/vault-service", () => ({ VaultService: {} }));
-vi.mock("@/lib/kai/import/commit-statement-portfolio", () => ({ commitStatementPortfolio: ports.save }));
+vi.mock("@/lib/finance/import/commit-statement-portfolio", () => ({ commitStatementPortfolio: ports.save }));
 
 const request = () => ({
   userId: "owner", vaultKey: "test-key", vaultOwnerToken: "test-token", offerId: "offer",

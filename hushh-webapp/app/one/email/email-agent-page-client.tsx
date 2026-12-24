@@ -19,7 +19,7 @@ import { peekPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -93,12 +93,12 @@ export function EmailAgentPageClient() {
 
   const introduction = "Use Mail context to classify receipts and inbox activity, then draft mail with One. Every mail message stays editable and needs your final Send click.";
   const explanation = connected
-    ? "One can use your Mail connection for receipt and inbox context, and help draft a mail message. Review each draft, then click Send when you are ready."
-    : "Connect Mail once to classify receipts and inbox context, and to prepare approval-gated mail drafts. One will never send from a chat reply.";
+    ? "One can use your Gmail connection for receipt and inbox context, and help draft a mail message. Review each draft, then click Send when you are ready."
+    : "Connect Gmail once to classify receipts and inbox context, and to prepare approval-gated mail drafts. One will never send from a chat reply.";
   const fallback = (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="min-h-[calc(100dvh-var(--app-top-content-offset,6rem)-var(--app-bottom-content-clearance,7rem))]"
       nativeTest={{
@@ -117,7 +117,7 @@ export function EmailAgentPageClient() {
       <AppPageContentRegion>
         <SurfaceStack compact>
           {isInitialLoading ? (
-            <SurfaceInset aria-busy="true" aria-label="Loading Mail connection" className="space-y-4 px-4 py-5 sm:px-5">
+            <SurfaceInset aria-busy="true" aria-label="Loading Gmail connection" className="space-y-4 px-4 py-5 sm:px-5">
               <Skeleton className="h-4 w-28" />
               <Skeleton className="h-7 w-44" />
               <Skeleton className="h-4 w-full" />
@@ -130,7 +130,7 @@ export function EmailAgentPageClient() {
                   <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden />
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-semibold text-foreground">Mail connected</h2>
+                      <h2 className="font-semibold text-foreground">Gmail connected</h2>
                       {connectedEmail ? (
                         <span className="truncate rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium text-muted-foreground dark:bg-white/[0.08]">
                           {connectedEmail}
@@ -173,7 +173,7 @@ export function EmailAgentPageClient() {
               <div className="flex items-start gap-3">
                 <Mail className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="space-y-1">
-                  <h2 className="font-semibold text-foreground">Connect Mail</h2>
+                  <h2 className="font-semibold text-foreground">Connect Gmail</h2>
                   <p className="text-sm leading-6 text-muted-foreground">
                     {explanation}
                   </p>
@@ -181,7 +181,7 @@ export function EmailAgentPageClient() {
               </div>
               <Button type="button" onClick={() => router.push(ROUTES.GMAIL)} className="w-full sm:w-auto">
                 <Mail className="mr-2 h-4 w-4" />
-                Connect Mail
+                Connect Gmail
               </Button>
             </SurfaceInset>
           )}

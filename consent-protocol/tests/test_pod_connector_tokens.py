@@ -75,6 +75,8 @@ async def _connect(
     subject: str = "1234567890",
     mail_account: dict | None = None,
     refresh_token: str = REFRESH,
+    client_profile: str = "hussh_ios",
+    client_id: str = CLIENT,
 ):
     opened = OpenedConnectorCredential(
         kind="authorization_code",
@@ -82,8 +84,8 @@ async def _connect(
         provider="google",
         credential_id=credential_id,
         issued_at_ms=issued,
-        client_profile="hussh_ios",
-        client_id=CLIENT,
+        client_profile=client_profile,
+        client_id=client_id,
         scopes=scopes,
         mail_account=mail_account,
     )
@@ -600,3 +602,119 @@ async def test_competing_clear_invalidates_projected_rotation(log, monkeypatch):
     )
     assert store.held_connector_ids() == ()
     assert await store.read_connector_credentials(log, hushh_id=OWNER) == ({}, {"gmail": 1})
+
+
+async def test_rotated_oauth_client_projects_needs_reauth_across_inventory_and_advances_log(
+    log, monkeypatch
+):
+    primary = await _connect(log, mail_account={"mode": "add"})
+    secondary = await _connect(
+        log,
+        issued=2,
+        credential_id="22222222-3333-4444-8555-666666666666",
+        subject="33333333",
+        mail_account={"mode": "add"},
+    )
+    assert store.effective_credential_status(primary) == store.STATUS_CONNECTED
+
+    # Negative control: an unset env var must not degrade read-time status.
+    monkeypatch.delenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", raising=False)
+    assert store.effective_credential_status(primary) == store.STATUS_CONNECTED
+
+    # Active OAuth client rotation (e.g. v1 -> v2 project cutover) projects needs_reauth immediately.
+    rotated_client = "987654321098-zyxwvutsrqponmlk.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", rotated_client)
+    assert store.effective_credential_status(primary) == store.STATUS_NEEDS_REAUTH
+    assert store.effective_credential_status(secondary) == store.STATUS_NEEDS_REAUTH
+    assert store.connector_states()["gmail"] == store.STATUS_NEEDS_REAUTH
+
+    from unittest.mock import AsyncMock
+
+    from api.routes.one import pod_connectors, pod_mail_accounts
+
+    monkeypatch.setattr(pod_connectors, "_admit", AsyncMock())
+    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", AsyncMock())
+    status_body = await pod_connectors.run_connector_get("gmail", consent_token="tok", log=log)
+    assert status_body["status"] == store.STATUS_NEEDS_REAUTH
+    assert status_body["capabilities"] == {"read": False, "manage": False}
+
+    inventory = await pod_mail_accounts.account_inventory(
+        consent_token="tok", connector_id="gmail", log=log
+    )
+    assert [row["status"] for row in inventory["accounts"]] == [
+        store.STATUS_NEEDS_REAUTH,
+        store.STATUS_NEEDS_REAUTH,
+    ]
+    assert all(
+        row["capabilities"] == {"read": False, "manage": False} for row in inventory["accounts"]
+    )
+
+    fake = _Google(_ok("must-not-call-google"))
+    source = _source(log, fake)
+    with pytest.raises(ConnectorTokenError) as exc_info:
+        await source.access_token("gmail")
+    assert exc_info.value.code == NEEDS_REAUTH
+    assert fake.forms == []
+    # Non-destructive: sealed refresh token survives transient env rollback, while effective status is needs_reauth.
+    assert store.active_connector_credential("gmail").refresh_token == REFRESH
+    assert (
+        store.effective_credential_status(store.active_connector_credential("gmail"))
+        == store.STATUS_NEEDS_REAUTH
+    )
+    monkeypatch.setenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", CLIENT)
+    assert (
+        store.effective_credential_status(store.active_connector_credential("gmail"))
+        == store.STATUS_CONNECTED
+    )
+
+
+async def test_modular_provider_validator_and_active_account_fallback_on_rotated_primary(
+    log, monkeypatch
+):
+    """Any connector provider inherits client-config validation and active_connector_credential prefers live extras."""
+    # 1. Modular non-Google provider client-config validator registry + negative control.
+    custom_cred = store.ConnectorCredential(
+        credential_id="aaaa1111-2222-4333-8444-555555555555",
+        connector_id="hubspot",
+        provider="hubspot",
+        account_subject="hs-user-1",
+        granted_scopes=("crm.objects.contacts.read",),
+        client_profile="curated_oauth",
+        client_id="hs-client-v1",
+        generation=1,
+        status=store.STATUS_CONNECTED,
+        connected_at_ms=100,
+        issued_at_ms=100,
+        refresh_token="hs-refresh-secret",
+    )
+    active_hs_client = ["hs-client-v1"]
+    monkeypatch.setitem(
+        store._PROVIDER_CLIENT_VALIDATORS,
+        "hubspot",
+        lambda cred: cred.client_id == active_hs_client[0],
+    )
+    assert store.effective_credential_status(custom_cred) == store.STATUS_CONNECTED
+    active_hs_client[0] = "hs-client-v2"
+    assert store.effective_credential_status(custom_cred) == store.STATUS_NEEDS_REAUTH
+
+    # 2. When primary account is on a rotated OAuth client profile, active_connector_credential falls back to a valid secondary account.
+    WEB_CLIENT = "111222333444-webactiveclient.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", WEB_CLIENT)
+    await _connect(log, mail_account={"mode": "add"})
+    secondary = await _connect(
+        log,
+        client_profile="hussh_web",
+        client_id=WEB_CLIENT,
+        issued=2,
+        credential_id="22222222-3333-4444-8555-777777777777",
+        subject="77777777",
+        mail_account={"mode": "add"},
+    )
+    monkeypatch.setenv(
+        "GOOGLE_IOS_CONNECTOR_CLIENT_ID",
+        "987654321098-rotatedios.apps.googleusercontent.com",
+    )
+    resolved = store.active_connector_credential("gmail")
+    assert resolved is not None
+    assert resolved.credential_id == secondary.credential_id
+    assert store.effective_credential_status(resolved) == store.STATUS_CONNECTED

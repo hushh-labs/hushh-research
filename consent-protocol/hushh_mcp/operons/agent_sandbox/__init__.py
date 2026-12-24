@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hushh
-"""Pure, import-safe operons for FedRAMP-ready pooled MicroVM sandboxes (#9744)."""
+"""Pure, import-safe operons for FedRAMP-ready pooled sandboxes (#9744)."""
 
 from hushh_mcp.operons.agent_sandbox.egress_policy import (
     DEFAULT_DIRECT_PROTOCOL_TOGGLES,

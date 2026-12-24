@@ -268,6 +268,8 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
             or f"{revisions.get('route', '')}:{revisions.get('ui', '')}",
             "signed_in": payload.get("signed_in") is True or auth.get("signed_in") is True,
             "persona": payload.get("persona") or persona.get("active"),
+            "investor_persona": payload.get("investor_persona")
+            or snapshot_map.get("investor_persona"),
             "voice_state": payload.get("voice_state") or voice.get("state"),
             "available_action_ids": payload.get("available_action_ids")
             or snapshot_map.get("available_action_ids"),
@@ -421,6 +423,12 @@ def sanitize_agent_context(payload: dict[str, Any]) -> dict[str, Any]:
         "context_revision": bounded_text(payload.get("context_revision"), 128) or None,
         "signed_in": payload.get("signed_in") is True,
         "persona": bounded_text(payload.get("persona")),
+        **(
+            {"investor_persona": investor_persona}
+            if (investor_persona := bounded_text(payload.get("investor_persona"), 24).lower())
+            in {"careful", "balanced", "growth", "conservative", "moderate", "aggressive"}
+            else {}
+        ),
         "voice_state": bounded_text(payload.get("voice_state"), 32),
         "available_action_ids": submitted_action_ids,
         # Everything this route may run, unbounded by the prompt budget. See

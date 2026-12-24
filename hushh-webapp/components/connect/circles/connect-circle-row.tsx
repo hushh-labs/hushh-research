@@ -7,7 +7,7 @@ import {
   Plus,
   Trash2,
 } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import styles from "../connect-workspace.module.css";
 
 /** Gesture presentation only: swiping reveals the confirmed delete/leave action. */
@@ -173,7 +173,7 @@ export function ConnectCircleHeading({
         type="button"
         variant={create ? "blue" : "plain"}
         size="compact"
-        className={create ? "min-h-11 rounded-full" : styles.utilityAction}
+        className={create ? "min-h-11 rounded-full" : `min-h-11 ${styles.utilityAction}`}
         showRipple={create}
         onClick={onAction}
         data-testid={`connect-circle-${action}`}

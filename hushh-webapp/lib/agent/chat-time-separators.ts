@@ -155,24 +155,30 @@ export function computeChatTimeSeparators(
   locale?: string,
 ): Map<string, ChatTimeSeparator> {
   const separators = new Map<string, ChatTimeSeparator>();
+  const seenIds = new Set<string>();
   const format = createChatTimeSeparatorFormatter(nowMs, locale);
   let previousMs: number | null = null;
-  items.forEach((item, index) => {
+  let emittedIndex = 0;
+  for (const item of items) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    const currentIndex = emittedIndex;
+    emittedIndex += 1;
     if (!isTime(item.atMs)) {
       const label = item.label?.trim();
-      if (index === 0 && label) {
+      if (currentIndex === 0 && label) {
         separators.set(item.id, { text: label, accessibleLabel: `Messages from ${label}` });
       }
-      return;
+      continue;
     }
     const opensGroup =
       previousMs === null ||
       startOfDay(item.atMs) !== startOfDay(previousMs) ||
       item.atMs - previousMs >= CHAT_TIME_GROUP_GAP_MS;
-    if (opensGroup && !separators.has(item.id)) {
+    if (opensGroup) {
       separators.set(item.id, format(item.atMs));
     }
     previousMs = item.atMs;
-  });
+  }
   return separators;
 }

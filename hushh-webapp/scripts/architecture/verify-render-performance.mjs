@@ -31,7 +31,7 @@ if (args.has("--core") && args.has("--write-allowlist")) {
   process.exit(2);
 }
 const allowlistPath = path.join(root, "scripts/architecture/render-performance-allowlist.json");
-const SCAN_DIRS = ["app", "components", "lib", "hooks"];
+const SCAN_DIRS = ["app", "components", "lib", "hooks", "packages"];
 const SKIP_DIRS = new Set(["node_modules", ".next", ".next-native-uat", "out", "public", "__tests__", "e2e"]);
 
 function walk(dir, out = []) {

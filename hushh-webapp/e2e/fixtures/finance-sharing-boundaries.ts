@@ -1,5 +1,5 @@
 // Synthetic session/source/transport only. The sharing surfaces and projection are real.
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { projectFinance, type FinanceGrant, type FinancePolicy } from "@/lib/finance-sharing/contract";
 
 export const sharingModel = mapPortfolioToDashboardViewModel({

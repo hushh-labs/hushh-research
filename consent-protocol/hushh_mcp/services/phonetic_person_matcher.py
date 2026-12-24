@@ -230,6 +230,33 @@ def _align(
     return first
 
 
+def _word_prefix(spoken: str, token: str) -> bool:
+    return token.startswith(spoken)
+
+
+def is_definite_name_match(spoken: str, display_name: str) -> bool:
+    """True only for exact, whole-word, or start-of-word prefix matches.
+
+    Inner substrings such as "Ian" inside "Brian Lee", "Ana" inside "Diana Paul",
+    or "Sam" inside "Osama Khan" return False so callers route them to near-match
+    suggestions instead of treating them as definite matches.
+    """
+    target = normalize_spoken_name(spoken)
+    name = normalize_spoken_name(display_name)
+    if not target or not name:
+        return False
+    if name == target:
+        return True
+    target_tokens = sorted(
+        (tok for tok in target.split(" ") if tok),
+        key=lambda tok: (-len(tok), tok),
+    )
+    name_tokens = [tok for tok in name.split(" ") if tok]
+    if not target_tokens or not name_tokens:
+        return False
+    return _align(target_tokens, name_tokens, _word_prefix) is not None
+
+
 def _prefix_or_substring(spoken: str, token: str) -> bool:
     return token.startswith(spoken) or spoken in token
 
@@ -333,6 +360,7 @@ __all__ = [
     "TIER_PREFIX",
     "candidate_display_name",
     "candidate_user_id",
+    "is_definite_name_match",
     "jaro_winkler",
     "match_tier",
     "phonetic_key",

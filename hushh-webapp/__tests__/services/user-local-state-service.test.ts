@@ -65,7 +65,7 @@ vi.mock("@/lib/services/finance-setup-draft-service", () => ({
   FinanceSetupDraftService: { clear: mocks.clearFinanceSetupDraft },
 }));
 
-vi.mock("@/lib/services/kai-nav-tour-local-service", () => ({
+vi.mock("@/lib/services/finance-nav-tour-local-service", () => ({
   KaiNavTourLocalService: { clear: mocks.clearKaiNavTour },
 }));
 

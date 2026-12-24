@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProfileEdgeGesture } from "@/components/app-ui/app-profile-edge-gesture";
 import { PROFILE_PANE_OPEN_EVENT, PROFILE_PANE_PREVIEW_EVENT } from "@/lib/navigation/profile-pane";
+import { installDrawerMotionKit } from "./drawer-motion-test-kit";
 
 const navigation = vi.hoisted(() => ({ pathname: "/one" }));
 const native = vi.hoisted(() => ({ coherent: false }));
@@ -26,6 +27,7 @@ describe("Profile pane touch navigation", () => {
     const events: string[] = [];
     const record = (event: Event) => events.push((event as CustomEvent).detail.phase);
     window.addEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
+    const kit = installDrawerMotionKit();
     const view = render(<AppProfileEdgeGesture enabled />);
     const point = (x: number, y = 160) => ({ identifier: 1, clientX: x, clientY: y });
     try {
@@ -39,11 +41,53 @@ describe("Profile pane touch navigation", () => {
       expect(events).toEqual([]);
       fireEvent.touchStart(document, { touches: [point(320)] });
       fireEvent.touchMove(document, { touches: [point(284)] });
+      // Moves are written once per frame; nothing is sent until it paints.
+      expect(events).toEqual([]);
+      kit.paintFrame();
       fireEvent.blur(window);
       fireEvent(document, new Event("visibilitychange"));
       expect(events).toEqual(["drag", "cancel"]);
     } finally {
       view.unmount();
+      kit.restore();
+      vi.restoreAllMocks();
+      window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
+    }
+  });
+
+  it("previews from the recognised point with one write per frame, never on <html> per move", () => {
+    const details: Array<{ phase: string; distance: number; velocity?: number }> = [];
+    const record = (event: Event) => details.push((event as CustomEvent).detail);
+    window.addEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
+    const kit = installDrawerMotionKit();
+    const view = render(<AppProfileEdgeGesture enabled />);
+    const root = document.documentElement;
+    const writes = vi.spyOn(root.style, "setProperty");
+    const send = (type: string, x: number, timeStamp: number) => {
+      const point = { identifier: 1, clientX: x, clientY: 160 };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        touches: { value: type === "touchend" ? [] : [point] },
+        changedTouches: { value: [point] },
+        timeStamp: { value: timeStamp },
+      });
+      fireEvent(document, event);
+    };
+    try {
+      send("touchstart", 320, 1000);
+      for (const [x, t] of [[300, 1016], [290, 1020], [280, 1024], [270, 1028]] as const) send("touchmove", x, t);
+      expect(details).toEqual([]);
+      kit.paintFrame();
+      // 50 px of travel minus the 18 px it took to recognise the swipe.
+      expect(details).toEqual([{ phase: "drag", distance: 32 }]);
+      send("touchend", 240, 1040);
+      expect(details.at(-1)).toMatchObject({ phase: "commit", distance: 62 });
+      expect(details.at(-1)!.velocity).toBeLessThan(0);
+      expect(writes).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      kit.restore();
+      vi.restoreAllMocks();
       window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
     }
   });

@@ -10,7 +10,7 @@ import {
   promoteChatAttachmentToFiles,
   unpromoteChatAttachmentFromFiles,
 } from "@/lib/agent/chat-attachments";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   openProfilePane,
   profileConnectorsLocation,
@@ -22,7 +22,60 @@ import {
 } from "@/lib/connections/connector-adapter-registry";
 import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
 import type { A2uiSurfaceFieldValues } from "./agent-bridge";
-import type { A2uiSurface } from "./surface-store";
+import { notifyActiveA2uiBridgeChanged } from "./active-bridge-registry";
+import type { A2uiComponent, A2uiJsonObject, A2uiSurface } from "./surface-store";
+
+export const A2UI_SURFACE_SETTLED_EVENT = "hushh:a2ui-surface-settled";
+
+export type SettledCalendarProposalReceipt = {
+  proposalId: string;
+  surfaceId: string;
+  message: string;
+  result: Record<string, unknown>;
+};
+
+export type SettledMailProposalReceipt = {
+  proposalId: string;
+  surfaceId: string;
+  message: string;
+  result: Record<string, unknown>;
+};
+
+const settledCalendarProposals = new Map<string, SettledCalendarProposalReceipt>();
+const inFlightCalendarConfirmations = new Map<string, Promise<Record<string, unknown>>>();
+
+const settledMailProposals = new Map<string, SettledMailProposalReceipt>();
+const inFlightMailConfirmations = new Map<string, Promise<Record<string, unknown>>>();
+
+export function isCalendarProposalSettled(proposalId: string): boolean {
+  return settledCalendarProposals.has(proposalId);
+}
+
+export function getSettledCalendarProposal(
+  proposalId: string,
+): SettledCalendarProposalReceipt | undefined {
+  return settledCalendarProposals.get(proposalId);
+}
+
+export function resetSettledCalendarProposalsForTests(): void {
+  settledCalendarProposals.clear();
+  inFlightCalendarConfirmations.clear();
+}
+
+export function isMailProposalSettled(proposalId: string): boolean {
+  return settledMailProposals.has(proposalId);
+}
+
+export function getSettledMailProposal(
+  proposalId: string,
+): SettledMailProposalReceipt | undefined {
+  return settledMailProposals.get(proposalId);
+}
+
+export function resetSettledMailProposalsForTests(): void {
+  settledMailProposals.clear();
+  inFlightMailConfirmations.clear();
+}
 
 export type A2uiVaultAccessContext = {
   userId: string;
@@ -43,6 +96,7 @@ export type A2uiIntentDispatchContext = {
   onFollowUpPrompt?: (prompt: string) => void;
   onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
+  onOpenVerifiedAdvisorPicker?: () => Promise<boolean> | boolean;
   onOpenConnections?: (
     provider: WorkspaceConnectorProvider,
     trigger: HTMLButtonElement,
@@ -54,13 +108,28 @@ export type A2uiIntentDispatchContext = {
     mimeType?: string;
   }) => Promise<void> | void;
   onRevealSecretCode?: (secretRef: string) => Promise<boolean>;
+  onUpdateSurface?: (surface: A2uiSurface) => void;
+  onSettleSurface?: (input: {
+    surfaceId: string;
+    status: "confirmed" | "dismissed";
+    message: string;
+    proposalId?: string;
+  }) => void;
+  onAppendConfirmationMessage?: (message: string) => void;
   navigate?: (href: string) => void;
   notifySuccess?: (message: string) => void;
   notifyError?: (message: string) => void;
 };
 
 export type A2uiIntentDispatchOutcome =
-  | { handled: true; domain: string; action: string; target?: string }
+  | {
+      handled: true;
+      domain: string;
+      action: string;
+      target?: string;
+      settled?: boolean;
+      confirmationMessage?: string;
+    }
   | { handled: false };
 
 const WORKSPACE_CONNECTORS = new Set<WorkspaceConnectorProvider>([
@@ -81,6 +150,494 @@ function stringDataField(surface: A2uiSurface | null | undefined, key: string): 
   return typeof val === "string" ? val : "";
 }
 
+function readCalendarSurfaceTitle(surface: A2uiSurface | null | undefined): string {
+  const fromModel = stringDataField(surface, "title").trim();
+  if (fromModel) return fromModel;
+  const root = surface?.components.get("root");
+  if (root?.component === "SurfaceCard" && typeof root.title === "string") {
+    return root.title
+      .replace(/^(?:Reschedule|Cancel event):\s*/i, "")
+      .trim();
+  }
+  return "";
+}
+
+function readCalendarSurfaceWhen(surface: A2uiSurface | null | undefined): string {
+  const fromModel = stringDataField(surface, "when").trim();
+  if (fromModel) return fromModel;
+  if (!surface) return "";
+  for (const comp of surface.components.values()) {
+    if (comp.component === "KeyValueList") {
+      const whenRow = comp.rows.find(
+        (row) => row.label.trim().toLowerCase() === "when" && typeof row.value === "string",
+      );
+      if (whenRow && typeof whenRow.value === "string" && whenRow.value.trim()) {
+        return whenRow.value.trim();
+      }
+    }
+    if (comp.component === "MetricStrip") {
+      const dateItem = comp.items.find((item) => item.label === "Date");
+      const windowItem = comp.items.find((item) => item.label === "Window");
+      const parts = [
+        typeof dateItem?.value === "string" ? dateItem.value.trim() : "",
+        typeof windowItem?.value === "string" ? windowItem.value.trim() : "",
+      ].filter(Boolean);
+      if (parts.length > 0) return parts.join(", ");
+    }
+  }
+  return "";
+}
+
+function formatCalendarEventStart(event: Record<string, unknown>, timeZone?: string): string {
+  const rawStart = event.start;
+  const iso =
+    typeof rawStart === "string"
+      ? rawStart
+      : rawStart && typeof rawStart === "object"
+        ? String(
+            (rawStart as Record<string, unknown>).dateTime ??
+              (rawStart as Record<string, unknown>).date ??
+              "",
+          )
+        : "";
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(timeZone ? { timeZone } : {}),
+    }).format(parsed);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(parsed);
+  }
+}
+
+export function formatCalendarConfirmationMessage(
+  result: Record<string, unknown>,
+  surface: A2uiSurface | null | undefined,
+): string {
+  const calendarAction =
+    typeof result.action === "string" && result.action.trim()
+      ? result.action.trim().toLowerCase()
+      : stringDataField(surface, "calendarAction").trim().toLowerCase();
+  const event =
+    result.event && typeof result.event === "object" && !Array.isArray(result.event)
+      ? (result.event as Record<string, unknown>)
+      : {};
+  const title =
+    (typeof event.title === "string" && event.title.trim()) ||
+    (typeof event.summary === "string" && event.summary.trim()) ||
+    readCalendarSurfaceTitle(surface);
+  const when =
+    readCalendarSurfaceWhen(surface) ||
+    formatCalendarEventStart(event, stringDataField(surface, "timeZone") || undefined);
+
+  if (calendarAction === "cancel") {
+    if (title && when) return `Cancelled calendar event: ${title} (${when}).`;
+    if (title) return `Cancelled calendar event: ${title}.`;
+    return "Calendar event cancelled.";
+  }
+  if (calendarAction === "reschedule") {
+    if (title && when) return `Rescheduled calendar event: ${title} to ${when}.`;
+    if (title) return `Rescheduled calendar event: ${title}.`;
+    return "Calendar event rescheduled.";
+  }
+  if (!calendarAction) {
+    return title ? `Calendar change confirmed: ${title}.` : "Calendar change confirmed.";
+  }
+  if (title && when) return `Added to your calendar: ${title} on ${when}.`;
+  if (title) return `Added to your calendar: ${title}.`;
+  return "Added to your calendar.";
+}
+
+export const CALENDAR_PROPOSAL_ID_RE = /^gcal_[A-Za-z0-9_-]{16,64}$/;
+
+export function normalizeValidatedCalendarProposalId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return CALENDAR_PROPOSAL_ID_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function isPendingCalendarProposalSurface(
+  surface: A2uiSurface | null | undefined,
+  proposalId?: string | null,
+): boolean {
+  if (!surface) return false;
+  const settledStatus = stringDataField(surface, "settledStatus").trim().toLowerCase();
+  if (settledStatus === "confirmed" || settledStatus === "dismissed") return false;
+  const kind = stringDataField(surface, "surfaceKind").trim().toLowerCase();
+  let hasCalendarConfirmAction = false;
+  let actionProposalId = "";
+  for (const comp of surface.components.values()) {
+    if (comp.component === "ActionRow") {
+      for (const item of comp.actions) {
+        if (!item.disabled && item.intent.startsWith("calendar.confirm_proposal")) {
+          hasCalendarConfirmAction = true;
+          const idx = item.intent.indexOf(":");
+          if (idx >= 0) actionProposalId = item.intent.slice(idx + 1).trim();
+        }
+      }
+    }
+  }
+  if (kind !== "calendar_proposal" && !hasCalendarConfirmAction) return false;
+  const normalizedProposalId = normalizeValidatedCalendarProposalId(proposalId);
+  if (!normalizedProposalId) return false;
+  const surfaceProposalId = stringDataField(surface, "proposalId").trim() || actionProposalId;
+  return Boolean(surfaceProposalId) && surfaceProposalId === normalizedProposalId;
+}
+
+export function createSettledCalendarProposalSurface(
+  surface: A2uiSurface,
+  options: {
+    status: "confirmed" | "dismissed";
+    calendarAction?: string;
+    confirmationMessage: string;
+  },
+): A2uiSurface {
+  const calendarAction =
+    options.calendarAction?.trim().toLowerCase() ||
+    stringDataField(surface, "calendarAction").trim().toLowerCase() ||
+    "create";
+  const nextComponents = new Map<string, A2uiComponent>(surface.components);
+  const settledLabel =
+    options.status === "dismissed"
+      ? "Dismissed"
+      : calendarAction === "cancel"
+        ? "Cancelled"
+        : calendarAction === "reschedule"
+          ? "Rescheduled"
+          : "Added to Calendar";
+  const settledRole = options.status === "dismissed" ? "neutral" : "success";
+  let actionsComponentId: string | null = null;
+  for (const [id, comp] of nextComponents.entries()) {
+    if (comp.component === "ActionRow") {
+      const anchorAction =
+        comp.actions.find((item) => item.intent.startsWith("calendar.confirm_proposal")) ??
+        comp.actions.find((item) => item.intent.startsWith("calendar.dismiss_proposal"));
+      if (anchorAction) {
+        actionsComponentId = id;
+        nextComponents.set(id, {
+          ...comp,
+          actions: [
+            {
+              ...anchorAction,
+              label: settledLabel,
+              variant: "secondary",
+              semanticRole: settledRole,
+              disabled: true,
+            },
+          ],
+        });
+      }
+    }
+  }
+  const receiptId = "calendar_confirmation_receipt";
+  nextComponents.set(receiptId, {
+    id: receiptId,
+    component: "AlertBanner",
+    title: options.confirmationMessage,
+    semanticRole: settledRole,
+  });
+  const root = nextComponents.get("root");
+  if (root?.component === "SurfaceCard") {
+    const nextChildren = root.children.filter((childId) => childId !== receiptId);
+    const insertIdx =
+      actionsComponentId !== null ? nextChildren.indexOf(actionsComponentId) : -1;
+    if (insertIdx >= 0) {
+      nextChildren.splice(insertIdx, 0, receiptId);
+    } else {
+      nextChildren.push(receiptId);
+    }
+    nextComponents.set("root", {
+      ...root,
+      semanticRole: settledRole,
+      children: nextChildren,
+    });
+  }
+  const nextDataModel: A2uiJsonObject = {
+    ...surface.dataModel,
+    settledStatus: options.status,
+    confirmationMessage: options.confirmationMessage,
+  };
+  return {
+    ...surface,
+    components: nextComponents,
+    dataModel: nextDataModel,
+  };
+}
+
+function settleCalendarProposalSurface(
+  surface: A2uiSurface | null | undefined,
+  options: {
+    status?: "confirmed" | "dismissed";
+    calendarAction: string;
+    confirmationMessage: string;
+  },
+): A2uiSurface | null {
+  if (!surface) return null;
+  const settled = createSettledCalendarProposalSurface(surface, {
+    status: options.status ?? "confirmed",
+    calendarAction: options.calendarAction,
+    confirmationMessage: options.confirmationMessage,
+  });
+  try {
+    const mutableComponents = surface.components as Map<string, A2uiComponent>;
+    for (const [id, comp] of settled.components.entries()) {
+      mutableComponents.set(id, comp);
+    }
+    const mutableDataModel = surface.dataModel as A2uiJsonObject;
+    mutableDataModel.settledStatus = options.status ?? "confirmed";
+    mutableDataModel.confirmationMessage = options.confirmationMessage;
+    notifyActiveA2uiBridgeChanged();
+  } catch {
+    // Keep confirmation resilient even if a caller passes a frozen surface snapshot.
+  }
+  return settled;
+}
+
+function emitSettledCalendarSurface(
+  ctx: A2uiIntentDispatchContext,
+  proposalId: string,
+  confirmationMessage: string,
+  result: Record<string, unknown>,
+  status: "confirmed" | "dismissed" = "confirmed",
+): void {
+  const calendarAction =
+    typeof result.action === "string" && result.action.trim()
+      ? result.action.trim().toLowerCase()
+      : stringDataField(ctx.surface, "calendarAction").trim().toLowerCase() || "create";
+  const settledSurface = settleCalendarProposalSurface(ctx.surface, {
+    status,
+    calendarAction,
+    confirmationMessage,
+  });
+  if (settledSurface) {
+    ctx.onUpdateSurface?.(settledSurface);
+  }
+  ctx.onSettleSurface?.({
+    surfaceId: ctx.surfaceId,
+    status,
+    message: confirmationMessage,
+    ...(proposalId ? { proposalId } : {}),
+  });
+  ctx.onAppendConfirmationMessage?.(confirmationMessage);
+  if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(A2UI_SURFACE_SETTLED_EVENT, {
+        detail: {
+          surfaceId: ctx.surfaceId,
+          proposalId,
+          domain: "calendar",
+          status,
+          message: confirmationMessage,
+          conversationId: ctx.conversationId ?? null,
+          messageId: ctx.messageId ?? null,
+          result,
+        },
+      }),
+    );
+  }
+  ctx.notifySuccess?.(confirmationMessage);
+}
+
+function formatMailSentTimestamp(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const parsed = new Date(raw.trim());
+  if (Number.isNaN(parsed.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(parsed);
+  } catch {
+    return "";
+  }
+}
+
+function formatMailConfirmationMessage(
+  result: Record<string, unknown>,
+  surface: A2uiSurface | null | undefined,
+): string {
+  const status = typeof result.status === "string" ? result.status.trim().toLowerCase() : "";
+  const action = typeof result.action === "string" ? result.action.trim().toLowerCase() : "";
+  const to =
+    (typeof result.to === "string" && result.to.trim()) ||
+    stringDataField(surface, "to").trim();
+  const subject =
+    (typeof result.subject === "string" && result.subject.trim()) ||
+    stringDataField(surface, "subject").trim();
+
+  if (status === "saved" || action === "save_draft") {
+    return subject ? `Saved Gmail draft: ${subject}.` : "Saved Gmail draft.";
+  }
+
+  const sentTime = formatMailSentTimestamp(result.sent_at);
+  if (to && subject && sentTime) {
+    return `Sent "${subject}" to ${to} at ${sentTime}.`;
+  }
+  if (to && sentTime) {
+    return `Sent to ${to} at ${sentTime}.`;
+  }
+  if (to && subject) {
+    return `Sent "${subject}" to ${to}.`;
+  }
+  if (to) {
+    return `Sent to ${to}.`;
+  }
+  if (sentTime) {
+    return `Email sent at ${sentTime}.`;
+  }
+  return "Email sent.";
+}
+
+function settleMailProposalSurface(
+  surface: A2uiSurface | null | undefined,
+  options: {
+    mailStatus: string;
+    confirmationMessage: string;
+  },
+): void {
+  if (!surface) return;
+  try {
+    const mutableComponents = surface.components as Map<string, A2uiComponent>;
+    const settledLabel = options.mailStatus === "saved" ? "Draft saved" : "Sent";
+    let actionsComponentId: string | null = null;
+    for (const [id, comp] of mutableComponents.entries()) {
+      if (comp.component === "ActionRow") {
+        const confirmAction = comp.actions.find((item) =>
+          item.intent.startsWith("mail.review_send"),
+        );
+        if (confirmAction) {
+          actionsComponentId = id;
+          mutableComponents.set(id, {
+            ...comp,
+            actions: [
+              {
+                ...confirmAction,
+                label: settledLabel,
+                variant: "secondary",
+                semanticRole: "success",
+                disabled: true,
+              },
+            ],
+          });
+        }
+      }
+    }
+    const receiptId = "mail_confirmation_receipt";
+    mutableComponents.set(receiptId, {
+      id: receiptId,
+      component: "AlertBanner",
+      title: options.confirmationMessage,
+      semanticRole: "success",
+    });
+    const root = mutableComponents.get("root");
+    if (root?.component === "SurfaceCard") {
+      const nextChildren = root.children.filter((childId) => childId !== receiptId);
+      const insertIdx =
+        actionsComponentId !== null ? nextChildren.indexOf(actionsComponentId) : -1;
+      if (insertIdx >= 0) {
+        nextChildren.splice(insertIdx, 0, receiptId);
+      } else {
+        nextChildren.push(receiptId);
+      }
+      mutableComponents.set("root", {
+        ...root,
+        semanticRole: "success",
+        children: nextChildren,
+      });
+    }
+    const mutableDataModel = surface.dataModel as A2uiJsonObject;
+    mutableDataModel.settledStatus = "confirmed";
+    mutableDataModel.confirmationMessage = options.confirmationMessage;
+    notifyActiveA2uiBridgeChanged();
+  } catch {
+    // Keep confirmation resilient even if a caller passes a frozen surface snapshot.
+  }
+}
+
+function emitSettledMailSurface(
+  ctx: A2uiIntentDispatchContext,
+  proposalId: string,
+  confirmationMessage: string,
+  result: Record<string, unknown>,
+): void {
+  const mailStatus =
+    typeof result.status === "string" && result.status.trim()
+      ? result.status.trim().toLowerCase()
+      : typeof result.action === "string" && result.action.trim().toLowerCase() === "save_draft"
+        ? "saved"
+        : "sent";
+  settleMailProposalSurface(ctx.surface, { mailStatus, confirmationMessage });
+  if (ctx.surface) {
+    ctx.onUpdateSurface?.(ctx.surface);
+  }
+  ctx.onSettleSurface?.({
+    surfaceId: ctx.surfaceId,
+    status: "confirmed",
+    message: confirmationMessage,
+    proposalId,
+  });
+  ctx.onAppendConfirmationMessage?.(confirmationMessage);
+  if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(A2UI_SURFACE_SETTLED_EVENT, {
+        detail: {
+          surfaceId: ctx.surfaceId,
+          proposalId,
+          domain: "mail",
+          status: "confirmed",
+          message: confirmationMessage,
+          conversationId: ctx.conversationId ?? null,
+          messageId: ctx.messageId ?? null,
+          result,
+        },
+      }),
+    );
+  }
+  ctx.notifySuccess?.(confirmationMessage);
+}
+
+function readSurfaceTitle(surface: A2uiSurface | null | undefined): string {
+  const fromModel = stringDataField(surface, "title").trim();
+  if (fromModel) return fromModel;
+  const root = surface?.components.get("root");
+  if (root?.component === "SurfaceCard" && typeof root.title === "string" && root.title.trim()) {
+    return root.title.trim();
+  }
+  return "";
+}
+
+function resolveGoalApproachLabel(
+  surface: A2uiSurface | null | undefined,
+  selectedValue: string,
+): string {
+  const trimmed = selectedValue.trim();
+  if (!trimmed) return "";
+  if (surface) {
+    for (const comp of surface.components.values()) {
+      if (comp.component === "RadioChoice" && comp.fieldName === "goalApproach") {
+        const match = comp.options.find((opt) => opt.value === trimmed);
+        if (match?.label?.trim()) {
+          return match.label.trim();
+        }
+      }
+    }
+  }
+  return trimmed;
+}
+
 const CONNECTOR_DETAIL_MAP: Record<string, string | null> = {
   gmail: "gmail",
   calendar: "calendar",
@@ -88,6 +645,7 @@ const CONNECTOR_DETAIL_MAP: Record<string, string | null> = {
   contacts: "contacts",
   plaid: "plaid",
   stripe: "stripe",
+  stripe_paying: "stripe",
   location: null,
   custom: null,
 };
@@ -99,6 +657,7 @@ const CONNECTOR_LABELS: Record<string, string> = {
   contacts: "Google Contacts",
   plaid: "Plaid",
   stripe: "Stripe",
+  stripe_paying: "Stripe Paying",
   location: "Location",
   custom: "Custom connection",
 };
@@ -305,7 +864,7 @@ export async function dispatchA2uiSurfaceIntent(
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
-        const { connectGoogleConnector, connectRefusalMessage } = await import(
+        const { addAccountResult, connectGoogleConnector, connectRefusalMessage } = await import(
           "@/lib/one/google-native-connect"
         );
         const outcome = await connectGoogleConnector(provider as GoogleConnector, {
@@ -313,17 +872,23 @@ export async function dispatchA2uiSurfaceIntent(
           ...(provider === "calendar" ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
+        if (action === "add_account") {
+          // Signing in to an account that is already connected adds nothing, so
+          // it is never reported as an added account.
+          const added = addAccountResult(outcome, label);
+          if (added.status === "added") {
+            ctx.notifySuccess?.(`Added another ${label} account.`);
+            emitConnectorContinuation(ctx, provider, `Refresh my ${label} accounts and continue.`);
+          } else if (added.status === "handoff" || (!outcome.ok && outcome.code === "CONTACTS_OWNER_CLOUD_ONLY")) {
+            openConnectorHub(provider, ctx);
+          } else {
+            ctx.notifyError?.(added.message);
+          }
+          return { handled: true, domain: "connector", action, target: provider };
+        }
         if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-          ctx.notifySuccess?.(
-            action === "add_account" ? `Added another ${label} account.` : `Connected ${label}.`,
-          );
-          emitConnectorContinuation(
-            ctx,
-            provider,
-            action === "add_account"
-              ? `Refresh my ${label} accounts and continue.`
-              : `Continue my pending ${label} request.`,
-          );
+          ctx.notifySuccess?.(`Connected ${label}.`);
+          emitConnectorContinuation(ctx, provider, `Continue my pending ${label} request.`);
           return { handled: true, domain: "connector", action, target: provider };
         }
         if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
@@ -345,7 +910,7 @@ export async function dispatchA2uiSurfaceIntent(
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
-        const { connectVaultPlaid } = await import("@/lib/kai/plaid-vault/vault-sync");
+        const { connectVaultPlaid } = await import("@/lib/finance/plaid-vault/vault-sync");
         const linked = await connectVaultPlaid({
           userId: ctx.vaultAccess.userId,
           vaultKey: ctx.vaultAccess.vaultKey,
@@ -366,15 +931,68 @@ export async function dispatchA2uiSurfaceIntent(
         return { handled: true, domain: "connector", action, target: provider };
       }
     }
-    // Inline Stripe Connect Express onboarding returning straight back to Chat
+    // Inline Stripe Paying setup (`mode="setup"`, zero charge) returning straight back to Chat
+    const surfacePurpose = stringDataField(ctx.surface, "purpose").trim().toLowerCase();
+    const isStripePaying =
+      provider === "stripe_paying" || (provider === "stripe" && surfacePurpose === "paying");
+    if (
+      isStripePaying &&
+      (action === "connect" || action === "reconnect") &&
+      (ctx.vaultAccess?.getFirebaseIdToken || ctx.vaultAccess?.vaultOwnerToken)
+    ) {
+      try {
+        const { ApiService } = await import("@/lib/services/api-service");
+        const firebaseToken = ctx.vaultAccess.getFirebaseIdToken
+          ? await ctx.vaultAccess.getFirebaseIdToken()
+          : null;
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (firebaseToken) {
+          headers.Authorization = `Bearer ${firebaseToken}`;
+        }
+        if (ctx.vaultAccess.vaultOwnerToken) {
+          headers["X-Hushh-Consent"] = ctx.vaultAccess.vaultOwnerToken;
+        }
+        const resp = await ApiService.apiFetch("/api/scope-commerce/payment-methods/setup", {
+          method: "POST",
+          cache: "no-store",
+          headers,
+          body: JSON.stringify({ return_surface: "one" }),
+        });
+        const data = (await resp.json().catch(() => null)) as { url?: string } | null;
+        if (resp.ok && typeof data?.url === "string") {
+          let parsedUrl: URL | null = null;
+          try {
+            parsedUrl = new URL(data.url);
+          } catch {
+            parsedUrl = null;
+          }
+          if (parsedUrl?.protocol === "https:" && parsedUrl.hostname === "checkout.stripe.com") {
+            const { Capacitor } = await import("@capacitor/core");
+            if (Capacitor.isNativePlatform()) {
+              const { Browser } = await import("@capacitor/browser");
+              await Browser.open({ url: data.url });
+            } else if (typeof window !== "undefined") {
+              window.open(data.url, "_blank", "noopener,noreferrer");
+            }
+            return { handled: true, domain: "connector", action, target: "stripe_paying" };
+          }
+        }
+      } catch {
+        // Fall through to connector hub
+      }
+    }
+    // Inline Stripe Connect Express onboarding for seller payouts returning straight back to Chat
     if (
       provider === "stripe" &&
+      !isStripePaying &&
       (action === "connect" || action === "reconnect") &&
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
         const { ApiService } = await import("@/lib/services/api-service");
-        const resp = await ApiService.apiFetch("/api/pkm/payouts/onboarding", {
+        const resp = await ApiService.apiFetch("/api/one/payouts/onboard", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -417,8 +1035,85 @@ export async function dispatchA2uiSurfaceIntent(
     const action = head.slice("finance.".length);
     const ticker = target.toUpperCase();
     if (action === "upload_statement") {
+      if (ctx.onFollowUpPrompt) {
+        emitFollowUp(ctx, "Upload my brokerage statement here in chat.");
+        return { handled: true, domain: "finance", action };
+      }
       navigate(buildKaiImportRoute(href));
       return { handled: true, domain: "finance", action };
+    }
+    if (action === "review_portfolio_import") {
+      if (ctx.vaultAccess?.userId) {
+        const { requestOpenChatStatementReview } = await import(
+          "@/lib/finance/import/chat-statement-import"
+        );
+        if (requestOpenChatStatementReview(ctx.vaultAccess.userId)) {
+          ctx.notifySuccess?.("Opened your uploaded holdings for review before saving to your vault.");
+          return { handled: true, domain: "finance", action };
+        }
+      }
+      navigate(buildKaiImportRoute(href));
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "commit_portfolio_artifact") {
+      const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
+      const contentSha256 =
+        stringDataField(ctx.surface, "content_sha256") ||
+        stringDataField(ctx.surface, "contentSha256") ||
+        undefined;
+      const fileName =
+        stringDataField(ctx.surface, "file_name") ||
+        stringDataField(ctx.surface, "fileName") ||
+        undefined;
+      if (!ctx.vaultAccess?.userId || !ctx.vaultAccess?.vaultKey || !ctx.vaultAccess?.vaultOwnerToken) {
+        const msg = "Unlock your vault to save this imported portfolio.";
+        ctx.notifyError?.(msg);
+        morphyToast.error(msg);
+        return { handled: true, domain: "finance", action: "vault_locked", target: artifactId || undefined };
+      }
+      try {
+        const { commitStagedChatStatementImport } = await import(
+          "@/lib/finance/import/chat-statement-import"
+        );
+        const committed = await commitStagedChatStatementImport({
+          userId: ctx.vaultAccess.userId,
+          vaultKey: ctx.vaultAccess.vaultKey,
+          vaultOwnerToken: ctx.vaultAccess.vaultOwnerToken,
+          artifactId: artifactId || null,
+          contentSha256: contentSha256 || null,
+          fileName,
+        });
+        const msg = `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`;
+        ctx.notifySuccess?.(msg);
+        morphyToast.success(msg);
+        return {
+          handled: true,
+          domain: "finance",
+          action,
+          target: committed.artifactId || artifactId || undefined,
+        };
+      } catch (err) {
+        const reason =
+          err instanceof Error && err.message
+            ? err.message
+            : "Could not save this portfolio to your encrypted vault.";
+        ctx.notifyError?.(reason);
+        morphyToast.error(reason);
+        return { handled: true, domain: "finance", action: "commit_failed", target: artifactId || undefined };
+      }
+    }
+    if (action === "cancel_portfolio_artifact") {
+      const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
+      if (ctx.vaultAccess?.userId) {
+        const { discardActiveChatStatementReview } = await import(
+          "@/lib/finance/import/chat-statement-import"
+        );
+        discardActiveChatStatementReview(ctx.vaultAccess.userId, artifactId || null);
+      }
+      const msg = "Discarded statement import preview. Nothing was saved to your vault.";
+      ctx.notifySuccess?.(msg);
+      morphyToast.info(msg);
+      return { handled: true, domain: "finance", action, target: artifactId || undefined };
     }
     if (action === "switch_portfolio") {
       if (!emitFollowUp(ctx, "Switch my active portfolio source.")) {
@@ -432,6 +1127,12 @@ export async function dispatchA2uiSurfaceIntent(
     }
     if (action === "share_portfolio") {
       const audience = target || "connection";
+      if (audience === "verified_advisor" && ctx.onOpenVerifiedAdvisorPicker) {
+        const opened = await ctx.onOpenVerifiedAdvisorPicker();
+        if (opened) {
+          return { handled: true, domain: "finance", action, target: audience };
+        }
+      }
       if (
         !emitFollowUp(
           ctx,
@@ -513,18 +1214,56 @@ export async function dispatchA2uiSurfaceIntent(
     if (action === "review_send") {
       const proposalId = target || stringDataField(ctx.surface, "proposalId");
       if (ctx.vaultAccess && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        const existing = settledMailProposals.get(proposalId);
+        if (existing) {
+          emitSettledMailSurface(ctx, proposalId, existing.message, existing.result);
+          return {
+            handled: true,
+            domain: "mail",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage: existing.message,
+          };
+        }
         try {
-          const { confirmPrivateGoogleAction } = await import(
-            "@/lib/services/private-google-connections"
-          );
-          await confirmPrivateGoogleAction(proposalId, "gmail_mailbox");
-          ctx.notifySuccess?.("Gmail change confirmed.");
-          return { handled: true, domain: "mail", action, target };
+          let pending = inFlightMailConfirmations.get(proposalId);
+          if (!pending) {
+            pending = import("@/lib/services/private-google-connections").then(
+              ({ confirmPrivateGoogleAction }) =>
+                confirmPrivateGoogleAction(proposalId, "gmail_mailbox"),
+            );
+            inFlightMailConfirmations.set(proposalId, pending);
+          }
+          let result: Record<string, unknown>;
+          try {
+            result = await pending;
+          } finally {
+            if (inFlightMailConfirmations.get(proposalId) === pending) {
+              inFlightMailConfirmations.delete(proposalId);
+            }
+          }
+          const confirmationMessage = formatMailConfirmationMessage(result, ctx.surface);
+          settledMailProposals.set(proposalId, {
+            proposalId,
+            surfaceId: ctx.surfaceId,
+            message: confirmationMessage,
+            result,
+          });
+          emitSettledMailSurface(ctx, proposalId, confirmationMessage, result);
+          return {
+            handled: true,
+            domain: "mail",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage,
+          };
         } catch (err) {
           ctx.notifyError?.(
             err instanceof Error ? err.message : "Could not confirm this Gmail action.",
           );
-          return { handled: true, domain: "mail", action, target };
+          return { handled: true, domain: "mail", action, target: proposalId };
         }
       }
       emitFollowUp(
@@ -564,18 +1303,62 @@ export async function dispatchA2uiSurfaceIntent(
     if (action === "confirm_proposal") {
       const proposalId = target || stringDataField(ctx.surface, "proposalId");
       if (ctx.vaultAccess && /^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        const existing = settledCalendarProposals.get(proposalId);
+        if (existing) {
+          emitSettledCalendarSurface(ctx, proposalId, existing.message, existing.result);
+          return {
+            handled: true,
+            domain: "calendar",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage: existing.message,
+          };
+        }
         try {
-          const { confirmPrivateGoogleAction } = await import(
-            "@/lib/services/private-google-connections"
-          );
-          await confirmPrivateGoogleAction(proposalId, "calendar", 1);
-          ctx.notifySuccess?.("Calendar event confirmed.");
-          return { handled: true, domain: "calendar", action, target };
+          let pending = inFlightCalendarConfirmations.get(proposalId);
+          if (!pending) {
+            const { confirmPrivateGoogleAction } = await import(
+              "@/lib/services/private-google-connections"
+            );
+            pending = confirmPrivateGoogleAction(proposalId, "calendar", 1);
+            inFlightCalendarConfirmations.set(proposalId, pending);
+          }
+          let result: Record<string, unknown>;
+          try {
+            result = await pending;
+          } finally {
+            if (inFlightCalendarConfirmations.get(proposalId) === pending) {
+              inFlightCalendarConfirmations.delete(proposalId);
+            }
+          }
+          const confirmationMessage = formatCalendarConfirmationMessage(result, ctx.surface);
+          settledCalendarProposals.set(proposalId, {
+            proposalId,
+            surfaceId: ctx.surfaceId,
+            message: confirmationMessage,
+            result,
+          });
+          emitSettledCalendarSurface(ctx, proposalId, confirmationMessage, result);
+          try {
+            const { notifyCalendarChanged } = await import("@/lib/calendar/calendar-refresh");
+            notifyCalendarChanged(ctx.vaultAccess.userId);
+          } catch {
+            // Calendar refresh notification must never undo a confirmed event.
+          }
+          return {
+            handled: true,
+            domain: "calendar",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage,
+          };
         } catch (err) {
           ctx.notifyError?.(
-            err instanceof Error ? err.message : "Could not confirm this Calendar event.",
+            err instanceof Error ? err.message : "Could not save this Google Calendar event right now.",
           );
-          return { handled: true, domain: "calendar", action, target };
+          return { handled: true, domain: "calendar", action, target: proposalId };
         }
       }
       emitFollowUp(
@@ -602,6 +1385,42 @@ export async function dispatchA2uiSurfaceIntent(
       }
     }
     if (action === "dismiss_proposal") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      if (/^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        // Say it is dismissed only once the agent can no longer run it.
+        try {
+          const { cancelPrivateCalendarAction } = await import(
+            "@/lib/services/private-google-connections"
+          );
+          await cancelPrivateCalendarAction(proposalId);
+        } catch (err) {
+          ctx.notifyError?.(
+            err instanceof Error ? err.message : "Could not cancel this Calendar review.",
+          );
+          return { handled: true, domain: "calendar", action, target: proposalId };
+        }
+      }
+      if (ctx.surface || ctx.onSettleSurface) {
+        const title = readCalendarSurfaceTitle(ctx.surface);
+        const dismissMessage = title
+          ? `Dismissed calendar proposal: ${title}. Nothing was changed.`
+          : "Calendar proposal dismissed. Nothing was changed.";
+        emitSettledCalendarSurface(
+          ctx,
+          proposalId,
+          dismissMessage,
+          { status: "dismissed" },
+          "dismissed",
+        );
+        return {
+          handled: true,
+          domain: "calendar",
+          action,
+          target: proposalId || target,
+          settled: true,
+          confirmationMessage: dismissMessage,
+        };
+      }
       emitFollowUp(
         ctx,
         target ? `Dismiss calendar proposal ${target}.` : "Dismiss this calendar proposal.",
@@ -648,8 +1467,27 @@ export async function dispatchA2uiSurfaceIntent(
   if (head.startsWith("goals.")) {
     const action = head.slice("goals.".length);
     if (action === "confirm_plan") {
-      ctx.notifyError?.("This preview cannot save a goal. Ask One to review the goal again.");
-      return { handled: true, domain: "goals", action: "review_unavailable" };
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      const title = readSurfaceTitle(ctx.surface);
+      const rawApproach =
+        typeof ctx.fieldValues?.goalApproach === "string" ? ctx.fieldValues.goalApproach : "";
+      const approachLabel = resolveGoalApproachLabel(ctx.surface, rawApproach);
+      const basePrompt = title
+        ? `Confirm and save my goal plan "${title}"`
+        : "Confirm and save this goal plan";
+      const withApproach = approachLabel
+        ? `${basePrompt} using the "${approachLabel}" approach`
+        : basePrompt;
+      const prompt = proposalId
+        ? `${withApproach} (proposal ${proposalId}).`
+        : `${withApproach}.`;
+      emitFollowUp(ctx, prompt);
+      return {
+        handled: true,
+        domain: "goals",
+        action,
+        ...(proposalId ? { target: proposalId } : {}),
+      };
     }
     if (action === "edit_plan") {
       if (ctx.onOpenProgressiveEditor) {
@@ -657,7 +1495,7 @@ export async function dispatchA2uiSurfaceIntent(
           kind: "goals",
           surfaceId: ctx.surfaceId,
           target,
-          title: stringDataField(ctx.surface, "title") || "Edit goal plan",
+          title: readSurfaceTitle(ctx.surface) || "Edit goal plan",
           cadence: stringDataField(ctx.surface, "cadence"),
           milestones: stringDataField(ctx.surface, "summary"),
         });
@@ -670,9 +1508,41 @@ export async function dispatchA2uiSurfaceIntent(
 
   if (head.startsWith("schedules.")) {
     const action = head.slice("schedules.".length);
-    if (action === "confirm_proposal" || action === "dismiss_proposal") {
-      ctx.notifyError?.("This preview cannot change a schedule. Ask One to review the timing again.");
-      return { handled: true, domain: "schedules", action: "review_unavailable" };
+    if (action === "confirm_proposal") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      const title = readSurfaceTitle(ctx.surface);
+      const cadence = stringDataField(ctx.surface, "cadence").trim();
+      const basePrompt = title
+        ? `Confirm and activate the scheduled task "${title}"`
+        : "Confirm and activate this scheduled task";
+      const withCadence = cadence ? `${basePrompt} (${cadence})` : basePrompt;
+      const prompt = proposalId
+        ? `${withCadence} [proposal ${proposalId}].`
+        : `${withCadence}.`;
+      emitFollowUp(ctx, prompt);
+      return {
+        handled: true,
+        domain: "schedules",
+        action,
+        ...(proposalId ? { target: proposalId } : {}),
+      };
+    }
+    if (action === "dismiss_proposal") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      const title = readSurfaceTitle(ctx.surface);
+      const basePrompt = title
+        ? `Dismiss the scheduled task proposal "${title}"`
+        : "Dismiss this scheduled task proposal";
+      const prompt = proposalId
+        ? `${basePrompt} [proposal ${proposalId}].`
+        : `${basePrompt}.`;
+      emitFollowUp(ctx, prompt);
+      return {
+        handled: true,
+        domain: "schedules",
+        action,
+        ...(proposalId ? { target: proposalId } : {}),
+      };
     }
   }
 
@@ -696,6 +1566,29 @@ export async function dispatchA2uiSurfaceIntent(
       }
       emitFollowUp(ctx, "Review this place on my map before saving.");
       return { handled: true, domain: "location", action };
+    }
+  }
+
+  if (head.startsWith("payment.")) {
+    const action = head.slice("payment.".length);
+    const merchant = stringDataField(ctx.surface, "merchant").trim();
+    if (action === "confirm") {
+      emitFollowUp(
+        ctx,
+        merchant
+          ? `Confirm my prepared payment to ${merchant}.`
+          : "Confirm my prepared bill payment.",
+      );
+      return { handled: true, domain: "payment", action, target: target || undefined };
+    }
+    if (action === "cancel") {
+      emitFollowUp(
+        ctx,
+        merchant
+          ? `Cancel my prepared payment to ${merchant}. Nothing should be charged.`
+          : "Cancel my prepared bill payment. Nothing should be charged.",
+      );
+      return { handled: true, domain: "payment", action, target: target || undefined };
     }
   }
 

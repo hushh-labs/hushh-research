@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "reac
 import { Capacitor } from "@capacitor/core";
 import { getAuthSessionGeneration, isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { nativePrivacyObservation, subscribeNativePrivacyObservation } from "@/lib/capacitor/session-privacy";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { EmailVerificationRequired, MarketingPreferenceService, type EmailFrequency, type MarketingPreference } from "@/lib/services/marketing-preference-service";
 
 export function useMarketingPreference(userId: string | null, surface: "setup" | "account") {

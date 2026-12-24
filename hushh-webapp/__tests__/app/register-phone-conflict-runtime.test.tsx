@@ -7,7 +7,7 @@ import { AuthProvider } from "@/lib/firebase/auth-context";
 import { prepareRecaptchaVerifier } from "@/lib/firebase/config";
 import { AgentRuntimeStateProvider, useAgentRuntimeState } from "@/lib/agent/agent-runtime-context";
 import { ApiService } from "@/lib/services/api-service";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { Navbar } from "@/components/navbar";
 import { NativeShellBack } from "@/components/app-ui/native-shell-back";
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";
@@ -75,7 +75,7 @@ describe("register-phone conflict runtime", () => {
     fireEvent.click(review);
     await screen.findByRole("heading", { name: "Use this number on this account?" });
     fireEvent.click(screen.getByRole("button", { name: "Shell Back" }));
-    await screen.findByRole("heading", { name: "This number is linked to another account" });
+    await screen.findByRole("heading", { name: "Number already linked" });
     fireEvent.click(screen.getByRole("button", { name: "Shell Back" }));
     await screen.findByRole("textbox", { name: "Phone number" });
     await waitFor(() => expect(screen.getByTestId("runtime")).toHaveTextContent("register_phone:none:no_back"));

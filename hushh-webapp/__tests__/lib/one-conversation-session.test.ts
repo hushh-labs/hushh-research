@@ -2,7 +2,9 @@ import { calendarSlotProposalError, calendarSlotStarts } from "@/lib/calendar/ca
 import { beforeEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
-import { useOneConversationSession, useOneComposerDraft } from "@/lib/agent/one-conversation-session";
+import { hasRetainedNewChat, useOneConversationSession, useOneComposerDraft } from "@/lib/agent/one-conversation-session";
+import { rememberInAppChat } from "@/lib/agent/in-app-chat-selection";
+import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { createPendingTextAttachment } from "@/lib/agent/large-text-attachment";
 import { canJoinAgentTurn, editQueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 
@@ -56,6 +58,276 @@ describe("One conversation session entry welcome", () => {
     expect(returning.result.current.attachment).toEqual(attachment);
     expect(returning.result.current.expanded).toBe(true);
     returning.unmount();
+  });
+
+  it("keeps unsent text and pasted text in the original chat through New and history switches", () => {
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: "a" as string | null,
+    });
+    const stale = view.result.current.setInput;
+    const attachment = createPendingTextAttachment("Only in A");
+    act(() => {
+      stale("Unsent 👋");
+      view.result.current.setAttachment(attachment);
+      view.result.current.setExpanded(true);
+    });
+    act(() => useOneConversationSession.getState().startNewComposerDraft("owner-a"));
+    view.rerender(null);
+    expect(view.result.current).toMatchObject({ input: "", attachment: null, expanded: false });
+    view.rerender("a");
+    expect(view.result.current).toMatchObject({ input: "Unsent 👋", attachment, expanded: true });
+    act(() => stale("Delayed native edit"));
+    expect(view.result.current.input).toBe("Unsent 👋");
+    view.rerender("b");
+    expect(view.result.current.input).toBe("");
+    act(() => view.result.current.setInput("Only in B"));
+    view.rerender("a");
+    expect(view.result.current.input).toBe("Unsent 👋");
+    act(() => {
+      view.result.current.setInput("");
+      view.result.current.setAttachment(null);
+    });
+    view.rerender("b");
+    expect(view.result.current.input).toBe("Only in B");
+    view.rerender("a");
+    expect(view.result.current).toMatchObject({ input: "", attachment: null });
+    expect(useOneConversationSession.getState().events).toEqual([]);
+    view.unmount();
+  });
+
+  it("retains the owner's explicit New editor instead of reopening pinned Main", () => {
+    const session = useOneConversationSession.getState();
+    session.ensureComposerDraft("owner-a", "main");
+    session.startNewComposerDraft("owner-a");
+    const view = renderHook(() => useOneComposerDraft(true, "owner-a", null));
+    act(() => view.result.current.setInput("Only in New"));
+    const context = view.result.current.context;
+    view.unmount();
+    expect(hasRetainedNewChat("owner-b")).toBe(false);
+    expect(hasRetainedNewChat("owner-a")).toBe(true);
+    const resumed = renderHook(() => useOneComposerDraft(true, "owner-a",
+      hasRetainedNewChat("owner-a") ? null : "main"));
+    expect(resumed.result.current).toMatchObject({ context, input: "Only in New" });
+    resumed.unmount();
+    session.startNewComposerDraft("owner-a", true);
+    expect(hasRetainedNewChat("owner-a")).toBe(false);
+  });
+
+  it("keeps edits and editor identity when delayed history identifies pinned Main", async () => {
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: null as string | null,
+    });
+    const { context, setInput, setAttachment } = view.result.current;
+    const history = Promise.withResolvers<string>();
+    const attachment = createPendingTextAttachment("Private pasted text");
+    act(() => {
+      setInput("Typed before history arrived");
+      setAttachment(attachment);
+    });
+    history.resolve("main");
+    const id = await history.promise;
+    act(() => useOneConversationSession.getState().bindPinnedMainComposer("owner-a", context!, id, "main"));
+    view.rerender(id);
+    expect(view.result.current).toMatchObject({ input: "Typed before history arrived", attachment, context });
+    view.rerender("other");
+    expect(view.result.current).toMatchObject({ input: "", attachment: null });
+    view.rerender(id);
+    expect(view.result.current.input).toBe("Typed before history arrived");
+    view.unmount();
+  });
+
+  it("never binds a provisional draft to an unrelated selection, owner, or explicit New", () => {
+    const session = useOneConversationSession.getState();
+    const view = renderHook(() => useOneComposerDraft(true, "owner-a"));
+    const { context, setInput } = view.result.current;
+    act(() => setInput("Keep private"));
+    act(() => {
+      session.bindPinnedMainComposer("owner-b", context!, "main", "main");
+      session.bindPinnedMainComposer("owner-a", context!, "other", "main");
+      rememberInAppChat("owner-a", "other");
+      session.bindPinnedMainComposer("owner-a", context!, "main", "main");
+      rememberInAppChat("owner-a", null);
+    });
+    expect(view.result.current).toMatchObject({ input: "Keep private", context });
+    act(() => session.startNewComposerDraft("owner-a"));
+    const next = view.result.current;
+    act(() => {
+      next.setInput("Only New");
+      session.bindPinnedMainComposer("owner-a", next.context!, "main", "main");
+    });
+    expect(view.result.current.input).toBe("Only New");
+    expect(hasRetainedNewChat("owner-a")).toBe(true);
+    view.unmount();
+  });
+
+  it("preserves an existing parked Main draft and never transfers provisional text on selection", () => {
+    const session = useOneConversationSession.getState();
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: "main" as string | null,
+    });
+    act(() => view.result.current.setInput("Saved editor"));
+    view.rerender(null);
+    const provisional = view.result.current;
+    act(() => {
+      provisional.setInput("Provisional text");
+      session.bindPinnedMainComposer("owner-a", provisional.context!, "main", "main");
+    });
+    expect(view.result.current.input).toBe("Provisional text");
+    view.rerender("other");
+    expect(view.result.current.input).toBe("");
+    view.rerender("main");
+    expect(view.result.current.input).toBe("Saved editor");
+    view.unmount();
+  });
+
+  it("assigns the accepted first turn while unmounted without losing subsequent edits", () => {
+    const session = useOneConversationSession.getState();
+    session.ensureComposerDraft("owner-a");
+    session.startNewComposerDraft("owner-a");
+    const view = renderHook(() => useOneComposerDraft(true, "owner-a"));
+    const { context, setInput } = view.result.current;
+    act(() => setInput("Edited during admission"));
+    view.unmount();
+    session.assignComposerConversation("owner-a", context!, "assigned");
+    expect(hasRetainedNewChat("owner-a")).toBe(false);
+    const returning = renderHook(() => useOneComposerDraft(true, "owner-a", "assigned"));
+    expect(returning.result.current).toMatchObject({ context, input: "Edited during admission" });
+    returning.unmount();
+  });
+
+  it.each(["switch", "vault epoch", "remount", "owner"])(
+    "rejects late picker and preview callbacks after %s", async transition => {
+      const view = renderHook(({ owner, id }) => useOneComposerDraft(true, owner, id), {
+        initialProps: { owner: "owner-a", id: "a" },
+      });
+      const { isCurrentEditor } = view.result.current;
+      const epoch = snapshotVaultSessionEpoch();
+      expect(isCurrentEditor(epoch)).toBe(true);
+      const pending = Promise.withResolvers<void>();
+      const result = pending.promise.then(() => isCurrentEditor(epoch));
+      if (transition === "switch") {
+        view.rerender({ owner: "owner-a", id: "b" });
+        view.rerender({ owner: "owner-a", id: "a" });
+      } else if (transition === "owner") {
+        view.rerender({ owner: "owner-b", id: "a" });
+      } else if (transition === "vault epoch") {
+        advanceVaultSessionEpoch();
+      } else {
+        view.unmount();
+      }
+      const returned = transition === "remount"
+        ? renderHook(() => useOneComposerDraft(true, "owner-a", "a")) : view;
+      pending.resolve();
+      expect(await result).toBe(false);
+      expect(returned.result.current.isCurrentEditor(snapshotVaultSessionEpoch())).toBe(true);
+      returned.unmount();
+    },
+  );
+
+  it("keeps newer edits when a first send assigns a stable ID", () => {
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: null as string | null,
+    });
+    const { context, setInput } = view.result.current;
+    act(() => {
+      setInput("Next message");
+      useOneConversationSession.getState().assignComposerConversation("owner-a", context!, "created");
+    });
+    view.rerender("created");
+    expect(view.result.current).toMatchObject({ input: "Next message", context });
+    view.rerender(null);
+    expect(view.result.current.input).toBe("");
+    act(() => {
+      setInput("Stale edit");
+      useOneConversationSession.getState().assignComposerConversation("owner-a", context!, "stale");
+    });
+    expect(useOneConversationSession.getState().composerDraft?.conversationId).toBeNull();
+    expect(view.result.current.input).toBe("");
+    view.unmount();
+  });
+
+  it("retires parked Calendar data across vault changes even while unmounted", () => {
+    const view = renderHook((chat: string) => useOneComposerDraft(true, "owner", chat), { initialProps: "a" });
+    const select = view.result.current.setPendingSlot;
+    act(() => {
+      view.result.current.setInput("Unsent attendee");
+      select(slot);
+    });
+    view.rerender("b");
+    act(() => select(null));
+    expect(view.result.current.pendingSlot).toBeFalsy();
+    view.unmount();
+    expect(useOneConversationSession.getState().parkedDrafts[0].pendingSlot).toMatchObject({ selection: slot });
+    advanceVaultSessionEpoch();
+    expect(useOneConversationSession.getState().parkedDrafts[0].pendingSlot).toBe("expired");
+    const restored = renderHook(() => useOneComposerDraft(true, "owner", "a"));
+    expect(restored.result.current).toMatchObject({ input: "Unsent attendee", pendingSlot: "expired" });
+    act(() => restored.result.current.setPendingSlot(null));
+    expect(restored.result.current.pendingSlot).toBeNull();
+    restored.unmount();
+  });
+
+  it.each(["delete", "lock", "replace", "clear"])("drops parked drafts on %s", reason => {
+    const view = renderHook(({ owner, id }) => useOneComposerDraft(true, owner, id), {
+      initialProps: { owner: "owner-a" as string | null, id: "a" },
+    });
+    act(() => {
+      view.result.current.setInput("Private");
+      view.result.current.setPendingSlot({ ...slot, ownerId: "owner-a" });
+    });
+    view.rerender({ owner: "owner-a", id: "b" });
+    expect(view.result.current.pendingSlot).toBeFalsy();
+    if (reason === "delete") {
+      act(() => useOneConversationSession.getState().forgetComposerDraft("owner-a", "a"));
+    } else if (reason === "clear") {
+      act(() => useOneConversationSession.getState().clearSession());
+    } else {
+      view.rerender({ owner: reason === "lock" ? null : "owner-b", id: "a" });
+      expect(view.result.current.input).toBe("");
+    }
+    view.rerender({ owner: "owner-a", id: "a" });
+    expect(view.result.current.input).toBe("");
+    expect(view.result.current.pendingSlot).toBeFalsy();
+    view.unmount();
+  });
+
+  it("erases an active deleted chat without letting stale commands change another owner's draft", () => {
+    const session = useOneConversationSession.getState();
+    const view = renderHook(() => useOneComposerDraft(true, "owner-a", "saved"));
+    const oldEdit = view.result.current.setInput;
+    act(() => oldEdit("Pending deletion"));
+    act(() => {
+      session.forgetComposerDraft("owner-b", "saved");
+      session.startNewComposerDraft("owner-b");
+    });
+    expect(view.result.current.input).toBe("Pending deletion");
+    act(() => session.forgetComposerDraft("owner-a", "saved"));
+    act(() => oldEdit("Late native callback"));
+    expect(view.result.current.input).toBe("");
+    expect(useOneConversationSession.getState().parkedDrafts).toEqual([]);
+    view.unmount();
+  });
+
+  it("rotates blank New editors and evicts old or oversized parked drafts", () => {
+    const session = useOneConversationSession.getState();
+    session.ensureComposerDraft("owner-a");
+    const context = useOneConversationSession.getState().composerDraft!.context;
+    session.startNewComposerDraft("owner-a");
+    expect(useOneConversationSession.getState().composerDraft!.context).not.toBe(context);
+    for (let index = 0; index <= 13; index++) {
+      session.ensureComposerDraft("owner-a", String(index));
+      const active = useOneConversationSession.getState().composerDraft!;
+      session.updateComposerDraft("owner-a", active.context, draft => ({
+        ...draft, input: index === 13 ? "x".repeat(1_000_000) : String(index),
+        pendingSlot: { selection: { ...slot, ownerId: "owner-a" }, epoch: snapshotVaultSessionEpoch() },
+      }));
+    }
+    session.startNewComposerDraft("owner-a");
+    const saved = useOneConversationSession.getState().parkedDrafts;
+    expect(saved).toHaveLength(12);
+    expect(saved.map(draft => draft.input)).toEqual(Array.from({ length: 12 }, (_, index) => String(12 - index)));
+    session.clearComposerDraft();
+    expect(useOneConversationSession.getState().parkedDrafts).toEqual([]);
   });
 
   it("erases a departed owner and refuses stale callbacks after withdrawal or session clear", () => {

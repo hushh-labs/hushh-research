@@ -54,7 +54,7 @@ import {
 import { circleChatHref } from "@/lib/circle-chat/routes";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import type { FeedItem, FeedSourceDomain } from "@/lib/services/feed-service";
-import { getAnalysisHistoryRunRouteId } from "@/lib/kai/analysis-route-intent";
+import { getAnalysisHistoryRunRouteId } from "@/lib/finance/analysis-route-intent";
 export type FeedItemPresentation = {
   icon: ComponentType<{ className?: string; color?: string }>;
   /** Authoritative company ticker, never parsed from the displayed copy. */
@@ -540,7 +540,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
   const location = locationFeedPresentation(item, { who, amount: metadataDurationLabel(item.metadata, "duration"),
     requested: metadataDurationLabel(item.metadata, "requested_duration"), added: metadataDurationLabel(item.metadata, "added_duration") });
   if (location) return location;
-  if (item.activity_group_id?.startsWith("document:")) {
+  if (item.activity_group_id?.startsWith("document:") && item.event_type !== "document_share_files_sent") {
     const selection = documentShareRequestId(
       `document_share_request:${metadataString(item.metadata, "request_id")}`,
     );
@@ -893,6 +893,8 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
                   requestView: "sent",
                   from: ROUTES.ONE_FEED,
                 }),
+            exactDestination:
+              personRef || bundleId || requestId ? "share" : undefined,
           };
         }
         return {
@@ -906,6 +908,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
             requestId,
             from: ROUTES.ONE_FEED,
           }),
+          exactDestination: bundleId || requestId ? "share" : undefined,
         };
       }
       return {
@@ -920,6 +923,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           requestView: iAskedForThis ? "sent" : undefined,
           from: ROUTES.ONE_FEED,
         }),
+        exactDestination: bundleId || requestId ? "share" : undefined,
       };
     }
     /**
@@ -1272,9 +1276,9 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: CalendarAgentIcon,
         domainLabel: "Calendar",
-        label: "Reconnect Calendar",
+        label: "Reconnect Google Calendar",
         recovery: { href: ROUTES.CALENDAR, label: "Reconnect" },
-        description: "Reconnect Calendar to keep using it in One.",
+        description: "Reconnect Google Calendar to keep using it in One.",
         href: ROUTES.CALENDAR,
       };
     case "calendar_disconnected":
@@ -1304,15 +1308,15 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Mail connected",
-        description: "Your Mail connection is ready in One.",
+        label: "Gmail connected",
+        description: "Your Gmail connection is ready in One.",
         href: ROUTES.GMAIL,
       };
     case "mail_reconnect_required":
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Reconnect Mail",
+        label: "Reconnect Gmail",
         recovery: { href: ROUTES.GMAIL, label: "Reconnect" },
         description: "Open Mail to check your connection.",
         href: ROUTES.GMAIL,
@@ -1321,7 +1325,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
       return {
         icon: Mail,
         domainLabel: "Mail",
-        label: "Mail disconnected",
+        label: "Gmail disconnected",
         description: "One no longer has access to your mailbox.",
         href: ROUTES.GMAIL,
       };

@@ -258,6 +258,7 @@ GET /api/one/connections/{counterpart_user_id}/scope-catalog
 GET /api/one/feed
 GET /api/one/feed/attention
 GET /api/one/feed/attention/capabilities
+GET /api/one/feed/attention/preferences
 GET /api/one/feed/attention/{case_id}
 GET /api/one/feed/live
 POST /api/one/feed/search
@@ -309,6 +310,7 @@ DELETE,POST /api/one/location/circles/{circle_id}/invite-code
 GET /api/one/location/circles/{circle_id}/members
 DELETE /api/one/location/circles/{circle_id}/members/me
 DELETE /api/one/location/circles/{circle_id}/members/{member_user_id}
+PATCH /api/one/location/circles/{circle_id}/members/{member_user_id}/role
 GET /api/one/location/circles/{circle_id}/overview
 POST /api/one/location/grants
 POST /api/one/location/grants/revoke-all
@@ -375,6 +377,7 @@ POST /api/one/messages
 POST /api/one/messages/route-token
 DELETE,POST /api/one/messages/blocks
 GET /api/one/messages/conversations
+GET /api/one/messages/conversations/search
 GET /api/one/messages/conversations/{conversation_id}/messages
 GET,PATCH /api/one/messages/conversations/{conversation_id}/preferences
 POST /api/one/messages/conversations/{conversation_id}/delivered
@@ -398,6 +401,7 @@ POST /api/one/profile-discovery/claim
 POST /api/one/profile-discovery/claim/prepare
 GET /api/one/profile-discovery/review
 POST /api/one/profile-discovery/start
+POST /api/one/referrals/attribution
 POST /api/one/referrals/bind
 GET /api/one/referrals/events
 POST /api/one/referrals/resolve

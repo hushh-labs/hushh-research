@@ -6,7 +6,7 @@ Location commands use the restricted semantic Location package and the shared ac
 
 ## Purpose
 
-One is the only direct private-agent head. One chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`) over the Native ADK (`native-adk-v1`) stream and first-party catalog-validated Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1`) across all environments; the control plane coordinates only identity, consent, and pod routing rather than serving a Shared Hub chat runtime. One owns the relationship layer, the user-facing voice/chat handoff, and the authority to route intent. Specialists sit below One and execute bounded work through local `AgentTool`, process-local dispatch, or scoped A2A as appropriate to each boundary, along with generated action contracts, tools, operons, services, consent tokens, and encrypted information boundaries.
+One is the only direct private-agent head. One chat executes exclusively inside the owner's Private Pod (`Private Sandbox` or `Deploy to Your Own Cloud`) over the Native ADK (`native-adk-v1`) stream and first-party catalog-validated Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1`) across all environments; the control plane coordinates only identity, consent, and pod routing rather than serving a Shared Hub chat runtime. One owns the relationship layer, the user-facing voice/chat handoff, and the authority to route intent. Specialists sit below One and execute bounded work through local `AgentTool`, process-local dispatch, or scoped A2A as appropriate to each boundary, along with generated action contracts, tools, operons, services, consent tokens, and encrypted information boundaries.
 
 This page is current-state implementation truth. It does not rename runtime identifiers, remove Kai compatibility paths, or claim external-agent zero-knowledge parity where checked-in code still uses first-party compatibility tokens.
 
@@ -271,7 +271,7 @@ Consent AgentTool child use supported `chat` roots because ADK 2.9 Runner reject
 and search instructions are authored in One's manifest subagent entries.
 
 Managed Private-Pod `One` text keeps ordinary Azure-native search on LOW reasoning and
-requests low text verbosity for its answer. In Private-Pod chat (`Confidential Sandbox`
+requests low text verbosity for its answer. In Private-Pod chat (`Private Sandbox`
 and `BYOC`), One may explicitly
 set `google_search.finish_turn=true` when that isolated child's complete cited
 answer fulfills the entire public request unchanged. This is One's semantic
@@ -331,7 +331,7 @@ A2A scope map or `adk_bridge.dispatch` registry.
 
 ### Four-Tier ADK Prompt, SkillToolset, and Morphy-One A2UI v1.0
 
-`One` runs a 4-tier progressive ADK 2.15 architecture inside Private Pods (`Confidential Sandbox` and `BYOC`):
+`One` runs a 4-tier progressive ADK 2.15 architecture inside Private Pods (`Private Sandbox` and `BYOC`):
 1. **Tier 0 immutable cached root kernel (`~2,200-2,500` tokens):** Holds personal-agent identity, consent boundaries, Core Files harmony (`soul.md`, `identity.md`, `memory.md`, `style.md`), response craft, the abstract Connector Lifecycle Protocol, first-party Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1` via `hushh_mcp/one_adk/morphy_a2ui_toolset.py` `send_a2ui_json_to_client`), and the L1 Skill menu.
 2. **Progressive L2/L3 `OneSkillToolset` (`hushh_mcp/one_adk/skill_toolset.py`):** Loads domain, connector, and voice/app-action playbooks from `consent-protocol/hushh_mcp/agents/one/skills/` on demand without mutating `llm_request.config.tools` mid-turn (pre-attaching only `app-navigation-and-voice-gateway` on Live Audio).
 3. **Tier 3 volatile tail:** Injects live Core Files, active route context, mirror facts, and turn clock after the cached Tier 0 prefix, invalidating caches immediately when Core Files change.
@@ -429,7 +429,7 @@ authority-ingress-only. Connections is reached through Nav; its separate legacy
 mutation adapter retains its full information/action authority gate. There is no
 separate Gmail specialist roster entry.
 
-Kai has a dedicated A2A server in `adk_bridge/kai_agent.py`. KYC is manifest/service-backed through One Email KYC and approved disclosure formatting; it is scope-gated but not an in-process dispatch handler today.
+Finance has a dedicated A2A server in `adk_bridge/finance_agent.py`. KYC is manifest/service-backed through One Email KYC and approved disclosure formatting; it is scope-gated but not an in-process dispatch handler today.
 
 The external scope map and in-process dispatch registry intentionally contain
 different agents. A listed A2A scope does not prove that the agent is registered
@@ -547,4 +547,4 @@ Rollback deliberately refuses nonempty request history.
 - [One Voice Kai Compatibility Runtime](./one-voice-kai-compatibility-runtime.md)
 - [Agent Delegation Boundary](../identity/agent-delegation-boundary.md)
 - [Agent Development](../../../consent-protocol/docs/reference/agent-development.md)
-- [Kai Agents](../../../consent-protocol/docs/reference/kai-agents.md)
+- [Kai Agents](../../../consent-protocol/docs/reference/finance-agents.md)

@@ -4,8 +4,16 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
+import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
-import { ROUTES, isPublicRoute } from "./lib/navigation/routes";
+import { ROUTES, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
+import {
+  DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
+  PENDING_ATTRIBUTION_COOKIE_NAME,
+  PENDING_ATTRIBUTION_QUERY_PARAM,
+  resolveSharedAttributionCookieDomain,
+  sanitizePendingAttributionId,
+} from "./lib/referral/pending-attribution";
 import { resolveProfileRouteState } from "./lib/navigation/profile-routes";
 import { commerceReturnAttempt } from "./lib/services/scope-commerce-return";
 import {
@@ -14,7 +22,7 @@ import {
 } from "./lib/one-location/public-invite-url";
 
 // Routes that don't require authentication (VaultLockGuard handles protected routes)
-const PUBLIC_ROUTES = [
+const PUBLIC_ROUTES: readonly string[] = [
   ROUTES.HOME,
   ROUTES.DEVELOPERS,
   ROUTES.LOGIN,
@@ -25,7 +33,7 @@ const PUBLIC_ROUTES = [
 // API routes are handled separately
 const API_PREFIX = "/api";
 const LEGACY_CONNECT_ROOT = "/connect";
-const DIRECT_PROFILE_ROUTES = new Set([
+const DIRECT_PROFILE_ROUTES = new Set<string>([
   ROUTES.PROFILE_SECURITY_DEVICE_AUTHORIZE,
   ROUTES.ONE_PROFILE_DISCOVERY,
   ROUTES.PROFILE_CONNECTORS,
@@ -38,6 +46,14 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/chat": ROUTES.HOME,
   [ROUTES.LEGACY_AGENT]: ROUTES.HOME,
   [ROUTES.LEGACY_KAI_HOME]: ROUTES.KAI_HOME,
+  [ROUTES.LEGACY_ONE_KAI_HOME]: ROUTES.KAI_HOME,
+  [ROUTES.LEGACY_ONE_KAI_NEWS]: ROUTES.KAI_NEWS,
+  [ROUTES.LEGACY_ONE_KAI_IMPORT]: ROUTES.KAI_IMPORT,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_HOLDINGS]: ROUTES.KAI_PORTFOLIO_HOLDINGS,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ALLOCATION]: ROUTES.KAI_PORTFOLIO_ALLOCATION,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_PERFORMANCE]: ROUTES.KAI_PORTFOLIO_PERFORMANCE,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ANALYSIS]: ROUTES.KAI_PORTFOLIO_ANALYSIS,
+  [ROUTES.LEGACY_ONE_KAI_PORTFOLIO_SOURCES]: ROUTES.KAI_PORTFOLIO_SOURCES,
   [ROUTES.LEGACY_ONE_KAI_MARKET]: ROUTES.KAI_HOME,
   [ROUTES.LEGACY_KAI_ANALYSIS]: ROUTES.KAI_ANALYSIS,
   [ROUTES.LEGACY_KAI_IMPORT]: ROUTES.KAI_IMPORT,
@@ -49,12 +65,17 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   [ROUTES.LEGACY_ONE_KAI_ONBOARDING]: ROUTES.ONE_SETUP_FINANCE,
   [ROUTES.ONE_SETUP_KAI]: ROUTES.ONE_SETUP_FINANCE,
   [ROUTES.LEGACY_KAI_OPTIMIZE_COMPAT]: ROUTES.KAI_PORTFOLIO,
+  [ROUTES.KAI_OPTIMIZE_COMPAT]: ROUTES.KAI_PORTFOLIO,
   [ROUTES.LEGACY_KAI_PORTFOLIO]: ROUTES.KAI_PORTFOLIO,
-  [ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN]: ROUTES.KAI_PLAID_OAUTH_RETURN,
+  [ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN]: ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   "/kai/dashboard": ROUTES.KAI_DASHBOARD,
   "/kai/dashboard/analysis": ROUTES.KAI_ANALYSIS,
   "/one/kai/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/portfolio": ROUTES.KAI_PORTFOLIO,
+  "/one/finance/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/stocks": "/one/finance?tab=analysis",
+  "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
   // always land inside the governed setup and Back-navigation graph.
   "/onboarding": ROUTES.ONE_SETUP,
@@ -63,6 +84,8 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
   "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
   "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
+  [ROUTES.PROFILE_ACCESS]: ROUTES.CONSENTS,
+  "/profile/access": ROUTES.CONSENTS,
   [ROUTES.PROFILE_RECEIPTS]: ROUTES.GMAIL,
   "/profile/receipts": ROUTES.GMAIL,
   [ROUTES.PROFILE_PKM]: ROUTES.PKM,
@@ -71,6 +94,33 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/profile/referrals": ROUTES.ONE_REFERRALS,
   [ROUTES.PKM_LOGINS]: "/one/vault?tab=logins",
 };
+
+// A permanent redirect is deliberately opt-in. Keep callbacks, non-document
+// requests and unknown state on the origin that owns the browser session.
+function canonicalEntry(request: NextRequest): NextResponse | null {
+  if (process.env.HUSHH_ONE_ALIAS_REDIRECTS !== "1" || !isProductionIndexing()) return null;
+  const { pathname, search, searchParams, host } = request.nextUrl;
+  const authority = (request.headers.get("host") ?? host).toLowerCase().replace(/:443$/, "");
+  if (!isOneProductionAlias(`https://${authority}`)) return null;
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const destination = request.headers.get("sec-fetch-dest");
+  if ((destination && destination !== "document") || request.headers.has("rsc") ||
+      request.headers.has("next-router-prefetch") || request.headers.get("purpose") === "prefetch") return null;
+
+  // New public entries, including invitations, land before attribution capture.
+  // Never send an unrecognised route or query (including OAuth state) across hosts.
+  if (pathname === "/delete-account") return null;
+  if (!isIndexablePath(pathname) && pathname !== "/one" && !/^\/r\/[^/]+\/?$/.test(pathname)) return null;
+  for (const key of searchParams.keys()) {
+    if (!/^(?:invite|ref|source|tab|utm_[a-z_]+)$/.test(key)) return null;
+  }
+
+  const target = new URL(ONE_PRODUCTION_ORIGIN);
+  target.pathname = pathname;
+  target.search = search;
+  // Do not let a cached 301 capture subsequent same-origin auth or RSC requests.
+  return NextResponse.redirect(target, { status: 301, headers: { "Cache-Control": "private, no-store" } });
+}
 
 function routeRequest(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -98,7 +148,7 @@ function routeRequest(request: NextRequest) {
   const legacyRedirectTarget = LEGACY_ROUTE_REDIRECTS[legacyRedirectPath];
   if (legacyRedirectTarget) {
     const url = request.nextUrl.clone();
-    const [targetPath, targetSearch] = legacyRedirectTarget.split("?");
+    const [targetPath = legacyRedirectTarget, targetSearch] = legacyRedirectTarget.split("?");
     url.pathname = targetPath;
     if (targetSearch) {
       // The canonical target supplies the default tab, while an explicit
@@ -215,7 +265,29 @@ function routeRequest(request: NextRequest) {
 
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
-  const response = routeRequest(request);
+  const response = canonicalEntry(request) ?? routeRequest(request);
+  const incomingPath = request.nextUrl.pathname;
+  if (!incomingPath.startsWith(API_PREFIX) && !isAnalyticsExemptRoute(incomingPath)) {
+    const attId = sanitizePendingAttributionId(
+      request.nextUrl.searchParams.get(PENDING_ATTRIBUTION_QUERY_PARAM),
+    );
+    if (attId) {
+      const ttlMs = DEFAULT_PENDING_ATTRIBUTION_TTL_MS;
+      const domain = resolveSharedAttributionCookieDomain(
+        request.headers.get("x-forwarded-host") ||
+          request.headers.get("host") ||
+          request.nextUrl.hostname,
+      );
+      response.cookies.set(PENDING_ATTRIBUTION_COOKIE_NAME, `${attId}|${Date.now() + ttlMs}`, {
+        httpOnly: false,
+        sameSite: "lax",
+        secure: request.nextUrl.protocol === "https:",
+        maxAge: Math.floor(ttlMs / 1000),
+        path: "/",
+        ...(domain ? { domain } : {}),
+      });
+    }
+  }
   applyWebSecurityHeaders(request, response);
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {

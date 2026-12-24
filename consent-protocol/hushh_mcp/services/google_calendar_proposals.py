@@ -37,6 +37,10 @@ class CalendarProposalStore(Protocol):
         self, *, user_id: str, action: str, plan: dict[str, Any], expected_etag: Optional[str]
     ) -> tuple[str, datetime]: ...
 
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]: ...
+
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]: ...
 
     async def finish(self, *, user_id: str, proposal_id: str, executed: bool) -> None: ...
@@ -70,6 +74,28 @@ class SqlCalendarProposalStore:
         self, *, user_id: str, action: str, plan: dict[str, Any], expected_etag: Optional[str]
     ) -> tuple[str, datetime]:
         proposal_id = f"gcal_{secrets.token_urlsafe(24)}"
+        if action == "cancel" and plan.get("cancel_reason"):
+            from hushh_mcp.services.google_connection_service import get_google_connection_service
+
+            event = plan["current_event"]
+            receipt = {
+                "id": plan["event_id"],
+                "calendar_id": plan["calendar_id"],
+                "status": "cancelled",
+                "title": event.get("title"),
+                "start": event.get("start"),
+                "end": event.get("end"),
+                "cancel_reason": plan["cancel_reason"],
+                "provider_subject": plan["cancellation_subject"],
+            }
+            aad = json.dumps(["calendar-cancellation", user_id, plan["account_id"], proposal_id])
+            envelope = get_google_connection_service()._encrypt(json.dumps(receipt), aad=aad)
+            plan = {
+                key: value
+                for key, value in plan.items()
+                if key not in {"cancel_reason", "cancellation_subject"}
+            }
+            plan["cancellation_receipt"] = envelope
         expires_at = datetime.now(UTC) + PROPOSAL_TTL
         await self._execute(
             """INSERT INTO google_calendar_action_proposals
@@ -85,6 +111,31 @@ class SqlCalendarProposalStore:
             },
         )
         return proposal_id, expires_at
+
+    async def supersede(
+        self, *, user_id: str, proposal_id: str, expire: bool = True
+    ) -> Optional[str]:
+        """Expire a pending proposal the owner has replaced; returns its final status.
+
+        Executed, cancelled and timed-out rows are all removed later, so a missing row
+        is None: over, with no claim about how it ended.
+        """
+        ids = {"proposal_id": proposal_id, "user_id": user_id}
+        if expire:
+            changed = await self._execute(
+                """UPDATE google_calendar_action_proposals SET status = 'expired'
+                   WHERE proposal_id = :proposal_id AND user_id = :user_id AND status = 'pending'
+                   RETURNING status""",
+                ids,
+            )
+            if changed.data:
+                return "expired"
+        held = await self._execute(
+            """SELECT status FROM google_calendar_action_proposals
+               WHERE proposal_id = :proposal_id AND user_id = :user_id""",
+            ids,
+        )
+        return str(held.data[0]["status"]) if held.data else None
 
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         claim = await self._execute(
@@ -125,6 +176,35 @@ class SqlCalendarProposalStore:
                    WHERE proposal_id = :proposal_id AND user_id = :user_id
                      AND status = 'executed'""",
             {"proposal_id": proposal_id, "user_id": user_id},
+        )
+
+    async def prepare_cancellation(
+        self, *, user_id: str, proposal_id: str, plan: dict[str, Any]
+    ) -> str:
+        from hushh_mcp.services.calendar_cancellation_receipts import CancellationReceipts
+        from hushh_mcp.services.google_connection_service import get_google_connection_service
+
+        account_id = plan["account_id"]
+        aad = json.dumps(["calendar-cancellation", user_id, account_id, proposal_id])
+        receipt = json.loads(
+            get_google_connection_service()._decrypt(plan["cancellation_receipt"], aad=aad)
+        )
+        return await CancellationReceipts().prepare(
+            owner=user_id, account_id=account_id, proposal_id=proposal_id, receipt=receipt
+        )
+
+    async def settle_cancellation(self, *, user_id: str, receipt_id: str, executed: bool) -> None:
+        from hushh_mcp.services.calendar_cancellation_receipts import CancellationReceipts
+
+        await CancellationReceipts().settle(owner=user_id, receipt_id=receipt_id, executed=executed)
+
+    async def calendar_cancellations(
+        self, *, user_id: str, account_id: str, subject: str
+    ) -> list[dict[str, Any]]:
+        from hushh_mcp.services.calendar_cancellation_receipts import CancellationReceipts
+
+        return await CancellationReceipts().list(
+            owner=user_id, account_id=account_id, subject=subject
         )
 
 

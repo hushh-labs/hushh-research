@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const bundler = await rolldown({
   cwd: root,
   input: "virtual:wallet-image-proof",
-  resolve: { alias: { "@": root } },
+  resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
   plugins: [{
     name: "wallet-image-proof",
     resolveId(id) { if (id === "virtual:wallet-image-proof") return id; },

@@ -5,19 +5,23 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react
 import { PortfolioSourceDetails } from "@/components/agent/finance-portfolio-source-details";
 import { SurfaceCard, SurfaceCardContent, SurfaceInset } from "@/components/app-ui/surfaces";
 import { BriefcaseBusiness, ChevronDown, TrendingDown, TrendingUp } from "@/components/icons";
-import { PortfolioAllocationBar } from "@/components/kai/charts/portfolio-allocation-bar";
-import { PortfolioHistoryChart } from "@/components/kai/charts/portfolio-history-chart";
-import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
-import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { PortfolioAllocationBar } from "@/components/finance/charts/portfolio-allocation-bar";
+import { PortfolioHistoryChart } from "@/components/finance/charts/portfolio-history-chart";
+import { PerformanceStrip } from "@/components/finance/performance/performance-strip";
+import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { useAuth } from "@/hooks/use-auth";
 import type { FinancePortfolioSection } from "@/lib/agent/finance-chat-experiences";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
-import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/kai/kai-financial-resource";
-import { normalizeMarketSymbol } from "@/lib/kai/market-symbol";
-import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
-import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/kai/portfolio-chat-context";
-import { Button } from "@/lib/morphy-ux/button";
+import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
+import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
+import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
+import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
+import {
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotesStatus,
+} from "@/lib/finance/use-portfolio-live-quotes";
+import { Button } from "@hushh/morphy/ui/button";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
@@ -247,40 +251,36 @@ function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
             container: "bg-muted/60",
             value: "text-muted-foreground",
           };
-  const bestTone = toneForGain(stats.best.gainPct);
-  const bestPrefix = stats.best.gainPct > 0.05 ? "Top" : stats.best.gainPct < -0.05 ? "Least down" : "Flat";
-  const worstTone = stats.worst ? toneForGain(stats.worst.gainPct) : null;
-  const worstPrefix = stats.worst
-    ? stats.worst.gainPct < -0.05
-      ? "Lagging"
-      : stats.worst.gainPct > 0.05
-        ? "Smallest gain"
-        : "Flat"
-    : null;
+  // Losses lead (Finance report R23): the holding furthest below what was paid
+  // comes first, then the best performer.
+  const describe = (row: typeof stats.best, isWorst: boolean) => {
+    const prefix =
+      row.gainPct < -0.05
+        ? isWorst ? "Biggest loss" : "Smallest loss"
+        : row.gainPct > 0.05
+          ? isWorst ? "Smallest gain" : "Biggest gain"
+          : "Flat";
+    const pct = `${row.gainPct >= 0 ? "+" : ""}${row.gainPct.toFixed(1)}%`;
+    const amount = fmtAmt(row.gainAmt);
+    return { key: row.key, label: `${prefix} · ${row.label}`, value: amount ? `${amount} (${pct})` : pct, tone: toneForGain(row.gainPct) };
+  };
+  const rows = stats.worst ? [describe(stats.worst, true), describe(stats.best, false)] : [describe(stats.best, false)];
 
   return (
     <SurfaceInset className="space-y-2 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-foreground">Winners &amp; losers</p>
+        <p className="text-xs font-semibold text-foreground">Losers &amp; winners</p>
         <p className="text-[11px] tabular-nums text-muted-foreground">
-          {stats.up} up · {stats.flat} flat · {stats.down} down
+          {stats.down} down · {stats.flat} flat · {stats.up} up
         </p>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", bestTone.container)}>
-          <span className="truncate font-medium text-foreground">{bestPrefix} · {stats.best.label}</span>
-          <span className={cn("shrink-0 font-semibold tabular-nums", bestTone.value)}>
-            {fmtAmt(stats.best.gainAmt) ? `${fmtAmt(stats.best.gainAmt)} (${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%)` : `${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%`}
-          </span>
-        </div>
-        {stats.worst && worstTone && worstPrefix ? (
-          <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", worstTone.container)}>
-            <span className="truncate font-medium text-foreground">{worstPrefix} · {stats.worst.label}</span>
-            <span className={cn("shrink-0 font-semibold tabular-nums", worstTone.value)}>
-              {fmtAmt(stats.worst.gainAmt) ? `${fmtAmt(stats.worst.gainAmt)} (${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%)` : `${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%`}
-            </span>
+        {rows.map(row => (
+          <div key={row.key} className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", row.tone.container)}>
+            <span className="truncate font-medium text-foreground">{row.label}</span>
+            <span className={cn("shrink-0 font-semibold tabular-nums", row.tone.value)}>{row.value}</span>
           </div>
-        ) : null}
+        ))}
       </div>
     </SurfaceInset>
   );
@@ -336,40 +336,63 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       // A card can render when the device cannot capture a safe reference.
     });
   }, [conversationId, data, section]);
+  const { quotes: portfolioLiveQuotes, isSettling: isLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      data?.activePortfolio?.holdings,
+      Boolean(data?.activePortfolio?.holdings?.length) && section !== "sources",
+    );
+  const liveData = useMemo<KaiFinancialResource | null | undefined>(() => {
+    if (!data || !data.activePortfolio) return data;
+    const repriced = repricePortfolioWithLiveQuotes(data.activePortfolio, portfolioLiveQuotes);
+    if (!repriced.hasLivePricing) return data;
+    return {
+      ...data,
+      activePortfolio: repriced.portfolio,
+    };
+  }, [data, portfolioLiveQuotes]);
+  const hasLivePricing = Boolean(
+    liveData?.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
+  );
   const dashboardModel = useMemo(
-    () => (section === "performance" && healthOpen && data?.activePortfolio
-      ? mapPortfolioToDashboardViewModel(data.activePortfolio)
+    () => (section === "performance" && healthOpen && liveData?.activePortfolio
+      ? mapPortfolioToDashboardViewModel(liveData.activePortfolio)
       : undefined),
-    [data, healthOpen, section],
+    [liveData, healthOpen, section],
   );
   const financeSource = useMemo<FinanceSource | undefined>(
-    () => (data?.activePortfolio
+    () => (liveData?.activePortfolio
       ? {
-          kind: data.activeSource,
-          snapshotId: data.activeSource === "statement" ? data.activeStatementSnapshotId : null,
+          kind: liveData.activeSource,
+          snapshotId: liveData.activeSource === "statement" ? liveData.activeStatementSnapshotId : null,
         }
       : undefined),
-    [data],
+    [liveData],
   );
 
-  if (data === undefined) return <p role="status">Loading portfolio…</p>;
-  if (!data) return <p role="status">Portfolio information is unavailable.</p>;
+  if (liveData === undefined || (section !== "sources" && isLiveQuotesSettling && !hasLivePricing)) {
+    return <p role="status">Loading portfolio…</p>;
+  }
+  if (!liveData) return <p role="status">Portfolio information is unavailable.</p>;
   if (section === "sources") {
-    if (data.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
-    const statement = data.statementSnapshots.find(item => item.id === data.activeStatementSnapshotId);
+    if (liveData.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
+    const statement = liveData.statementSnapshots.find(item => item.id === liveData.activeStatementSnapshotId);
     return (
       <PortfolioSourceDetails source={statement ? {
         kind: "statement", fileName: statement.fileName ?? null, importedAt: statement.importedAt ?? null,
       } : null} />
     );
   }
-  const view = activePortfolioChatView(data);
+  const view = activePortfolioChatView(liveData);
   if (!view) return <p>No portfolio is available yet.</p>;
   const { as_of: asOf, currency, performance, allocation, gain } = view;
-  const source = data.activeSource === "plaid" ? "Linked accounts" : "Statement";
+  const source = liveData.activeSource === "plaid" ? "Linked accounts" : "Statement";
   const asOfLabel = asOf ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
     .format(new Date(asOf)) : null;
-  const period = asOfLabel ? `${view.date_kind === "last_synced" ? "Last synced" : "Statement date"} ${asOfLabel}` : "Saved portfolio";
+  const period = hasLivePricing
+    ? "Live market prices"
+    : asOfLabel
+      ? `${view.date_kind === "last_synced" ? "Last synced" : "Statement date"} ${asOfLabel}`
+      : "Saved portfolio";
   const formatValue = (value: number) => currency ? formatSavedPortfolioMoney(value, currency) : "Unavailable";
 
   const quickActions =

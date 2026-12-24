@@ -1,14 +1,15 @@
 "use client";
 
+import { VAULT_CREATE_TITLE, VAULT_UNLOCK_TITLE } from "@/lib/vault/vault-copy";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { RouteLoadingState } from "@/components/app-ui/route-loading-state";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { VaultService } from "@/lib/services/vault-service";
 import { useVault } from "@/lib/vault/vault-context";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import {
   preferPassphraseUnlockForAutomation,
   useNativeTestConfig,
@@ -164,13 +165,13 @@ export function CapabilityVaultPrerequisite({
 
   const failed = state === "failed";
   const actionLabel =
-    state === "unlock_required" ? "Unlock One" : "Set a lock";
+    state === "unlock_required" ? VAULT_UNLOCK_TITLE : VAULT_CREATE_TITLE;
 
   if (failed) {
     return (
       <section className="mx-auto flex min-h-[18rem] w-full max-w-[32rem] flex-col items-center justify-center gap-3 px-4 text-center sm:px-6">
         <p className="text-sm leading-6 text-muted-foreground">
-          We couldn't confirm your lock yet.
+          We couldn't confirm your vault yet.
         </p>
         <Button
           type="button"
@@ -196,7 +197,7 @@ export function CapabilityVaultPrerequisite({
           open={dialogOpen}
           onOpenChange={setDialogOpen}
           title={actionLabel}
-          description={`Continue ${capabilityLabel} setup once you're unlocked.`}
+          description={`Continue ${capabilityLabel} setup once your vault is unlocked.`}
           enableGeneratedDefault={
             !preferPassphraseUnlockForAutomation(nativeTestConfig)
           }

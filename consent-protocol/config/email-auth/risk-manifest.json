@@ -1,9 +1,9 @@
 {
   "file": "disposable-domains.txt",
-  "sha256": "24c56d590a66d26d31210c65c1ba91a0fcde04834a0e3c067fe2d8aac869a5df",
-  "source": "https://github.com/disposable-email-domains/disposable-email-domains/tree/b1f44bca6fa9770956651a68d6f55b8f05d1c45a",
+  "sha256": "8042e3695b7116876875f81dc722f9d6088c00c1673b1bfe8775033a7a9077ed",
+  "source": "https://github.com/disposable-email-domains/disposable-email-domains/tree/c08bf2d289b45ef756e28f47f25d0b4ebc0dffe4",
   "license": "LICENSE-disposable-domains.txt",
-  "retrieved_at": 1797076753,
-  "expires_at": 1797681553,
+  "retrieved_at": 1797703269,
+  "expires_at": 1798308069,
   "scope": "Known disposable domains plus Hussh emergency revocations; no claim of comprehensive malicious-domain coverage."
 }

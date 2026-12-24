@@ -235,9 +235,11 @@ async def search_activity(
             from hushh_mcp.services.feed_search_people import identity_ref_top_hit
 
             try:
-                result["top_hit"] = await identity_ref_top_hit(
+                hit = await identity_ref_top_hit(
                     firebase_uid, payload.person_ref, payload.scope, payload.persona
                 )
+                if hit is not None:
+                    result["top_hit"] = hit
             except Exception:
                 result["identity_unavailable"] = True
         return result

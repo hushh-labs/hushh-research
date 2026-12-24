@@ -112,8 +112,8 @@ export function renderSosEmail(input: {
   recipientDisplayName: string;
   ownerDisplayName: string;
   note: string | null;
-  latitude: number;
-  longitude: number;
+  latitude?: number | null;
+  longitude?: number | null;
   accuracyM: number | null;
   /**
    * When the position was measured.
@@ -133,17 +133,26 @@ export function renderSosEmail(input: {
   const owner = input.ownerDisplayName || "Someone";
   const greetingName = firstName(input.recipientDisplayName);
   const greeting = greetingName ? `${greetingName}, ` : "";
-  const coords = `${input.latitude.toFixed(6)}, ${input.longitude.toFixed(6)}`;
+  const hasCoordinates =
+    typeof input.latitude === "number" &&
+    typeof input.longitude === "number" &&
+    Number.isFinite(input.latitude) &&
+    Number.isFinite(input.longitude);
+  const coords = hasCoordinates
+    ? `${input.latitude!.toFixed(6)}, ${input.longitude!.toFixed(6)}`
+    : null;
   const accuracy =
-    typeof input.accuracyM === "number" && input.accuracyM > 0
+    hasCoordinates && typeof input.accuracyM === "number" && input.accuracyM > 0
       ? ` (accurate to about ${Math.round(input.accuracyM)} m)`
       : "";
-  const map = mapsUrl(input.latitude, input.longitude);
+  const map = hasCoordinates ? mapsUrl(input.latitude!, input.longitude!) : null;
   const note = input.note?.trim() || "";
-  const measuredAt = sosFixAgeLabel(input.capturedAt);
-  const expiry = input.expiresAtLabel
-    ? `Live location stays shared until ${input.expiresAtLabel}.`
-    : "Live location is shared with you now.";
+  const measuredAt = hasCoordinates ? sosFixAgeLabel(input.capturedAt) : "";
+  const expiry = hasCoordinates
+    ? input.expiresAtLabel
+      ? `Live location stays shared until ${input.expiresAtLabel}.`
+      : "Live location is shared with you now."
+    : "Location was unavailable when this SOS alert was sent.";
   const emergency = input.emergencyNumber
     ? `If this is an emergency where you are, call ${input.emergencyNumber}.`
     : "If this is an emergency, call your local emergency number.";
@@ -153,11 +162,13 @@ export function renderSosEmail(input: {
   const text = [
     `${greeting}${owner} triggered a Save my Soul alert.`,
     note ? `\n  "${note}"\n` : "",
-    `Location: ${coords}${accuracy}${measuredAt}`,
-    `Map: ${map}`,
+    coords ? `Location: ${coords}${accuracy}${measuredAt}` : "Location: Unavailable (sent without location)",
+    map ? `Map: ${map}` : "",
     "",
     expiry,
-    `Open in One for their live position: ${input.openInOneUrl}`,
+    hasCoordinates
+      ? `Open in One for their live position: ${input.openInOneUrl}`
+      : `Open alert in One: ${input.openInOneUrl}`,
     "",
     emergency,
   ]
@@ -168,16 +179,23 @@ export function renderSosEmail(input: {
     ? `<p style="margin:0 0 20px;padding:12px 16px;border-left:3px solid #ff3b30;background:#faf7f7;font-size:16px;line-height:1.5;color:#1d1d1f;">&ldquo;${escapeHtml(note)}&rdquo;</p>`
     : "";
 
+  const locationHtml = coords
+    ? `<p style="margin:0 0 8px;font-size:16px;line-height:1.5;"><strong>Location:</strong> ${escapeHtml(coords)}${escapeHtml(accuracy)}${escapeHtml(measuredAt)}</p>`
+    : `<p style="margin:0 0 16px;font-size:16px;line-height:1.5;"><strong>Location:</strong> Unavailable (sent without location)</p>`;
+  const mapHtml = map
+    ? `<p style="margin:0 0 24px;"><a href="${escapeHtml(map)}" style="display:inline-block;padding:12px 20px;border-radius:9999px;background:#ff3b30;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">Open in Google Maps</a></p>`
+    : "";
+
   const html = [
     `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#1d1d1f;">`,
-    `<p style="margin:0 0 4px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#ff3b30;">Save my Soul</p>`,
+    `<p style="margin:0 0 4px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#ff3b30;">SOS Emergency Alert</p>`,
     `<h1 style="margin:0 0 16px;font-size:24px;line-height:1.2;">${escapeHtml(owner)} needs help</h1>`,
-    `<p style="margin:0 0 20px;font-size:16px;line-height:1.5;">${escapeHtml(greeting.trim())} They triggered an emergency alert and shared live location with you.</p>`,
+    `<p style="margin:0 0 20px;font-size:16px;line-height:1.5;">${escapeHtml(greeting.trim())} ${hasCoordinates ? "They triggered an emergency alert and shared live location with you." : "They triggered an emergency alert without a location fix."}</p>`,
     noteHtml,
-    `<p style="margin:0 0 8px;font-size:16px;line-height:1.5;"><strong>Location:</strong> ${escapeHtml(coords)}${escapeHtml(accuracy)}${escapeHtml(measuredAt)}</p>`,
-    `<p style="margin:0 0 24px;"><a href="${escapeHtml(map)}" style="display:inline-block;padding:12px 20px;border-radius:9999px;background:#ff3b30;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">Open in Google Maps</a></p>`,
+    locationHtml,
+    mapHtml,
     `<p style="margin:0 0 8px;font-size:15px;line-height:1.5;color:#3c3c43;">${escapeHtml(expiry)}</p>`,
-    `<p style="margin:0 0 24px;font-size:15px;"><a href="${escapeHtml(input.openInOneUrl)}" style="color:#007aff;">See their live position in One</a></p>`,
+    `<p style="margin:0 0 24px;font-size:15px;"><a href="${escapeHtml(input.openInOneUrl)}" style="color:#007aff;">${hasCoordinates ? "See their live position in One" : "Open alert in One"}</a></p>`,
     `<p style="margin:0;font-size:15px;line-height:1.5;color:#3c3c43;">${escapeHtml(emergency)}</p>`,
     `</div>`,
   ].join("");
@@ -216,6 +234,7 @@ export async function POST(request: NextRequest) {
     capturedAt?: unknown;
     note?: unknown;
     emergencyNumber?: unknown;
+    withoutLocation?: unknown;
   };
   try {
     payload = await request.json();
@@ -229,15 +248,18 @@ export async function POST(request: NextRequest) {
         .filter(Boolean)
         .slice(0, MAX_GRANT_IDS)
     : [];
-  const latitude = Number(payload.latitude);
-  const longitude = Number(payload.longitude);
+  const withoutLocation = payload.withoutLocation === true;
+  const rawLatitude = payload.latitude === null || payload.latitude === undefined ? NaN : Number(payload.latitude);
+  const rawLongitude = payload.longitude === null || payload.longitude === undefined ? NaN : Number(payload.longitude);
   const validCoordinates =
-    Number.isFinite(latitude) &&
-    Number.isFinite(longitude) &&
-    Math.abs(latitude) <= 90 &&
-    Math.abs(longitude) <= 180;
+    Number.isFinite(rawLatitude) &&
+    Number.isFinite(rawLongitude) &&
+    Math.abs(rawLatitude) <= 90 &&
+    Math.abs(rawLongitude) <= 180;
+  const latitude = validCoordinates ? rawLatitude : null;
+  const longitude = validCoordinates ? rawLongitude : null;
 
-  if (!grantIds.length || !validCoordinates) {
+  if (!grantIds.length || (!validCoordinates && !withoutLocation)) {
     return noStore({ ...EMPTY, configured: true });
   }
 

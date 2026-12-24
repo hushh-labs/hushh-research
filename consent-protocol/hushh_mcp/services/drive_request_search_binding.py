@@ -46,10 +46,12 @@ def _admitted_vertex_transition(source: dict, target: dict) -> bool:
     carbon = binding("drive-vertex-carbon-v2", "gemini-4-carbon")
     recovery_flash = binding("drive-vertex-flash-v3", "gemini-3.8-flash")
     hydrogen = binding("drive-vertex-hydrogen-v1", "gemini-4-hydrogen")
+    helium = binding("drive-vertex-helium-v1", "gemini-helium")
     return (
-        (source == original_flash and target in (carbon, recovery_flash, hydrogen))
-        or (source == carbon and target in (recovery_flash, hydrogen))
-        or (source == recovery_flash and target == hydrogen)
+        (source == original_flash and target in (carbon, recovery_flash, hydrogen, helium))
+        or (source == carbon and target in (recovery_flash, hydrogen, helium))
+        or (source == recovery_flash and target in (hydrogen, helium))
+        or (source == hydrogen and target == helium)
     )
 
 

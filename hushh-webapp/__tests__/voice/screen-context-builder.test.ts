@@ -15,13 +15,13 @@ import {
   buildStructuredScreenContext,
   enforceArrayDimensionCap,
 } from "@/lib/voice/screen-context-builder";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
-import { getMarketSectorPeriodVoiceInventory } from "@/components/kai/views/kai-market-preview-view";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
+import { getMarketSectorPeriodVoiceInventory } from "@/components/finance/views/finance-market-preview-view";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import {
   clearVoiceSurfaceMetadata,
   publishVoiceSurfaceMetadata,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 
 function makeRuntimeState(
   pathname: string,

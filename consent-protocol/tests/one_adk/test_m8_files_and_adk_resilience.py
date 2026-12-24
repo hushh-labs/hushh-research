@@ -40,10 +40,11 @@ from hushh_mcp.one_adk import (
 from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
 from hushh_mcp.one_adk.files_agent import build_files_agent
 from hushh_mcp.one_adk.tool_scoping import (
-    ALL_SCOPED_LEAF_TOOLS,
-    CAPABILITY_PACKS_BY_ID,
-    POD_FILES_ALWAYS_ON_TOOLS,
-    scope_leaf_tools_before_model,
+    CONNECTOR_FRONT_DOORS,
+    CORE_TOOLS,
+    TOOL_FAMILIES,
+    load_tools,
+    scope_tools_on_use_before_model,
 )
 from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 from hushh_mcp.services.pod_files.library import FilesLibrary
@@ -155,20 +156,17 @@ def test_one_routing_distinguishes_private_files_from_drive_and_workspace(
     assert "PRIVATE FILES LIBRARY (/one/files)" not in non_pod
 
 
-def test_tool_scoping_keeps_files_always_on_and_avoids_drive_pack_for_private_files(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
-    assert POD_FILES_ALWAYS_ON_TOOLS.isdisjoint(ALL_SCOPED_LEAF_TOOLS)
+def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
+    assert "files" in CORE_TOOLS
+    drive_tools = TOOL_FAMILIES["drive_read"][1] | TOOL_FAMILIES["drive_write"][1]
 
     class _StubTool(BaseTool):
         def __init__(self, tool_name: str) -> None:
             super().__init__(name=tool_name, description=tool_name)
 
-    padding = [f"core_{i}" for i in range(25)]
-    names = [*padding, "files", "propose_file_schedule", *sorted(ALL_SCOPED_LEAF_TOOLS)]
+    names = ["files", "propose_file_schedule", *sorted(drive_tools)]
 
-    def run_scope(prompt: str) -> set[str]:
+    def run_scope(prompt: str, ctx: SimpleNamespace) -> set[str]:
         req = LlmRequest(
             model="gemini-4-hydrogen",
             contents=[
@@ -185,23 +183,30 @@ def test_tool_scoping_keeps_files_always_on_and_avoids_drive_pack_for_private_fi
             ),
             tools_dict={n: _StubTool(n) for n in names},
         )
-        scope_leaf_tools_before_model(SimpleNamespace(state={}), req)
+        scope_tools_on_use_before_model(ctx, req)
         return {d.name for d in req.config.tools[0].function_declarations}
 
-    private_kept = run_scope("find my hushh recovery key in /one/files")
+    # Drive is connected here, so only its front-door entry tool is declared.
+    door = {CONNECTOR_FRONT_DOORS["drive"]}
+    private_kept = run_scope("find my hushh recovery key in /one/files", SimpleNamespace(state={}))
     assert "files" in private_kept
-    assert "propose_file_schedule" in private_kept
-    assert CAPABILITY_PACKS_BY_ID["drive_files"].isdisjoint(private_kept)
+    assert (drive_tools - door).isdisjoint(private_kept)
 
-    # Positive control: Drive queries still unlock drive_files.
-    drive_kept = run_scope("ask Kushal for his 2026 Schwab pdf statement")
-    assert CAPABILITY_PACKS_BY_ID["drive_files"].issubset(drive_kept)
+    # Wording alone never loads Drive; the model's load_tools call does.
+    worded = run_scope("ask Kushal for his 2026 Schwab pdf statement", SimpleNamespace(state={}))
+    assert (drive_tools - door).isdisjoint(worded)
+    loaded_ctx = SimpleNamespace(state={})
+    load_tools(["drive_read", "drive_write"], tool_context=loaded_ctx)
+    assert drive_tools <= run_scope("ask Kushal for his 2026 Schwab pdf statement", loaded_ctx)
 
 
+@pytest.mark.parametrize("lookup_failed", [False, True], ids=["disconnected", "unreadable"])
 async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     monkeypatch: pytest.MonkeyPatch,
+    lookup_failed: bool,
 ) -> None:
     from hushh_mcp.adk_bridge import dispatch as dispatch_mod
+    from hushh_mcp.services import pod_connector_credentials as pod_creds
     from hushh_mcp.services.pod_specialist_runtime import PodSpecialistAdapterUnavailable
 
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
@@ -227,6 +232,10 @@ async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     monkeypatch.setattr(dispatch_mod, "dispatch", boom)
     monkeypatch.setattr(agent_tree, "dispatch", boom)
 
+    monkeypatch.setattr(pod_creds, "_LOAD_FAILED", lookup_failed)
+    monkeypatch.setattr(pod_creds, "_ACTIVE", {})
+    monkeypatch.setattr(pod_creds, "_hub_bridged_credential", lambda *a, **kw: None)
+
     ctx = SimpleNamespace(
         user_id="owner-m8",
         state={
@@ -238,10 +247,18 @@ async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     )
     result = await agent_tree.ask_documents_agent("check hushh recovery key", ctx)
     assert result["status"] == "unavailable"
-    assert result["reason"] == "adapter_unavailable"
     assert result["structured"] == {"connector": "drive", "status": "unavailable"}
     assert result["is_complete"] is True
-    assert "/one/files" in result["message"]
+    assert result["text"] == result["message"]
+    if lookup_failed:
+        assert result["reason"] == "drive_status_unavailable"
+        assert "could not verify" in result["message"]
+        assert "connected" not in result["message"]
+        assert "connector logins" not in str(result)
+    else:
+        assert result["reason"] == "adapter_unavailable"
+        assert "isn't connected" in result["message"]
+        assert "/one/files" in result["message"]
 
 
 async def test_ask_documents_agent_redirects_to_drive_toolset_when_drive_connected(
@@ -765,9 +782,10 @@ async def test_fresh_ace_owner_parity_browser_terminal_pkm_and_goals(
     ctx = pod_agui_context.PodChatContext.__new__(pod_agui_context.PodChatContext)
     ctx.owner = "owner-ace"
     ctx.hushh_id = "ha1_ace"
-    ctx.claims = {"scopes": list(APP_SCOPES), "exp": 9999999999}
+    ctx.claims = {"scopes": list(APP_SCOPES), "exp": 9999999999, "subject_id": "tdv_1"}
     with ctx._terminal_scope():
         assert terminal_tools.terminal_hand_available() is True
+        assert terminal_tools._invocation.get()[1].subject_id == "tdv_1"
         roster = agent_tree._one_roster_tools(specialist_model="test-model")
         assert terminal_tools.terminal_start in roster
 
@@ -1003,3 +1021,64 @@ async def test_files_tools_exact_extension_disambiguates_same_stem_and_stem_only
     assert stem_nested_path["status"] == "ambiguous"
     assert stem_nested_path["code"] == "FILES_MULTIPLE_MATCHES"
     assert {m["id"] for m in stem_nested_path["matches"]} == {pdf_nested["id"], txt_nested["id"]}
+
+
+async def test_search_files_finds_words_inside_text_files_and_shows_the_line(
+    files_lib: FilesLibrary,
+) -> None:
+    folder = await files_lib.create(
+        name="Health", parent="root", size=0, request_id="folder-health-01", folder=True
+    )
+    hidden = await files_lib.create(
+        name="Closed", parent="root", size=0, request_id="folder-closed-01", folder=True
+    )
+    note = await _upload(
+        files_lib,
+        "memory.md",
+        b"# Visits\nDentist in March\nCity Polyclinic on Main Street\n",
+        parent=folder["id"],
+        request_id="upload-note-01",
+    )
+    await _upload(
+        files_lib,
+        "other.md",
+        b"Polyclinic appointment notes\n",
+        parent=hidden["id"],
+        request_id="upload-hidden-01",
+    )
+    await _upload(
+        files_lib,
+        "photo.png",
+        b"\x89PNG polyclinic",
+        parent=folder["id"],
+        request_id="upload-binary-01",
+    )
+    await files_lib.configure(revision=0, analysis=False, automatic=False, excluded=[hidden["id"]])
+
+    found = await files_tools.search_files("POLYCLINIC", include_drive=False)
+
+    assert found["status"] == "ok"
+    assert [match["id"] for match in found["matches"]] == [note["id"]]
+    hit = found["matches"][0]
+    assert hit["match"] == "content"
+    assert hit["matched_line"] == "City Polyclinic on Main Street"
+    assert hit["preview_card"]["matchedLine"] == "City Polyclinic on Main Street"
+    assert found["missing_file_upload_cta"] is False
+
+    # Negative control: a word in no file still offers Upload.
+    missing = await files_tools.search_files("orthodontist", include_drive=False)
+    assert missing["matches"] == []
+    assert missing["upload_cta"]["href"] == "/one/files?action=upload"
+
+    # Background jobs never scan content without analysis consent.
+    with files_tools.job_target(note["id"]):
+        blocked = await files_tools.search_files("polyclinic", include_drive=False)
+    assert blocked == {"status": "blocked", "code": "FILES_ANALYSIS_CONSENT_REQUIRED"}
+
+
+def test_matched_line_clips_long_lines_around_the_match() -> None:
+    long_line = "x" * 300 + " polyclinic " + "y" * 300
+    line = files_tools._matched_line(long_line, "Polyclinic")
+    assert line is not None and "polyclinic" in line
+    assert line.startswith("…") and line.endswith("…")
+    assert files_tools._matched_line("nothing here", "polyclinic") is None

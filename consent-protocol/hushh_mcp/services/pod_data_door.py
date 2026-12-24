@@ -47,9 +47,14 @@ what it drops without a database.
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from typing import Any, Awaitable, Callable, Literal, Optional
+from urllib.parse import quote, unquote
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -59,6 +64,162 @@ from hushh_mcp.services.pod_marketplace_read import (
     project_marketplace_read,
     read_marketplace_metadata,
 )
+
+logger = logging.getLogger(__name__)
+
+
+_MAX_FREEBUSY_ATTENDEES = 10
+
+
+def normalize_freebusy_attendee_emails(emails: list[str] | None) -> list[str]:
+    """Validate, deduplicate, and bound attendee emails for Google Calendar free/busy."""
+    if emails is None:
+        return []
+    if not isinstance(emails, list):
+        raise ValueError("attendee_emails must be a list of email addresses")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in emails:
+        if not isinstance(item, str):
+            raise ValueError("each attendee email must be a string")
+        candidate = item.strip()
+        if not candidate:
+            continue
+        if len(candidate) > 320 or any(ch.isspace() or not ch.isprintable() for ch in candidate):
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}")
+        try:
+            address = Address(addr_spec=candidate)
+        except (ValueError, IndexError, HeaderParseError) as exc:
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}") from exc
+        if (
+            not address.username
+            or not address.domain
+            or "." not in address.domain
+            or address.addr_spec != candidate
+        ):
+            raise ValueError(f"invalid attendee email address: {candidate[:64]}")
+        key = candidate.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(candidate)
+        if len(cleaned) > _MAX_FREEBUSY_ATTENDEES:
+            raise ValueError(f"at most {_MAX_FREEBUSY_ATTENDEES} attendee emails may be checked")
+    return cleaned
+
+
+def _iso_utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+async def read_attendee_freebusy(
+    service: Any,
+    *,
+    user_id: str,
+    start_at: str,
+    end_at: str,
+    emails: list[str],
+    expected_binding: tuple[str, ...] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[datetime, datetime]]]:
+    """Query free/busy for other attendees without letting private calendars crash the read."""
+    from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+    if not emails:
+        return [], []
+    binding_kw: dict[str, Any] = (
+        {"expected_binding": expected_binding} if expected_binding is not None else {}
+    )
+    answers: dict[str, dict[str, Any]] = {}
+    attendee_fn = getattr(service, "attendee_freebusy", None)
+    try:
+        if callable(attendee_fn):
+            answers = dict(
+                await attendee_fn(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=emails,
+                    **binding_kw,
+                )
+            )
+        else:
+            raw_fb = await service.freebusy(
+                user_id=user_id,
+                start_at=start_at,
+                end_at=end_at,
+                calendar_ids=emails,
+                **binding_kw,
+            )
+            calendars = raw_fb.get("calendars") if isinstance(raw_fb, dict) else {}
+            by_name = (
+                {str(k).casefold(): v for k, v in calendars.items()}
+                if isinstance(calendars, dict)
+                else {}
+            )
+            range_start = datetime.fromisoformat(start_at.replace("Z", "+00:00"))
+            range_end = datetime.fromisoformat(end_at.replace("Z", "+00:00"))
+            for email in emails:
+                entry = by_name.get(email.casefold())
+                if not isinstance(entry, dict):
+                    answers[email] = {"status": "unknown", "reason": "unavailable", "busy": []}
+                    continue
+                errors = entry.get("errors")
+                if errors:
+                    reasons = {
+                        str(item.get("reason")) if isinstance(item, dict) else "unknown"
+                        for item in (errors if isinstance(errors, list) else [errors])
+                    }
+                    answers[email] = {
+                        "status": "unknown",
+                        "reason": "not_shared"
+                        if reasons <= {"notFound", "forbidden"}
+                        else "unavailable",
+                        "busy": [],
+                    }
+                    continue
+                try:
+                    busy = GoogleCalendarService._merged_busy_intervals(
+                        calendars={email: entry}, range_start=range_start, range_end=range_end
+                    )
+                    answers[email] = {"status": "known", "reason": None, "busy": busy}
+                except GoogleConnectionError:
+                    answers[email] = {"status": "unknown", "reason": "unavailable", "busy": []}
+    except GoogleConnectionError as exc:
+        if exc.status_code in (401, 403, 422):
+            raise
+        answers = {
+            email: {"status": "unknown", "reason": "unavailable", "busy": []} for email in emails
+        }
+
+    entries: list[dict[str, Any]] = []
+    extra_busy: list[tuple[datetime, datetime]] = []
+    for email in emails:
+        answer = answers.get(email) or {"status": "unknown", "reason": "unavailable", "busy": []}
+        if answer.get("status") == "known":
+            busy_tuples = list(answer.get("busy") or [])
+            extra_busy.extend(busy_tuples)
+            entries.append(
+                {
+                    "email": email,
+                    "status": "calendar_visible",
+                    "reason": None,
+                    "busy": [
+                        {"start": _iso_utc(left), "end": _iso_utc(right)}
+                        for left, right in busy_tuples
+                    ],
+                }
+            )
+        else:
+            entries.append(
+                {
+                    "email": email,
+                    "status": "calendar_private",
+                    "reason": str(answer.get("reason") or "not_shared"),
+                    "busy": [],
+                }
+            )
+    return entries, extra_busy
 
 
 class CalendarReadOptions(BaseModel):
@@ -72,6 +233,7 @@ class CalendarReadOptions(BaseModel):
     limit: int = Field(default=3, ge=1, le=20)
     event_limit: int = Field(default=100, ge=1, le=250)
     query: str | None = Field(default=None, max_length=512)
+    attendee_emails: list[str] | None = Field(default=None, max_length=_MAX_FREEBUSY_ATTENDEES)
 
     @model_validator(mode="after")
     def bounded_window(self) -> "CalendarReadOptions":
@@ -84,6 +246,11 @@ class CalendarReadOptions(BaseModel):
             raise ValueError("duration only applies to openings")
         if self.operation != "events" and (self.query is not None or self.event_limit != 100):
             raise ValueError("query and event_limit only apply to events")
+        if self.attendee_emails is not None:
+            if self.operation == "events":
+                raise ValueError("attendee_emails only applies to availability and openings")
+            normalized = normalize_freebusy_attendee_emails(self.attendee_emails)
+            self.attendee_emails = normalized or None
         return self
 
 
@@ -120,6 +287,11 @@ _LOCATION_GRANT_KEEP = (
     "consentScope",
     "capabilityScopes",
     "durationHours",
+    "durationMode",
+    "precision",
+    "shareMode",
+    "startsAt",
+    "taskLabel",
     "expiresAt",
     "createdAt",
     "updatedAt",
@@ -172,11 +344,15 @@ _LOCATION_PUBLIC_INVITE_KEEP = (
 _LOCATION_REQUEST_KEEP = (
     "id",
     "ownerUserId",
+    "ownerDisplayName",
     "requesterUserId",
     "requesterDisplayName",
     "referredByUserId",
     "status",
     "message",
+    "requestedDurationHours",
+    "requestedDurationMode",
+    "extendsGrantId",
     "requestedAt",
     "resolvedAt",
     "approvedGrantId",
@@ -424,6 +600,64 @@ def project_calendar_read(raw: dict[str, Any], options: CalendarReadOptions) -> 
         ]
         if len(result["openings"]) != len(openings[: options.limit]):
             raise ValueError("calendar openings malformed")
+    if options.attendee_emails:
+        allowed_emails = {email.casefold(): email for email in options.attendee_emails}
+        raw_attendees = raw.get("attendee_availability")
+        by_email: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_attendees, list):
+            for entry in raw_attendees:
+                if not isinstance(entry, dict) or not isinstance(entry.get("email"), str):
+                    continue
+                canonical = allowed_emails.get(entry["email"].casefold())
+                if canonical is None:
+                    continue
+                raw_status = entry.get("status")
+                status = (
+                    "calendar_visible" if raw_status == "calendar_visible" else "calendar_private"
+                )
+                raw_reason = entry.get("reason")
+                reason = (
+                    raw_reason
+                    if raw_reason in {"not_shared", "unavailable"}
+                    else (None if status == "calendar_visible" else "unavailable")
+                )
+                raw_busy = entry.get("busy") if status == "calendar_visible" else []
+                projected_busy = (
+                    [
+                        {"start": item["start"], "end": item["end"]}
+                        for item in raw_busy
+                        if isinstance(item, dict)
+                        and isinstance(item.get("start"), str)
+                        and isinstance(item.get("end"), str)
+                    ]
+                    if isinstance(raw_busy, list)
+                    else []
+                )
+                by_email[canonical.casefold()] = {
+                    "email": canonical,
+                    "status": status,
+                    "reason": reason,
+                    "busy": projected_busy,
+                }
+        projected_attendees = [
+            by_email.get(
+                email.casefold(),
+                {
+                    "email": email,
+                    "status": "calendar_private",
+                    "reason": "unavailable",
+                    "busy": [],
+                },
+            )
+            for email in options.attendee_emails
+        ]
+        result["attendee_availability"] = projected_attendees
+        result["readable_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] == "calendar_visible"
+        ]
+        result["private_attendees"] = [
+            item["email"] for item in projected_attendees if item["status"] != "calendar_visible"
+        ]
     return result
 
 
@@ -739,18 +973,47 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_checkin_entries[:100]:
         if not isinstance(row, dict):
             raise ValueError("location summary checkin entry invalid")
-        checkin_entries.append(
-            {
-                "place": _bounded_str(
-                    row.get("place") or "Check-in", limit=120, field="checkin.place"
-                )
-                or "Check-in",
-                "recipientLabel": _safe_display_label(
-                    row.get("recipientLabel"), fallback="Connection"
-                ),
-                "createdAt": _project_feed_timestamp(row.get("createdAt")),
-            }
+        entry: dict[str, Any] = {
+            "place": _bounded_str(row.get("place") or "Check-in", limit=120, field="checkin.place")
+            or "Check-in",
+            "recipientLabel": _safe_display_label(row.get("recipientLabel"), fallback="Connection"),
+            "createdAt": _project_feed_timestamp(row.get("createdAt")),
+        }
+        kind_val = _bounded_str(row.get("kind"), limit=32, field="checkin.kind")
+        if kind_val:
+            entry["kind"] = kind_val
+        status_val = _bounded_str(row.get("status"), limit=32, field="checkin.status")
+        if status_val:
+            entry["status"] = status_val
+        checkin_entries.append(entry)
+    raw_active_checkin = raw_checkins.get("activeCheckIn")
+    active_checkin: dict[str, Any] | None = None
+    if isinstance(raw_active_checkin, dict) and raw_active_checkin.get("active") is not False:
+        place_val = _bounded_str(
+            raw_active_checkin.get("place") or "Nearby venue",
+            limit=120,
+            field="checkin.active.place",
         )
+        if place_val:
+            rem_raw = raw_active_checkin.get("remainingMinutes")
+            rem_val = (
+                _bounded_int(rem_raw, field="checkin.active.remainingMinutes", minimum=0)
+                if rem_raw is not None
+                else None
+            )
+            active_checkin = {
+                "active": True,
+                "place": place_val,
+                "checkedInAt": _project_feed_timestamp(raw_active_checkin.get("checkedInAt")),
+                "expiresAt": _project_feed_timestamp(raw_active_checkin.get("expiresAt")),
+                "remainingMinutes": rem_val,
+                "kind": _bounded_str(
+                    raw_active_checkin.get("kind") or "nearby",
+                    limit=32,
+                    field="checkin.active.kind",
+                )
+                or "nearby",
+            }
     raw_by_place = raw_checkins.get("byPlace") or {}
     if not isinstance(raw_by_place, dict) or len(raw_by_place) > 100:
         raise ValueError("location summary byPlace invalid")
@@ -807,25 +1070,32 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_link_rows[:50]:
         if not isinstance(row, dict):
             raise ValueError("location summary public link invalid")
-        links.append(
-            {
-                "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
-                or "",
-                "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
-                or "active",
-                "remainingMinutes": _bounded_int(
-                    row.get("remainingMinutes"),
-                    field="link.remainingMinutes",
-                    allow_none=True,
-                    minimum=0,
-                ),
-                "remainingLabel": _bounded_str(
-                    row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
-                )
-                or "active",
-                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
-            }
+        link_row: dict[str, Any] = {
+            "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
+            or "",
+            "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
+            or "active",
+            "remainingMinutes": _bounded_int(
+                row.get("remainingMinutes"),
+                field="link.remainingMinutes",
+                allow_none=True,
+                minimum=0,
+            ),
+            "remainingLabel": _bounded_str(
+                row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
+            )
+            or "active",
+            "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+        }
+        link_label = _bounded_str(row.get("linkLabel"), limit=120, field="link.linkLabel")
+        if link_label:
+            link_row["linkLabel"] = link_label
+        intended_audience = _bounded_str(
+            row.get("intendedAudience"), limit=120, field="link.intendedAudience"
         )
+        if intended_audience:
+            link_row["intendedAudience"] = intended_audience
+        links.append(link_row)
 
     raw_setup = raw.get("setupStatus")
     if raw_setup is None:
@@ -923,6 +1193,8 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
         },
         "checkinHistory": {
             "days": _bounded_int(raw_checkins.get("days", 90), field="checkin.days", minimum=1),
+            "isCheckedIn": active_checkin is not None,
+            "activeCheckIn": active_checkin,
             "totalCount": len(checkin_entries),
             "byPlace": by_place,
             "entries": checkin_entries,
@@ -1064,6 +1336,10 @@ def project_messages_state(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_CIRCLE_ROSTER_LIMIT = 40
+_CIRCLE_MEMBER_LIMIT = 100
+
+
 def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed allowlist projection for Circles, full member display rosters, and chat metadata.
 
@@ -1076,7 +1352,12 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_circles, list):
         raise ValueError("circle chat circles unavailable")
     circles: list[dict[str, Any]] = []
-    for circle in raw_circles[:40]:
+    # Preserve negative evidence across signed feed re-projection. Never
+    # represent a bounded prefix as proof that a name is unique.
+    incomplete = (
+        raw.get("rosterIncomplete", False) is not False or len(raw_circles) > _CIRCLE_ROSTER_LIMIT
+    )
+    for circle in raw_circles[:_CIRCLE_ROSTER_LIMIT]:
         if not isinstance(circle, dict):
             raise ValueError("circle chat circle invalid")
         circle_id = _bounded_str(
@@ -1090,8 +1371,10 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         raw_members = circle.get("members") or []
         if not isinstance(raw_members, list):
             raise ValueError("circle members invalid")
+        if not raw_members or len(raw_members) > _CIRCLE_MEMBER_LIMIT:
+            incomplete = True
         members: list[dict[str, Any]] = []
-        for member in raw_members[:100]:
+        for member in raw_members[:_CIRCLE_MEMBER_LIMIT]:
             if not isinstance(member, dict):
                 raise ValueError("circle member invalid")
             role = (
@@ -1163,6 +1446,8 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         member_count = _bounded_int(
             circle.get("memberCount", len(members)), field="circle.memberCount"
         )
+        if member_count != len(members):
+            incomplete = True
         circles.append(
             {
                 "circleId": circle_id,
@@ -1189,7 +1474,7 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "recentMessages": recent_messages,
             }
         )
-    return {"circles": circles}
+    return {"circles": circles, **({"rosterIncomplete": True} if incomplete else {})}
 
 
 def _normalize_fee_structure(
@@ -1209,6 +1494,41 @@ def _normalize_fee_structure(
     if isinstance(fallback, str) and fallback.strip():
         return fallback.strip()[:limit]
     return default[:limit]
+
+
+_SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SAFE_ADVISOR_PROFILE_URL_RE = re.compile(
+    r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$"
+)
+
+
+def _safe_advisor_identifier(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _safe_advisor_profile_url(
+    raw_url: Any, *, ria_profile_id: str | None, person_ref: str | None
+) -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate and _SAFE_ADVISOR_PROFILE_URL_RE.fullmatch(candidate):
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+    if ria_profile_id:
+        return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
+    if person_ref:
+        return f"/people/{quote(person_ref, safe='')}"
+    return "/marketplace"
 
 
 def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1233,23 +1553,77 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     advisors: list[dict[str, Any]] = []
     for adv in raw_advisors[:50]:
         if not isinstance(adv, dict):
-            raise ValueError("advisor entry invalid")
+            continue
+        raw_specialties = adv.get("specialties")
+        if isinstance(raw_specialties, list):
+            safe_specialties = [
+                str(item).strip()[:80]
+                for item in raw_specialties[:20]
+                if item is not None and str(item).strip()
+            ]
+        else:
+            safe_specialties = []
+        raw_person_ref = adv.get("personRef")
+        raw_ria_profile_id = adv.get("riaProfileId") or adv.get("ria_profile_id")
+        raw_profile_url_in = adv.get("profileUrl")
+        safe_person_ref = _safe_advisor_identifier(
+            _bounded_str(
+                str(raw_person_ref) if raw_person_ref is not None else None,
+                limit=64,
+                field="advisor.personRef",
+            )
+        )
+        safe_ria_profile_id = _safe_advisor_identifier(
+            _bounded_str(
+                str(raw_ria_profile_id) if raw_ria_profile_id is not None else None,
+                limit=64,
+                field="advisor.riaProfileId",
+            )
+        )
+        raw_profile_url = _bounded_str(
+            str(raw_profile_url_in) if raw_profile_url_in is not None else None,
+            limit=256,
+            field="advisor.profileUrl",
+        )
+        raw_firm = adv.get("firm")
+        raw_crd = adv.get("crd")
+        raw_sec = adv.get("secNumber")
+        raw_locality = adv.get("locality")
+        raw_commission = adv.get("commissionDisclosure")
+        raw_bio = adv.get("bio")
         advisors.append(
             {
-                "personRef": _bounded_str(
-                    adv.get("personRef"), limit=64, field="advisor.personRef"
+                "personRef": safe_person_ref,
+                "riaProfileId": safe_ria_profile_id,
+                "name": _safe_display_label(
+                    str(adv.get("name")) if adv.get("name") is not None else None,
+                    fallback="Verified advisor",
                 ),
-                "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
-                "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
-                "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
+                "firm": _bounded_str(
+                    str(raw_firm) if raw_firm is not None else None,
+                    limit=160,
+                    field="advisor.firm",
+                ),
+                "crd": _bounded_str(
+                    str(raw_crd) if raw_crd is not None else None,
+                    limit=32,
+                    field="advisor.crd",
+                ),
                 "secNumber": _bounded_str(
-                    adv.get("secNumber"), limit=32, field="advisor.secNumber"
+                    str(raw_sec) if raw_sec is not None else None,
+                    limit=32,
+                    field="advisor.secNumber",
+                ),
+                "locality": _bounded_str(
+                    str(raw_locality) if raw_locality is not None else None,
+                    limit=120,
+                    field="advisor.locality",
                 ),
                 "verified": _bounded_bool(
                     adv.get("verified"), field="advisor.verified", default=True
                 ),
                 "specialties": _bounded_str_list(
-                    adv.get("specialties"), field="advisor.specialties", max_items=20, item_limit=80
+                    safe_specialties, field="advisor.specialties", max_items=20, item_limit=80
                 ),
                 "feeStructure": _bounded_str(
                     _normalize_fee_structure(
@@ -1260,13 +1634,19 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     field="advisor.feeStructure",
                 ),
                 "commissionDisclosure": _bounded_str(
-                    adv.get("commissionDisclosure"),
+                    str(raw_commission) if raw_commission is not None else None,
                     limit=240,
                     field="advisor.commissionDisclosure",
                 ),
-                "bio": _bounded_str(adv.get("bio"), limit=300, field="advisor.bio"),
-                "profileUrl": _bounded_str(
-                    adv.get("profileUrl"), limit=256, field="advisor.profileUrl"
+                "bio": _bounded_str(
+                    str(raw_bio) if raw_bio is not None else None,
+                    limit=300,
+                    field="advisor.bio",
+                ),
+                "profileUrl": _safe_advisor_profile_url(
+                    raw_profile_url,
+                    ria_profile_id=safe_ria_profile_id,
+                    person_ref=safe_person_ref,
                 ),
                 "ready": _bounded_bool(adv.get("ready"), field="advisor.ready", default=True),
                 "connected": _bounded_bool(
@@ -1278,31 +1658,51 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     active_requests: list[dict[str, Any]] = []
     for req in raw_requests[:30]:
         if not isinstance(req, dict):
-            raise ValueError("advisor request invalid")
+            continue
+        raw_req_id = req.get("requestId") or req.get("id") or ""
+        raw_req_crd = req.get("advisorCrd")
+        raw_req_pref = req.get("advisorPersonRef")
+        raw_req_status = req.get("status") or "pending"
+        raw_req_fee = req.get("feeSummary")
+        raw_created = req.get("createdAt")
+        raw_updated = req.get("updatedAt")
+        created_ts = (
+            _project_feed_timestamp(raw_created)
+            if isinstance(raw_created, (datetime, str)) or raw_created is None
+            else str(raw_created)[:64]
+        )
+        updated_ts = (
+            _project_feed_timestamp(raw_updated)
+            if isinstance(raw_updated, (datetime, str)) or raw_updated is None
+            else str(raw_updated)[:64]
+        )
         active_requests.append(
             {
                 "requestId": _bounded_str(
-                    req.get("requestId") or req.get("id") or "",
+                    str(raw_req_id),
                     limit=64,
                     field="advisorRequest.requestId",
                     allow_none=False,
                 )
                 or "",
                 "advisorName": _safe_display_label(
-                    req.get("advisorName"), fallback="Verified advisor"
+                    str(req.get("advisorName")) if req.get("advisorName") is not None else None,
+                    fallback="Verified advisor",
                 ),
                 "advisorCrd": _bounded_str(
-                    req.get("advisorCrd"), limit=32, field="advisorRequest.advisorCrd"
+                    str(raw_req_crd) if raw_req_crd is not None else None,
+                    limit=32,
+                    field="advisorRequest.advisorCrd",
                 ),
                 "advisorPersonRef": _bounded_str(
-                    req.get("advisorPersonRef"), limit=64, field="advisorRequest.advisorPersonRef"
+                    str(raw_req_pref) if raw_req_pref is not None else None,
+                    limit=64,
+                    field="advisorRequest.advisorPersonRef",
                 ),
-                "status": _bounded_str(
-                    req.get("status") or "pending", limit=32, field="advisorRequest.status"
-                )
+                "status": _bounded_str(str(raw_req_status), limit=32, field="advisorRequest.status")
                 or "pending",
-                "createdAt": _project_feed_timestamp(req.get("createdAt")),
-                "updatedAt": _project_feed_timestamp(req.get("updatedAt")),
+                "createdAt": created_ts,
+                "updatedAt": updated_ts,
                 "hasMeeting": _bounded_bool(
                     req.get("hasMeeting"), field="advisorRequest.hasMeeting", default=False
                 ),
@@ -1310,7 +1710,9 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     req.get("hasPlanOffer"), field="advisorRequest.hasPlanOffer", default=False
                 ),
                 "feeSummary": _bounded_str(
-                    req.get("feeSummary"), limit=200, field="advisorRequest.feeSummary"
+                    str(raw_req_fee) if raw_req_fee is not None else None,
+                    limit=200,
+                    field="advisorRequest.feeSummary",
                 ),
             }
         )
@@ -1613,14 +2015,36 @@ async def _read_calendar(
         service = get_google_calendar_service()
         if options and options.operation == "availability":
             listed = await service.freebusy(user_id=owner_id, start_at=start_at, end_at=end_at)
+            if options.attendee_emails:
+                attendee_entries, _ = await read_attendee_freebusy(
+                    service,
+                    user_id=owner_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=list(options.attendee_emails),
+                )
+                listed = {**listed, "attendee_availability": attendee_entries}
         elif options and options.operation == "openings":
+            attendee_entries: list[dict[str, Any]] = []
+            extra_busy: list[tuple[datetime, datetime]] = []
+            if options.attendee_emails:
+                attendee_entries, extra_busy = await read_attendee_freebusy(
+                    service,
+                    user_id=owner_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=list(options.attendee_emails),
+                )
             listed = await service.find_openings(
                 user_id=owner_id,
                 start_at=start_at,
                 end_at=end_at,
                 duration_minutes=int(options.duration_minutes or 0),
                 limit=options.limit,
+                **({"extra_busy_intervals": extra_busy} if extra_busy else {}),
             )
+            if attendee_entries:
+                listed = {**listed, "attendee_availability": attendee_entries}
         else:
             listed = await service.list_events(
                 user_id=owner_id,
@@ -1707,83 +2131,146 @@ def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
                     )
             except ValueError:
                 remaining_label = "active"
-        links.append(
-            {
-                "inviteId": str(invite.get("id") or ""),
-                "status": "active",
-                "remainingMinutes": remaining_minutes,
-                "remainingLabel": remaining_label,
-                "expiresAt": str(expires_raw) if expires_raw else None,
-            }
-        )
+        link_entry: dict[str, Any] = {
+            "inviteId": str(invite.get("id") or ""),
+            "status": "active",
+            "remainingMinutes": remaining_minutes,
+            "remainingLabel": remaining_label,
+            "expiresAt": str(expires_raw) if expires_raw else None,
+        }
+        if invite.get("linkLabel"):
+            link_entry["linkLabel"] = str(invite.get("linkLabel")).strip()
+        if invite.get("intendedAudience"):
+            link_entry["intendedAudience"] = str(invite.get("intendedAudience")).strip()
+        links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
 
 async def _read_location_summary(owner_id: str) -> dict[str, Any]:
-    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only)."""
+    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only, fault-isolated)."""
     from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
     from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
 
     def _collect() -> dict[str, Any]:
         svc = OneLocationAgentService()
         circle_svc = OneLocationCircleService()
-        state = svc.list_state(user_id=owner_id, read_only=True)
-        eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
-        # Enrich eligible people with actual circle memberships using get_circle
-        member_circles: dict[str, list[str]] = {}
+        state: dict[str, Any] | None = None
+        errors: dict[str, str] = {}
         try:
-            for circle in circle_svc.list_circles(user_id=owner_id) or []:
-                cid = str(circle.get("id") or "").strip()
-                cname = str(circle.get("name") or "").strip()
-                if not cid or not cname:
-                    continue
-                try:
-                    detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                except Exception:  # noqa: BLE001
-                    continue
-                for member in detail.get("members") or []:
-                    mname = str(member.get("displayName") or "").strip().lower()
-                    if mname:
-                        member_circles.setdefault(mname, [])
-                        if cname not in member_circles[mname]:
-                            member_circles[mname].append(cname)
-        except Exception:  # noqa: BLE001
-            pass
-        if isinstance(eligible, dict) and isinstance(eligible.get("people"), list):
-            enriched_people: list[dict[str, Any]] = []
-            for person in eligible["people"]:
-                if not isinstance(person, dict):
-                    continue
-                pname = str(person.get("name") or "").strip()
-                circles_for_person = list(person.get("circles") or [])
-                if not circles_for_person and pname.lower() in member_circles:
-                    circles_for_person = list(member_circles[pname.lower()])
-                enriched_people.append(
-                    {
-                        **person,
-                        "circles": circles_for_person,
-                        "isTrusted": bool(person.get("isTrusted")) or bool(circles_for_person),
-                    }
-                )
-            eligible = {**eligible, "people": enriched_people, "peopleCount": len(enriched_people)}
+            state = svc.list_state(user_id=owner_id, read_only=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "pod_data_door.location_summary.list_state_failed: %s", type(exc).__name__
+            )
+            errors["state"] = type(exc).__name__
 
-        sharing_history = svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30)
-        checkin_history = svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90)
-        last_sos = svc.get_last_sos_summary(owner_user_id=owner_id)
-        public_links = _compute_public_links_from_state(state)
-        setup_status = svc.get_location_setup_status(owner_user_id=owner_id)
-        incoming_shares = svc.list_incoming_shares_summary(
-            recipient_user_id=owner_id, include_expired=True, days=30
+        def _read_eligible() -> dict[str, Any]:
+            eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
+            if not isinstance(eligible, dict):
+                return {"people": [], "peopleCount": 0, "circles": [], "circlesCount": 0}
+            people = eligible.get("people")
+            needs_enrichment = (
+                isinstance(people, list)
+                and bool(people)
+                and all(not (isinstance(p, dict) and p.get("circles")) for p in people)
+                and bool(eligible.get("circles"))
+            )
+            if needs_enrichment:
+                # Fallback for unit stubs where SQL batching is unavailable.
+                member_circles: dict[str, list[str]] = {}
+                try:
+                    for circle in circle_svc.list_circles(user_id=owner_id) or []:
+                        cid = str(circle.get("id") or "").strip()
+                        cname = str(circle.get("name") or "").strip()
+                        if not cid or not cname:
+                            continue
+                        try:
+                            detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        for member in (detail or {}).get("members") or []:
+                            mname = str(member.get("displayName") or "").strip().lower()
+                            if mname:
+                                member_circles.setdefault(mname, [])
+                                if cname not in member_circles[mname]:
+                                    member_circles[mname].append(cname)
+                except Exception:  # noqa: BLE001
+                    pass
+                if member_circles:
+                    enriched_people: list[dict[str, Any]] = []
+                    for person in people:
+                        if not isinstance(person, dict):
+                            continue
+                        pname = str(person.get("name") or "").strip()
+                        circles_for_person = list(person.get("circles") or [])
+                        if not circles_for_person and pname.lower() in member_circles:
+                            circles_for_person = list(member_circles[pname.lower()])
+                        enriched_people.append(
+                            {
+                                **person,
+                                "circles": circles_for_person,
+                                "isTrusted": bool(person.get("isTrusted"))
+                                or bool(circles_for_person),
+                            }
+                        )
+                    eligible = {
+                        **eligible,
+                        "people": enriched_people,
+                        "peopleCount": len(enriched_people),
+                    }
+            return eligible
+
+        sections: dict[str, Any] = {}
+        readers = (
+            ("eligible", _read_eligible),
+            (
+                "sharingHistory",
+                lambda: svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30),
+            ),
+            (
+                "checkinHistory",
+                lambda: svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90),
+            ),
+            ("lastSos", lambda: svc.get_last_sos_summary(owner_user_id=owner_id)),
+            (
+                "publicLinks",
+                lambda: (
+                    _compute_public_links_from_state(state)
+                    if isinstance(state, dict)
+                    else svc.list_owner_public_links_summary(owner_user_id=owner_id)
+                ),
+            ),
+            ("setupStatus", lambda: svc.get_location_setup_status(owner_user_id=owner_id)),
+            (
+                "incomingShares",
+                lambda: svc.list_incoming_shares_summary(
+                    recipient_user_id=owner_id,
+                    include_expired=True,
+                    days=30,
+                    state=state,
+                    read_only=True,
+                ),
+            ),
         )
-        return {
-            "eligible": eligible,
-            "sharingHistory": sharing_history,
-            "checkinHistory": checkin_history,
-            "lastSos": last_sos,
-            "publicLinks": public_links,
-            "setupStatus": setup_status,
-            "incomingShares": incoming_shares,
-        }
+        succeeded = 0
+        last_exc: Exception | None = None
+        for key, reader in readers:
+            try:
+                sections[key] = reader()
+                succeeded += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "pod_data_door.location_summary.section_failed section=%s err=%s",
+                    key,
+                    type(exc).__name__,
+                )
+                errors[key] = type(exc).__name__
+                last_exc = exc
+        if succeeded == 0 and last_exc is not None:
+            raise last_exc
+        if errors:
+            sections["degradedSections"] = sorted(errors.keys())
+        return sections
 
     return await asyncio.to_thread(_collect)
 
@@ -1864,19 +2351,30 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
     def _collect() -> dict[str, Any]:
         circle_svc = OneLocationCircleService()
         chat_svc = CircleChatService()
-        circles_raw = circle_svc.list_circles(user_id=owner_id) or []
+        circles_raw = circle_svc.list_circles(user_id=owner_id)
+        if not isinstance(circles_raw, list):
+            raise ValueError("circle roster unavailable")
+        incomplete = len(circles_raw) > _CIRCLE_ROSTER_LIMIT
         projected_circles: list[dict[str, Any]] = []
-        for circle in circles_raw[:40]:
+        for circle in circles_raw[:_CIRCLE_ROSTER_LIMIT]:
             if not isinstance(circle, dict):
+                incomplete = True
                 continue
             cid = str(circle.get("id") or "").strip()
             if not cid:
+                incomplete = True
                 continue
             members: list[dict[str, Any]] = []
             try:
                 detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                for member in detail.get("members") or []:
+                roster = detail.get("members")
+                if not isinstance(roster, list) or not roster:
+                    raise ValueError("circle roster unavailable")
+                if detail.get("memberCount", len(roster)) != len(roster):
+                    incomplete = True
+                for member in roster:
                     if not isinstance(member, dict):
+                        incomplete = True
                         continue
                     role = str(member.get("role") or "member")
                     relationship = str(member.get("relationship") or "none")
@@ -1893,7 +2391,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                         }
                     )
             except Exception:  # noqa: BLE001
-                pass
+                incomplete = True
 
             unread_count = 0
             latest_sequence = 0
@@ -1961,7 +2459,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                     "recentMessages": recent_messages,
                 }
             )
-        return {"circles": projected_circles}
+        return {"circles": projected_circles, **({"rosterIncomplete": True} if incomplete else {})}
 
     return await asyncio.to_thread(_collect)
 
@@ -1972,8 +2470,18 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
     from hushh_mcp.services.advisor_review_service import AdvisorReviewService
 
     def _collect() -> dict[str, Any]:
-        connected_page = advisor_candidates(owner_id, connected=True, page=1) or {}
-        global_page = advisor_candidates(owner_id, connected=False, page=1) or {}
+        try:
+            connected_page = advisor_candidates(owner_id, connected=True, page=1) or {}
+        except Exception as exc:  # noqa: BLE001 - connected lookup must never fail global directory
+            logger.warning("pod_data_door.advisors_connected_failed err=%s", type(exc).__name__)
+            connected_page = {}
+        try:
+            global_page = advisor_candidates(owner_id, connected=False, page=1) or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("pod_data_door.advisors_global_failed err=%s", type(exc).__name__)
+            if not connected_page:
+                raise
+            global_page = {}
         connected_refs = {
             str(item.get("personRef") or "")
             for item in (connected_page.get("items") or [])
@@ -1981,42 +2489,98 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
         }
         seen_keys: set[str] = set()
         advisors: list[dict[str, Any]] = []
-        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
-            for item in source_items:
+
+        def _append_candidates(items: list[Any]) -> None:
+            for item in items:
                 if not isinstance(item, dict):
                     continue
-                person_ref = str(item.get("personRef") or "").strip() or None
-                crd = str(item.get("crd") or "").strip() or None
-                dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
+                person_ref = _safe_advisor_identifier(item.get("personRef"))
+                ria_profile_id = _safe_advisor_identifier(
+                    item.get("riaProfileId") or item.get("ria_profile_id")
+                )
+                crd = str(item.get("crd") or "").strip()[:32] or None
+                firm_val = item.get("firmName") or item.get("firm")
+                clean_name = str(item.get("name") or "").strip()
+                has_real_crd = bool(crd and any(ch.isdigit() for ch in crd))
+                # Exclude dummy/placeholder test profiles with no numeric CRD, no firm, and a single-word lowercase name.
+                if (
+                    not has_real_crd
+                    and not (firm_val and str(firm_val).strip())
+                    and (not clean_name or (len(clean_name.split()) < 2 and clean_name.islower()))
+                ):
+                    continue
+                dedupe_key = (crd or person_ref or clean_name).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
-                profile_url = (
-                    f"/one/finance/advisors/{crd}"
-                    if crd
-                    else (f"/one/connect/person/{person_ref}" if person_ref else None)
+                profile_url = _safe_advisor_profile_url(
+                    None,
+                    ria_profile_id=ria_profile_id,
+                    person_ref=person_ref,
                 )
+                raw_services = item.get("servicesOffered")
+                clean_specialties = (
+                    [
+                        str(svc).strip()[:80]
+                        for svc in raw_services[:20]
+                        if svc is not None and str(svc).strip()
+                    ]
+                    if isinstance(raw_services, list)
+                    else []
+                )
+                sec_val = item.get("secNumber")
                 advisors.append(
                     {
                         "personRef": person_ref,
-                        "name": str(item.get("name") or "Verified advisor"),
-                        "firm": item.get("firmName") or item.get("firm") or None,
+                        "riaProfileId": ria_profile_id,
+                        "name": str(item.get("name") or "Verified advisor")[:160],
+                        "firm": str(firm_val).strip()[:160]
+                        if firm_val is not None and str(firm_val).strip()
+                        else None,
                         "crd": crd,
-                        "secNumber": item.get("secNumber") or None,
+                        "secNumber": str(sec_val).strip()[:32]
+                        if sec_val is not None and str(sec_val).strip()
+                        else None,
+                        "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
-                        "specialties": list(item.get("servicesOffered") or []),
+                        "specialties": clean_specialties,
                         "feeStructure": _normalize_fee_structure(
                             item.get("feeStructure"),
                             fallback=item.get("feeSummary"),
                         ),
-                        "commissionDisclosure": item.get("commissionDisclosure")
-                        or "Review Form ADV and FINRA BrokerCheck before engaging",
+                        "commissionDisclosure": str(
+                            item.get("commissionDisclosure")
+                            or "Review Form ADV and FINRA BrokerCheck before engaging"
+                        )[:240],
                         "bio": str(item.get("bio") or "")[:300] or None,
                         "profileUrl": profile_url,
                         "ready": bool(item.get("ready", True)),
                         "connected": bool(person_ref and person_ref in connected_refs),
                     }
                 )
+                if len(advisors) >= 50:
+                    break
+
+        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
+            _append_candidates(source_items)
+            if len(advisors) >= 50:
+                break
+
+        # If global empty-query discovery returned 0 real advisors (e.g. directory cap saturated
+        # by test profiles), pull verified service-listed advisors so One Chat matches Finance
+        # "Recommend advisor" parity.
+        if not advisors:
+            for svc in (
+                "portfolio_management",
+                "tax_planning",
+                "retirement_planning",
+                "estate_planning",
+            ):
+                try:
+                    svc_page = advisor_candidates(owner_id, service=svc, page=1) or {}
+                except Exception:  # noqa: BLE001
+                    continue
+                _append_candidates(svc_page.get("items") or [])
                 if len(advisors) >= 50:
                     break
 

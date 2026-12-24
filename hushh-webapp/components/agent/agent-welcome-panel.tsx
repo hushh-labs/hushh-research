@@ -5,14 +5,18 @@ import { AgentSuggestionList } from "./agent-follow-up-suggestions";
 export function AgentPromptSuggestions({
   prompts,
   disabled,
+  busy = false,
+  disabledReason,
   onPromptSelect,
 }: {
   prompts: readonly string[];
   disabled: boolean;
+  busy?: boolean;
+  disabledReason?: string;
   onPromptSelect: (prompt: string) => void;
 }) {
   return (
-    <AgentSuggestionList suggestions={prompts} disabled={disabled} layout="starter-grid"
+    <AgentSuggestionList suggestions={prompts} disabled={disabled} busy={busy} disabledReason={disabledReason} layout="starter-grid"
       label="Suggestions" testId="agent-chat-suggestions" onSelect={onPromptSelect} />
   );
 }
@@ -21,11 +25,15 @@ export function AgentWelcomePanel({
   name,
   prompts,
   disabled,
+  busy = false,
+  disabledReason,
   onPromptSelect,
 }: {
   name: string;
   prompts: readonly string[];
   disabled: boolean;
+  busy?: boolean;
+  disabledReason?: string;
   onPromptSelect: (prompt: string) => void;
 }) {
   return (
@@ -42,6 +50,8 @@ export function AgentWelcomePanel({
         <AgentPromptSuggestions
           prompts={prompts}
           disabled={disabled}
+          busy={busy}
+          disabledReason={disabledReason}
           onPromptSelect={onPromptSelect}
         />
       </div>

@@ -679,4 +679,83 @@ describe("encrypted saved-locations PKM store", () => {
     expect(defaultLabelForCategory("work")).toBe("Work");
     expect(defaultLabelForCategory("other")).toBe("Other");
   });
+
+  it("keeps source_receipts opaque and attaches structure_decision on save", async () => {
+    const receipts: Record<string, unknown> = {};
+    for (let i = 0; i < 200; i += 1) {
+      receipts[`other-historical-${i}`] = {
+        id: `other-historical-${i}`,
+        first_seen_at: "2026-01-01T00:00:00.000Z",
+        last_seen_at: "2026-01-02T00:00:00.000Z",
+        state: "removed",
+      };
+    }
+    pkm.domainData = {
+      saved_places: {
+        schema_version: 1,
+        locations: [],
+        source_receipts: receipts,
+        updated_at: "2026-01-02T00:00:00.000Z",
+      },
+    };
+
+    await addSavedLocation({
+      context: CONTEXT,
+      input: {
+        category: "work",
+        label: "Office",
+        latitude: 18.58,
+        longitude: 73.73,
+        address: "Godrej Green Cove, Pune",
+      },
+    });
+
+    const manifest = pkm.lastPlan?.manifest as {
+      paths?: Array<{ json_path: string }>;
+      structure_decision?: { json_paths?: string[] };
+    };
+    expect(manifest?.structure_decision).toBeTruthy();
+    const receiptPaths = (manifest?.paths || []).filter((p) =>
+      p.json_path.includes("source_receipts"),
+    );
+    expect(receiptPaths.map((p) => p.json_path)).toEqual([
+      "saved_places.source_receipts",
+    ]);
+    expect((manifest?.structure_decision?.json_paths || []).length).toBeLessThan(
+      100,
+    );
+  });
+
+  it("normalizes benign legacy stored places instead of deadlocking writes", async () => {
+    pkm.domainData = {
+      saved_places: {
+        schema_version: 1,
+        locations: [
+          {
+            id: "home",
+            category: "HOME",
+            label: "Home",
+            latitude: "18.5700",
+            longitude: "73.7200",
+            address: "Legacy Home",
+          },
+        ],
+      },
+    };
+
+    const next = await addSavedLocation({
+      context: CONTEXT,
+      input: {
+        category: "work",
+        label: "Office",
+        latitude: 18.59,
+        longitude: 73.75,
+        address: "Office Road",
+      },
+    });
+
+    expect(next).toHaveLength(2);
+    expect(next.find((loc) => loc.category === "work")?.label).toBe("Office");
+    expect(next.find((loc) => loc.category === "home")?.latitude).toBe(18.57);
+  });
 });

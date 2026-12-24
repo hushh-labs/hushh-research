@@ -5,7 +5,7 @@ import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 const mocks = vi.hoisted(() => ({ error: vi.fn(), verify: vi.fn(), store: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/one/profile/ai" }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: mocks.error, success: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: mocks.error, success: vi.fn() } }));
 vi.mock("@/lib/connections/use-ai-placement", () => ({ useAiPlacement: () => ({ placement: "azure", refreshPlacement: vi.fn() }) }));
 vi.mock("@/lib/one/ai-selection-agent", async (original) => ({
   ...await original<typeof import("@/lib/one/ai-selection-agent")>(),

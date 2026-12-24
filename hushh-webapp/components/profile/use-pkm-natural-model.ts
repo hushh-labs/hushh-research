@@ -19,7 +19,7 @@ import {
   clearAgentPkmContext,
   type AgentPkmPreviewCard,
 } from "@/lib/agent/agent-pkm-memory";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { trackEvent } from "@/lib/observability/client";
@@ -70,6 +70,8 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { useReviewerPkmProof } from "@/lib/testing/use-reviewer-pkm-proof";
 import { useVault } from "@/lib/vault/vault-context";
 
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { downloadMemoryMarkdown } from "@/lib/pkm/memory-pages";
 import { useSoulMemoryModel } from "./use-soul-memory-model";
 import {
   snapshotVaultSessionEpoch,
@@ -543,10 +545,10 @@ export function usePkmNaturalModel({
   const exportError = currentExport?.error ?? null;
 
   /**
-   * Hand the owner everything One remembers about them, as a file they keep.
+   * Hand the owner their long-term memory as one readable memory.md.
    *
-   * Only possible while the vault is unlocked: the readable half is decrypted in
-   * this browser, because the backend holds ciphertext and no key.
+   * Only possible while the vault is unlocked: the file is decrypted on this
+   * device, because the backend holds ciphertext and no key.
    */
   const handleExportMemory = useCallback(async () => {
     if (!applicationOwnerId || !vaultKey || !vaultOwnerToken || exportBusy) return;
@@ -564,6 +566,21 @@ export function usePkmNaturalModel({
       error: null,
     });
     try {
+      if ((await resolveMemoryFormat(applicationOwnerId)) === "v2") {
+        const file = await downloadMemoryMarkdown({
+          userId: applicationOwnerId, vaultKey, vaultOwnerToken, isCurrent: isEffectCurrent,
+        });
+        if (!isEffectCurrent()) return;
+        if (file.saved) attempt.settled("returned");
+        trackMemoryOutcome(operationOwnerId, "export_saved", file.saved ? "success" : "expected_error");
+        setExportState({
+          session: memoryReadSession, busy: false, error: null,
+          status: file.saved
+            ? `Saved ${file.filename}. It holds your whole memory.`
+            : "Nothing was saved. You can try again whenever you like.",
+        });
+        return;
+      }
       const result = await PkmExportService.downloadMemoryExport({
         userId: applicationOwnerId,
         vaultKey,
@@ -586,10 +603,10 @@ export function usePkmNaturalModel({
         busy: false,
         error: null,
         status: result.saved
-          ? `Saved ${result.filename}. It holds ${result.domainCount} ${
-              result.domainCount === 1 ? "area" : "areas"
-            } of what One remembers.${result.backupIncluded === false ? " The encrypted backup could not be included." : ""}`
-          : "Nothing was saved. You can try again whenever you like.",
+          ? `Saved ${result.filename}.`
+          : result.empty
+            ? "Nothing is saved in your memory yet."
+            : "Nothing was saved. You can try again whenever you like.",
       });
     } catch (error) {
       if (!isEffectCurrent()) return;

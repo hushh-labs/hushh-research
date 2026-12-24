@@ -26,6 +26,10 @@ import {
   clearLocationWorkspaceMemory,
 } from "@/lib/one-location/location-workspace-memory";
 import {
+  discardAllLocationChatDirectories,
+  discardLocationChatDirectory,
+} from "@/lib/agent/location-chat-cache-store";
+import {
   clearAllOneLocationControlRuntime,
   clearOneLocationControlRuntime,
   forgetOneLocationControlPreference,
@@ -295,7 +299,7 @@ export class CacheSyncService {
   ): void {
     const cache = CacheService.getInstance();
     cache.invalidate(CACHE_KEYS.KAI_FINANCIAL_RESOURCE(userId));
-    void import("@/lib/kai/kai-financial-resource")
+    void import("@/lib/finance/finance-financial-resource")
       .then(({ KaiFinancialResourceService }) => {
         KaiFinancialResourceService.invalidate(userId, {
           includeDevice: options?.includeDevice === true,
@@ -315,14 +319,14 @@ export class CacheSyncService {
     const cache = CacheService.getInstance();
     cache.invalidatePattern(`kai_market_home_${userId}_`);
     cache.invalidatePattern(`kai_dashboard_profile_picks_${userId}_`);
-    void import("@/lib/kai/kai-market-home-resource")
+    void import("@/lib/finance/finance-market-home-resource")
       .then(({ KaiMarketHomeResourceService }) => {
         KaiMarketHomeResourceService.invalidateUser(userId, {
           includeDevice: false,
         });
       })
       .catch(() => undefined);
-    void import("@/lib/kai/kai-market-news-resource")
+    void import("@/lib/finance/finance-market-news-resource")
       .then(({ KaiMarketNewsResourceService }) => {
         KaiMarketNewsResourceService.invalidateUser(userId);
       })
@@ -417,6 +421,9 @@ export class CacheSyncService {
       // transient "import portfolio" gating despite a successful save.
     } else {
       cache.invalidate(CACHE_KEYS.DOMAIN_DATA(userId, domain));
+      if (domain === "one_todos") {
+        cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
+      }
     }
     cache.invalidate(`pkm_domain_resource_${userId}_available_scopes`);
     void import("@/lib/pkm/pkm-domain-resource")
@@ -489,6 +496,8 @@ export class CacheSyncService {
     if (domain === "financial") {
       cache.invalidate(CACHE_KEYS.PORTFOLIO_DATA(userId));
       this.invalidateKaiFinancialResource(userId);
+    } else if (domain === "one_todos") {
+      cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
     }
     bumpPkmInvalidationEpoch(userId, domain);
     if (options?.emitEvent !== false) {
@@ -559,6 +568,8 @@ export class CacheSyncService {
       cache.invalidate(CACHE_KEYS.ANALYSIS_HISTORY(userId));
       this.invalidateKaiFinancialResource(userId, { includeDevice: true });
       this.onKaiMarketContextChanged(userId);
+    } else if (domain === "one_todos") {
+      cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
     }
     bumpPkmInvalidationEpoch(userId, domain);
     if (options?.emitEvent !== false) {
@@ -630,6 +641,7 @@ export class CacheSyncService {
     OneLocationStateResource.discard(userId);
     OneLocationMapPreferencesResource.discard(userId);
     clearLocationWorkspaceMemory(userId);
+    discardLocationChatDirectory(userId);
     clearOneLocationControlRuntime(userId);
     if (typeof options?.hasVault === "boolean") {
       cache.set(
@@ -834,6 +846,7 @@ export class CacheSyncService {
     this.onConnectionCapabilityMutated(userId);
     OneLocationStateResource.invalidate(userId);
     clearLocationWorkspaceMemory(userId);
+    discardLocationChatDirectory(userId);
     dispatchConnectionGraphChanged(userId, options);
   }
 
@@ -855,6 +868,7 @@ export class CacheSyncService {
     if (!userId) return;
     if (domains.some((domain) => domain !== "map_preferences")) {
       OneLocationStateResource.invalidate(userId);
+      discardLocationChatDirectory(userId);
     }
     if (domains.includes("map_preferences")) {
       if (context.eventId) {
@@ -1051,6 +1065,7 @@ export class CacheSyncService {
     OneLocationStateResource.discardAll();
     OneLocationMapPreferencesResource.discardAll();
     clearAllLocationWorkspaceMemory();
+    discardAllLocationChatDirectories();
     clearAllOneLocationControlRuntime();
     cache.clear();
     void import("@/lib/agent/agent-chat-history-cache")

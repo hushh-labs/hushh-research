@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { buildChatOnboardingFixture } from "./fixtures/chat-onboarding-build";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -15,7 +16,7 @@ import {
  */
 
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 
 test.beforeAll(async () => {
   ({ css, script } = await buildChatOnboardingFixture(process.cwd()));
@@ -31,7 +32,7 @@ async function mount(page: Page, theme: "light" | "dark", journey: boolean | "or
     }),
   );
   await page.goto(`http://localhost/chat-onboarding${journey === "ordinary" ? "?ordinary-name" : journey ? "?name-journey" : ""}`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(journey ? page.getByLabel("Chat profile name") : page.getByTestId("transcript")).toBeVisible();
   return errors;
@@ -46,10 +47,10 @@ test("access explanations fit a narrow phone without requesting device permissio
   });
   page.on("request", request => { if (request.url().includes("/api/")) permissionRequests.push(request.url()); });
   await page.goto("http://localhost/chat-onboarding?access");
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await expect(page.getByRole("heading", { name: "What One knows" })).toBeVisible();
   await expect(page.getByText(/No apps connected/)).toBeVisible();
-  const sharing = page.getByRole("link", { name: "Review sharing permissions" });
+  const sharing = page.getByRole("link", { name: "Open Access", exact: true });
   await expect(sharing).toHaveAttribute("href", "/one/consent");
   expect((await sharing.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -97,7 +98,7 @@ test("a personal name saves encrypted memory and leaves the private agent named 
     expect(JSON.parse(write).encrypted.algorithm).toBe("aes-256-gcm");
   }
   await page.reload();
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await expect(page.getByLabel("Chat profile name")).toHaveText("One");
   expect(errors).toEqual([]);
 });
@@ -146,7 +147,7 @@ test("names stack on a phone, and a typed name can be saved, renamed and reset",
   expect(chatRequests).toEqual([]);
 
   await page.reload();
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await expect(page.getByLabel("Chat profile name")).toHaveText("Atlas");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rename your private agent" });

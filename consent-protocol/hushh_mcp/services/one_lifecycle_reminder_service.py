@@ -698,7 +698,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                        action_reminders_enabled = FALSE,
                        nudges_and_guides_enabled = FALSE,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND (enabled OR action_reminders_enabled OR nudges_and_guides_enabled)
@@ -715,7 +714,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                    SET action_reminders_enabled = FALSE,
                        enabled = nudges_and_guides_enabled,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND action_reminders_enabled
@@ -732,7 +730,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                    SET nudges_and_guides_enabled = FALSE,
                        enabled = action_reminders_enabled,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND nudges_and_guides_enabled
@@ -750,7 +747,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                          SELECT DISTINCT x FROM unnest(array_append(muted_subagents, $2)) AS x
                        ),
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND NOT ($2 = ANY(muted_subagents))
@@ -1012,7 +1008,10 @@ async def update_lifecycle_email_preference(
               revision = EXCLUDED.revision,
               generation = EXCLUDED.generation,
               email_hash = COALESCE(EXCLUDED.email_hash, one_lifecycle_email_preferences.email_hash),
-              chosen_at = NOW(),
+              chosen_at = CASE
+                WHEN $11 THEN NOW()
+                ELSE COALESCE(one_lifecycle_email_preferences.chosen_at, NOW())
+              END,
               updated_at = NOW()
             RETURNING *
             """,
@@ -1026,6 +1025,7 @@ async def update_lifecycle_email_preference(
             next_revision,
             next_gen,
             address_hash,
+            bool(renewed),
             timeout=5,
         )
 
@@ -1265,7 +1265,16 @@ async def _sweep_location_candidates(conn: Any, now: datetime) -> list[Lifecycle
         ) and await _table_exists(conn, "public.one_location_nearby_visits"):
             auto_expired_rows = await conn.fetch(
                 """
-                UPDATE public.one_location_nearby_presences
+                WITH due AS MATERIALIZED (
+                  SELECT id, owner_user_id, checked_in_at, expires_at, rating_visit_id
+                    FROM public.one_location_nearby_presences
+                   WHERE status = 'active'
+                     AND expires_at <= $1
+                   ORDER BY expires_at ASC, id ASC
+                   LIMIT 50
+                   FOR UPDATE SKIP LOCKED
+                )
+                UPDATE public.one_location_nearby_presences p
                    SET status = 'expired',
                        anchor_ciphertext = NULL,
                        anchor_iv = NULL,
@@ -1274,18 +1283,12 @@ async def _sweep_location_candidates(conn: Any, now: datetime) -> list[Lifecycle
                        anchor_key_id = NULL,
                        anchor_cell_epoch = NULL,
                        anchor_cell_token = NULL,
-                       version = version + 1,
+                       version = p.version + 1,
                        updated_at = NOW()
-                 WHERE id IN (
-                   SELECT id
-                     FROM public.one_location_nearby_presences
-                    WHERE status = 'active'
-                      AND expires_at <= $1
-                    ORDER BY expires_at ASC, id ASC
-                    LIMIT 50
-                    FOR UPDATE SKIP LOCKED
-                 )
-                RETURNING id, owner_user_id, checked_in_at, expires_at, rating_visit_id
+                  FROM due
+                 WHERE p.id = due.id
+                RETURNING p.id, due.owner_user_id, due.checked_in_at, due.expires_at,
+                          due.rating_visit_id
                 """,
                 now,
                 timeout=5,
@@ -1329,16 +1332,24 @@ async def _sweep_location_candidates(conn: Any, now: datetime) -> list[Lifecycle
                        v.id AS visit_id, v.expires_at AS visit_expires_at
                   FROM public.one_location_nearby_presences p
                   JOIN LATERAL (
-                    SELECT v.id, v.expires_at, v.rated_at
+                    SELECT v.id, v.expires_at, v.rated_at, v.checked_in_at, v.ended_at
                       FROM public.one_location_nearby_visits v
                      WHERE v.owner_user_id = p.owner_user_id
                        AND (
                          (p.rating_visit_id IS NOT NULL AND v.id = p.rating_visit_id)
                          OR v.checked_in_at BETWEEN p.checked_in_at - INTERVAL '5 minutes'
                                                 AND p.checked_in_at + INTERVAL '5 minutes'
+                         OR (
+                           v.ended_at IS NOT NULL
+                           AND v.ended_at BETWEEN p.expires_at - INTERVAL '5 minutes'
+                                              AND p.expires_at + INTERVAL '5 minutes'
+                         )
                        )
                      ORDER BY (p.rating_visit_id IS NOT NULL AND v.id = p.rating_visit_id) DESC,
-                              v.checked_in_at DESC
+                              (v.ended_at IS NOT NULL
+                               AND v.ended_at BETWEEN p.expires_at - INTERVAL '5 minutes'
+                                                  AND p.expires_at + INTERVAL '5 minutes') DESC,
+                              COALESCE(v.ended_at, v.checked_in_at) DESC
                      LIMIT 1
                   ) v ON TRUE
                  WHERE p.checked_out_at IS NULL
@@ -2112,7 +2123,7 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
         if await _table_exists(conn, "public.one_location_nearby_visits"):
             visit = await conn.fetchrow(
                 """
-                SELECT rated_at, checked_in_at, expires_at
+                SELECT rated_at, checked_in_at, expires_at, ended_at
                   FROM public.one_location_nearby_visits
                  WHERE id = CAST($1 AS UUID) AND owner_user_id = $2
                 """,
@@ -2143,7 +2154,7 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
             if await _table_exists(conn, "public.one_location_nearby_presences"):
                 presence = await conn.fetchrow(
                     """
-                    SELECT status, checked_out_at, checked_in_at, expires_at
+                    SELECT status, checked_out_at, checked_in_at, expires_at, rating_visit_id
                       FROM public.one_location_nearby_presences
                      WHERE owner_user_id = $1
                     """,
@@ -2151,9 +2162,23 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
                     timeout=5,
                 )
                 if presence is not None:
+                    visit_ended_at = _row_get(visit, "ended_at")
+                    presence_visit_id = _row_get(presence, "rating_visit_id")
                     same_visit = (
-                        abs((presence["checked_in_at"] - visit["checked_in_at"]).total_seconds())
+                        (presence_visit_id is not None and str(presence_visit_id) == visit_id)
+                        or abs((presence["checked_in_at"] - visit["checked_in_at"]).total_seconds())
                         <= 300
+                        or (
+                            visit_ended_at is not None
+                            and abs((presence["expires_at"] - visit_ended_at).total_seconds())
+                            <= 300
+                        )
+                        or (
+                            visit_ended_at is not None
+                            and presence["checked_out_at"] is not None
+                            and abs((presence["checked_out_at"] - visit_ended_at).total_seconds())
+                            <= 300
+                        )
                     )
                     if same_visit and presence["checked_out_at"] is not None:
                         return False, "already_checked_out"

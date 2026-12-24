@@ -5,7 +5,7 @@ import { useId } from "react";
 import { RowDescription, SectionLabel } from "@/components/app-ui/typography";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
 import { SoulMemoryDocument } from "@/components/profile/soul-memory-document";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { Input } from "@/components/ui/input";
 import {
   readLabelledSoulFacts,

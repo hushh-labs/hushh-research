@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useLayoutEffect, useRef } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import {
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
@@ -23,12 +23,13 @@ import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summ
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { sharingPriceTargets } from "@/lib/profile/pkm-sharing-price-review";
 
 import { MemoryKnowledgeHub } from "./memory-knowledge-hub";
+import { MemoryFilesHome, rememberMemoryMoreView } from "./memory-files-home";
 import {
   cardImpactKey,
   usePkmNaturalModel,
@@ -177,6 +178,10 @@ export function PkmNaturalPanelBody({
     replaceRoute,
   } = model;
   const { nativeDataState } = model;
+  const insideMore = view === "home" && Boolean(selectedCard || selectedMetadataDomain);
+  useEffect(() => {
+    if (insideMore) rememberMemoryMoreView(ownerId);
+  }, [insideMore, ownerId]);
   const nativeBeacon = (
     <NativeTestBeacon
       routeId={
@@ -481,8 +486,11 @@ export function PkmNaturalPanelBody({
   return (
     <>
       {nativeBeacon}
+      <MemoryFilesHome
+        ownerId={ownerId}
+        more={
       <div className="space-y-5 pb-1 pr-px" data-pkm-saved-panel="true">
-        <MemoryKnowledgeHub />
+        <MemoryKnowledgeHub showCoreFiles={false} />
         {(bootstrapLoading ||
           (!metadata && !bootstrapError) ||
           memoryCardsLoading) &&
@@ -560,19 +568,6 @@ export function PkmNaturalPanelBody({
             ) : null}
           </>
         )}
-        <section aria-label="Secrets" data-memory-secrets="true">
-          <SettingsGroup title="Secrets" separatorInset testId="memory-secrets-entry">
-            <SettingsRow
-              icon={Lock}
-              title="Vault & Secrets"
-              description="Encrypted logins, Wallet cards, API keys, and IDs"
-              chevron
-              ariaLabel="Open Secrets"
-              testId="memory-open-secrets"
-              onClick={() => navigate(ROUTES.ONE_VAULT)}
-            />
-          </SettingsGroup>
-        </section>
         {retainedOwners ? (
           <MemoryCommerceSummaryView model={retainedOwners.commerce} />
         ) : (
@@ -595,6 +590,8 @@ export function PkmNaturalPanelBody({
           updateSharingBundles={updateSharingBundles}
         />
       </div>
+        }
+      />
     </>
   );
 }

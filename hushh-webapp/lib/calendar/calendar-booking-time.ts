@@ -45,7 +45,7 @@ export function bookingInstant(date: string, time: string, timeZone: string): st
   }
 }
 
-export function bookingDefaultDuration(opening: { start_at: string; end_at: string }): 15 | 30 | 60 {
+export function bookingDefaultDuration(opening: { start_at: string; end_at: string }): 15 | 30 | 45 | 60 {
   const minutes = (Date.parse(opening.end_at) - Date.parse(opening.start_at)) / 60_000;
-  return minutes >= 60 ? 60 : minutes >= 30 ? 30 : 15;
+  return minutes >= 60 ? 60 : minutes >= 45 ? 45 : minutes >= 30 ? 30 : 15;
 }

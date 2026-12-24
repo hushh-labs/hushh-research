@@ -236,6 +236,39 @@ async def test_offline_fenced_and_refused_surface_as_the_typed_refusal_never_a_f
     assert "private provider details" not in str(response)
 
 
+@pytest.mark.parametrize("cut", ["sleep", "revoke", "busy"])
+async def test_a_turn_the_device_cannot_finish_tells_the_owner_why(cut):
+    from fastapi import HTTPException
+
+    from api.routes.one import pod_turn
+
+    broker = pb.PuppyBroker()
+    socket = _Socket()
+    link = await broker.register(KEY, send=socket.send, close=socket.close, epoch=1)
+    transport = local.PuppyLocalBrokerTransport(hushh_id=KEY[0], device_id=KEY[1], broker=broker)
+
+    async def device():
+        while not socket.sent:
+            await asyncio.sleep(0)
+        if cut == "sleep":
+            await broker.remove(KEY, link)
+        elif cut == "revoke":
+            await broker.close_subject(KEY[1])
+        else:
+            request_id = socket.sent[0]["requestId"]
+            await broker.deliver(
+                KEY, {"type": "inference.error", "requestId": request_id, "code": "DEVICE_BUSY"}
+            )
+
+    feeder = asyncio.create_task(device())
+    with pytest.raises(PuppyRelayUnavailable) as refused:
+        await transport._generate(_request(), model="local")
+    await feeder
+    code = pod_turn._puppy_model_refusal(refused.value)
+    expected = {"sleep": "PUPPY_OFFLINE", "revoke": "PUPPY_REVOKED", "busy": "PUPPY_BUSY"}[cut]
+    assert pod_turn._stream_error(HTTPException(409, {"code": code}))["code"] == code == expected
+
+
 async def test_a_frame_for_another_request_is_a_protocol_error():
     broker = pb.PuppyBroker()
     socket = _Socket()

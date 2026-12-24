@@ -148,7 +148,7 @@
         "one_setup_finance_finalize", "profile_financial_context_save", "profile_financial_context_delete"
       ],
       "agent_memory_sibling": "financial.agent_memory",
-      "offer_action": {"route_pattern": "/one/kai?tab=portfolio", "action_id": "route.kai_dashboard", "label_template": "Review {label} in Finance"},
+      "offer_action": {"route_pattern": "/one/finance?tab=portfolio", "action_id": "route.kai_dashboard", "label_template": "Review {label} in Finance"},
       "shareable": "policy",
       "send_to_model": "full"
     },

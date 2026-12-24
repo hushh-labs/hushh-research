@@ -20,13 +20,12 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { AskOneButton } from "@/components/agent/ask-one-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -111,8 +110,16 @@ export function CalendarConnectedWorkspace(props: Props) {
   const calendarPeople = useCalendarHusshPeople({ userId: props.userId, accountKey, connectionRevision: props.connectionRevision, getIdToken: props.getIdToken, vaultOwnerToken });
   const scheduleTasks = useScheduleTasks(props.userId, { getVaultKey, vaultOwnerToken });
   const taskActions = useScheduleTaskActions(props.userId, { getVaultKey, vaultOwnerToken }, scheduleTasks.refresh);
-  if (props.status.accounts?.length && props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount) {
-    return <CalendarAccountBoard key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
+  if (props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount && (props.status.accounts?.length || props.status.connected)) {
+    const status = props.status.accounts?.length ? props.status : {
+      ...props.status, accounts: [{
+        account_id: "default", google_email: props.status.google_email || null,
+        connected: props.status.connected, status: props.status.status,
+        access_level: props.status.access_level ?? null, calendar_list_access: props.status.calendar_list_access ?? false,
+        scope_csv: props.status.scope_csv,
+      }],
+    };
+    return <CalendarAccountBoard key={props.userId} {...props} status={status} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
       onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople} scheduleTasks={scheduleTasks} taskActions={taskActions}
       onDisconnectAccount={props.onDisconnectAccount} token={vaultOwnerToken} />;
   }
@@ -397,7 +404,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       <p className={presentationStyles.sectionLabel}>{availabilityFailure ? "Availability could not be checked." : "Calendar could not be loaded."}</p>
       <p className={`${presentationStyles.support} text-muted-foreground`}>{availabilityFailure && error instanceof GoogleCalendarError && error.reasonCode === "calendar_invalid_response" ? "Calendar information was incomplete or invalid. Try again." : error.message}</p>
       {error instanceof GoogleCalendarError && error.recovery !== "retry" ? (
-        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Calendar" : "Allow Calendar access"}</CalendarCompactAction>
+        <CalendarCompactAction disabled={busy} onClick={() => onConnect("manage", true)}>{error.recovery === "reconnect" ? "Reconnect Google Calendar" : "Allow Calendar access"}</CalendarCompactAction>
       ) : availabilityFailure ? <div className="flex flex-wrap gap-2"><CalendarCompactAction disabled={availabilityLoading} onClick={() => void checkAvailability()}>Retry</CalendarCompactAction></div> : <p className={`${presentationStyles.support} text-muted-foreground`} role="status">Checking again automatically when connected.</p>}
     </div>
   );
@@ -437,13 +444,13 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
   const scheduleLoading = view === "today" ? eventsLoading : availabilityLoading;
   const reconnectRequired = [eventsError, availabilityError].some(error => error instanceof GoogleCalendarError && (error.recovery === "reconnect" || error.recovery === "connect"));
 
-  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><AskOneButton showIcon={false} disabled={busy || submitting} onClick={() => onChat()} className="!h-[50px] !w-full rounded-full !bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]">Try Calendar Agent with One</AskOneButton><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Calendar</button></div>;
+  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Google Calendar</button></div>;
 
-  return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
+  return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
     <div className={`${presentationStyles.workspace} mx-auto w-full space-y-[var(--page-header-section-gap)]`} data-calendar-workspace data-calendar-presentation>
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden actionsInlineMobile description={<div className="space-y-1"><p className={`${presentationStyles.support} break-all text-muted-foreground`}>{status.google_email || "Connected Google account"}</p><p className={`flex items-center gap-1.5 ${presentationStyles.status} ${reconnectRequired ? "text-muted-foreground" : "text-[color:var(--app-success-deep)]"}`}>{reconnectRequired ? <Lock aria-hidden className="size-4" /> : <CheckCircle aria-hidden weight="fill" className="size-5 text-[color:var(--app-success)]" />}{reconnectRequired ? "Reconnect required" : "Connected"}</p></div>} actions={<>
         <a aria-label="Open Google Calendar" className="inline-flex size-11 items-center justify-center rounded-[var(--app-radius-sm)] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-compact)] focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:size-12" href={providerUrl} target="_blank" rel="noopener noreferrer"><GoogleCalendarMark className="size-7" /></a>
-        <DropdownMenu><DropdownMenuTrigger asChild><Button ref={accountMenuButton} aria-label="Calendar settings and actions" disabled={busy || submitting} variant="ghost" size="icon" className="size-11 rounded-[var(--app-radius-sm)] bg-[color:var(--app-segmented-track-surface)] !text-[color:var(--app-label)] sm:size-[46px]"><MoreHorizontal className="size-5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className={presentationStyles.scope} data-connect-type-scale="page"
+        <DropdownMenu><DropdownMenuTrigger asChild><Button ref={accountMenuButton} aria-label="Calendar settings and actions" disabled={busy || submitting} variant="ghost" size="icon" className="size-11 rounded-[var(--app-radius-sm)] bg-[color:var(--app-segmented-track-surface)] !text-[color:var(--app-label)] sm:size-[46px]"><MoreHorizontal className="size-5" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end" className={presentationStyles.scope} data-one-type-scale="16-14-12" data-connect-type-scale="page"
           onCloseAutoFocus={event => {
             if (settingsFromMenu.current) event.preventDefault();
             settingsFromMenu.current = false;
@@ -451,7 +458,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
           <DropdownMenuItem onSelect={() => { settingsFromMenu.current = true; openSettings(); }}>Settings</DropdownMenuItem>
           <DropdownMenuItem disabled={scheduleLoading} onSelect={() => void (view === "free" ? checkAvailability() : loadEvents())}>Refresh Calendar</DropdownMenuItem>
           <DropdownMenuItem asChild><a href={providerUrl} target="_blank" rel="noopener noreferrer">Open Google Calendar</a></DropdownMenuItem>
-          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Calendar</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onDisconnect}>Disconnect Google Calendar</DropdownMenuItem>
         </DropdownMenuContent></DropdownMenu>
       </>} />
       {connectionNotice}
@@ -499,7 +506,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       {tab !== "insights" ? calendarFooter : null}
     </div>
     <Dialog modal open={settingsActive} onOpenChange={open => { if (!open && pendingExclusion) setPendingExclusion(null); else setSettingsOpen(open); }}>
-      <DialogContent className={`${presentationStyles.portal} max-h-[85dvh] overflow-y-auto`} data-connect-type-scale="page"
+      <DialogContent className={`${presentationStyles.portal} max-h-[85dvh] overflow-y-auto`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
         onOpenAutoFocus={event => {
           if (settingsHeading.current) {
             event.preventDefault();
@@ -528,7 +535,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
       </DialogContent>
     </Dialog>
     <Dialog modal open={Boolean(selected)} onOpenChange={open => { if (!open) closeDetails(); }}>
-      <DialogContent className={`${presentationStyles.portal} max-h-[80dvh] overflow-y-auto`} data-connect-type-scale="page" onCloseAutoFocus={event => { event.preventDefault(); if (detailTrigger.current?.isConnected) detailTrigger.current.focus(); else refreshButton.current?.focus(); }} onEscapeKeyDown={event => { if (submittingRef.current) event.preventDefault(); }} onInteractOutside={event => { if (submittingRef.current) event.preventDefault(); }}>
+      <DialogContent className={`${presentationStyles.portal} max-h-[80dvh] overflow-y-auto`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onCloseAutoFocus={event => { event.preventDefault(); if (detailTrigger.current?.isConnected) detailTrigger.current.focus(); else refreshButton.current?.focus(); }} onEscapeKeyDown={event => { if (submittingRef.current) event.preventDefault(); }} onInteractOutside={event => { if (submittingRef.current) event.preventDefault(); }}>
         {selected ? <>
         <DialogHeader><DialogTitle>{step === "result" ? "Your response" : selected?.title}</DialogTitle><DialogDescription>{selected ? eventTime(selected, zone) : "Invitation details"}</DialogDescription></DialogHeader>
         {connectionNotice}

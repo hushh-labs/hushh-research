@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
@@ -13,19 +13,134 @@ import {
 import { parseAgentActivityExperience } from "@/lib/agent/agui-structured-experiences";
 
 describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & TabsView", () => {
-  it.each(["goals.confirm_plan", "schedules.confirm_proposal", "schedules.dismiss_proposal"])(
-    "never turns an unbound %s preview into a new user message",
-    async intent => {
-      const onFollowUpPrompt = vi.fn();
-      const notifyError = vi.fn();
-      const outcome = await dispatchA2uiSurfaceIntent({
-        surfaceId: "stale-preview", intent, onFollowUpPrompt, notifyError,
-      });
-      expect(onFollowUpPrompt).not.toHaveBeenCalled();
-      expect(notifyError).toHaveBeenCalledOnce();
-      expect(outcome).toMatchObject({ handled: true, action: "review_unavailable" });
-    },
-  );
+  it("routes goals.confirm_plan and schedules confirm/dismiss into clear conversational confirmations without dead-ending", async () => {
+    const goalPrompts: string[] = [];
+    const notifyError = vi.fn();
+
+    const goalStore = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "goal_plan_1",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Build Emergency Reserve",
+            capabilityAccent: "pkm",
+            children: ["approach_choice", "actions"],
+          },
+          {
+            id: "approach_choice",
+            component: "RadioChoice",
+            fieldName: "goalApproach",
+            label: "Select approach",
+            options: [
+              { value: "steady", label: "Steady Monthly Transfer" },
+              { value: "fast", label: "90-Day Sprint" },
+            ],
+            defaultValue: "steady",
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            actions: [
+              { label: "Save goal", intent: "goals.confirm_plan:goal_prop_42", variant: "primary" },
+            ],
+          },
+        ],
+        dataModel: {
+          surfaceKind: "goal_plan",
+          title: "Build Emergency Reserve",
+          proposalId: "goal_prop_42",
+        },
+      },
+    });
+    const goalOutcome = await dispatchA2uiSurfaceIntent({
+      surfaceId: "goal_plan_1",
+      intent: "goals.confirm_plan:goal_prop_42",
+      surface: goalStore.get("goal_plan_1"),
+      fieldValues: { goalApproach: "fast" },
+      onFollowUpPrompt: (p) => goalPrompts.push(p),
+      notifyError,
+    });
+    expect(notifyError).not.toHaveBeenCalled();
+    expect(goalOutcome).toEqual({
+      handled: true,
+      domain: "goals",
+      action: "confirm_plan",
+      target: "goal_prop_42",
+    });
+    expect(goalPrompts[0]).toContain("Build Emergency Reserve");
+    expect(goalPrompts[0]).toContain("90-Day Sprint");
+    expect(goalPrompts[0]).toContain("goal_prop_42");
+
+    const schedStore = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "sched_prop_1",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Weekly Utility Audit",
+            capabilityAccent: "pkm",
+            children: ["actions"],
+          },
+          {
+            id: "actions",
+            component: "ActionRow",
+            actions: [
+              { label: "Cancel", intent: "schedules.dismiss_proposal:sched_prop_77", variant: "outline" },
+              { label: "Activate schedule", intent: "schedules.confirm_proposal:sched_prop_77", variant: "primary" },
+            ],
+          },
+        ],
+        dataModel: {
+          surfaceKind: "schedule_proposal",
+          title: "Weekly Utility Audit",
+          cadence: "Mondays at 8:00 AM",
+          proposalId: "sched_prop_77",
+        },
+      },
+    });
+
+    const schedPrompts: string[] = [];
+    const confirmSched = await dispatchA2uiSurfaceIntent({
+      surfaceId: "sched_prop_1",
+      intent: "schedules.confirm_proposal:sched_prop_77",
+      surface: schedStore.get("sched_prop_1"),
+      onFollowUpPrompt: (p) => schedPrompts.push(p),
+      notifyError,
+    });
+    expect(confirmSched).toEqual({
+      handled: true,
+      domain: "schedules",
+      action: "confirm_proposal",
+      target: "sched_prop_77",
+    });
+    expect(schedPrompts[0]).toContain("Weekly Utility Audit");
+    expect(schedPrompts[0]).toContain("Mondays at 8:00 AM");
+    expect(schedPrompts[0]).toContain("sched_prop_77");
+
+    const dismissSched = await dispatchA2uiSurfaceIntent({
+      surfaceId: "sched_prop_1",
+      intent: "schedules.dismiss_proposal:sched_prop_77",
+      surface: schedStore.get("sched_prop_1"),
+      onFollowUpPrompt: (p) => schedPrompts.push(p),
+      notifyError,
+    });
+    expect(dismissSched).toEqual({
+      handled: true,
+      domain: "schedules",
+      action: "dismiss_proposal",
+      target: "sched_prop_77",
+    });
+    expect(schedPrompts[1]).toContain("Dismiss");
+    expect(schedPrompts[1]).toContain("Weekly Utility Audit");
+    expect(notifyError).not.toHaveBeenCalled();
+  });
 
   it("routes all 8 connector intents cleanly through Workspace connections or Profile pane", async () => {
     const onOpenConnections = vi.fn();
@@ -109,6 +224,43 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
         }),
       );
       expect(unlockedPrompts).toContain("Continue my pending Google Calendar request.");
+    } finally {
+      connectSpy.mockRestore();
+    }
+  });
+
+  // UAT-12: Add another account that signed in to a mailbox already connected
+  // was announced as "Added another Gmail account." while nothing was added.
+  it("never reports an add account sign-in that added nothing as an added account", async () => {
+    const nativeConnectMod = await import("@/lib/one/google-native-connect");
+    const connectSpy = vi.spyOn(nativeConnectMod, "connectGoogleConnector");
+    try {
+      const run = async () => {
+        const notifySuccess = vi.fn();
+        const notifyError = vi.fn();
+        const prompts: string[] = [];
+        await dispatchA2uiSurfaceIntent({
+          surfaceId: "conn_gmail_add",
+          intent: "connector.add_account:gmail",
+          vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+          onFollowUpPrompt: (p) => prompts.push(p),
+          notifySuccess,
+          notifyError,
+        });
+        return { notifySuccess, notifyError, prompts };
+      };
+      connectSpy.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
+      const duplicate = await run();
+      expect(connectSpy).toHaveBeenLastCalledWith("gmail", expect.objectContaining({ mailAccount: { mode: "add" } }));
+      expect(duplicate.notifySuccess).not.toHaveBeenCalled();
+      expect(duplicate.notifyError).toHaveBeenCalledWith("This Gmail account is already connected. Choose another Google account.");
+      expect(duplicate.prompts).toEqual([]);
+
+      // Negative control: a real new account is still announced and refreshed.
+      connectSpy.mockResolvedValueOnce({ ok: true, status: "connected", accountId: "b".repeat(32) });
+      const added = await run();
+      expect(added.notifySuccess).toHaveBeenCalledWith("Added another Gmail account.");
+      expect(added.prompts).toContain("Refresh my Gmail accounts and continue.");
     } finally {
       connectSpy.mockRestore();
     }
@@ -345,5 +497,423 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       );
     }
     expect(onFollowUpPrompt).not.toHaveBeenCalled();
+  });
+
+  it("settles the Calendar proposal card, emits a durable plain-English confirmation, and guards double-taps", async () => {
+    const privateGoogle = await import("@/lib/services/private-google-connections");
+    const registry = await import("@/lib/a2ui/intent-registry");
+    registry.resetSettledCalendarProposalsForTests();
+
+    const proposalId = "gcal_DoubleTapGuard_1234567890";
+    const confirmSpy = vi.spyOn(privateGoogle, "confirmPrivateGoogleAction").mockResolvedValue({
+      status: "confirmed",
+      action: "create",
+      account_id: "default",
+      calendar_id: "primary",
+      event: {
+        id: "evt_sync_42",
+        title: "Architecture Sync",
+      },
+    });
+    const settledEvents: Array<Record<string, unknown>> = [];
+    const onWindowSettled = (event: Event) => {
+      settledEvents.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+
+    try {
+      const store = applyA2uiMessage(new Map(), {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "cal_prop_settle_1",
+          catalogId: ONE_A2UI_CATALOG,
+          components: [
+            {
+              id: "root",
+              component: "SurfaceCard",
+              title: "Architecture Sync",
+              capabilityAccent: "calendar",
+              semanticRole: "action",
+              children: ["event_details", "actions"],
+            },
+            {
+              id: "event_details",
+              component: "KeyValueList",
+              rows: [
+                { label: "When", value: "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)" },
+                { label: "Guests", value: "Jhumma Roy" },
+              ],
+            },
+            {
+              id: "actions",
+              component: "ActionRow",
+              align: "end",
+              actions: [
+                {
+                  label: "Not now",
+                  intent: `calendar.dismiss_proposal:${proposalId}`,
+                  variant: "outline",
+                  density: "default",
+                },
+                {
+                  label: "Add to Calendar",
+                  intent: `calendar.confirm_proposal:${proposalId}`,
+                  variant: "primary",
+                  semanticRole: "action",
+                  density: "default",
+                },
+              ],
+            },
+          ],
+          dataModel: {
+            surfaceKind: "calendar_proposal",
+            calendarAction: "create",
+            title: "Architecture Sync",
+            when: "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)",
+            proposalId,
+          },
+        },
+      });
+      const surface = store.get("cal_prop_settle_1")!;
+      const notifySuccess = vi.fn();
+      const notifyError = vi.fn();
+      const onSettleSurface = vi.fn();
+      const onAppendConfirmationMessage = vi.fn();
+
+      const { rerender } = render(
+        <A2uiSurfaceView
+          surfaceId="cal_prop_settle_1"
+          surface={surface}
+          onSurfaceAction={async (sid, intent) => {
+            await dispatchA2uiSurfaceIntent({
+              surfaceId: sid,
+              intent,
+              surface,
+              vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+              notifySuccess,
+              notifyError,
+              onSettleSurface,
+              onAppendConfirmationMessage,
+            });
+          }}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      });
+      await vi.waitFor(() => expect(onAppendConfirmationMessage).toHaveBeenCalledTimes(1));
+      rerender(<A2uiSurfaceView surfaceId="cal_prop_settle_1" surface={surface} />);
+
+      const expectedReceipt =
+        "Added to your calendar: Architecture Sync on Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min).";
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(notifyError).not.toHaveBeenCalled();
+      expect(notifySuccess).toHaveBeenCalledWith(expectedReceipt);
+      expect(onAppendConfirmationMessage).toHaveBeenCalledWith(expectedReceipt);
+      expect(onSettleSurface).toHaveBeenCalledWith({
+        surfaceId: "cal_prop_settle_1",
+        status: "confirmed",
+        message: expectedReceipt,
+        proposalId,
+      });
+      expect(settledEvents[0]).toMatchObject({
+        surfaceId: "cal_prop_settle_1",
+        proposalId,
+        domain: "calendar",
+        status: "confirmed",
+        message: expectedReceipt,
+      });
+      expect(registry.isCalendarProposalSettled(proposalId)).toBe(true);
+
+      // Durable receipt stays rendered in the card and the action button is disabled & settled.
+      expect(screen.getByText(expectedReceipt)).toBeInTheDocument();
+      const settledBtn = screen.getByRole("button", { name: "Added to Calendar" });
+      expect(settledBtn).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+
+      // Re-dispatching the same proposal stays idempotent and never triggers a second API call.
+      const replay = await dispatchA2uiSurfaceIntent({
+        surfaceId: "cal_prop_settle_1",
+        intent: `calendar.confirm_proposal:${proposalId}`,
+        surface,
+        vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+        notifySuccess,
+        notifyError,
+      });
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(replay).toMatchObject({
+        handled: true,
+        domain: "calendar",
+        action: "confirm_proposal",
+        target: proposalId,
+        settled: true,
+        confirmationMessage: expectedReceipt,
+      });
+    } finally {
+      window.removeEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+      confirmSpy.mockRestore();
+      registry.resetSettledCalendarProposalsForTests();
+    }
+  });
+
+  it("routes stripe_paying connect to /api/scope-commerce/payment-methods/setup and seller payouts to /api/one/payouts/onboard", async () => {
+    const apiMod = await import("@/lib/services/api-service");
+    const fetchSpy = vi.spyOn(apiMod.ApiService, "apiFetch");
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onFollowUpPrompt = vi.fn();
+
+    try {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            url: "https://checkout.stripe.com/c/pay/cs_test_paying_setup",
+            mode: "setup",
+            charged: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+      const payingRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_stripe_paying",
+        intent: "connector.connect:stripe_paying",
+        vaultAccess: {
+          userId: "owner_1",
+          vaultOwnerToken: "cap_token",
+          getFirebaseIdToken: async () => "fb_id_tok_123",
+        },
+      });
+      expect(payingRes).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: "stripe_paying",
+      });
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/scope-commerce/payment-methods/setup",
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({
+            Authorization: "Bearer fb_id_tok_123",
+          }),
+        }),
+      );
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://checkout.stripe.com/c/pay/cs_test_paying_setup",
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      // Seller payouts (`connector.connect:stripe` without purpose="paying") uses /api/one/payouts/onboard.
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ url: "https://connect.stripe.com/express/onboarding/acct_1" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const payoutRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_stripe_payouts",
+        intent: "connector.connect:stripe",
+        vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+      });
+      expect(payoutRes).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: "stripe",
+      });
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        "/api/one/payouts/onboard",
+        expect.objectContaining({ method: "POST" }),
+      );
+
+      // Payment confirmation / cancellation intents emit clear follow-ups.
+      const confirmRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "pay_prep_1",
+        intent: "payment.confirm:billpay_1",
+        onFollowUpPrompt,
+      });
+      expect(confirmRes).toEqual({
+        handled: true,
+        domain: "payment",
+        action: "confirm",
+        target: "billpay_1",
+      });
+      expect(onFollowUpPrompt).toHaveBeenCalledWith("Confirm my prepared bill payment.");
+    } finally {
+      fetchSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
+
+  it("settles mail.review_send inline with recipient, subject, timestamp, and double-click deduplication", async () => {
+    const privateGoogle = await import("@/lib/services/private-google-connections");
+    const registry = await import("@/lib/a2ui/intent-registry");
+    registry.resetSettledMailProposalsForTests();
+
+    const proposalId = "gmod_MailSettleGuard_1234567890";
+    let resolveConfirm!: (value: Record<string, unknown>) => void;
+    const confirmSpy = vi
+      .spyOn(privateGoogle, "confirmPrivateGoogleAction")
+      .mockImplementation(
+        () =>
+          new Promise<Record<string, unknown>>((resolve) => {
+            resolveConfirm = resolve;
+          }),
+      );
+    const settledEvents: Array<Record<string, unknown>> = [];
+    const onWindowSettled = (event: Event) => {
+      settledEvents.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+
+    try {
+      const store = applyA2uiMessage(new Map(), {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "mail_draft_settle_1",
+          catalogId: ONE_A2UI_CATALOG,
+          components: [
+            {
+              id: "root",
+              component: "SurfaceCard",
+              title: "Review reply",
+              capabilityAccent: "mail",
+              children: ["draft_details", "actions"],
+            },
+            {
+              id: "draft_details",
+              component: "KeyValueList",
+              rows: [
+                { label: "To", value: "alice@example.com" },
+                { label: "Subject", value: "Q1 Architecture Sync" },
+              ],
+            },
+            {
+              id: "actions",
+              component: "ActionRow",
+              align: "end",
+              actions: [
+                {
+                  label: "Open composer",
+                  intent: `mail.open_draft:${proposalId}`,
+                  variant: "outline",
+                  density: "default",
+                },
+                {
+                  label: "Review and send",
+                  intent: `mail.review_send:${proposalId}`,
+                  variant: "primary",
+                  semanticRole: "action",
+                  density: "default",
+                },
+              ],
+            },
+          ],
+          dataModel: {
+            surfaceKind: "mail_draft",
+            proposalId,
+            to: "alice@example.com",
+            subject: "Q1 Architecture Sync",
+          },
+        },
+      });
+      const surface = store.get("mail_draft_settle_1")!;
+      const notifySuccess = vi.fn();
+      const notifyError = vi.fn();
+      const onUpdateSurface = vi.fn();
+      const onSettleSurface = vi.fn();
+      const onAppendConfirmationMessage = vi.fn();
+
+      const dispatchOnce = () =>
+        dispatchA2uiSurfaceIntent({
+          surfaceId: "mail_draft_settle_1",
+          intent: `mail.review_send:${proposalId}`,
+          surface,
+          vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+          notifySuccess,
+          notifyError,
+          onUpdateSurface,
+          onSettleSurface,
+          onAppendConfirmationMessage,
+        });
+
+      // Fire two rapid concurrent taps; in-flight deduplication must call the API only once.
+      const firstPromise = dispatchOnce();
+      const secondPromise = dispatchOnce();
+      await vi.waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+
+      resolveConfirm({
+        status: "sent",
+        action: "send_email",
+        message_id: "msg_sent_101",
+        to: "alice@example.com",
+        subject: "Q1 Architecture Sync",
+        sent_at: "2026-12-21T16:30:00Z",
+      });
+
+      const [firstOutcome, secondOutcome] = await Promise.all([firstPromise, secondPromise]);
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(confirmSpy).toHaveBeenCalledWith(proposalId, "gmail_mailbox");
+      expect(notifyError).not.toHaveBeenCalled();
+
+      expect(firstOutcome).toMatchObject({
+        handled: true,
+        domain: "mail",
+        action: "review_send",
+        target: proposalId,
+        settled: true,
+      });
+      expect(secondOutcome).toMatchObject({
+        handled: true,
+        domain: "mail",
+        action: "review_send",
+        target: proposalId,
+        settled: true,
+      });
+      const msg = firstOutcome.handled ? firstOutcome.confirmationMessage : "";
+      expect(msg).toContain('Sent "Q1 Architecture Sync" to alice@example.com at ');
+      expect(onUpdateSurface).toHaveBeenCalledWith(surface);
+      expect(onSettleSurface).toHaveBeenCalledWith({
+        surfaceId: "mail_draft_settle_1",
+        status: "confirmed",
+        message: msg,
+        proposalId,
+      });
+      expect(onAppendConfirmationMessage).toHaveBeenCalledWith(msg);
+      expect(notifySuccess).toHaveBeenCalledWith(msg);
+      expect(settledEvents[0]).toMatchObject({
+        surfaceId: "mail_draft_settle_1",
+        proposalId,
+        domain: "mail",
+        status: "confirmed",
+        message: msg,
+      });
+      expect(registry.isMailProposalSettled(proposalId)).toBe(true);
+
+      // Rendered surface reflects settled disabled state & inline receipt banner.
+      render(<A2uiSurfaceView surfaceId="mail_draft_settle_1" surface={surface} />);
+      expect(screen.getByText(msg!)).toBeInTheDocument();
+      const sentBtn = screen.getByRole("button", { name: "Sent" });
+      expect(sentBtn).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Open composer" })).not.toBeInTheDocument();
+
+      // Replaying an already-settled mail proposal never re-sends.
+      const replay = await dispatchOnce();
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(replay).toMatchObject({
+        handled: true,
+        domain: "mail",
+        action: "review_send",
+        target: proposalId,
+        settled: true,
+        confirmationMessage: msg,
+      });
+    } finally {
+      window.removeEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+      confirmSpy.mockRestore();
+      registry.resetSettledMailProposalsForTests();
+    }
   });
 });

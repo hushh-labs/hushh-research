@@ -12,7 +12,7 @@ import {
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
+} from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import styles from "./calendar-presentation.module.css";
 
@@ -122,7 +122,7 @@ export function CalendarSelect({
         onValueChange={handleValueChange}
         options={selectableOptions}
         className={cn(
-          "ui-text-input-value h-9 min-h-9 w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] pr-10 font-normal [font-family:var(--font-app-body)] text-[length:var(--type-input-value-size,14px)] leading-[var(--type-input-value-line,22px)] sm:text-[length:var(--type-input-value-size,14px)]",
+          "ui-text-input-value h-11 min-h-11 w-full border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] font-normal [font-family:var(--font-app-body)] text-[length:var(--type-input-value-size,14px)] leading-[var(--type-input-value-line,22px)] sm:text-[length:var(--type-input-value-size,14px)]",
           className,
         )}
       />

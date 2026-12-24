@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hushh_mcp.services.calendar_insights_service import WorkingHoursConfig
-from hushh_mcp.services.calendar_schedule_service import day_window
+from hushh_mcp.services.calendar_schedule_service import day_window, local_day_window
 from hushh_mcp.services.google_calendar_account_status import MAX_CALENDAR_ACCOUNTS
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
@@ -19,6 +19,14 @@ Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]
 Text = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Window = tuple[datetime, datetime]
+# Guests may book any time of day until the owner chooses hours: the whole civil day, stored as 00:00 to 23:59
+# because `Clock` (and pods running an older build) does not accept 24:00. That exact range is read as the full
+# day, so the closing minute is bookable and a 23 or 25 hour daylight-saving day is still one whole day.
+BOOKING_OPENS = "00:00"
+BOOKING_CLOSES = "23:59"
+# The default stored before guests could book around the clock. Treated as "never configured" and widened.
+LEGACY_BOOKING_OPENS = "08:00"
+LEGACY_BOOKING_CLOSES = "22:00"
 
 
 class Model(BaseModel):
@@ -72,8 +80,66 @@ class AvailabilitySchedule(Model):
             weekly={i: [Shift(start=hours.start_time, end=hours.end_time)] for i in hours.days},
         )
 
+    @classmethod
+    def booking_default(cls, tz: str):
+        """Hours guests may book when the owner has set none: every day, all 24 hours, local."""
+        return cls(
+            time_zone=tz,
+            weekly={day: [Shift(start=BOOKING_OPENS, end=BOOKING_CLOSES)] for day in range(7)},
+        )
+
+    @classmethod
+    def legacy_booking_default(cls, tz: str):
+        """The 08:00 to 22:00 guest hours stored before the default became the whole day."""
+        return cls(
+            time_zone=tz,
+            weekly={
+                day: [Shift(start=LEGACY_BOOKING_OPENS, end=LEGACY_BOOKING_CLOSES)]
+                for day in range(7)
+            },
+        )
+
+    @classmethod
+    def is_legacy_booking_default(cls, saved: dict) -> bool:
+        """True only for the exact 08:00 to 22:00 daily default; any other hours are the owner's choice."""
+        try:
+            schedule = cls.model_validate(saved)
+        except ValueError:
+            return False
+        return schedule == cls.legacy_booking_default(schedule.time_zone)
+
+    @classmethod
+    def is_first_provisioned(cls, saved: dict) -> bool:
+        """True for the weekday 09:00 to 17:00 schedule first stored on the owner's behalf.
+
+        Only that exact value counts as never configured. Any other hours, an override or
+        another name or id is the owner's own choice and is never rewritten.
+        """
+        try:
+            schedule = cls.model_validate(saved)
+        except ValueError:
+            return False
+        return schedule == cls.standard(schedule.time_zone)
+
+    def is_booking_default(self) -> bool:
+        """True for the wide guest hours stored when the owner never chose any.
+
+        Booking links need them so guests can book evenings and weekends. They are not the
+        owner's working hours, so Insights focus time and suggested openings must not read them.
+        """
+        return self in (
+            type(self).booking_default(self.time_zone),
+            type(self).legacy_booking_default(self.time_zone),
+        )
+
     def ranges(self, day: date):
         for shift in self.overrides.get(day, self.weekly.get(day.weekday(), [])):
+            if (shift.start, shift.end) == (BOOKING_OPENS, BOOKING_CLOSES):
+                try:
+                    yield local_day_window(day.isoformat(), self.time_zone)
+                except GoogleConnectionError:
+                    continue
+                continue
             try:
                 yield day_window(day.isoformat(), self.time_zone, shift.start, shift.end)
             except GoogleConnectionError:
@@ -105,6 +171,11 @@ class Location(Model):
         return self
 
 
+def default_link_title(minutes: int) -> str:
+    """The title a new booking link carries until the owner names it; the web dialog derives the same words."""
+    return f"{minutes} Min Meeting"
+
+
 class EventType(Model):
     title: Text = "30 Min Meeting"
     slug: str = Field(default="meeting", pattern=r"^[a-z0-9-]{1,80}$")
@@ -119,7 +190,7 @@ class EventType(Model):
     )
     before_buffer_minutes: int = Field(default=0, ge=0, le=240)
     after_buffer_minutes: int = Field(default=0, ge=0, le=240)
-    minimum_notice_minutes: int = Field(default=60, ge=0, le=525600)
+    minimum_notice_minutes: int = Field(default=15, ge=0, le=525600)
     booking_window_days: int = Field(default=30, ge=1, le=365)
     daily_booking_limit: int | None = Field(default=None, ge=1, le=144)
     is_active: bool = True

@@ -1,8 +1,7 @@
 "use client";
 
-import { Check, Pencil, Trash2, X, Zap } from "@/components/icons";
+import { Check, Pencil, Send, Trash2, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import type { QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +13,9 @@ import { cn } from "@/lib/utils";
  * 12 pt from the edge, mirroring the 12 pt text inset on the left. The stack
  * lives inside the composer's own width box, so its side insets are the
  * composer's by construction.
+ *
+ * Every waiting row carries Send now, so a queued message is never stuck
+ * behind a reply. A row One already holds has reached it and needs none.
  */
 export function AgentQueuedStack({
   prompts,
@@ -42,7 +44,8 @@ export function AgentQueuedStack({
   onEditSave: (id: string) => void;
   onEditCancel: () => void;
   onRemove: (id: string) => void;
-  onSendNow?: () => void;
+  /** Send this queued message now (it goes out in order with any ahead of it). */
+  onSendNow?: (id: string) => void;
 }) {
   if (prompts.length === 0) return null;
   const joining = prompts.some((prompt) => prompt.placement === "joining");
@@ -69,30 +72,11 @@ export function AgentQueuedStack({
           >
             Waking One · Sends automatically when ready
           </span>
-        ) : onSendNow && !deliveryUnconfirmed ? (
-          <button
-            type="button"
-            data-testid="agent-chat-queue-send-now"
-            aria-label="Send queued messages immediately"
-            title={
-              hasComposerDraft
-                ? "Stop current reply and send queued and draft messages together"
-                : prompts.length > 1
-                  ? `Stop current reply and send ${prompts.length} queued messages together`
-                  : "Stop current reply and send queued message now"
-            }
-            onClick={onSendNow}
-            className="relative inline-flex h-6 shrink-0 items-center gap-1 overflow-hidden rounded-full bg-[color:var(--app-accent)]/12 px-2.5 text-[12px] font-semibold leading-4 text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/40"
-          >
-            <MaterialRipple variant="none" effect="glass" />
-            <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>Send now</span>
-          </button>
         ) : (
           <span className="min-w-0 truncate">
             {deliveryUnconfirmed
               ? "Checking delivery before another message is sent"
-              : joining ? "One reads these at its next step" : "Sends when this reply ends"}
+              : joining ? "Reading next" : "Sends when this reply ends"}
           </span>
         )}
       </header>
@@ -111,7 +95,7 @@ export function AgentQueuedStack({
                 aria-hidden="true"
                 data-testid="agent-chat-queued-marker"
                 className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-[var(--motion-duration-md)]",
+                  "h-1.5 w-1.5 shrink-0 rounded-full transition-colors",
                   warmingUp
                     ? "bg-amber-400 motion-safe:animate-pulse"
                     : prompt.placement === "joining"
@@ -176,6 +160,20 @@ export function AgentQueuedStack({
                   </>
                 ) : (
                   <>
+                    {onSendNow && !deliveryUnconfirmed && !sendingImmediately && prompt.placement !== "joining" ? (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        data-testid="agent-chat-queued-send-now"
+                        className="h-8 w-8 rounded-full text-[color:var(--app-accent)] hover:bg-[color:var(--app-accent)]/12"
+                        aria-label={`Send queued message ${index + 1} now`}
+                        title="Send now"
+                        onClick={() => onSendNow(prompt.id)}
+                      >
+                        <Send className="size-4" />
+                      </Button>
+                    ) : null}
                     {prompt.text ? (
                       <Button
                         type="button"
@@ -216,7 +214,7 @@ export function QueuedJoinedCaption() {
       data-testid="agent-message-queued-joined"
       className="mt-1 px-1 text-right text-[11px] font-medium leading-4 text-muted-foreground"
     >
-      Joined this reply
+      Included in this reply
     </p>
   );
 }

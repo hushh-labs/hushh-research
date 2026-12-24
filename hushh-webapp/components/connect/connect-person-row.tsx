@@ -22,6 +22,32 @@ import { cn } from "@/lib/utils";
  * nested: a tap on an action cannot reach the control that opens the person.
  * Names and secondary text wrap, and the row grows with them.
  */
+const PERSON_ROW_CLASSNAME =
+  "relative isolate grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 after:pointer-events-none after:absolute after:bottom-0 after:left-[38px] after:right-0 after:h-px after:bg-[color:var(--app-separator)] after:content-[''] last:after:hidden";
+const PERSON_ROW_IDENTITY_CLASSNAME =
+  "grid min-h-[52px] w-full min-w-0 grid-cols-[30px_minmax(0,1fr)] items-center gap-x-2 py-1.5 text-left";
+
+/**
+ * A ConnectPersonRow in waiting: the same row, avatar well, 36px avatar and
+ * name-over-one-line column, so the people who arrive take its place in the
+ * first settled frame without the list moving.
+ */
+export function ConnectPersonRowSkeleton() {
+  return (
+    <div data-connect-person-row-skeleton="" aria-hidden="true" className={PERSON_ROW_CLASSNAME}>
+      <div data-slot="person-row-identity" className={PERSON_ROW_IDENTITY_CLASSNAME}>
+        <span className="grid w-[30px] place-items-center self-center">
+          <span className="size-9 rounded-full bg-[color:var(--app-secondary-fill)] motion-safe:animate-pulse max-[350px]:size-8" />
+        </span>
+        <span className="min-w-0 space-y-1.5">
+          <span className="block h-3.5 w-2/5 rounded-full bg-[color:var(--app-secondary-fill)] motion-safe:animate-pulse" />
+          <span className="block h-3 w-3/5 rounded-full bg-[color:var(--app-tertiary-fill)] motion-safe:animate-pulse" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ConnectPersonRow({
   leading,
   leadingInteractive = false,
@@ -52,6 +78,11 @@ export function ConnectPersonRow({
   className?: string;
 }) {
   const IdentityControl = leadingInteractive || supplement ? PersonSelectionSurface : "button";
+  const secondaryText = description ? (
+    <span data-slot="settings-row-description" className="block w-fit min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere]">
+      {description}
+    </span>
+  ) : null;
   const identity = (
     <>
       {/* Centered on the text block, as in Feed's rows: pinned to the top it sat above
@@ -60,54 +91,42 @@ export function ConnectPersonRow({
         {leading}
       </span>
       <span data-slot="settings-row-identity" className="min-w-0">
-        <span className="flex min-w-0 items-center gap-x-1.5">
-          <span data-slot="settings-row-title" className="min-w-0 truncate group-hover/connect-person:text-[color:var(--app-accent)]">
-            {title}
-          </span>
+        <span data-slot="settings-row-title" className="block w-fit min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] group-hover/connect-person:text-[color:var(--app-accent)]">
+          {title}
         </span>
-        {description || supplement ? (
+        {supplement ? (
           <span className="flex min-w-0 items-center gap-x-1.5">
-            {description ? (
-              <span data-slot="settings-row-description" className="min-w-0 truncate">
-                {description}
-              </span>
-            ) : null}
+            {secondaryText}
             {supplement}
           </span>
-        ) : null}
+        ) : secondaryText}
       </span>
     </>
   );
-  const identityClassName =
-    "grid min-h-[52px] w-full min-w-0 grid-cols-[30px_minmax(0,1fr)] items-center gap-x-2 py-1.5 text-left";
 
   return (
     <div
       data-testid={testId}
       data-row-layout="person-compact"
       data-voice-label={voiceLabel}
-      className={cn(
-        "relative isolate grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 after:pointer-events-none after:absolute after:bottom-0 after:left-[38px] after:right-0 after:h-px after:bg-[color:var(--app-separator)] after:content-[''] last:after:hidden",
-        className,
-      )}
+      className={cn(PERSON_ROW_CLASSNAME, className)}
     >
-      <div className="min-w-0">
-        {onOpen ? (
-          <IdentityControl
-            type="button"
-            onClick={onOpen}
-            aria-label={openLabel}
-            className={cn(
-              identityClassName,
-              "group/connect-person rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] active:opacity-80",
-            )}
-          >
-            {identity}
-          </IdentityControl>
-        ) : (
-          <div className={identityClassName}>{identity}</div>
-        )}
-      </div>
+      {onOpen ? (
+        <IdentityControl
+          data-slot="person-row-identity"
+          type="button"
+          onClick={onOpen}
+          aria-label={openLabel}
+          className={cn(
+            PERSON_ROW_IDENTITY_CLASSNAME,
+            "group/connect-person rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] active:opacity-80",
+          )}
+        >
+          {identity}
+        </IdentityControl>
+      ) : (
+        <div data-slot="person-row-identity" className={PERSON_ROW_IDENTITY_CLASSNAME}>{identity}</div>
+      )}
       {trailing ? (
         <div
           data-slot="settings-row-trailing"
@@ -164,7 +183,7 @@ export function MutualAvatarStack({
         key={peer.publicPersonRef ?? index}
         size="compact"
         className="!size-5 shrink-0 ring-1 ring-card"
-        fallbackClassName="bg-foreground/10 text-[9px]"
+        fallbackClassName="bg-foreground/10 text-[12px]"
         photoUrl={peer.photoUrl}
         label={connectPersonName(peer)}
       />)}
@@ -214,7 +233,7 @@ export function DirectoryMutualLine({
       data-network-focus="mutual"
       className={cn(
         lineClassName,
-        "min-h-9 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] [@media(pointer:fine)]:min-h-7",
+        "min-h-11 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
         className,
       )}
     >

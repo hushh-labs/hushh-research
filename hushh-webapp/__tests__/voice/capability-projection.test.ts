@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   deriveVoiceCapabilityState,
   projectKaiActionCapability,
-} from "@/lib/kai/actions/capability-projection";
+} from "@/lib/finance/actions/capability-projection";
 import type { OneVoiceContextSnapshot } from "@/lib/voice/screen-context-builder";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 
 function runtime(overrides: Partial<AppRuntimeState> = {}): AppRuntimeState {
   return {

@@ -48,9 +48,15 @@ from api.routes.one.pod_turn_target import (
     turn_target,
 )
 from hushh_mcp.hushh_adk.events import AdkEventCleanupError, AdkEventTimeoutError
+from hushh_mcp.one_adk.multimodal_attachments import CHAT_MESSAGE_MAX_CHARS
 from hushh_mcp.runtime_settings import pod_mode, pod_turn_enabled
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
+from hushh_mcp.services.pod_subject_work import (
+    SubjectRevoked,
+    ends_on_revoke,
+    run_until_revoked,
+)
 from hushh_mcp.services.puppy_placement import puppy_runtime_matches
 
 logger = logging.getLogger(__name__)
@@ -78,12 +84,12 @@ POD_TURN_ROUTE_TIMEOUT_SECONDS = 155.0
 
 
 class PodTurnRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=8000)
+    message: str = Field(..., min_length=1, max_length=CHAT_MESSAGE_MAX_CHARS)
     conversation_id: str = Field(default="pod-first-light", alias="conversationId", max_length=128)
     timezone: Optional[str] = Field(default=None, max_length=64)
     # The OWNER'S model credential, supplied per turn. See _resolve_runtime for why
     # a pod uses the person's own key rather than a fleet identity.
-    # 12000 matches the hub's own bound (api/routes/kai/agent_chat.py). A tighter
+    # 12000 matches the hub's own bound (api/routes/finance/agent_chat.py). A tighter
     # cap here would 422 credentials the hub accepts, and the relay would surface
     # that as an opaque refusal rather than "your key is too long".
     runtime_credential: Optional[str] = Field(
@@ -122,6 +128,9 @@ class PodTurnRequest(BaseModel):
     # holds nothing after. Absent stays absent -> the specialist reports
     # runtime_unavailable, today's DB-wall behaviour.
     data_door_grants: Optional[dict[str, str]] = Field(default=None, alias="dataDoorGrants")
+    # The owner's app keeps one memory.md and sends it whole as pkmContext. Chat then
+    # leaves out this pod's Wiki and saved chat memory. Absent: unchanged behaviour.
+    single_memory: bool = Field(default=False, alias="singleMemory")
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -220,6 +229,7 @@ def _is_puppy_capability_unsupported(exc: BaseException) -> bool:
 def _puppy_model_refusal(exc: BaseException) -> str:
     from hushh_mcp.runtime_providers.puppy_transport import (  # noqa: PLC0415
         PuppyCatalogStale,
+        PuppyDeviceRefused,
         PuppyInferenceTimedOut,
         PuppyModelUnavailable,
     )
@@ -236,6 +246,8 @@ def _puppy_model_refusal(exc: BaseException) -> str:
             return "PUPPY_MODEL_UNAVAILABLE"
         if isinstance(cur, PuppyInferenceTimedOut):
             return "PUPPY_TIMEOUT"
+        if isinstance(cur, PuppyDeviceRefused):
+            return cur.code
         cur = cur.__cause__ or cur.__context__
     return ""
 
@@ -900,7 +912,7 @@ def _resolve_owner_target(payload: Any, provider: str, model: str) -> tuple[Any,
 
 
 def _resolve_model(payload: PodTurnRequest | None = None) -> tuple[str, str]:
-    """Provider + model from the file-backed runtime manifest. No database.
+    """Provider + model from the runtime manifest and the owner's choice. No database.
 
     ``load_one_agent_runtime_manifest`` reads the checked-in agent YAML, so it works
     in a pod, where the DB-backed ``AgentChatService`` cannot be constructed at all.
@@ -926,7 +938,9 @@ def _resolve_model(payload: PodTurnRequest | None = None) -> tuple[str, str]:
     model = str(manifest.model.name or "").strip()
     if not model:
         raise HTTPException(status_code=503, detail="pod has no runtime model configured")
-    return provider, model
+    from hushh_mcp.services.pod_text_model import owner_text_model  # noqa: PLC0415
+
+    return provider, owner_text_model(provider, model)
 
 
 @router.post("/turn")
@@ -947,7 +961,14 @@ async def pod_turn_route(
 
         if bearer(authorization):
             authority, claims = _direct_turn_session(authorization)
-            return await _run_direct_turn(payload, authorization, authority, claims)
+            try:
+                answer: dict = await run_until_revoked(
+                    str(claims.get("subject_id") or ""),
+                    _run_direct_turn(payload, authorization, authority, claims),
+                )
+                return answer
+            except SubjectRevoked:
+                raise HTTPException(status_code=403, detail="pod session ended") from None
     from hushh_mcp.services.pod_files.library import FilesRefused  # noqa: PLC0415
     from hushh_mcp.services.pod_files.runtime import files_access  # noqa: PLC0415
     from hushh_mcp.services.pod_role import require_serving_role  # noqa: PLC0415
@@ -1020,7 +1041,7 @@ def _stream_error(exc: Exception) -> dict[str, str]:
             code = ""
         if code == "PUPPY_THREAD_CHANGED":
             return {"code": code, "message": "Reopen this conversation before sending again."}
-        if code in {"PUPPY_OFFLINE", "PUPPY_TIMEOUT", "POD_TURN_TIMEOUT"}:
+        if code in {"PUPPY_OFFLINE", "PUPPY_REVOKED", "PUPPY_TIMEOUT", "POD_TURN_TIMEOUT"}:
             return {"code": code, "message": "Puppy is unavailable. Try again shortly."}
         if code == "PUPPY_CATALOG_STALE":
             return {"code": code, "message": "The model list changed. Refresh it and try again."}
@@ -1129,14 +1150,15 @@ async def pod_turn_stream_route(
         payload = payload.model_copy(update={"history": saved.history()})
 
     async def turn(on_token: Callable[[str], Awaitable[None]]) -> dict[str, Any]:
-        return await _run_direct_turn(
-            payload,
-            authorization,
-            authority,
-            claims,
-            on_token=on_token,
-            **({"saved": saved} if saved is not None else {}),
-        )
+        with ends_on_revoke(str(claims.get("subject_id") or "")):
+            return await _run_direct_turn(
+                payload,
+                authorization,
+                authority,
+                claims,
+                on_token=on_token,
+                **({"saved": saved} if saved is not None else {}),
+            )
 
     return StreamingResponse(
         stream_turn_events(

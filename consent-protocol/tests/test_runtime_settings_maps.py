@@ -406,21 +406,21 @@ def test_managed_profiles_match_deploy_compiler_and_reject_drift(monkeypatch):
     from hushh_mcp.runtime_settings import managed_ai_settings
 
     root = Path(__file__).resolve().parents[2]
+    command = [sys.executable, str(root / "scripts/ops/managed_ai_config.py")]
     for environment in ("dev", "uat", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         profile = load_profile(environment)
         actual = managed_ai_settings()
+        args = [*command, "--environment", environment]
         compiled = json.loads(
-            subprocess.check_output(  # noqa: S603 - fixed local compiler and authored environments
-                [
-                    sys.executable,
-                    str(root / "scripts/ops/managed_ai_config.py"),
-                    "--environment",
-                    environment,
-                ],
-                text=True,
-            )
+            subprocess.check_output(args, text=True)  # noqa: S603 - fixed local compiler
         )
+        substitutions = subprocess.check_output(  # noqa: S603 - fixed local compiler
+            [*args, "--format", "substitutions"], text=True
+        )
+        prefix = "_HUSSH_GEMINI_TEXT_MODEL="
+        fields = substitutions.strip().split("##")
+        assert [item for item in fields if item.startswith(prefix)] == [prefix + actual.text_model]
         assert compiled == profile
         assert actual.config_hash == profile_hash(compiled)
         assert actual.project == profile["project"]
@@ -432,7 +432,6 @@ def test_managed_profiles_match_deploy_compiler_and_reject_drift(monkeypatch):
     # process carries the diagnostic pins used by candidate verification.
     monkeypatch.setenv("HUSHH_UAT_MANAGED_AI_PROVIDER", "azure_openai")
     monkeypatch.setenv("HUSHH_UAT_MANAGED_TEXT_PROVIDER", "azure_openai")
-    command = [sys.executable, str(root / "scripts/ops/managed_ai_config.py")]
     assert (
         subprocess.check_output(  # noqa: S603 - fixed local compiler
             [*command, "--environment", "uat", "--format", "provider"], text=True
@@ -655,39 +654,8 @@ def test_text_descriptor_and_qualification_are_one_policy(monkeypatch, tmp_path,
     assert capability not in load_managed_runtime_policy(path, environment="uat")["azure"]
 
 
-def test_finance_chat_semantic_brain_switch_defaults_hydration_and_kill_switch(monkeypatch):
-    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
+def test_finance_cross_agent_flywheel_switch_stays_fail_closed(monkeypatch):
     monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
-
-    # Default OFF when environment is unset, production, test, or local.
-    assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
-    for closed_env in ("production", "test", "local"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", closed_env)
-        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
-
-    # Default ON in Dev and UAT.
-    for open_env in ("dev", "development", "uat"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
-        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is True
-
-    # Instant zero-downtime kill-switch overrides Dev and UAT defaults.
-    for open_env in ("dev", "uat"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
-        monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
-
-    # Structured runtime config hydration works for Production promotion toggles.
-    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    monkeypatch.setenv(
-        "BACKEND_RUNTIME_CONFIG_JSON",
-        json.dumps({"one_finance_chat_semantic_brain": "true"}),
-    )
-    runtime_settings.hydrate_runtime_environment()
-    assert os.environ["ONE_FINANCE_CHAT_SEMANTIC_BRAIN"] == "true"
-    assert runtime_settings.one_finance_chat_semantic_brain_enabled() is True
-
     # Companion Phase 4 flywheel switch remains fail-closed until explicitly admitted.
     monkeypatch.delenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", raising=False)
     monkeypatch.setenv("ENVIRONMENT", "uat")

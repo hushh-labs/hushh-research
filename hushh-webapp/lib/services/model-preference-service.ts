@@ -1,5 +1,9 @@
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
-import { readAgentAiSelection } from "@/lib/one/ai-selection-agent";
+import {
+  readAgentAiSelection,
+  writeAgentTextModel,
+  type AgentAiSelection,
+} from "@/lib/one/ai-selection-agent";
 import { ApiService } from "@/lib/services/api-service";
 import { usesOwnerPod } from "@/lib/services/pod-app-access";
 
@@ -52,25 +56,53 @@ async function modelAccess(isCurrent: () => boolean) {
   return { ownerId: owner.userId, privateAgent, current };
 }
 
+function mapPrivatePodSelection(
+  ownerId: string,
+  selection: AgentAiSelection | null,
+): ModelPreference | null {
+  if (!selection) return null;
+  const choices: ModelChoice[] = selection.textModelChoices ?? [];
+  const selectedModel =
+    selection.selectedTextModel !== undefined
+      ? selection.selectedTextModel
+      : selection.model;
+  const effective = selection.effectiveConnection;
+  if (effective) {
+    if (
+      effective.state !== "configured" ||
+      !effective.model ||
+      !effective.provider ||
+      effective.verification === "failed"
+    ) {
+      return null;
+    }
+    return {
+      user_id: ownerId,
+      selected_model: selectedModel,
+      effective_model: effective.model,
+      effective_provider: effective.provider,
+      verification: effective.verification,
+      source: "owner_pod",
+      choices,
+    };
+  }
+  if (!selection.configured || !selection.model || selection.lastFailure) return null;
+  return {
+    user_id: ownerId,
+    selected_model: selectedModel,
+    effective_model: selection.model,
+    source: "owner_pod",
+    choices,
+  };
+}
+
 export const ModelPreferenceService = {
   async get(idToken: string, isCurrent = () => true): Promise<ModelPreference | null> {
     const access = await modelAccess(isCurrent);
     if (access.privateAgent) {
       const selection = await readAgentAiSelection(access.current);
       if (!access.current()) throw new Error("MODEL_PREFERENCE_OWNER_CHANGED");
-      // A pod owns its connection. Its current selection is not an admitted
-      // multi-model catalog; missing/old-image metadata never borrows Shared's.
-      if (!selection) return null;
-      const effective = selection.effectiveConnection;
-      if (effective) {
-        if (effective.state !== "configured" || !effective.model || !effective.provider || effective.verification === "failed") return null;
-        return { user_id: access.ownerId, selected_model: selection.model,
-          effective_model: effective.model, effective_provider: effective.provider,
-          verification: effective.verification, source: "owner_pod", choices: [] };
-      }
-      if (!selection.configured || !selection.model || selection.lastFailure) return null;
-      return { user_id: access.ownerId, selected_model: selection.model,
-        effective_model: selection.model, source: "owner_pod", choices: [] };
+      return mapPrivatePodSelection(access.ownerId, selection);
     }
     const value = await readOrThrow(
       await fetch(ENDPOINT, {
@@ -86,7 +118,17 @@ export const ModelPreferenceService = {
   /** Pass null to clear the choice and follow the deployment default again. */
   async set(idToken: string, modelId: string | null, isCurrent = () => true): Promise<ModelPreference> {
     const access = await modelAccess(isCurrent);
-    if (access.privateAgent) throw new Error("OWNER_POD_MODEL_SELECTION_SETTINGS");
+    if (access.privateAgent) {
+      await writeAgentTextModel(modelId, access.current);
+      if (!access.current()) throw new Error("MODEL_PREFERENCE_OWNER_CHANGED");
+      const updated = mapPrivatePodSelection(
+        access.ownerId,
+        await readAgentAiSelection(access.current),
+      );
+      if (!access.current()) throw new Error("MODEL_PREFERENCE_OWNER_CHANGED");
+      if (!updated) throw new Error("OWNER_POD_MODEL_SELECTION_SETTINGS");
+      return updated;
+    }
     const value = await readOrThrow(
       await fetch(ENDPOINT, {
         method: "PUT",

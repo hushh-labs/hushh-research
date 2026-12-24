@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { formatTextAttachmentSize } from "@/lib/agent/large-text-attachment";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { cn } from "@/lib/utils";
 import { NativeFeaturePage } from "@/components/app-ui/native-feature-page";

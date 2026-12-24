@@ -451,3 +451,39 @@ def test_retention_failure_fails_closed_before_provider_work(client, monkeypatch
     assert "private candidate" not in response.text
     assert "no-store" in response.headers["Cache-Control"]
     run.assert_not_awaited()
+
+
+def test_issued_maintenance_confines_api_to_separate_authenticated_stage(client, monkeypatch):
+    _production_configuration(monkeypatch)
+    monkeypatch.setenv("K_SERVICE", "consent-protocol")
+    monkeypatch.setenv("DRIVE_WORK_DRAIN_ENABLED", "false")
+    monkeypatch.delenv("DRIVE_WORKER_MODE")
+    verifier = Mock(return_value=_claims())
+    monkeypatch.setattr(routes, "_verify_drive_work_drain_oidc_token", verifier)
+    drain = AsyncMock(return_value={"workers": {"refunds": {"succeeded": 1, "raw": 1}}})
+    monkeypatch.setattr(routes, "DriveWorkDrain", lambda: Mock(run=drain))
+
+    def post(stage="issued"):
+        return client.post(PATH, headers=_authorized_headers(), json={"stage": stage})
+
+    assert post().status_code == 404
+    monkeypatch.setenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "true")
+    for key, value in (
+        ("DRIVE_WORK_DRAIN_ENABLED", "true"),
+        ("DRIVE_WORKER_MODE", "true"),
+        ("DRIVE_WORKER_V1_ONLY", "true"),
+        ("K_SERVICE", "consent-protocol-drive-worker"),
+    ):
+        with monkeypatch.context() as change:
+            change.setenv(key, value)
+            assert post().status_code == 404
+    verifier.assert_not_called()
+    assert post().status_code == 401
+    verifier.return_value = _claims(email=PRODUCTION_SERVICE_ACCOUNT, aud=PRODUCTION_AUDIENCE)
+    for stage in ("documents", "groups", "sharing", "suggestions", "v1"):
+        assert post(stage).status_code == 400
+    drain.assert_not_awaited()
+    response = post()
+    assert response.status_code == 200
+    assert response.json()["workers"]["refunds"] == {"succeeded": 1}
+    drain.assert_awaited_once_with(stage="issued", max_jobs_per_worker=20, deadline_seconds=205)

@@ -440,8 +440,9 @@ describe("useLocationChat — action dispatcher", () => {
   });
 
   it.each([
-    [3, 2, "a proposal above the public ceiling"],
-    [24, 2, "the private-share ceiling, copied"],
+    [4, 3, "a proposal above the public ceiling"],
+    [24, 3, "the private-share ceiling, copied"],
+    [3, 3, "a 3-hour public link at the ceiling"],
     [0.1, 0.25, "a proposal below the shared minimum"],
     [0.5, 0.5, "a proposal already inside the range"],
   ])(
@@ -449,7 +450,7 @@ describe("useLocationChat — action dispatcher", () => {
     async (proposed, expected) => {
       // The only path to createPublicInvite that does not go through the
       // screen's own duration control. The value arrives from a model-authored
-      // directive, and the endpoint is `gt=0, le=2` — so an unclamped number
+      // directive, and the endpoint is `gt=0, le=3` — so an unclamped number
       // reached an API that would 422 it after the person had already said yes.
       const mockPoint = {
         latitude: 10,

@@ -1,0 +1,453 @@
+{
+  "schema_version": "one.tool_surface_evals.v1",
+  "description": "Fixed 30-prompt accuracy gate for state-based tool families (scripts/eval_one_tool_surface.py). Prompts are synthetic, themed on QA chat expectations; names are fictional. expected lists acceptable FIRST effective tools (load_tools steps are followed, never scored); expected_family is the tool family that holds the expected tool ('core' = always declared). connected = Workspace connectors connected; in_use = families already used earlier in the conversation (an earlier read joins only the read family).",
+  "cases": [
+    {
+      "id": "mail.brief_today",
+      "family": "mail",
+      "prompt": "anything important in my mail today?",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "mail.weekly_summary",
+      "family": "mail",
+      "prompt": "summarise the mail I received last week",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_mailbox_insights",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "mail.draft_landlord",
+      "family": "mail",
+      "prompt": "write an email to my landlord about the leaking kitchen tap",
+      "expected": [
+        "open_gmail_email_draft"
+      ],
+      "expected_family": "gmail_write",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "mail.reply_in_use",
+      "family": "mail",
+      "prompt": "reply to the last email from Dev and say Thursday works for me",
+      "expected": [
+        "gmail_search_mail",
+        "open_gmail_reply_draft",
+        "ask_email_agent"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [
+        "gmail_read"
+      ],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "mail.needs_reply",
+      "family": "mail",
+      "prompt": "which emails still need a reply from me",
+      "expected": [
+        "gmail_list_needs_reply",
+        "ask_email_agent",
+        "gmail_search_mail"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "calendar.free_slot_now",
+      "family": "calendar",
+      "prompt": "find a free slot right now",
+      "expected": [
+        "calendar_free_slots",
+        "calendar_availability",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "calendar.week",
+      "family": "calendar",
+      "prompt": "what's on my calendar this week",
+      "expected": [
+        "calendar_summary",
+        "calendar_events",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "calendar.schedule_earliest",
+      "family": "calendar",
+      "prompt": "schedule a 30 minute call with Sam at the earliest time I am free",
+      "expected": [
+        "calendar_free_slots",
+        "calendar_availability",
+        "get_current_time",
+        "propose_calendar_event",
+        "list_my_connections"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "calendar.move_in_use",
+      "family": "calendar",
+      "prompt": "move my 3pm tomorrow to 4pm",
+      "expected": [
+        "calendar_events",
+        "calendar_summary",
+        "propose_calendar_reschedule",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [
+        "calendar_read"
+      ],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "calendar.invitations",
+      "family": "calendar",
+      "prompt": "do I have any meeting invitations I still need to answer",
+      "expected": [
+        "calendar_invitations",
+        "calendar_summary",
+        "calendar_events"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "location.my_shares",
+      "family": "location",
+      "prompt": "who am I sharing my location with",
+      "expected": [
+        "list_my_location_shares",
+        "ask_location_agent"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "location.share_named",
+      "family": "location",
+      "prompt": "share my location with Ankit for 1 hour",
+      "expected": [
+        "ask_location_agent",
+        "run_app_action:location.share_selected",
+        "list_eligible_location_recipients",
+        "no_tool"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "location.where_am_i",
+      "family": "location",
+      "prompt": "where am I right now",
+      "expected": [
+        "get_my_location",
+        "ask_location_agent"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "consent.pending",
+      "family": "consent",
+      "prompt": "is there anything waiting for me to approve",
+      "expected": [
+        "list_pending_information_requests"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "consent.who_can_see",
+      "family": "consent",
+      "prompt": "who can see my information right now",
+      "expected": [
+        "list_active_grants"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "consent.request_finance",
+      "family": "consent",
+      "prompt": "can we request finance information from Sharu Khan",
+      "expected": [
+        "discover_person_information",
+        "propose_information_request"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "consent.stop_sharing",
+      "family": "consent",
+      "prompt": "stop sharing my finances with my advisor",
+      "expected": [
+        "list_active_grants",
+        "run_app_action:consent.revoke",
+        "propose_request_revocation"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "files.private_library",
+      "family": "files",
+      "prompt": "find my recovery key notes in my files",
+      "expected": [
+        "files"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "files.drive_notes",
+      "family": "files",
+      "prompt": "find my Q3 planning notes in my Google Drive",
+      "expected": [
+        "ask_documents_agent",
+        "discover_google_drive_tools",
+        "read_google_drive",
+        "discover_workspace_tools",
+        "read_workspace_tool"
+      ],
+      "expected_family": "drive_read",
+      "connected": [
+        "drive"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "memory.remember",
+      "family": "memory",
+      "prompt": "remember that my sister's birthday is on March 3rd",
+      "expected": [
+        "add_to_pkm"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "memory.read_health",
+      "family": "memory",
+      "prompt": "what do you know about my health",
+      "expected": [
+        "read_my_pkm_domain_summary",
+        "ask_memory_agent"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "memory.trace_claim",
+      "family": "memory",
+      "prompt": "where did you learn that I prefer aisle seats",
+      "expected": [
+        "trace_claim",
+        "search_wiki",
+        "ask_memory_agent",
+        "read_my_pkm_domain_summary"
+      ],
+      "expected_family": "memory",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "finance.portfolio",
+      "family": "finance",
+      "prompt": "how is my portfolio performing this quarter",
+      "expected": [
+        "finance",
+        "read_my_pkm_domain_summary",
+        "read_portfolio_snapshot",
+        "read_portfolio_context"
+      ],
+      "expected_family": "finance_portfolio",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "finance.quote",
+      "family": "finance",
+      "prompt": "what is Nvidia trading at right now",
+      "expected": [
+        "get_market_quotes",
+        "finance",
+        "google_search"
+      ],
+      "expected_family": "finance_markets",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "wallet.cards",
+      "family": "wallet",
+      "prompt": "show my saved cards",
+      "expected": [
+        "run_app_action:wallet.list",
+        "propose_wallet_card_action",
+        "list_app_actions"
+      ],
+      "expected_family": "wallet",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "wallet.receipt_spend",
+      "family": "wallet",
+      "prompt": "how much did I spend in the last 2 months",
+      "expected": [
+        "receipt_spending",
+        "get_current_time"
+      ],
+      "expected_family": "receipts",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "connections.list",
+      "family": "connections",
+      "prompt": "who are my connections",
+      "expected": [
+        "list_my_connections"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "navigation.holdings",
+      "family": "navigation",
+      "prompt": "take me to my holdings",
+      "expected": [
+        "run_app_action:route.kai_portfolio_holdings",
+        "list_app_actions"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "multi.mail_then_calendar",
+      "family": "multi_step",
+      "prompt": "check if Dev emailed me about the offsite and put it on my calendar",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat"
+    },
+    {
+      "id": "multi.free_then_email",
+      "family": "multi_step",
+      "prompt": "find a free hour on Friday and email Priya the time",
+      "expected": [
+        "calendar_free_slots",
+        "calendar_availability",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [
+        "calendar_read"
+      ],
+      "runtime_context": "typed_chat"
+    }
+  ]
+}

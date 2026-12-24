@@ -3,7 +3,7 @@ HTTP proof tests for G004 logger fix in kai/portfolio.py.
 
 Canonical attach point
 ----------------------
-api.routes.kai.portfolio.import_portfolio -> POST /kai/portfolio/import
+api.routes.finance.portfolio.import_portfolio -> POST /kai/portfolio/import
 
 One logger call used f-string interpolation (ruff G004).  It is now
 converted to %-style lazy formatting so ruff passes clean.
@@ -15,10 +15,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import api.routes.kai.portfolio as portfolio_mod
+import api.routes.finance.portfolio as portfolio_mod
 from api.middleware import require_vault_owner_token
 
 VALID_UID = "test-uid"
+
+# The hub content guard admits a live Confidential Sandbox owner so the handler runs.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 
 @pytest.fixture(scope="module")

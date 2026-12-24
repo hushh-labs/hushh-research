@@ -47,20 +47,25 @@ function loadGoogleMaps(): Promise<void> {
   }
   installAuthFailureHandler();
   const loader = new Loader({ apiKey, version: "weekly" });
-  loadPromise = Promise.all([
-    loader.importLibrary("maps"),
-    loader.importLibrary("marker"),
-    // "places" powers the reverse-geocode fallback in LocationPickerMap. Make
-    // it non-fatal so live map tiles and markers still render even when a key
-    // restricts Places separately.
-    loader.importLibrary("places").catch(() => undefined),
-  ]).then(() => undefined).catch((error) => {
-    // Let the next picker mount retry a transient script/network failure.
-    loadPromise = null;
-    throw error;
-  });
+  // Resolve as soon as core "maps" is ready so <LiveMap> renders immediately;
+  // warm "marker" and "places" non-blockingly in the background.
+  loadPromise = loader
+    .importLibrary("maps")
+    .then(() => {
+      void loader.importLibrary("marker").catch(() => undefined);
+      void loader.importLibrary("places").catch(() => undefined);
+    })
+    .catch((error) => {
+      // Let the next picker mount retry a transient script/network failure.
+      loadPromise = null;
+      throw error;
+    });
   return loadPromise;
+}
 
+export function preloadGoogleMaps(): void {
+  if (typeof window === "undefined" || authFailed) return;
+  void loadGoogleMaps().catch(() => undefined);
 }
 
 export function retryGoogleMapsLoad(): void {

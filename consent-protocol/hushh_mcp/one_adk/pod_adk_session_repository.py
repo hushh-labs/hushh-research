@@ -31,6 +31,10 @@ class PodAdkSessionUnavailable(RuntimeError):
     """Stable refusal; no storage payload or credentials enter the error."""
 
 
+class PodAdkMainChatExists(PodAdkSessionUnavailable):
+    """This owner already has a Main chat, so no second one can claim the role."""
+
+
 class PodAdkSessionPayloadTooLarge(PodAdkSessionUnavailable):
     """Single sealed conversation snapshot exceeds `_MAX_SEALED_BYTES`."""
 
@@ -49,6 +53,8 @@ class SessionRows:
     data: list[dict[str, Any]]
     # References to the exact admitted ciphertext snapshot, never persisted.
     chat_snapshot: dict[tuple[str, str], dict] | None = field(default=None, repr=False)
+    # Every live conversation, when ``data`` holds only the newest of them.
+    total: int | None = None
 
 
 class PodAdkSessionProjection:
@@ -68,11 +74,15 @@ class PodAdkSessionProjection:
         self._cursor: PodLogCursor | None = None
         self._entries: dict[tuple[str, str], dict] = {}
         self._lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self._loaded = False
         self._checkpoint_generation = ABSENT
         self._checkpoint_seq = 0
         # Only an owner-key sealed optimization, never an authority or checkpoint.
         self.chat_role_cache: dict[str, str] | None = None
+        from hushh_mcp.services.pod_chat_task_journal import ChatTaskProjection
+
+        self.chat_tasks = ChatTaskProjection()
 
     async def snapshot(
         self, *, force_save: bool = False
@@ -214,59 +224,61 @@ class PodAdkSessionRepository:
         if type(revision) is not int or revision < 0:
             raise PodAdkSessionUnavailable("Pod conversation revision invalid.")
         self._validate_payload(payload)
-        for _ in range(3):
-            seq, entries = await self._snapshot(user)
-            previous = entries.get((app, session))
-            live_count, _ = _count_live_and_tombstone(entries)
-            if previous is None and live_count >= _MAX_SESSIONS:
-                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
-            if (previous and previous.get("deleted")) or (
-                previous["revision"] if previous else 0
-            ) != revision:
-                return SessionRows([])
-            # Evaluate against the exact log head used for the create CAS. A
-            # concurrent first turn on another device must recheck on retry.
-            if main_exists and any(
-                main_exists(value)
-                for (name, _), value in entries.items()
-                if name == app and not value.get("deleted")
-            ):
-                raise PodAdkSessionUnavailable("Main chat already exists.")
-            row = {
-                "session_id": session,
-                "revision": revision + 1,
-                **{"payload_" + key: value for key, value in payload.items()},
-            }
-            if preserve_order:
-                # A generated title is metadata for the existing turn, not a
-                # new conversation activity that moves it to the top of history.
-                if previous is None or type(previous.get("_sequence")) is not int:
-                    raise PodAdkSessionUnavailable("Pod conversation order invalid.")
-                row["_sequence"] = previous["_sequence"]
-            proposed = {
-                **entries,
-                (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
-            }
-            if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
-                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
-            record = {
-                "format": 1,
-                "owner": user,
-                "hushhId": self._hushh_id,
-                "app": app,
-                "session": session,
-                "previous": revision,
-                "operation": "write",
-                "record": row,
-            }
-            await self._admit(user)
-            try:
-                await self._log.append(_KIND, record, expected_seq=seq)
-            except PodLogConflict:
-                continue
-            await self._admit(user)
-            return SessionRows([{"revision": revision + 1}])
-        raise PodAdkSessionUnavailable("Pod conversation changed concurrently.")
+        async with self._projection._write_lock:
+            for attempt in range(8):
+                seq, entries = await self._snapshot(user)
+                previous = entries.get((app, session))
+                live_count, _ = _count_live_and_tombstone(entries)
+                if previous is None and live_count >= _MAX_SESSIONS:
+                    raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
+                if (previous and previous.get("deleted")) or (
+                    previous["revision"] if previous else 0
+                ) != revision:
+                    return SessionRows([])
+                # Evaluate against the exact log head used for the create CAS. A
+                # concurrent first turn on another device must recheck on retry.
+                if main_exists and any(
+                    main_exists(value)
+                    for (name, _), value in entries.items()
+                    if name == app and not value.get("deleted")
+                ):
+                    raise PodAdkMainChatExists("Main chat already exists.")
+                row = {
+                    "session_id": session,
+                    "revision": revision + 1,
+                    **{"payload_" + key: value for key, value in payload.items()},
+                }
+                if preserve_order:
+                    # A generated title is metadata for the existing turn, not a
+                    # new conversation activity that moves it to the top of history.
+                    if previous is None or type(previous.get("_sequence")) is not int:
+                        raise PodAdkSessionUnavailable("Pod conversation order invalid.")
+                    row["_sequence"] = previous["_sequence"]
+                proposed = {
+                    **entries,
+                    (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
+                }
+                if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
+                    raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
+                record = {
+                    "format": 1,
+                    "owner": user,
+                    "hushhId": self._hushh_id,
+                    "app": app,
+                    "session": session,
+                    "previous": revision,
+                    "operation": "write",
+                    "record": row,
+                }
+                await self._admit(user)
+                try:
+                    await self._log.append(_KIND, record, expected_seq=seq)
+                except PodLogConflict:
+                    await asyncio.sleep(min(0.12, 0.015 * (attempt + 1)))
+                    continue
+                await self._admit(user)
+                return SessionRows([{"revision": revision + 1}])
+            raise PodAdkSessionUnavailable("Pod conversation changed concurrently.")
 
     async def create(
         self,
@@ -306,6 +318,7 @@ class PodAdkSessionRepository:
         app: str,
         user: str,
         chat_marker: str,
+        limit: int | None = None,
     ) -> SessionRows:
         _, entries = await self._snapshot(user)
         rows = [
@@ -314,7 +327,8 @@ class PodAdkSessionRepository:
             if owner_app == app and not value.get("deleted")
         ]
         rows.sort(key=lambda row: row["_sequence"], reverse=True)
-        return SessionRows(rows[:100], entries)
+        window = 100 if limit is None else max(1, min(int(limit), 100))
+        return SessionRows(rows[:window], entries, total=len(rows))
 
     async def scan_page(
         self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int

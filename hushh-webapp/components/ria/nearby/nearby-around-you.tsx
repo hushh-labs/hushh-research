@@ -24,8 +24,8 @@ import { NearbyLocationDialog } from "@/components/ria/nearby/nearby-location-di
 import { NearbyRecordSheet } from "@/components/ria/nearby/nearby-record-sheet";
 import { useAuth } from "@/hooks/use-auth";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
-import { Button } from "@/lib/morphy-ux/button";
-import { MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { Button } from "@hushh/morphy/ui/button";
+import { MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import {
   DEFAULT_NEARBY_FILTERS,
   NwsNearbyService,

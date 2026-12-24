@@ -823,3 +823,155 @@ def test_workspace_receipt_requires_authored_drive_listing_wrapper(changes):
     )
     assert "structured" not in json.loads(event.content)
     assert "PRIVATE_SENTINEL" not in event.content
+
+
+def test_confirm_prepared_calendar_proposal_emits_calendar_adk_trace():
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.drive_result_privacy import (
+        _validated_adk_trace,
+        extract_safe_adk_trace,
+    )
+    from hushh_mcp.one_adk.native_chat_output import encode_native_activity_frames
+
+    valid_proposal_id = "gcal_DesignReview_1234567890"
+    ok_trace = extract_safe_adk_trace(
+        "confirm_prepared_calendar_proposal",
+        {"status": "confirmed", "action": "create", "proposal_id": valid_proposal_id},
+    )
+    assert ok_trace == {
+        "tool": "confirm_prepared_calendar_proposal",
+        "provider": "calendar",
+        "status": "ok",
+        "proposal_id": valid_proposal_id,
+    }
+    assert _validated_adk_trace({"adk_trace": ok_trace}) == ok_trace
+
+    # Invalid / short / free-text proposal_id is never projected onto adk_trace.
+    for bad_id in (
+        "gcal_short",
+        "Dentist appointment with Dr. Smith",
+        "not_gcal_1234567890123456",
+        "gcal_has space_1234567890123",
+        "gcal_" + "a" * 65,
+        12345,
+    ):
+        no_id_trace = extract_safe_adk_trace(
+            "confirm_prepared_calendar_proposal",
+            {"status": "confirmed", "proposal_id": bad_id},
+        )
+        assert no_id_trace == {
+            "tool": "confirm_prepared_calendar_proposal",
+            "provider": "calendar",
+            "status": "ok",
+        }
+        assert _validated_adk_trace({"adk_trace": {**no_id_trace, "proposal_id": bad_id}}) == {
+            "tool": "confirm_prepared_calendar_proposal",
+            "provider": "calendar",
+            "status": "ok",
+        }
+
+    # SSE native activity frame carries proposal_id on confirmed turns without PII.
+    sse_bytes = encode_native_activity_frames(
+        Event(
+            id="evt-cal-confirm-1",
+            author="one",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id="call-cal-1",
+                            name="confirm_prepared_calendar_proposal",
+                            response={
+                                "status": "confirmed",
+                                "proposal_id": valid_proposal_id,
+                                "event": {"title": "PRIVATE_EVENT_TITLE"},
+                            },
+                        )
+                    )
+                ],
+            ),
+        )
+    )
+    sse_text = sse_bytes.decode("utf-8")
+    assert "PRIVATE_EVENT_TITLE" not in sse_text
+    assert valid_proposal_id in sse_text
+    data_line = next(line for line in sse_text.splitlines() if line.startswith("data: "))
+    sse_payload = json.loads(data_line.removeprefix("data: "))
+    assert sse_payload["adk_trace"] == {
+        "tool": "confirm_prepared_calendar_proposal",
+        "provider": "calendar",
+        "status": "ok",
+        "proposal_id": valid_proposal_id,
+    }
+
+    projection = ConfirmationWireProjection()
+    projection.project(ToolCallStartEvent(tool_call_id="read-1", tool_call_name="mcp_" + "a" * 40))
+    projection.project(
+        ToolCallStartEvent(
+            tool_call_id="confirm-cal-1",
+            tool_call_name="confirm_prepared_calendar_proposal",
+        )
+    )
+    projected = projection.project(
+        ToolCallResultEvent(
+            message_id="res-cal-1",
+            tool_call_id="confirm-cal-1",
+            content=json.dumps(
+                {
+                    "status": "confirmed",
+                    "proposal_id": valid_proposal_id,
+                    "summary": "PRIVATE_EVENT_TITLE",
+                }
+            ),
+        )
+    )
+    assert len(projected) == 1
+    assert "PRIVATE_EVENT_TITLE" not in projected[0].model_dump_json()
+    assert projected[0].metadata == {
+        "adk_trace": {
+            "tool": "confirm_prepared_calendar_proposal",
+            "provider": "calendar",
+            "status": "ok",
+            "proposal_id": valid_proposal_id,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw_result", "expected_status"),
+    [
+        ({"status": "confirmed", "proposal_id": "gcal_Confirmed_1234567890"}, "ok"),
+        ({"status": "refused", "reason_code": "untrusted_external_read_active"}, "blocked"),
+        ({"status": "refused", "reason_code": "conversation_mismatch"}, "blocked"),
+        ({"status": "connection_required", "reason_code": "calendar_not_connected"}, "blocked"),
+        ({"status": "input_required", "reason_code": "no_pending_proposal"}, "input_required"),
+        ({"status": "conflict", "reason_code": "calendar_proposal_expired"}, "failed"),
+        ({"status": "runtime_unavailable"}, "failed"),
+        ({"status": "error", "error": "calendar_unavailable"}, "failed"),
+        ({"status": "failed", "reason_code": "calendar_unavailable"}, "failed"),
+        ({"status": "expired"}, "failed"),
+        ({"status": "missing"}, "failed"),
+        ({"status": "ok"}, "failed"),
+        ({"status": None}, "failed"),
+        ({"status": ""}, "failed"),
+        ({}, "failed"),
+        ({"status": "unexpected_unknown_status"}, "failed"),
+    ],
+)
+def test_confirm_prepared_calendar_proposal_status_mapping_is_fail_closed(
+    raw_result, expected_status
+):
+    from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+
+    trace = extract_safe_adk_trace("confirm_prepared_calendar_proposal", raw_result)
+    assert trace is not None
+    assert trace["tool"] == "confirm_prepared_calendar_proposal"
+    assert trace["provider"] == "calendar"
+    assert trace["status"] == expected_status
+    if expected_status != "ok":
+        assert "proposal_id" not in trace
+    else:
+        assert trace["proposal_id"] == "gcal_Confirmed_1234567890"

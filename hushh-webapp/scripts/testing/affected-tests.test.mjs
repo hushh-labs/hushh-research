@@ -9,14 +9,14 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildPlan, dynamicImportRisk, executePlan, unitShardMatrix } from "./affected-tests.mjs";
+import { buildPlan, dynamicImportRisk, executePlan, repoWideScanners, unitShardMatrix } from "./affected-tests.mjs";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
 const DELETE_TEST = "__tests__/lib/flows/delete-account.test.ts";
 const DIRECT_TEST = "__tests__/services/agent-chat-client.test.ts";
 
-function buildImportGraphFixture(files, changedPaths, baseFiles) {
+function buildImportGraphFixture(files, changedPaths, baseFiles, extraEnv = {}) {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "hushh-import-graph-"));
   const repo = path.join(tmp, "repo");
   const bin = path.join(tmp, "bin");
@@ -54,6 +54,7 @@ function buildImportGraphFixture(files, changedPaths, baseFiles) {
         CI_VALIDATION_LEVEL: "focused",
         CI_CHANGED_FILES: changedPaths.map((file) => `hushh-webapp/${file}`).join("\n"),
         ...(baseFiles ? { CI_IMPACT_BASE_SHA: "a".repeat(40) } : {}),
+        ...extraEnv,
       },
       repoRoot: repo,
     });
@@ -363,7 +364,7 @@ test("review receipts do not expand a directly changed unit test into diagnostic
   const plan = buildPlan({ env: { CI_VALIDATION_LEVEL: "focused", CI_CHANGED_FILES:
     `hushh-webapp/${DIRECT_TEST}\nhushh-webapp/contracts/ui-review/back/review.json` } });
   assert.equal(plan.effectiveLevel, "focused", plan.fallbackReason);
-  assert.deepEqual(plan.directFiles, [DIRECT_TEST]);
+  assert.deepEqual(plan.directFiles, [...repoWideScanners(REPO_ROOT), DIRECT_TEST].sort());
 });
 
 test("backend-only release still runs its named frontend core", () => {
@@ -379,8 +380,13 @@ test("presentation-only changes retain their browser owner without a full unit s
     "hushh-webapp/components/agent/chat.module.css" } });
   assert.equal(plan.effectiveLevel, "focused");
   let full = 0;
-  assert.equal(executePlan(plan, { runFullSuite() { full += 1; return { status: 1 }; } }), 0);
+  const ran = [];
+  assert.equal(executePlan(plan, {
+    runVitestCommand(args) { ran.push(...args.filter((arg) => arg.includes("__tests__/"))); return { status: 0 }; },
+    runFullSuite() { full += 1; return { status: 1 }; },
+  }), 0);
   assert.equal(full, 0);
+  assert.deepEqual(ran, repoWideScanners(REPO_ROOT));
 });
 
 test("known native and browser harness inputs stay with their other owner", () => {
@@ -432,7 +438,7 @@ test("AST import graph ignores comments and E2E-only dynamic fixtures", () => {
   const changed = "app/register-phone/page.tsx";
   const plan = buildImportGraphFixture({
     "hushh-webapp/app/register-phone/page.tsx": "export const page = true;\n",
-    "hushh-webapp/components/kai/kai-flow.tsx": "// Handle re-import (upload new statement)\nexport {};\n",
+    "hushh-webapp/components/finance/finance-flow.tsx": "// Handle re-import (upload new statement)\nexport {};\n",
     "hushh-webapp/e2e/layout.spec.ts": "export const load = () => import(path.join(root, 'tailwindcss'));\n",
   }, [changed]);
   assert.equal(plan.effectiveLevel, "focused");
@@ -727,10 +733,12 @@ test("dynamic import scanning retains a finite 64 MiB fail-closed limit", () => 
 });
 
 
-test("styling-only changes have no unit execution while runtime modules remain selected", () => {
+test("styling-only changes run only the repo-wide scanners while runtime modules remain selected", () => {
   const style = buildPlan({ env: { CI_VALIDATION_LEVEL: "focused", CI_CHANGED_FILES: "hushh-webapp/app/globals.css" } });
   assert.equal(style.effectiveLevel, "focused");
-  assert.equal(style.noUnitImpact, true);
+  assert.equal(style.noUnitImpact, false);
+  assert.deepEqual(style.relatedFiles, []);
+  assert.deepEqual(style.directFiles, repoWideScanners(REPO_ROOT));
   assert.equal(style.fallbackReason, null);
 });
 
@@ -828,4 +836,108 @@ test("broad focused and release selections shard related and explicit files acro
   for (const core of coreFiles) {
     assert.equal(explicitExecuted.filter((file) => file === core).length, 1);
   }
+});
+
+const DEV_PULL_REQUEST = { CI_UNIT_SELECTION: "dev-pull-request" };
+
+test("every frontend change keeps the repo-wide source scanners", () => {
+  const named = [
+    "__tests__/components/ambient-chrome-tabs.contract.test.ts",
+    "__tests__/components/iconography-motion.contract.test.ts",
+    "__tests__/components/press-ripple.contract.test.tsx",
+    "__tests__/components/shared-sheet-consumers.contract.test.tsx",
+    "__tests__/lib/auth/application-owner-ratchet.contract.test.ts",
+    "__tests__/lib/pkm/reserved-branches.test.ts",
+    "__tests__/services/agent-intro-private-runtime.test.ts",
+    "__tests__/services/cache-hit-rate-contract.test.ts",
+    "__tests__/ui/toast-two-line-ceiling.test.ts",
+    "lib/contacts/__tests__/google-people-server-boundary.test.ts",
+  ];
+  for (const extraEnv of [{}, DEV_PULL_REQUEST]) {
+    for (const file of ["lib/theme/accent.ts", "app/globals.css", DIRECT_TEST]) {
+      const plan = buildPlan({ env: {
+        CI_VALIDATION_LEVEL: "focused", CI_CHANGED_FILES: `hushh-webapp/${file}`, ...extraEnv,
+      } });
+      // A diagnostic plan runs every test, so nothing can drop out of it.
+      if (plan.effectiveLevel === "diagnostic") continue;
+      for (const scanner of named) assert.ok(plan.directFiles.includes(scanner), `${file} dropped ${scanner}`);
+    }
+  }
+});
+
+test("a new test that lists a directory becomes a scanner without registration", () => {
+  const scanner = "__tests__/new-scanner.test.ts";
+  const plan = buildImportGraphFixture({
+    "hushh-webapp/lib/changed.ts": "export const value = 1;\n",
+    [`hushh-webapp/${scanner}`]: "import { readdirSync } from \"node:fs\";\nreaddirSync(\"app\");\n",
+  }, ["lib/changed.ts"], undefined, DEV_PULL_REQUEST);
+  assert.deepEqual(plan.directFiles, [scanner]);
+});
+
+test("only a dev pull request narrows a shared component to its import closure", () => {
+  const changed = { CI_VALIDATION_LEVEL: "focused", CI_CHANGED_FILES: "hushh-webapp/components/app-ui/top-shell-tabs.tsx" };
+  for (const selection of [undefined, "wide", "unexpected"]) {
+    const plan = buildPlan({ env: { ...changed, ...(selection ? { CI_UNIT_SELECTION: selection } : {}) } });
+    assert.equal(plan.fallbackReason, "shared_dependency", selection);
+  }
+  const plan = buildPlan({ env: { ...changed, ...DEV_PULL_REQUEST } });
+  assert.equal(plan.effectiveLevel, "focused", plan.fallbackReason);
+  assert.ok(plan.directFiles.length > repoWideScanners(REPO_ROOT).length);
+  assert.ok(plan.directFiles.length < 400, `${plan.directFiles.length} tests selected`);
+  const release = buildPlan({ env: { ...changed, ...DEV_PULL_REQUEST, CI_VALIDATION_LEVEL: "release" } });
+  assert.equal(release.fallbackReason, "shared_dependency");
+});
+
+test("a dev pull request follows what each test executes, replaces or reads", () => {
+  const test = (name) => `__tests__/${name}.test.ts`;
+  const files = {
+    "hushh-webapp/lib/deep.ts": "export const deep = 1;\n",
+    "hushh-webapp/lib/service.ts": "export { deep } from \"./deep\";\n",
+    "hushh-webapp/lib/lazy.ts": "export const load = () => import(\"./service\");\n",
+    [`hushh-webapp/${test("imports")}`]: "import \"@/lib/service\";\n",
+    [`hushh-webapp/${test("dynamic")}`]: "import \"@/lib/lazy\";\n",
+    [`hushh-webapp/${test("replaced")}`]:
+      "import { vi } from \"vitest\";\nvi.mock(\"@/lib/service\", () => ({}));\nimport \"@/lib/lazy\";\n",
+    [`hushh-webapp/${test("partial")}`]:
+      "import { vi } from \"vitest\";\nvi.mock(\"@/lib/service\", async (original) => ({ ...(await original()) }));\nimport \"@/lib/lazy\";\n",
+    [`hushh-webapp/${test("actual")}`]:
+      "import { vi } from \"vitest\";\nvi.mock(\"@/lib/service\", () => vi.importActual(\"@/lib/service\"));\n",
+    [`hushh-webapp/${test("automatic")}`]:
+      "import { vi } from \"vitest\";\nvi.mock(\"@/lib/service\");\nimport \"@/lib/service\";\n",
+    [`hushh-webapp/${test("reads")}`]:
+      "import { readFileSync } from \"node:fs\";\nimport path from \"node:path\";\nreadFileSync(path.join(\"lib\", \"deep.ts\"));\n",
+    [`hushh-webapp/${test("unrelated")}`]: "export {};\n",
+  };
+  const plan = buildImportGraphFixture(files, ["lib/deep.ts"], undefined, DEV_PULL_REQUEST);
+  assert.equal(plan.effectiveLevel, "focused", plan.fallbackReason);
+  assert.deepEqual(plan.directFiles, ["actual", "automatic", "dynamic", "imports", "partial", "reads"].map(test));
+});
+
+test("a dev pull request still runs everything for global or unowned inputs", () => {
+  const files = {
+    "hushh-webapp/package-lock.json": "{}\n",
+    "hushh-webapp/vitest.config.ts": "export default {};\n",
+    "hushh-webapp/__tests__/setup.ts": "export {};\n",
+    "hushh-webapp/lib/unread.json": "{}\n",
+    "hushh-webapp/unknown.config.ts": "export {};\n",
+    "hushh-webapp/public/picture.png": "",
+    "hushh-webapp/components/look/look.module.css": "",
+    "hushh-webapp/app/look/page.voice-action-contract.json": "{}\n",
+    "hushh-webapp/__tests__/named.test.ts":
+      "import { readFileSync } from \"node:fs\";\nreadFileSync(\"public/named.json\");\n",
+    "hushh-webapp/public/named.json": "{}\n",
+  };
+  const select = (file) => buildImportGraphFixture(files, [file], undefined, DEV_PULL_REQUEST);
+  for (const file of ["package-lock.json", "vitest.config.ts", "__tests__/setup.ts"]) {
+    assert.equal(select(file).fallbackReason, "global_test_input", file);
+  }
+  for (const file of ["lib/unread.json", "unknown.config.ts"]) {
+    assert.equal(select(file).fallbackReason, "unowned_changed_file", file);
+    assert.equal(select(file).fallbackFile, file);
+  }
+  assert.equal(select("lib/absent.ts").fallbackReason, "missing_changed_source");
+  for (const file of ["public/picture.png", "components/look/look.module.css", "app/look/page.voice-action-contract.json"]) {
+    assert.equal(select(file).noUnitImpact, true, file);
+  }
+  assert.deepEqual(select("public/named.json").directFiles, ["__tests__/named.test.ts"]);
 });

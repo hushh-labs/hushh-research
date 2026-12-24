@@ -109,6 +109,21 @@ describe("unified single-click paid owner approval", () => {
     expect(buildConsentExportForScope).not.toHaveBeenCalled();
     expect(mocks.approvePendingConsent).not.toHaveBeenCalled();
   });
+  it("offers no link while a grouped or single Allow waits for payment", async () => {
+    mocks.commerceAccount.mockResolvedValue({ enabled: true });
+    mocks.scopeRequest.mockResolvedValue({ role: "owner", tariff: { price_cents: 1 }, duration_seconds: 86400 });
+    mocks.approveInactive.mockResolvedValue({ status: "approved_awaiting_payment" });
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+    const paid = (id: string) => ({ ...consent(id), scope: "attr.travel.plans", durationHours: 24, metadata: { scope_handle: "exact-handle" } });
+    await act(async () => result.current.handleApproveBundle([paid("paid-grouped")], { bundleId: "bundle-paid" }));
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Approved. Waiting for payment before sharing.",
+      { id: "bundle-paid", duration: 3000 },
+    );
+    await act(async () => result.current.handleApprove(paid("paid-single")));
+    const [promise, options] = mocks.toastPromise.mock.calls.at(-1)!;
+    expect(options.success(await promise)).not.toHaveProperty("action");
+  });
   it("encrypts and activates a funded paid request in the same single Allow click", async () => {
     mocks.commerceAccount.mockResolvedValue({ enabled: true });
     mocks.scopeRequest

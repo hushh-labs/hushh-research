@@ -3,7 +3,7 @@
 import { AppStreamEventList } from "@/components/app-ui/stream-progress-panel";
 import { accountDeletionSteps, formatCountdown, type AccountDeletionStep } from "@/lib/auth/account-deletion-progress";
 import type { AccountRegistrationRecovery } from "@/lib/auth/account-registration";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { cn } from "@/lib/utils";
 

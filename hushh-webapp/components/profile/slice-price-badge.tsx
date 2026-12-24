@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useState } from "react";
 
-import { Button } from "@/lib/morphy-ux/morphy";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/morphy";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import {
   categoryFromSensitivity,
   formatCents,

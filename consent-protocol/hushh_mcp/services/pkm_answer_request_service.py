@@ -44,6 +44,7 @@ from hushh_mcp.services.answer_composition_receipt import (
     CompositionReceiptError,
     verify_composition_receipt,
 )
+from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.external_connector_lifecycle_store import (
     ExternalConnectorLifecycleStore,
 )
@@ -309,6 +310,12 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         ]
 
     # ------------------------------------------------------------------ gate
+
+    @staticmethod
+    def _require_unexpired(row: dict[str, Any]) -> None:
+        """An unanswered request ends at its expiry for both people, not only on screen."""
+        if row["past_expiry"]:
+            raise AnswerRequestError("request_expired")
 
     @staticmethod
     def _require_active_connection(connection, owner_user_id: str, requester_user_id: str) -> None:
@@ -713,7 +720,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             row = self._row(
                 connection,
                 """SELECT request_id, owner_user_id, requester_user_id, question, status,
-                          format_preference, offered_amount_cents, agreed_amount_cents,
+                          (expires_at <= clock_timestamp()) AS past_expiry, format_preference, offered_amount_cents, agreed_amount_cents,
                           negotiation_state, negotiation_round, owner_steering_prompt
                    FROM pkm_answer_requests
                    WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
@@ -723,6 +730,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("request_unavailable")
             if row["status"] != "awaiting_owner_engagement":
                 raise AnswerRequestError("request_not_engageable")
+            self._require_unexpired(row)
             self._require_active_connection(connection, owner_user_id, row["requester_user_id"])
             recipient_key = self._row(
                 connection,
@@ -870,7 +878,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             row = self._row(
                 connection,
                 """SELECT request_id, owner_user_id, requester_user_id, question, status,
-                          escrow_id
+                          (expires_at <= clock_timestamp()) AS past_expiry, escrow_id
                    FROM pkm_answer_requests
                    WHERE request_id = :request AND owner_user_id = :owner FOR UPDATE""",
                 {"request": request_id, "owner": owner_user_id},
@@ -879,6 +887,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("request_unavailable")
             if row["status"] not in NEGOTIABLE_STATUSES:
                 raise AnswerRequestError("request_not_approvable")
+            self._require_unexpired(row)
             self._require_active_connection(connection, owner_user_id, row["requester_user_id"])
 
             recipient = self._row(
@@ -1085,7 +1094,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             row = self._row(
                 connection,
-                """SELECT request_id, owner_user_id, requester_user_id, status,
+                """SELECT request_id, owner_user_id, requester_user_id, status, (expires_at <= clock_timestamp()) AS past_expiry,
                           negotiation_state, negotiation_round, negotiation_history
                    FROM pkm_answer_requests
                    WHERE request_id = :request
@@ -1097,6 +1106,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("request_unavailable")
             if row["status"] not in NEGOTIABLE_STATUSES:
                 raise AnswerRequestError("request_not_negotiable")
+            self._require_unexpired(row)
             self._require_active_connection(
                 connection, row["owner_user_id"], row["requester_user_id"]
             )
@@ -1195,7 +1205,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             row = self._row(
                 connection,
-                """SELECT request_id, owner_user_id, requester_user_id, status,
+                """SELECT request_id, owner_user_id, requester_user_id, status, (expires_at <= clock_timestamp()) AS past_expiry,
                           offered_amount_cents, agreed_amount_cents,
                           negotiation_state, negotiation_round, negotiation_history
                    FROM pkm_answer_requests
@@ -1208,6 +1218,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("request_unavailable")
             if row["status"] not in NEGOTIABLE_STATUSES:
                 raise AnswerRequestError("request_not_negotiable")
+            self._require_unexpired(row)
             self._require_active_connection(
                 connection, row["owner_user_id"], row["requester_user_id"]
             )
@@ -1587,12 +1598,13 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def retry(connection):
             row = self._row(
                 connection,
-                """SELECT * FROM pkm_answer_requests
+                """SELECT *, (expires_at <= clock_timestamp()) AS past_expiry FROM pkm_answer_requests
                 WHERE request_id=:request AND owner_user_id=:owner FOR UPDATE""",
                 {"request": request_id, "owner": owner_user_id},
             )
             if row is None or row["status"] != "awaiting_owner" or row["amount_cents"] is not None:
                 raise AnswerRequestError("request_not_resolvable")
+            self._require_unexpired(row)
             self._require_active_connection(connection, owner_user_id, row["requester_user_id"])
             connection.execute(
                 text("""UPDATE pkm_answer_requests SET status='pending_resolution',
@@ -1764,6 +1776,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                        FROM pkm_answer_requests
                        WHERE owner_user_id = :owner
                          AND status IN ('awaiting_owner_engagement', 'awaiting_owner', 'pending_resolution')
+                         AND expires_at > clock_timestamp()
                        ORDER BY created_at"""
                     ),
                     {"owner": owner_user_id},
@@ -1961,7 +1974,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         def write(connection):
             request = self._row(
                 connection,
-                """SELECT * FROM pkm_answer_requests
+                """SELECT *, (expires_at <= clock_timestamp()) AS past_expiry FROM pkm_answer_requests
                    WHERE request_id = :request FOR UPDATE""",
                 {"request": request_id},
             )
@@ -1969,6 +1982,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("request_unavailable")
             if request["status"] != "awaiting_owner" or request["resolution_mode"] != "agent":
                 raise AnswerRequestError("request_not_approvable")
+            self._require_unexpired(request)
             self._require_active_connection(connection, owner_user_id, request["requester_user_id"])
 
             offered = {
@@ -2041,10 +2055,24 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             )
             if row is None:
                 raise AnswerRequestError("request_unavailable")
+            presentation = answer_request_presentation(row, user_id, request_id=request_id)
+            effective_status = presentation["requestStatus"]
+            expires_at = row.get("expires_at")
+            owner_display_name = presentation["ownerDisplayName"]
+            requester_display_name = presentation["requesterDisplayName"]
             result = {
                 "role": "owner" if row["owner_user_id"] == user_id else "requester",
-                "requestStatus": row["status"],
+                "requestStatus": effective_status,
                 "question": row["question"],
+                "createdAt": row["created_at"].isoformat() if row.get("created_at") else None,
+                "expiresAt": expires_at.isoformat() if expires_at else None,
+                "answeredAt": row["answered_at"].isoformat() if row.get("answered_at") else None,
+                "cancelledAt": (
+                    row["cancelled_at"].isoformat() if row.get("cancelled_at") else None
+                ),
+                "declinedAt": row["declined_at"].isoformat() if row.get("declined_at") else None,
+                "ownerDisplayName": owner_display_name,
+                "requesterDisplayName": requester_display_name,
                 "engagementMode": row.get("engagement_mode") or "immediate",
                 "formatPreference": row.get("format_preference") or "either",
                 "remindMonthly": bool(row.get("remind_monthly")),
@@ -2333,10 +2361,17 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                            LEFT JOIN actor_identity_cache i ON i.user_id = r.requester_user_id
                            WHERE r.owner_user_id = :owner
                              AND r.status = ANY(:statuses)
+                             AND (r.expires_at > clock_timestamp()
+                                  OR r.status <> ALL(:expirable))
                            ORDER BY COALESCE(r.answered_at, r.updated_at, r.created_at) DESC
                            LIMIT :limit"""
                     ),
-                    {"owner": owner_user_id, "statuses": list(allowed), "limit": safe_limit},
+                    {
+                        "owner": owner_user_id,
+                        "statuses": list(allowed),
+                        "expirable": sorted(NEGOTIABLE_STATUSES),
+                        "limit": safe_limit,
+                    },
                 )
                 .mappings()
                 .all()
@@ -2807,22 +2842,31 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("answer_already_delivered")
             if request["status"] in TERMINAL_STATUSES:
                 raise AnswerRequestError("request_not_cancellable")
-            connection.execute(
-                text(
-                    """UPDATE pkm_answer_requests
+            updated = (
+                connection.execute(
+                    text(
+                        """UPDATE pkm_answer_requests
                        SET status = 'cancelled', cancelled_at = clock_timestamp(),
                            updated_at = clock_timestamp()
-                       WHERE request_id = :request"""
-                ),
-                {"request": request_id},
+                       WHERE request_id = :request
+                       RETURNING cancelled_at"""
+                    ),
+                    {"request": request_id},
+                )
+                .mappings()
+                .first()
             )
             if request.get("escrow_id") is not None:
                 refund_escrow(connection, request_id=request_id)
             file_refund(connection, request_id, "requester_cancelled")
-            return request["status"]
+            return updated["cancelled_at"] if updated else None
 
-        await self._transaction(write)
-        return {"cancelled": True}
+        cancelled_at = await self._transaction(write)
+        return {
+            "cancelled": True,
+            "requestStatus": "cancelled",
+            "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,
+        }
 
     async def expire_overdue(self, *, limit: int = 20) -> dict[str, Any]:
         """Timeout sweep: a paid answer past its deadline refunds in full.

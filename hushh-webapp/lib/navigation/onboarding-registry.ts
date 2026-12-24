@@ -120,7 +120,7 @@ const ONE: OnboardingDefinition = {
  */
 const KAI: OnboardingDefinition = {
   id: "kai",
-  label: "Kai investor profile",
+  label: "Finance investor profile",
   tier: "sub",
   parent: "one",
   route: ROUTES.ONE_SETUP_FINANCE,

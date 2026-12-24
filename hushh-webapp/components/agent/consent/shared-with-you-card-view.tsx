@@ -23,8 +23,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/toast-utils";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/toast-utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { cn } from "@/lib/utils";
 import { AccessEndedNotice } from "./access-ended-notice";

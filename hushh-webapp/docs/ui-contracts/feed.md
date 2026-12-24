@@ -124,7 +124,7 @@ pointer cancel do not remove/keep. Source: [history row](../../components/feed/f
 Each row's sibling controls lock synchronously while one action runs. The
 active action shows a spinner; unexpected failure says **That didn't go
 through. Try again.** Actions marked for confirmation require a first tap
-**Sure?** and a second tap within 3.5 seconds. Ordinary consent **Don't allow**
+**Sure?** and a second tap within 3.5 seconds. Ordinary consent **Decline**
 instead uses its separate delayed-denial Undo flow.
 
 A row with inline actions navigates independently only when it explicitly
@@ -148,7 +148,7 @@ owns their guards and handlers.
 
 | Row / guard | CTA | Destination or explicit operation |
 | --- | --- | --- |
-| Complete ordinary owner consent bundle | Desktop Details / Don't allow / Allow; phone Review | Review/Details opens selected pending Consent Center with request/bundle and Feed origin. Desktop Allow invokes shared encrypted-export approval. Don't allow uses delayed denial with Undo. |
+| Complete ordinary owner consent bundle | Desktop Details / Decline / Allow; phone Review | Review/Details opens selected pending Consent Center with request/bundle and Feed origin. Desktop Allow invokes shared encrypted-export approval. Decline uses delayed denial with Undo. |
 | Incomplete bundle | Desktop Details; phone Review | Says Still arriving. Open Details to review it; no inline grant. |
 | Incoming document prerequisites | Connect Google Drive / Link payouts / Set price | Ordered Drive, payouts, price. Drive opens Profile Connectors over Feed; payout/price route carries Feed origin. |
 | Payments unavailable | Inspectable row only | Selected pending Consent Center; no manufactured Pay action. |
@@ -187,7 +187,7 @@ duplicate decision. Stale/negative reads never authorize action. Sources:
 
 Missing vault key opens the existing **Unlock to allow** / **Unlock to
 decline** dialog with vault creation disabled. Cancel resolves the pending
-decision without sending; success resumes that exact decision. **Don't allow**
+decision without sending; success resumes that exact decision. **Decline**
 unlocks first, hides the row and offers five-second Undo. Denial commits when
 that window closes **or immediately on unmount/pagehide**; Undo before dispatch
 makes no deny request. Undo or denial failure restores the row. Allow settles
@@ -260,14 +260,14 @@ or mobile downward drag returns to Feed without changing access.
 | State / CTA | Current behavior |
 | --- | --- |
 | Loading files / No files yet | Initial loading or valid empty list. |
-| Unlock One to see these files | Locked explanation, with no local unlock CTA. |
+| Unlock your vault to see these files | Locked explanation, with no local unlock CTA. |
 | Couldn't load files · Retry | Repeats owner-bound list read. |
 | File status | Shared, Kept, Already had access, Removing access, Access removed, Couldn't remove access. Only server-removable Shared rows offer removal. |
 | Load more / Loading | Cursor paging; failure preserves rows and reports Couldn't load more files. Try again. |
 | Tap / keyboard / hold / context menu | Opens **Remove access?**, file name, **Keep**, **Remove access**. |
 | Swipe left | Queues access removal directly; swipe right keeps. Gesture geometry/edge exclusion matches history. |
 | Keep | Per-device request-bound kept-file set, at most 500 references; no server permission change. |
-| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock One to remove access. |
+| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock your vault to remove access. |
 | Undo | Toast and row offer Undo while server permits it; five-second window when returned as undoable. Restore failure says access is being removed and retires Undo. |
 | Remove failure | Restores previous status/removability; Couldn't remove access. Try again. |
 
@@ -385,7 +385,7 @@ only the Needs you section. [Fonts](./typography.md) resolves the cascade.
 
 Sources: [metadata](../../components/feed/feed-row-metadata.tsx),
 [row](../../components/feed/feed-row.tsx), [actions](../../components/feed/feed-actionable-row.tsx),
-[task surfaces](../../lib/morphy-ux/ui/task-surfaces.module.css),
+[task surfaces](../../packages/morphy/src/ui/task-surfaces.module.css),
 [shared surface](../../components/app-ui/settings-ui.tsx),
 [AlertDialog](../../components/ui/alert-dialog.tsx), [layers](../../app/globals.css).
 
@@ -457,7 +457,7 @@ Backend: [feed](../../../consent-protocol/api/routes/one/feed.py),
 [consent](../../../consent-protocol/api/routes/consent.py),
 [Location](../../../consent-protocol/api/routes/one/location.py),
 [Calendar](../../../consent-protocol/api/routes/one/calendar.py),
-[Gmail](../../../consent-protocol/api/routes/kai/gmail.py).
+[Gmail](../../../consent-protocol/api/routes/finance/gmail.py).
 
 ## Every mutation, negative branch, and Undo wire
 
@@ -476,7 +476,7 @@ describe its product effect.
 | Confirm clear | POST `/api/one/feed/clear`,F,`{up_to_id}` | `{status}`; server watermark before page reset. First tap only local five-second arm; no current/future pending work deleted. |
 | Clear ended SMS | POST `/api/one/feed/sos-cards/clear`,V,`{grant_ids:[]}` | `{cleared_grant_ids}`; excludes live. Failure/lock/older backend uses owner-local fallback then later migration. |
 | Ordinary Allow | POST `/api/consent/pending/approve`,V | `{userId,requestId,encryptedData,encryptedIv,encryptedTag,wrappedExportKey?,wrappedKeyIv?,wrappedKeyTag?,senderPublicKey?,wrappingAlg?,connectorKeyId?,sourceContentRevision?,sourceManifestRevision?,durationHours?,exportEnvelope?}`; encrypted on-device, no plaintext key. Native HushhConsent.approve equivalent. |
-| Ordinary Don't allow | Deferred POST `/api/consent/pending/deny`,V,`{userId,requestId}` | Dedicated Next proxy turns fields into backend query.5-second Undo before dispatch sends nothing. Unmount/pagehide flushes; failure restores. Native bridge equivalent. |
+| Ordinary Decline | Deferred POST `/api/consent/pending/deny`,V,`{userId,requestId}` | Dedicated Next proxy turns fields into backend query.5-second Undo before dispatch sends nothing. Unmount/pagehide flushes; failure restores. Native bridge equivalent. |
 | Document Deny | POST `D/decline`,V,`{revision}` | Revision/current authority enforced; row settles on success, errors refresh. |
 | Document final Allow | POST `D/allow`,V,`{revision,confirmed:true,amountCents?}` | Omit amount for free; response `{requestId,status,revision}`. Opening Allow only reads review. |
 | Trusted price final Save | POST `D/price`,V,`{revision,amountCents,confirmed:true}` | Same response; sets price only. Cancel idle sheet no mutation, busy dismissal refused. |
@@ -540,7 +540,7 @@ Source: [page](../../components/feed/feed-page.tsx),
 | History outcome | `Removed from Feed`; `Undo`; `Couldn't confirm removal. Try again.`; `Couldn't remove this item. Try again.`; `This item can no longer be restored.`; `Couldn't restore this item. Try again.`; `Kept in Feed` |
 | Clear | `Clear Feed`; `Confirm clear`; `Clearing…`; `Feed cleared`; `Couldn't clear your feed.` |
 | Armed action | `Sure?`; `That didn't go through. Try again.`; accessible `{action} (tap again to confirm)` / `Confirm {action}` |
-| Consent | Authored headline; reason or `Waiting for your answer`; incomplete `Still arriving. Open Details to review it.`; desktop `Details`, `Don't allow`, `Allow`; phone `Review` |
+| Consent | Authored headline; reason or `Waiting for your answer`; incomplete `Still arriving. Open Details to review it.`; desktop `Details`, `Decline`, `Allow`; phone `Review` |
 | Consent description | `Invitation waiting for your approval.`; first available additional-access summary/scope description/reason/scope, else `A new consent request needs your review.` |
 | Document prerequisites | `Requested a document`; `Connect Google Drive`; `Link payouts`; `Set price`; `Payments unavailable` |
 | Pending overflow | `View all pending requests`; `{N} more pending request is waiting in Consent Center.` / plural `requests are waiting` |
@@ -631,9 +631,9 @@ Sources: [price sheet](../../components/consent/document-request-price-sheet.tsx
 | Bank descriptions | `Bank status unavailable`; `Update your bank`; `Bank needed`; `Bank check unavailable`; `Verification needed`; `{masked bank} · Default for deposits`; `Test payouts`; `US payouts`; `Finish setup to receive payouts.` |
 | Bank failures | `Couldn't check your bank. Try again.`; `Couldn't open bank setup. Try again.`; `Bank setup is unavailable. Hussh needs to turn on payouts.`; `Your payout account needs support.` |
 | Files heading/hint | `One sent {N} file` / `One sent {N} files`, optional ` to {recipient}`; `Swipe left to remove access. Swipe right to keep.` |
-| Files list | `Loading files`; `Unlock One to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
+| Files list | `Loading files`; `Unlock your vault to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
 | File statuses | `Shared`; `Kept`; `Already had access`; `Removing access`; `Access removed`; `Couldn't remove access` |
-| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock One to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
+| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock your vault to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
 | Files accessibility | `Tap for options. Swipe left to remove access, swipe right to keep.`; `Undo removing access to {filename}`; `Close detail panel`; phone `Drag down to close` |
 
 Price purpose appears in quotation marks. Price sheet hides X; idle Cancel/

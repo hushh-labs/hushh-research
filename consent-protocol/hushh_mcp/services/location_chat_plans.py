@@ -6,8 +6,10 @@ import hashlib
 import json
 import math
 import os
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Any, Literal, cast, get_args
 from uuid import UUID
 
@@ -82,10 +84,15 @@ def _not_found(message: str = "Location plan was not found.") -> OneLocationAgen
     return OneLocationAgentError("LOCATION_CHAT_PLAN_NOT_FOUND", message, status_code=404)
 
 
-def _peer_unavailable() -> OneLocationAgentError:
+def _peer_unavailable(*, for_circle: bool = False) -> OneLocationAgentError:
+    message = (
+        "This Circle isn’t available for this location action. Choose another Circle or pick individual connections instead."
+        if for_circle
+        else "This person is unavailable for this location action."
+    )
     return OneLocationAgentError(
         "LOCATION_RECIPIENT_NOT_CONNECTED",
-        "This person is unavailable for this location action.",
+        message,
         status_code=403,
     )
 
@@ -161,7 +168,11 @@ class LocationChatPlanService:
                  ELSE 'live'
                END
                AS lane
-            ) kind ON ((:allow_pin AND kind.lane = 'pin') OR (:allow_live AND kind.lane = 'live'))
+            ) kind ON (
+                (:allow_pin AND kind.lane = 'pin')
+                OR (:allow_live AND kind.lane = 'live')
+                OR (:allow_sos AND kind.lane = 'sos')
+            )
             WHERE (
                     (:outgoing AND owner_user_id = :user_id
                         AND (CAST(:person_id AS TEXT) IS NULL OR recipient_user_id = :person_id))
@@ -176,8 +187,9 @@ class LocationChatPlanService:
             """
             + (" FOR UPDATE OF g" if lock else ""),  # nosec B608 - static lock clause
             {
-                "allow_pin": lane in {"pin", "either"},
-                "allow_live": lane in {"live", "either"},
+                "allow_pin": lane in {"pin", "either", "any"},
+                "allow_live": lane in {"live", "either", "any"},
+                "allow_sos": lane == "any",
                 "outgoing": outgoing,
                 "user_id": user_id,
                 "person_id": person_user_id,
@@ -245,16 +257,18 @@ class LocationChatPlanService:
             return None, None, None
         if share_mode == "static_pin":
             return _DEFAULT_PIN_HOURS, "timed", now + timedelta(hours=_DEFAULT_PIN_HOURS)
-        if ends_at is not None:
+        if ends_at is not None and not (duration_hours is not None and starts_at is None):
             if starts_at is not None and circle_id:
                 if ends_at <= starts_at:
                     raise _invalid("End time must be after the trip start time.")
-                span_hours = round((ends_at - starts_at).total_seconds() / 3600.0, 2)
+                span_hours = (ends_at - starts_at).total_seconds() / 3600.0
+                if action != "share_live" and span_hours > MAX_LOCATION_SHARE_HOURS:
+                    raise _invalid("Choose a duration of 24 hours or less for this action.")
                 if span_hours < 0.25 or span_hours > MAX_SCHEDULED_TRIP_SHARE_HOURS:
                     raise _invalid(
                         f"Scheduled Circle trip shares must be between 15 minutes and {MAX_SCHEDULED_TRIP_SHARE_DAYS} days."
                     )
-                return span_hours, "timed", ends_at
+                return round(span_hours, 2), "timed", ends_at
             max_fixed = (
                 MAX_TASK_BOUND_SHARE_HOURS
                 if share_mode == "task_bound"
@@ -290,7 +304,9 @@ class LocationChatPlanService:
         )
         max_trip = (
             MAX_SCHEDULED_TRIP_SHARE_HOURS
-            if circle_id and (starts_at is not None or (duration_hours or 0) > 24.0)
+            if action == "share_live"
+            and circle_id
+            and (starts_at is not None or (duration_hours or 0) > MAX_LOCATION_SHARE_HOURS)
             else None
         )
         duration_anchor = starts_at if (starts_at is not None and starts_at > now) else now
@@ -358,11 +374,31 @@ class LocationChatPlanService:
                 resolved_precision = normalize_grant_precision(precision)
             except ValueError as exc:
                 raise _invalid(str(exc)) from exc
-        parsed_starts_at: datetime | None = (
-            _parse_datetime(starts_at, field_name="startsAt") if starts_at else None
+
+        def _parse_aware_chat_datetime(value: str | None, *, field_name: str) -> datetime | None:
+            if not value:
+                return None
+            raw = str(value).strip()
+            if not raw:
+                return None
+            check_raw = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
+            try:
+                probe = datetime.fromisoformat(check_raw)
+            except ValueError as exc:
+                raise _invalid(f"{field_name} must be an ISO-8601 timestamp.") from exc
+            if probe.tzinfo is None:
+                raise _invalid(
+                    f"{field_name} must include a timezone offset (for example Z or +05:30)."
+                )
+            return _parse_datetime(raw, field_name=field_name)
+
+        parsed_starts_at: datetime | None = _parse_aware_chat_datetime(
+            starts_at, field_name="startsAt"
         )
         parsed_ends_at: datetime | None = (
-            _parse_datetime(ends_at, field_name="endsAt") if ends_at else None
+            None
+            if (duration_hours is not None and starts_at is None)
+            else _parse_aware_chat_datetime(ends_at, field_name="endsAt")
         )
         if (parsed_starts_at or parsed_ends_at) and action not in _DURATION_ACTIONS:
             raise _invalid("This location action does not accept start or end times.")
@@ -499,9 +535,7 @@ class LocationChatPlanService:
                     person_user_id=person_user_id,
                     grant_id=grant_id,
                     outgoing=action in _OWNER_GRANT_ACTIONS,
-                    lane="either"
-                    if action == "view" or (action == "stop" and grant_id)
-                    else "live",
+                    lane="any" if action == "stop" else ("either" if action == "view" else "live"),
                 )
                 if not grant:
                     raise _not_found("Active location share was not found.")
@@ -543,7 +577,7 @@ class LocationChatPlanService:
                         source_circle_id=circle_id,
                     )
                     if not eligible and (circle_id or action != "ask_extension"):
-                        raise _peer_unavailable()
+                        raise _peer_unavailable(for_circle=bool(circle_id))
                     circle_id = source
             if not circle_id and request:
                 binding = (_loads_json(request.get("metadata")) or {}).get(
@@ -554,6 +588,14 @@ class LocationChatPlanService:
             if not circle_id and grant and action in {"approve", "ask_extension"}:
                 circle_id = str(grant.get("source_circle_id") or "") or None
 
+            trip_support = cache(self.location._extended_trips_supported)
+            if action == "share_live" and circle_id:
+                self.location.require_circle_trip_duration(
+                    duration_hours,
+                    starts_at=parsed_starts_at,
+                    ends_at=parsed_ends_at,
+                    supported=trip_support,
+                )
             hours, mode, next_expiry = self._duration(
                 action=action,
                 duration_hours=duration_hours,
@@ -630,7 +672,7 @@ class LocationChatPlanService:
             )
             if row is None:
                 raise RuntimeError("Location plan insert returned no row.")
-            return self._project(row)
+            return self._project(row, trip_support=trip_support)
 
     def _read(self, user_id: str, plan_id: str, *, lock: bool = False) -> dict[str, Any]:
         row = self.location._execute_one(
@@ -650,11 +692,28 @@ class LocationChatPlanService:
             )
         return row
 
-    def _project(self, row: dict[str, Any]) -> dict[str, Any]:
+    def _check_pending_trip(
+        self, terms: dict[str, Any], supported: Callable[[], bool] | None = None
+    ) -> None:
+        if terms.get("circleId"):
+            self.location.require_circle_trip_duration(
+                terms["durationHours"],
+                starts_at=_parse_datetime(terms["startsAt"], field_name="startsAt")
+                if terms.get("startsAt")
+                else None,
+                ends_at=_reviewed_expiry(terms),
+                supported=supported,
+            )
+
+    def _project(
+        self, row: dict[str, Any], *, trip_support: Callable[[], bool] | None = None
+    ) -> dict[str, Any]:
         terms = _loads_json(row["terms"])
         receipt = _loads_json(row["receipt"])
         if receipt is None:
             _require_current_action(row["action"])
+            if row["action"] == "share_live":
+                self._check_pending_trip(terms, trip_support)
         response = {
             "planId": str(row["id"]),
             "originId": str(row["origin_id"]) if row["origin_id"] else None,
@@ -733,13 +792,18 @@ class LocationChatPlanService:
             },
         )
         plans = []
+        # One lazy catalog read per page, never reused across requests.
+        trip_support = cache(self.location._extended_trips_supported)
         for row in rows[:100]:
             try:
-                plans.append(self._project(row))
+                plans.append(self._project(row, trip_support=trip_support))
             except OneLocationAgentError as exc:
-                if exc.code != "LOCATION_RECIPIENT_UNAVAILABLE":
+                if exc.code not in {
+                    "LOCATION_RECIPIENT_UNAVAILABLE",
+                    "LOCATION_CIRCLE_TRIP_UNAVAILABLE",
+                }:
                     raise
-                # Rotation invalidates this pending review, not sibling receipts.
+                # A stale pending review must not hide completed sibling receipts.
         return {"plans": plans, "nextCursor": str(rows[99]["id"]) if len(rows) > 100 else None}
 
     def purge_expired_reviews(self) -> int:
@@ -778,6 +842,8 @@ class LocationChatPlanService:
             if row["receipt"] is not None:
                 return self._project(row)
             terms = _loads_json(row["terms"])
+            if action == "share_live":
+                self._check_pending_trip(terms)
             starts_at_raw = terms.get("startsAt")
             starts_at_dt = (
                 _parse_datetime(starts_at_raw, field_name="startsAt") if starts_at_raw else None
@@ -848,7 +914,9 @@ class LocationChatPlanService:
                         person_user_id=person,
                         outgoing=grant_direction_out,
                         grant_id=terms["grantId"] if action in _GRANT_ACTIONS else None,
-                        lane="either" if action in {"view", "stop"} else "live",
+                        lane="any"
+                        if action == "stop"
+                        else ("either" if action == "view" else "live"),
                         lock=action != "view",
                     )
                     if action in {"view", "stop"}:
@@ -968,7 +1036,11 @@ class LocationChatPlanService:
                 _reviewed_grant=grant or {},
                 _reviewed_circle_id=terms["circleId"],
             )
-            return {"requestId": request["id"], "grantId": request.get("extendsGrantId")}
+            return {
+                "requestId": request["id"],
+                "grantId": request.get("extendsGrantId"),
+                "expiresAt": request.get("expiresAt"),
+            }
         if action == "view":
             # The normal recipient route enforces key/expiry again and supplies
             # ciphertext only when the user opens the pinned Location target.

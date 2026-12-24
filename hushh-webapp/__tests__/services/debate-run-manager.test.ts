@@ -19,7 +19,7 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
-vi.mock("@/lib/streaming/kai-stream-client", () => ({
+vi.mock("@/lib/streaming/finance-stream-client", () => ({
   consumeCanonicalKaiStream: (...args: unknown[]) =>
     apiMocks.consumeCanonicalKaiStream(...args),
 }));
@@ -30,7 +30,7 @@ vi.mock("@/lib/services/app-background-task-service", () => ({
   },
 }));
 
-vi.mock("@/lib/services/kai-history-service", () => ({
+vi.mock("@/lib/services/finance-history-service", () => ({
   KaiHistoryService: {
     saveAnalysis: vi.fn(async () => true),
   },

@@ -34,7 +34,7 @@ from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
 def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
     """Keep memory, identity, persona and response style distinct in the assembled prompt."""
     static_instruction = agent_tree.ONE_IDENTITY_INSTRUCTION
-    for doc_id in ("memory.md", "identity.md", "soul.md", "style.md"):
+    for doc_id in ("memory.md", "identity.md", "soul.md"):
         assert doc_id in static_instruction, f"Missing {doc_id} in static identity instruction"
     assert "never conflate soul.md with memory.md" in static_instruction
 
@@ -115,9 +115,43 @@ def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
             assert decl["name"] == wiki_tool
             assert "untrusted" in decl["description"].lower() or wiki_tool == "trace_claim"
 
-        # 4. Zero em/en dashes in authored/composed Core Files rules.
+        # 4. Zero em/en dashes in authored/composed Core Files rules, and auto-memory default-ON truth.
         assert "\u2014" not in agent_tree.CORE_FILES_GROUNDING_RULE
         assert "\u2013" not in agent_tree.CORE_FILES_GROUNDING_RULE
+        assert "Auto-memory capture is on by default" in runtime_instruction
+        assert (
+            "Never claim memory.md or Personal Wiki updates only when manually asked"
+            in runtime_instruction
+        )
+
+        # 5. Fresh account with empty pkm_context still receives CORE_FILES_GROUNDING_RULE in typed chat.
+        fresh_instruction = agent_tree._one_runtime_instruction(
+            SimpleNamespace(
+                state={STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "u_fresh"}
+            )
+        )
+        assert "CORE FILES AND PERSONAL WIKI:" in fresh_instruction
+        assert "Auto-memory capture is on by default" in fresh_instruction
+
+        from hushh_mcp.one_adk.core_files_tools import _default_core_file_markdown
+
+        default_mem = _default_core_file_markdown("memory.md", style={}, timezone_name="UTC")
+        assert "Automatic memory capture is on by default" in default_mem
+
+        default_soul = _default_core_file_markdown("soul.md", style={}, timezone_name="UTC")
+        default_style = _default_core_file_markdown("style.md", style={}, timezone_name="UTC")
+        for doc in (default_soul, default_style):
+            assert "executive synthesis" in doc
+            assert "governing principles" in doc
+            assert "override" in doc.lower()
+            assert "\u2014" not in doc and "\u2013" not in doc
+        custom_style = _default_core_file_markdown(
+            "style.md",
+            style={"tone": "executive", "owner_style_note": "Keep briefs under 5 bullets."},
+            timezone_name="UTC",
+        )
+        assert "Keep briefs under 5 bullets." in custom_style
+        assert "- Tone: Executive" in custom_style
     finally:
         consume_request_secret(pkm_ref)
         consume_request_secret(style_ref)

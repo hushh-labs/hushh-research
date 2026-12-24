@@ -129,19 +129,34 @@ def _assert_status_gate(workflow: str) -> None:
         'if [ "${{ needs[\'preflight-gate\'].outputs.frontend }}" = "true" ] && [ "$WEB_FULL_SUITE" != "success" ]; then'
         in gate
     )
+    # Database shards are required with backend unless a pull request to dev
+    # explicitly deferred them to the merge queue (database=false).
     assert (
-        'if [ "${{ needs[\'preflight-gate\'].outputs.backend }}" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
+        'if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then\n'
+        "            DATABASE_REQUIRED=true"
         in gate
     )
-    for var in (
-        "PROTOCOL_TWO",
-        "PROTOCOL_THREE",
-        "PROTOCOL_DATABASE_TWO",
-        "PROTOCOL_DATABASE_THREE",
-        "PROTOCOL_DATABASE_FOUR",
-    ):
+    assert (
+        'if [ "$DATABASE_REQUIRED" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
+        in gate
+    )
+    # Only an affected-tests run drops the extra shards; its own refusals are
+    # covered by consent-protocol/tests/test_ci_status_gate_fails_closed.py.
+    assert (
+        'PROTOCOL_SHARDS_REQUIRED="$BACKEND_SELECTED"\n'
+        '          DATABASE_SHARDS_REQUIRED="$DATABASE_REQUIRED"\n'
+        '          if [ "$BACKEND_TESTS" = "affected" ]; then\n'
+        in gate
+    )
+    assert gate.count("_SHARDS_REQUIRED=") == 4
+    for var in ("PROTOCOL_TWO", "PROTOCOL_THREE"):
         assert (
-            f'if [ "$BACKEND_SELECTED" = true ] && [ "${var}" != success ]; then fail=1; fi'
+            f'if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
+            in gate
+        )
+    for var in ("PROTOCOL_DATABASE_TWO", "PROTOCOL_DATABASE_THREE", "PROTOCOL_DATABASE_FOUR"):
+        assert (
+            f'if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
             in gate
         )
     assert not re.search(r"^  web-editor-performance-check:$", workflow, re.M)

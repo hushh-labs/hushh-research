@@ -95,12 +95,28 @@ export async function shareLink(
     typeof navigator !== "undefined" &&
     typeof navigator.share === "function"
   ) {
-    await navigator.share({
-      title: params.title,
-      text: params.text,
-      ...(url ? { url } : {}),
-    });
-    return "web-share";
+    try {
+      await navigator.share({
+        title: params.title,
+        text: params.text,
+        ...(url ? { url } : {}),
+      });
+      return "web-share";
+    } catch (error) {
+      if (isShareCancellationError(error)) throw error;
+      const errName =
+        error && typeof error === "object" && "name" in error
+          ? String((error as { name?: unknown }).name ?? "")
+          : "";
+      const canFallbackToClipboard =
+        error instanceof TypeError ||
+        errName === "NotAllowedError" ||
+        errName === "NotSupportedError" ||
+        errName === "DataError" ||
+        errName === "SecurityError" ||
+        errName === "InvalidStateError";
+      if (!canFallbackToClipboard) throw error;
+    }
   }
 
   const clipboardText = url ? `${params.text}\n${url}` : params.text;

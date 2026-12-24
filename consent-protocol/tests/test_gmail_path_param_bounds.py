@@ -1,8 +1,8 @@
 """HTTP proof: Gmail routes enforce user_id max_length and page le=1_000.
 
 Canonical attach points:
-  api.routes.kai.gmail.gmail_status   -> GET /gmail/status/{user_id}
-  api.routes.kai.gmail.gmail_receipts -> GET /gmail/receipts/{user_id}
+  api.routes.finance.gmail.gmail_status   -> GET /gmail/status/{user_id}
+  api.routes.finance.gmail.gmail_receipts -> GET /gmail/receipts/{user_id}
 
 Before this fix both routes had unbounded user_id path params and
 gmail_receipts had page: int = Query(1, ge=1) with no upper bound.
@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token, verify_user_id_match
-from api.routes.kai import gmail as gmail_module
+from api.routes.finance import gmail as gmail_module
 
 pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 

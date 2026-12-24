@@ -1343,7 +1343,8 @@ def test_atomic_private_share_commits_grant_envelope_and_events_together() -> No
     assert service.atomic_params[0]["is_sos_lane"] is False
     assert "INSERT INTO one_location_share_grants" in sql
     assert "INSERT INTO one_location_envelopes" in sql
-    assert sql.count("INSERT INTO one_location_events") == 2
+    assert sql.count("INSERT INTO one_location_events") == 3
+    assert "revoked_grant_events AS (" in sql
     assert len(service.notifications) == 1
     assert service.notifications[0]["reason"] == "check_in"
 
@@ -2126,6 +2127,7 @@ class FourUserMemoryService(OneLocationAgentService):
         recipient_user_id: str,
         requested_circle_id: str | None,
         grant_params: dict,
+        replaced_grant_ids_out: list[str] | None = None,
     ) -> dict | None:
         """In-memory implementation of the production transaction seam."""
         relationship_circle_id = self._lock_circle_share_eligibility(
@@ -2146,7 +2148,7 @@ class FourUserMemoryService(OneLocationAgentService):
         # quietly go on reproducing the kind-blind revoke that #5506 was: a
         # copy here that drifted from production would make every lane test in
         # this file pass while the real UPDATE stayed broken.
-        self._execute_many(
+        replaced_rows = self._execute_many(
             """
             UPDATE one_location_share_grants
             SET status = 'revoked'
@@ -2158,6 +2160,8 @@ class FourUserMemoryService(OneLocationAgentService):
             """,
             params,
         )
+        if replaced_grant_ids_out is not None and replaced_rows:
+            replaced_grant_ids_out.extend(str(item["id"]) for item in replaced_rows)
         row = self._execute_one(
             "INSERT INTO one_location_share_grants VALUES (...) RETURNING *",
             params,
@@ -2562,6 +2566,21 @@ class FourUserMemoryService(OneLocationAgentService):
                     )
                     if self.vault_statuses.get(user_id) != "active" and not related:
                         continue
+                else:
+                    related = False
+                owner_peers = {
+                    (conn["user_b_id"] if conn["user_a_id"] == owner else conn["user_a_id"])
+                    for conn in self.connections.values()
+                    if conn.get("status") == "active"
+                    and owner in {conn.get("user_a_id"), conn.get("user_b_id")}
+                }
+                candidate_peers = {
+                    (conn["user_b_id"] if conn["user_a_id"] == user_id else conn["user_a_id"])
+                    for conn in self.connections.values()
+                    if conn.get("status") == "active"
+                    and user_id in {conn.get("user_a_id"), conn.get("user_b_id")}
+                }
+                mutual_count = len((owner_peers & candidate_peers) - {owner, user_id})
                 network_connected = user_id in connected_ids
                 # The Connect statement lets an opt-out stop only an email or
                 # phone fragment from finding someone; a person whose NAME
@@ -2608,6 +2627,8 @@ class FourUserMemoryService(OneLocationAgentService):
                         "public_key_jwk": key["public_key_jwk"] if key else None,
                         "algorithm": key["algorithm"] if key else None,
                         "key_created_at": key["created_at"] if key else None,
+                        "has_direct_relationship": related,
+                        "social_mutual_count": mutual_count,
                     }
                 )
             return rows
@@ -2632,6 +2653,8 @@ class FourUserMemoryService(OneLocationAgentService):
                         "public_key_jwk": key["public_key_jwk"] if key else None,
                         "algorithm": key["algorithm"] if key else None,
                         "key_created_at": key["created_at"] if key else None,
+                        "has_direct_relationship": related,
+                        "social_mutual_count": mutual_count,
                     }
                 )
             return rows
@@ -4434,13 +4457,18 @@ def test_directory_pages_current_accounts_after_stale_auth_rows() -> None:
         active={"current-b", "current-g"},
     )
 
-    first = service.search_directory_candidates(owner_user_id="owner", limit=1)
-    last = service.search_directory_candidates(owner_user_id="owner", page=2, limit=1)
+    first = service.search_directory_candidates(
+        owner_user_id="owner", limit=1, rotation_seed="stale-scan"
+    )
+    last = service.search_directory_candidates(
+        owner_user_id="owner", page=2, limit=1, rotation_seed="stale-scan"
+    )
 
-    assert [item["userId"] for item in first["items"]] == ["current-b"]
+    assert len(first["items"]) == 1
     assert first["hasMore"] is True
-    assert [item["userId"] for item in last["items"]] == ["current-g"]
+    assert len(last["items"]) == 1
     assert last["hasMore"] is False
+    assert {first["items"][0]["userId"], last["items"][0]["userId"]} == {"current-b", "current-g"}
     assert service.scanned_offsets == [0, 100, 0, 100]
 
 
@@ -4505,19 +4533,25 @@ def test_directory_merges_provider_named_profiles_before_search_rank_and_paging(
         },
     )
 
-    first = service.search_directory_candidates(owner_user_id="owner", query="divya", limit=1)
+    first = service.search_directory_candidates(
+        owner_user_id="owner", query="divya", limit=1, rotation_seed="merge-seed"
+    )
     second = service.search_directory_candidates(
-        owner_user_id="owner", query="divya", page=2, limit=1
+        owner_user_id="owner", query="divya", page=2, limit=1, rotation_seed="merge-seed"
     )
     last = service.search_directory_candidates(
-        owner_user_id="owner", query="divya", page=3, limit=1
+        owner_user_id="owner", query="divya", page=3, limit=1, rotation_seed="merge-seed"
     )
 
-    assert [item["userId"] for item in first["items"]] == ["adviser"]
-    assert first["items"][0]["photoUrl"] == "custom-adviser-photo"
+    tier_one = {
+        first["items"][0]["userId"]: first["items"][0]["photoUrl"],
+        second["items"][0]["userId"]: second["items"][0]["photoUrl"],
+    }
+    assert tier_one == {
+        "adviser": "custom-adviser-photo",
+        "regular": "regular-photo",
+    }
     assert first["hasMore"] is True
-    assert [item["userId"] for item in second["items"]] == ["regular"]
-    assert second["items"][0]["photoUrl"] == "regular-photo"
     assert second["hasMore"] is True
     assert [item["userId"] for item in last["items"]] == ["surname"]
     assert last["hasMore"] is False
@@ -4773,11 +4807,13 @@ def test_directory_candidate_search_filters_before_pagination(
         query="cara",
         page=3,
         limit=20,
+        rotation_seed="cara-seed",
     )
 
     assert result == {"items": [], "page": 3, "hasMore": False}
     assert "a.user_id, a.display_name, a.email" in service.sql
     assert "LIMIT :fetch_limit OFFSET :offset" in service.sql
+    expected_seed = one_location_service_module.hashlib.sha256(b"owner:cara-seed").hexdigest()
     assert service.params == {
         "owner_user_id": "owner",
         "candidate_user_id": None,
@@ -4801,6 +4837,7 @@ def test_directory_candidate_search_filters_before_pagination(
         "audience": "all",
         "fetch_limit": 100,
         "offset": 0,
+        "directory_rotation_seed": expected_seed,
     }
     # The substring predicate is what made a single letter return an empty
     # screen: it selected the page under one rule while the caller narrowed it
@@ -4879,51 +4916,45 @@ def test_directory_identifier_search_is_partial_and_phone_is_verified(
     assert "LIKE :email_prefix" not in service.sql
 
 
-def test_directory_search_ranks_name_prefix_above_word_prefix_then_alphabetically() -> None:
+def test_directory_search_ranks_name_prefix_above_word_prefix_then_social_and_seeded_hash() -> None:
     service = RecipientDirectoryProbe()
     service.search_directory_candidates(owner_user_id="owner", query="r")
 
-    # rsplit, not split: the recipient-key LEFT JOIN LATERAL carries its own
-    # ORDER BY, and asserting against that one would pass while saying nothing
-    # about how the directory is ranked.
     ordering = service.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0]
-    # Tier first, then A-Z. Ranking has to be inside the ORDER BY, because
-    # LIMIT/OFFSET is applied to whatever this clause decides -- a ranking
-    # applied to the page afterwards can only reshuffle rows that were already
-    # chosen wrongly.
     assert "CASE" in ordering
     assert "LIKE :name_prefix ESCAPE '!' THEN 1" in ordering
     assert "LIKE :word_prefix ESCAPE '!' THEN 2" in ordering
     assert "ELSE 4" in ordering
-    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" in ordering
-    # Deterministic tie-break, or OFFSET paging duplicates and skips rows.
+    assert "a.has_direct_relationship = TRUE THEN 0" in ordering
+    assert "a.social_mutual_count DESC" in ordering
+    assert "MD5(a.user_id || :directory_rotation_seed)" in ordering
+    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" not in ordering
     assert ordering.strip().endswith("a.user_id")
 
 
-def test_directory_search_ranks_the_tier_before_the_alphabet() -> None:
-    """The tier CASE must be the FIRST key, not merely present in the clause.
-
-    The test above checks which fragments the ORDER BY contains. Move the
-    alphabetical key above the CASE and every one of those assertions stays
-    true -- the CASE is still there, ``ELSE 1`` is still there, the LOWER(...)
-    key is still there, ``a.user_id`` is still last -- while the two tiers stop
-    existing. "n" then comes back as one flat A-Z list with surname matches
-    shuffled in among the first names: Abdul Nasser, Nilesh, Nirmal, Nolan.
-
-    That is exactly the shape people report as "the search went alphabetical",
-    and a clause checked only for which fragments it contains cannot see it.
-    Assert the ORDER of the keys, not their presence.
-    """
+def test_directory_search_ranks_the_tier_before_social_specificity_and_seeded_hash() -> None:
+    """Broad directory search orders match tier -> social proximity -> specificity -> viewer-seeded hash."""
     service = RecipientDirectoryProbe()
-    service.search_directory_candidates(owner_user_id="owner", query="r")
+    service.search_directory_candidates(owner_user_id="owner", query="kushal")
 
-    # Whitespace-folded so this is an assertion about key order, not indentation.
     ordering = " ".join(service.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0].split())
     assert ordering.startswith("CASE ")
-    assert ordering.index("END,") < ordering.index(
-        "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')"
-    )
+    tier_end = ordering.index("END,")
+    social_pos = ordering.index("WHEN a.has_direct_relationship = TRUE THEN 0")
+    specificity_pos = ordering.index("GREATEST(LENGTH(")
+    seed_pos = ordering.index("MD5(a.user_id || :directory_rotation_seed)")
+    assert tier_end < social_pos < specificity_pos < seed_pos
     assert ordering.endswith("a.user_id")
+
+    # Targeted graph lookups preserve their existing alphabetical tie-break.
+    targeted = RecipientDirectoryProbe()
+    targeted.search_directory_candidates(
+        owner_user_id="owner", network_user_ids=["u-1", "u-2"], query="r"
+    )
+    targeted_ordering = " ".join(
+        targeted.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0].split()
+    )
+    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" in targeted_ordering
 
 
 def test_directory_search_folds_separators_so_tiering_is_about_the_name() -> None:
@@ -5046,8 +5077,8 @@ def test_directory_search_preserves_sql_order_against_recommendation_ranking() -
         def _execute_many(self, sql: str, params: dict | None = None) -> list[dict]:
             super()._execute_many(sql, params)
             return [
+                {"user_id": "u-nil", "display_name": "Nil", "phone_verified": True},
                 {"user_id": "u-nilesh", "display_name": "Nilesh", "phone_verified": True},
-                {"user_id": "u-nirmal", "display_name": "Nirmal", "phone_verified": True},
             ]
 
         def _apply_kai_circle_recommendations(self, **kwargs: object) -> list[dict]:
@@ -5055,10 +5086,122 @@ def test_directory_search_preserves_sql_order_against_recommendation_ranking() -
             return list(kwargs["recipients"])  # type: ignore[arg-type]
 
     service = OrderProbe()
-    result = service.search_directory_candidates(owner_user_id="owner", query="n", limit=8)
+    result = service.search_directory_candidates(owner_user_id="owner", query="nil", limit=8)
 
     assert captured["preserve_order"] is True
-    assert [item["displayName"] for item in result["items"]] == ["Nilesh", "Nirmal"]
+    assert [item["displayName"] for item in result["items"]] == ["Nil", "Nilesh"]
+
+
+def test_directory_anti_enumeration_caps_rotates_and_protects_short_queries() -> None:
+    rows = [
+        *[
+            {
+                "user_id": f"stranger-a-{idx:02d}",
+                "display_name": f"Aaron Stranger {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(25)
+        ],
+        *[
+            {
+                "user_id": f"stranger-k-{idx:02d}",
+                "display_name": f"Kushalendra {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(25)
+        ],
+        {
+            "user_id": "friend-alex",
+            "display_name": "Alex Friend",
+            "has_direct_relationship": True,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "mutual-zoe",
+            "display_name": "Zoe Mutual",
+            "has_direct_relationship": False,
+            "social_mutual_count": 3,
+        },
+        {
+            "user_id": "exact-bo",
+            "display_name": "Bo",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "word-bo",
+            "display_name": "Li Bo",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        *[
+            {
+                "user_id": f"stranger-bo-{idx:02d}",
+                "display_name": f"Bobby {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(10)
+        ],
+        {
+            "user_id": "exact-kushal",
+            "display_name": "Kushal",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "mutual-kushal",
+            "display_name": "Kushal Mutual",
+            "has_direct_relationship": False,
+            "social_mutual_count": 2,
+        },
+    ]
+    service = DirectoryScanProbe(named=rows, active={str(r["user_id"]) for r in rows})
+
+    # 1. Empty query caps at 15, prioritizes social proximity, and rotates via seed.
+    slate_1 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", limit=50, rotation_seed="bucket-1"
+    )
+    slate_2 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", limit=50, rotation_seed="bucket-2"
+    )
+    slate_page_2 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", page=2, limit=15, rotation_seed="bucket-1"
+    )
+    assert len(slate_1["items"]) == 15
+    assert slate_1["hasMore"] is False
+    assert [item["userId"] for item in slate_1["items"][:2]] == ["friend-alex", "mutual-zoe"]
+    assert [item["userId"] for item in slate_1["items"]] != [
+        item["userId"] for item in slate_2["items"]
+    ]
+    assert slate_page_2 == {"items": [], "page": 2, "hasMore": False}
+
+    # 2. 1-char query returns 0 strangers while still matching connected/mutual friends.
+    one_char_a = service.search_directory_candidates(owner_user_id="viewer-1", query="a")
+    one_char_s = service.search_directory_candidates(owner_user_id="viewer-1", query="s")
+    assert [item["userId"] for item in one_char_a["items"]] == ["friend-alex"]
+    assert one_char_a["hasMore"] is False
+    assert one_char_s == {"items": [], "page": 1, "hasMore": False}
+
+    # 3. 2-char query admits exact name/word matches + at most 5 seeded stranger prefixes.
+    two_char_bo = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="bo", limit=50, rotation_seed="bucket-1"
+    )
+    two_char_ids = [item["userId"] for item in two_char_bo["items"]]
+    assert {"exact-bo", "word-bo"} <= set(two_char_ids)
+    assert len([uid for uid in two_char_ids if uid.startswith("stranger-bo-")]) == 5
+    assert two_char_bo["hasMore"] is False
+
+    # 4. >=3-char query ranks exact -> mutual -> specificity -> seeded tie-break, capped at 20.
+    three_plus = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="kushal", limit=50, rotation_seed="bucket-1"
+    )
+    three_plus_ids = [item["userId"] for item in three_plus["items"]]
+    assert len(three_plus_ids) == 20
+    assert three_plus["hasMore"] is False
+    assert three_plus_ids[:2] == ["exact-kushal", "mutual-kushal"]
 
 
 def test_recommendations_preserve_order_only_when_asked() -> None:
@@ -8862,6 +9005,10 @@ def test_the_durations_the_screen_offers_are_accepted() -> None:
     whole = service.create_public_invite(owner_user_id="user_a", duration_hours=1)
     assert whole["invite"]["durationHours"] == 1
 
+    service.revoke_public_invite(owner_user_id="user_a", invite_id=whole["invite"]["id"])
+    three_hours = service.create_public_invite(owner_user_id="user_a", duration_hours=3)
+    assert three_hours["invite"]["durationHours"] == 3
+
 
 def test_sos_reaches_someone_added_through_the_emergency_circle() -> None:
     """The emergency path, for anyone added the way the product now says to.
@@ -10392,3 +10539,540 @@ def test_set_never_share_location_history_persists_flag(monkeypatch):
     assert updated.never_share_location_history is True
     assert updated.as_payload()["never_share_location_history"] is True
     assert captured["params"]["never_share_location_history"] is True
+
+
+def _replacement_service(monkeypatch):
+    service = OneLocationAgentService()
+    pushes: list[dict] = []
+    monkeypatch.setattr(service, "_assert_location_accounts_active", lambda *_a, **_kw: None)
+    monkeypatch.setattr(service, "_is_location_peer_eligible", lambda **_kw: True)
+    monkeypatch.setattr(
+        service,
+        "_recipient_key_row",
+        lambda **_kw: {"key_id": "key-user-b", "display_name": "User B", "phone_number": None},
+    )
+    monkeypatch.setattr(service, "_mint_grant_capability_token", lambda **_kw: None)
+    monkeypatch.setattr(
+        service,
+        "_identity_row",
+        lambda uid: {"display_name": "User A" if uid == "user_a" else "User B"},
+    )
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: pushes.append(kwargs) or True,
+    )
+    monkeypatch.setattr(
+        service,
+        "_execute_one",
+        lambda sql, _params=None: (
+            {"sharing_state": "on"} if "FROM one_location_account_settings" in str(sql) else None
+        ),
+    )
+
+    @contextmanager
+    def _guard(**_kw):
+        yield
+
+    monkeypatch.setattr(service, "_key_bound_writer_guard", _guard)
+    monkeypatch.setattr(
+        "hushh_mcp.services.product_value_receipts.capture_value_epoch_sync", lambda _uid: 1
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.product_value_receipts.record_location_effect_sync", lambda **_kw: None
+    )
+
+    return service, pushes
+
+
+def _atomic_replacement_row(params, now, *, replay):
+    metadata = json.loads(params["metadata_json"])
+    return {
+        "grant_row": {
+            "id": params["grant_id"],
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-b",
+            "status": "active",
+            "consent_scope": "cap.location.live.view",
+            "capability_scopes": [],
+            "duration_hours": 1.0,
+            "expires_at": now + timedelta(hours=1),
+            "duration_mode": "timed",
+            "latest_envelope_id": params["envelope_id"],
+            "metadata": metadata,
+            "recipient_display_name": "User B",
+        },
+        "envelope_row": {
+            "id": params["envelope_id"],
+            "grant_id": params["grant_id"],
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-b",
+            "algorithm": "ECDH-P256-AES256-GCM",
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "sender_ephemeral_public_key_jwk": {"kty": "EC"},
+            "captured_at": now,
+            "source_platform": "web",
+            "publication_context": "private_foreground",
+            "created_at": now,
+            "metadata": {},
+        },
+        "idempotent_replay": replay,
+        "recipient_key_active": True,
+        "replaced_grant_ids": ["grant-old-atomic"],
+    }
+
+
+def test_enforced_grant_replacement_emits_revoked_event_and_push(
+    monkeypatch,
+) -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+
+    class Result:
+        def __init__(self, *, first=None, rows=None):
+            self._first = first
+            self._rows = rows or []
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._first
+
+        def all(self):
+            return self._rows
+
+    def _run_enforced_replacement(*, replaced_rows):
+        events: list[dict] = []
+
+        class Connection:
+            def execute(self, query, params=None):
+                sql = str(query)
+                values = dict(params or {})
+                if "FROM connections" in sql:
+                    return Result()
+                if "SELECT mine.circle_id::text AS circle_id" in sql:
+                    return Result(first={"circle_id": circle_id})
+                if "FROM one_location_circles" in sql and "FOR SHARE" in sql:
+                    return Result(first={"id": circle_id})
+                if "FROM one_location_circle_memberships" in sql and "FOR SHARE" in sql:
+                    return Result(rows=[{"user_id": "user_a"}, {"user_id": "user_b"}])
+                if "UPDATE one_location_share_grants" in sql:
+                    return Result(rows=replaced_rows)
+                if "INSERT INTO one_location_share_grants" in sql:
+                    return Result(
+                        first={
+                            "id": "grant-new",
+                            "owner_user_id": "user_a",
+                            "recipient_user_id": "user_b",
+                            "recipient_key_id": "key-user-b",
+                            "status": "active",
+                            "consent_scope": "cap.location.live.view",
+                            "capability_scopes": [],
+                            "duration_hours": 1.0,
+                            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                            "duration_mode": "timed",
+                            "source_circle_id": circle_id,
+                            "metadata": {"share_kind": "share", "reason": "owner_approved"},
+                            "recipient_display_name": "User B",
+                            "recipient_phone_number": None,
+                        }
+                    )
+                if "INSERT INTO one_location_events" in sql:
+                    events.append(values)
+                return Result()
+
+        class Engine:
+            @contextmanager
+            def begin(self):
+                yield Connection()
+
+        service, pushes = _replacement_service(monkeypatch)
+        monkeypatch.setattr(
+            one_location_agent_module, "get_db", lambda: SimpleNamespace(engine=Engine())
+        )
+
+        grant = service.create_grant(
+            owner_user_id="user_a",
+            recipient_user_id="user_b",
+            recipient_key_id="key-user-b",
+            duration_hours=1,
+            enforce_connection=True,
+        )
+        return grant, events, pushes
+
+    grant, events, pushes = _run_enforced_replacement(
+        replaced_rows=[
+            {
+                "id": "grant-old",
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=2),
+                "metadata": {"share_kind": "share", "reason": "owner_approved"},
+            }
+        ]
+    )
+    assert grant["id"] == "grant-new"
+    assert len(events) == 2
+    revoked_meta = json.loads(events[1]["event_metadata_json"])
+    assert events[1]["grant_id"] == "grant-old"
+    assert revoked_meta["reason"] == "replaced"
+    assert revoked_meta["replaced_by_grant_id"] == "grant-new"
+    assert revoked_meta["share_kind"] == "standard"
+    revoked_pushes = [p for p in pushes if p["notification_type"] == "location_share_revoked"]
+    assert len(revoked_pushes) == 1
+    assert revoked_pushes[0]["user_id"] == "user_b"
+    assert revoked_pushes[0]["data"]["grant_id"] == "grant-old"
+    assert revoked_pushes[0]["data"]["replaced_by_grant_id"] == "grant-new"
+
+    # Negative control: a new grant with no prior same-lane row emits no revoke.
+    _, fresh_events, fresh_pushes = _run_enforced_replacement(replaced_rows=[])
+    assert len(fresh_events) == 1
+    assert [p for p in fresh_pushes if p["notification_type"] == "location_share_revoked"] == []
+
+
+def test_non_enforced_and_atomic_replacement_emit_revoked_event_and_push(monkeypatch) -> None:
+    # Non-enforced path (used by request approval and direct un-enforced grants)
+    service, pushes = _replacement_service(monkeypatch)
+    inserted_events: list[dict] = []
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda sql, _params=None: (
+            [{"id": "grant-old-non-enforced", "metadata": {"share_kind": "share"}}]
+            if "UPDATE one_location_share_grants" in str(sql)
+            else []
+        ),
+    )
+
+    def _fake_one(sql, params=None):
+        text_sql = str(sql)
+        if "FROM one_location_account_settings" in text_sql:
+            return {"sharing_state": "on"}
+        if "INSERT INTO one_location_share_grants" in text_sql:
+            return {
+                "id": "grant-new-non-enforced",
+                "owner_user_id": "user_a",
+                "recipient_user_id": "user_b",
+                "recipient_key_id": "key-user-b",
+                "status": "active",
+                "consent_scope": "cap.location.live.view",
+                "capability_scopes": [],
+                "duration_hours": 1.0,
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                "duration_mode": "timed",
+                "metadata": {"share_kind": "share"},
+                "recipient_display_name": "User B",
+            }
+        return None
+
+    monkeypatch.setattr(service, "_execute_one", _fake_one)
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: inserted_events.append(kwargs))
+
+    service.create_grant(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-user-b",
+        duration_hours=1,
+        enforce_connection=False,
+    )
+    revoked_events = [e for e in inserted_events if e["event_type"] == "location_share_revoked"]
+    assert len(revoked_events) == 1
+    assert revoked_events[0]["grant_id"] == "grant-old-non-enforced"
+    assert revoked_events[0]["metadata"]["replaced_by_grant_id"] == "grant-new-non-enforced"
+    revoked_pushes = [p for p in pushes if p["notification_type"] == "location_share_revoked"]
+    assert len(revoked_pushes) == 1
+    assert revoked_pushes[0]["data"]["grant_id"] == "grant-old-non-enforced"
+
+    # Atomic path (`create_grant_with_initial_envelope`)
+    atomic_service, atomic_pushes = _replacement_service(monkeypatch)
+    captured_sql: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    def _fake_atomic(*, mutation_sql, params, **_kw):
+        captured_sql.append(mutation_sql)
+        return _atomic_replacement_row(params, now, replay=False)
+
+    monkeypatch.setattr(atomic_service, "_execute_atomic_private_share", _fake_atomic)
+    atomic_service.create_grant_with_initial_envelope(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-b",
+        duration_hours=1,
+        client_operation_id="op-replace-1",
+        confirmed_at=now,
+        envelope={
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+        },
+    )
+    assert "revoked_grant_events AS (" in captured_sql[0]
+    assert "'location_share_revoked'" in captured_sql[0]
+    assert "AS replaced_grant_ids" in captured_sql[0]
+    atomic_revoked_pushes = [
+        p for p in atomic_pushes if p["notification_type"] == "location_share_revoked"
+    ]
+    assert len(atomic_revoked_pushes) == 1
+    assert atomic_revoked_pushes[0]["data"]["grant_id"] == "grant-old-atomic"
+
+
+def test_view_latest_envelope_sql_has_no_write_cte_references(monkeypatch) -> None:
+    service = OneLocationAgentService()
+    sqls: list[str] = []
+
+    def _fake_one(sql, _params=None):
+        sqls.append(str(sql))
+        return None
+
+    monkeypatch.setattr(service, "_expire_stale_grants", lambda _uid: None)
+    monkeypatch.setattr(service, "_execute_one", _fake_one)
+
+    with pytest.raises(OneLocationAgentError):
+        service.view_latest_envelope(recipient_user_id="user_b", grant_id="grant-1")
+
+    assert len(sqls) == 1
+    assert "revoked_grants" not in sqls[0]
+    assert "idempotent_replay" not in sqls[0]
+
+
+def test_replacement_rollback_replay_and_interleaved_calls_do_not_leak(monkeypatch) -> None:
+    service, pushes = _replacement_service(monkeypatch)
+
+    # First call fails during enforced transaction after updating old rows: zero pushes.
+    def _fail_enforced(*, replaced_grant_ids_out=None, **_kw):
+        raise OneLocationAgentError(
+            "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
+            "An existing share lasts longer.",
+            status_code=409,
+        )
+
+    monkeypatch.setattr(service, "_create_enforced_grant_row", _fail_enforced)
+    with pytest.raises(OneLocationAgentError, match="lasts longer"):
+        service.create_grant(
+            owner_user_id="user_a",
+            recipient_user_id="user_b",
+            recipient_key_id="key-user-b",
+            duration_hours=1,
+            enforce_connection=True,
+        )
+    assert pushes == []
+
+    # Second call on the same instance succeeds with no replaced rows: still zero revoke pushes.
+    def _succeed_no_replace(*, replaced_grant_ids_out=None, **_kw):
+        return {
+            "id": "grant-fresh",
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-user-b",
+            "status": "active",
+            "consent_scope": "cap.location.live.view",
+            "capability_scopes": [],
+            "duration_hours": 1.0,
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+            "duration_mode": "timed",
+            "metadata": {"share_kind": "share"},
+        }
+
+    monkeypatch.setattr(service, "_create_enforced_grant_row", _succeed_no_replace)
+    service.create_grant(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-user-b",
+        duration_hours=1,
+        enforce_connection=True,
+    )
+    assert [p for p in pushes if p["notification_type"] == "location_share_revoked"] == []
+
+    # Idempotent atomic replay emits zero revoke pushes even if replaced_grant_ids field exists.
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        service,
+        "_execute_atomic_private_share",
+        lambda *, params, **_kw: _atomic_replacement_row(params, now, replay=True),
+    )
+    service.create_grant_with_initial_envelope(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-b",
+        duration_hours=1,
+        client_operation_id="op-replay",
+        confirmed_at=now,
+        envelope={
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+        },
+    )
+    assert [p for p in pushes if p["notification_type"] == "location_share_revoked"] == []
+
+
+@pytest.mark.parametrize(
+    "is_sos_lane,expected_kind,expected_title,expected_body",
+    [
+        (
+            False,
+            "standard",
+            "Location share updated",
+            "User owner updated their location share with you.",
+        ),
+        (
+            True,
+            "sos",
+            "SMS location share updated",
+            "User owner updated their SMS location share with you.",
+        ),
+    ],
+)
+def test_replaced_grant_event_and_push_follow_selected_lane(
+    monkeypatch,
+    is_sos_lane: bool,
+    expected_kind: str,
+    expected_title: str,
+    expected_body: str,
+) -> None:
+    service = OneLocationAgentService()
+    events: list[dict] = []
+    pushes: list[dict] = []
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"display_name": f"User {uid}"})
+    monkeypatch.setattr(
+        service, "_send_metadata_notification", lambda **kwargs: pushes.append(kwargs) or True
+    )
+
+    replaced = ["grant-1", "grant-2", "grant-3"]
+    service._insert_replaced_grant_revoked_events(
+        replaced_grant_ids=replaced,
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        counterpart_label="Recip",
+        new_grant_id="grant-new",
+        is_sos_lane=is_sos_lane,
+    )
+    service._send_replaced_grant_revoked_notifications(
+        replaced_grant_ids=replaced,
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        new_grant_id="grant-new",
+        is_sos_lane=is_sos_lane,
+    )
+
+    assert len(events) == 3
+    assert len(pushes) == 3
+    assert all(e["metadata"]["share_kind"] == expected_kind for e in events)
+    assert all(e["metadata"]["reason"] == "replaced" for e in events)
+    assert all(p["data"]["share_kind"] == expected_kind for p in pushes)
+    assert all(p["data"]["reason"] == "replaced" for p in pushes)
+    assert all(p["data"]["replaced_by_grant_id"] == "grant-new" for p in pushes)
+    assert all(p["title"] == expected_title for p in pushes)
+    assert all(p["body"] == expected_body for p in pushes)
+    # The new grant's own push is the one visible alert for this tap.
+    assert all(p["show_alert"] is False for p in pushes)
+    assert all(p["data"]["sync_only"] == "true" for p in pushes)
+
+
+def test_replaced_grant_push_failure_does_not_escape(monkeypatch) -> None:
+    service = OneLocationAgentService()
+
+    def boom(_uid):
+        raise RuntimeError("identity lookup down")
+
+    monkeypatch.setattr(service, "_identity_row", boom)
+    service._send_replaced_grant_revoked_notifications(
+        replaced_grant_ids=["grant-1"],
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        new_grant_id="grant-new",
+        is_sos_lane=False,
+    )
+
+
+def test_history_title_distinguishes_replacement_from_genuine_stop() -> None:
+    now = datetime.now(timezone.utc)
+    rows = [
+        {
+            "id": "ev-replace-std",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "grant-old",
+            "created_at": now,
+            "metadata": {
+                "reason": "replaced",
+                "replaced_by_grant_id": "grant-new",
+                "share_kind": "standard",
+            },
+        },
+        {
+            "id": "ev-replace-sos",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "sos-old",
+            "created_at": now,
+            "metadata": {
+                "reason": "replaced",
+                "replaced_by_grant_id": "sos-new",
+                "share_kind": "sos",
+            },
+        },
+        {
+            "id": "ev-stop-std",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "grant-stop",
+            "created_at": now,
+            "metadata": {"reason": "owner_revoke", "share_kind": "standard"},
+        },
+        {
+            "id": "ev-stop-sos",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "sos-stop",
+            "created_at": now,
+            "metadata": {"reason": "owner_revoke", "share_kind": "sos"},
+        },
+    ]
+
+    recipient_titles = [
+        OneLocationAgentService._activity_event_payload(row, user_id="recip", range_key="7d")[
+            "title"
+        ]
+        for row in rows
+    ]
+    assert recipient_titles == [
+        "Alex updated location sharing",
+        "Alex updated SMS location sharing",
+        "Alex stopped sharing",
+        "Alex stopped SMS location sharing",
+    ]
+    owner_titles = [
+        OneLocationAgentService._activity_event_payload(row, user_id="owner", range_key="7d")[
+            "title"
+        ]
+        for row in rows
+    ]
+    assert owner_titles == [
+        "Location share updated with Sam",
+        "SMS share updated with Sam",
+        "Sharing stopped with Sam",
+        "SMS sharing stopped with Sam",
+    ]

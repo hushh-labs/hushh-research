@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { nativePrivacyObservation, subscribeNativePrivacyObservation } from "@/lib/capacitor/session-privacy";
@@ -264,7 +264,11 @@ export function useProfileVaultMethodsModel(ports: Ports) {
       }
     }, "Passphrase updated.", "We couldn't change your passphrase.");
   }
-  return { ...(state.owner === ports.userId ? state : emptyState()), busy, refresh, add, select, removal, requestRemove, remove,
+  const visible = state.owner === ports.userId ? state : emptyState();
+  // Keep cached rows available for inspection, but neither renderer should
+  // mark a wrapper as the confirmed default until a fresh read succeeds.
+  return { ...visible, primaryWrapperId: visible.needsRefresh ? null : visible.primaryWrapperId,
+    busy, refresh, add, select, removal, requestRemove, remove,
     notice: outcome?.visit === surfaceVisit && ports.active && !privacy?.shielded && privacy?.appIsActive !== false ? outcome.text : null,
     cancelRemove: () => { if (!pending.current) changeRemoval(null); },
     passphraseOpen, password, confirmation, openPassword, closePassword,

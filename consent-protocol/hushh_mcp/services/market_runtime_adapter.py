@@ -22,7 +22,7 @@ class SharedMarketRuntime:
         if should_cache and provider.name != "fixture":
             identity = provider.name
             if identity == "legacy":
-                from hushh_mcp.operons.kai import fetchers
+                from hushh_mcp.operons.finance import fetchers
 
                 identity += f":fh{int(bool(fetchers._finnhub_api_key()))}:fmp{int(bool(fetchers._pmp_api_key()))}"
             return await market_provider_cache.cached_market_provider_read(

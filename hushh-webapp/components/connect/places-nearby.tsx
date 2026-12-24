@@ -18,9 +18,9 @@ import {
 } from "@/components/connect/nearby-directory-ui";
 import { PlaceDetailSurface } from "@/components/connect/place-detail-surface";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { Button } from "@/lib/morphy-ux/button";
-import { cn } from "@/lib/morphy-ux/cn";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { cn } from "@hushh/morphy/ui/cn";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import {
   PLACES_CATEGORIES,
@@ -341,6 +341,7 @@ export function PlacesNearby({
           <span data-connect-role="description" className="text-muted-foreground">Within</span>
           <div className="min-w-0 flex-1 md:w-64">
       <SegmentedTabs
+        variant="compact"
         value={String(radiusMi)}
         onValueChange={(value) => setRadiusMi(Number(value))}
         options={RADIUS_OPTIONS}
@@ -374,7 +375,7 @@ export function PlacesNearby({
               className={cn(
                 "type-footnote press-scale shrink-0 rounded-full border px-3 py-1.5 transition-[background-color,border-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
                 active
-                  ? "border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+                  ? "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)]"
                   : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] text-[color:var(--app-secondary-label)] hover:bg-foreground/[0.035] hover:text-[color:var(--app-primary-label)]",
               )}
             >
@@ -387,14 +388,12 @@ export function PlacesNearby({
         })}
       </div>
 
-      {!error && categoryVisible.length > 0 ? (
-        <NearbyDirectorySearch
+      <NearbyDirectorySearch
           value={query}
           onChange={setQuery}
           placeholder="Search places"
           testId="places-search"
         />
-      ) : null}
 
       {error ? (
         <QuietBlock

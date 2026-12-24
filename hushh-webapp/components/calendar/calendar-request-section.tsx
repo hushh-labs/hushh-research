@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { NOT_CONNECTED_HINT } from "./calendar-insights-presentation";
 import { RequestRecoveryPanel } from "./calendar-request-recovery";
 import { choiceKinds, type RequestChoice, type RequestKind, type useMeetingRequest } from "./use-meeting-request";

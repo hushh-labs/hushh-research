@@ -11,8 +11,9 @@ import {
   type CapabilitySetupInputs,
 } from "@/lib/services/capability-setup-state-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
+import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/kai-profile-service";
+import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/finance-profile-service";
 import {
   PreVaultUserStateService,
   type PreVaultUserState,
@@ -276,8 +277,7 @@ export function useCapabilitySetupStates(
             () => null,
           );
           if (calendar) {
-            next.calendar =
-              calendar.connected === true && calendar.status !== "needs_reauth";
+            next.calendar = calendarConnection(calendar).connected;
           }
         }
       } catch {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const store = vi.hoisted(() => new Map<string, unknown>());
 const client = vi.hoisted(() => ({ removeVaultItem: vi.fn() }));
 
-vi.mock("@/lib/kai/plaid-vault/vault-client", () => client);
+vi.mock("@/lib/finance/plaid-vault/vault-client", () => client);
 vi.mock("@/lib/services/secure-resource-cache-service", () => ({
   SecureResourceCacheService: {
     // Stands in for the vault-key-encrypted IndexedDB record.
@@ -22,7 +22,7 @@ vi.mock("@/lib/services/secure-resource-cache-service", () => ({
 }));
 
 import { SecureResourceCacheService } from "@/lib/services/secure-resource-cache-service";
-import { clearPendingSeal, recordPendingSeal, recoverPendingSeals } from "@/lib/kai/plaid-vault/pending-seal";
+import { clearPendingSeal, recordPendingSeal, recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
 
 const OWNER = { userId: "owner", vaultKey: "vk" };
 const TOKEN = "access-sandbox-orphan-0001";
@@ -84,6 +84,24 @@ describe("orphan guard for sealed Plaid connections", () => {
 
     expect(outcome.failed).toBe(1);
     expect(store.size).toBe(1);
+  });
+
+  it("never writes back or clears records when persist is false during erasure", async () => {
+    await recordPendingSeal({ ...OWNER, itemId: "item_1", accessToken: TOKEN });
+    vi.mocked(SecureResourceCacheService.writeRequired).mockClear();
+    vi.mocked(SecureResourceCacheService.invalidateResource).mockClear();
+    client.removeVaultItem.mockRejectedValueOnce(new Error("offline"));
+
+    const outcome = await recoverPendingSeals({
+      ...OWNER,
+      vaultOwnerToken: "vot",
+      sealedItemIds: new Set(),
+      persist: false,
+    });
+
+    expect(outcome.failed).toBe(1);
+    expect(SecureResourceCacheService.writeRequired).not.toHaveBeenCalled();
+    expect(SecureResourceCacheService.invalidateResource).not.toHaveBeenCalled();
   });
 
   it("does nothing when no link is pending", async () => {

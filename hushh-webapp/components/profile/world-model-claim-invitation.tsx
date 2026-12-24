@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { useWorldModelOwnerState } from "./world-model-owner-state";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SettingsGroup } from "@/components/profile/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { HelperText, RowDescription } from "@/components/app-ui/typography";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useWorldModelResearch } from "./world-model-provider";

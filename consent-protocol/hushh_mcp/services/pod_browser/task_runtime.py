@@ -4,7 +4,8 @@ There is deliberately no ambient launcher/model/export/approval fallback. Cloud
 qualification is trusted startup input. Screens, goals, review terms, selected
 values and model events live only in this process. A completed owner summary is
 sealed by the existing pod log after joined shutdown; recovery never authorizes
-an automatic effect replay or returns private output to One's model.
+an automatic effect replay. Public-research findings reach One's model only in
+the same conversation and incarnation, through the external-read boundary.
 """
 
 from __future__ import annotations
@@ -49,8 +50,15 @@ from .task_contracts import (
     BrowserTaskRequest,
     BrowserTaskSnapshot,
 )
+from .task_findings import (
+    BrowserTaskFindingsV1,
+    findings_for,
+    result_is_final,
+    select_conversation_tasks,
+    wait_until_settled,
+)
 from .task_input import execute_owner_input, submit_owner_input
-from .task_lifecycle import BrowserTaskLifecycle
+from .task_lifecycle import STANDBY_CODE, BrowserTaskLifecycle
 from .task_recovery import KIND as KIND
 from .task_recovery import checkpoint_browser_task, recover_browser_tasks
 from .task_state import BrowserTaskState as _Task
@@ -408,7 +416,7 @@ class BrowserTaskRuntime:
             or task.access is None
             or task.consent is None
             or control is None
-            or control.control_owner != "owner"
+            or not (control.control_owner == "owner" or control.standby)
             or control._secret_entry
             or task.review is not None
             or task.review_waiting is not None
@@ -422,7 +430,7 @@ class BrowserTaskRuntime:
     async def _continue_paused_task(
         self, task: _Task, access: BrowserOwnerAccess, request: BrowserTaskRequest
     ) -> BrowserTaskSnapshot:
-        """Seamlessly steer an open owner-paused browser session with a new chat goal."""
+        """Steer an open browser, held by the owner or waiting with One, with a new chat goal."""
         from .information import BrowserInformation, BrowserModelProcessing
 
         async with task.operation:
@@ -470,6 +478,8 @@ class BrowserTaskRuntime:
             )
             task.model_completed = False
             task.summary = None
+            # The new goal has its own result; the last one must not stand in for it.
+            task.findings, task.findings_delivered = None, False
             task.review = None
             task.resume_on_run = True
             await self._harvest_owner_login(task, promote_pending=True)
@@ -738,12 +748,53 @@ class BrowserTaskRuntime:
         await self._access(access)
         async with self._lock:
             await self._hydrate()
-            snapshots = list(self._recovered.values()) + [
-                self._owner_snapshot(task) for task in self._tasks.values()
-            ]
-            receipts = [self.delegation_receipt(item) for item in snapshots[-20:]]
+            recovered = [self.delegation_receipt(item) for item in self._recovered.values()]
+            live = []
+            for task in self._tasks.values():
+                snapshot = self._owner_snapshot(task)
+                pending = (
+                    result_is_final(task, snapshot)
+                    and snapshot.conversation_id is not None
+                    and not task.findings_delivered
+                )
+                live.append(
+                    self.delegation_receipt(snapshot).model_copy(
+                        update={"findings_pending": pending}
+                    )
+                )
+            receipts = (recovered + live)[-20:]
         await self._access(access)
         return receipts
+
+    async def await_findings(
+        self, access: BrowserOwnerAccess, *, budget_seconds: float
+    ) -> list[BrowserTaskFindingsV1]:
+        """Findings for One: same owner, pod, incarnation and conversation only.
+
+        Waits within ``budget_seconds`` for this conversation's undelivered
+        tasks to finish or need the owner. A finished result is handed over
+        once; a task still working is reported as such and delivered later.
+        """
+        await self._access(access)
+        async with self._lock:
+            await self._hydrate()
+            tasks = select_conversation_tasks(self._tasks.values(), access.conversation_id)
+        if not tasks:
+            return []
+
+        async def recheck() -> None:
+            await self._access(access)
+
+        snapshots = await wait_until_settled(
+            tasks, self._owner_snapshot, recheck, budget_seconds=budget_seconds
+        )
+        await self._access(access)
+        results = []
+        for ordinal, (task, snapshot) in enumerate(zip(tasks, snapshots, strict=True), start=1):
+            results.append(findings_for(task, snapshot, ordinal))
+            if result_is_final(task, snapshot):
+                task.findings_delivered = True
+        return results
 
     async def frame(
         self, access: BrowserOwnerAccess, task_id: str
@@ -902,19 +953,26 @@ class BrowserTaskRuntime:
                     task.phase, task.code = "needs_owner", None
             elif operation == "resume":
                 if task.model_completed:
+                    # Nothing is left to do, so no model starts. One holds the
+                    # open browser for the next command in this conversation.
                     if control.downloads and control.downloads.offers:
                         raise BrowserRefused("BROWSER_DOWNLOAD_PENDING")
-                    raise BrowserRefused("BROWSER_GOAL_COMPLETED")
-                if task.processing is None:
-                    raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
-                await task.processing.require()
-                control.extend_action_budget(60)
-                await control.resume_agent()
-                await self._harvest_owner_login(task, promote_pending=True)
-                task.review, task.phase, task.code = None, "running", None
-                task.worker = asyncio.create_task(
-                    self._lifecycle.run(task), name="owner-browser-task"
-                )
+                    if not self._can_continue_in_place(task):
+                        raise BrowserRefused("BROWSER_TASK_ACTIVE")
+                    await control.resume_agent(standby=True)
+                    await self._harvest_owner_login(task, promote_pending=True)
+                    task.phase, task.code = "needs_owner", STANDBY_CODE
+                else:
+                    if task.processing is None:
+                        raise BrowserRefused("BROWSER_TASK_COMPOSITION_UNAVAILABLE")
+                    await task.processing.require()
+                    control.extend_action_budget(60)
+                    await control.resume_agent()
+                    await self._harvest_owner_login(task, promote_pending=True)
+                    task.review, task.phase, task.code = None, "running", None
+                    task.worker = asyncio.create_task(
+                        self._lifecycle.run(task), name="owner-browser-task"
+                    )
             else:
                 raise BrowserRefused("BROWSER_CONTROL_INVALID")
             await self._checkpoint(task)
@@ -1118,6 +1176,9 @@ class BrowserTaskRuntime:
         task = await self._task(access, task_id)
         if task.closed or task.control is None or task.control.credentials is None:
             raise BrowserRefused("BROWSER_CREDENTIAL_EXECUTION_UNQUALIFIED")
+        if task.control.standby:
+            # A fill hands over to a running goal, and a standby browser has none.
+            raise BrowserRefused("BROWSER_OWNER_CONTROL_REQUIRED")
         async with task.review_operation:
             if task.review_waiting is not None or (
                 task.review is not None and task.review.purpose != "credential_fill"

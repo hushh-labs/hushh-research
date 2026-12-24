@@ -410,14 +410,14 @@ const routeOverrides = {
         "Ghost Mode remains the map default. Local/UAT nearby discovery requires separate explicit visibility consent, returns a roster without peer coordinates, and fails closed in production.",
     },
   },
-  "/one/kai/news": {
+  "/one/finance/news": {
     api_dependencies: [
       {
-        service_file: "lib/kai/kai-market-news-resource.ts",
+        service_file: "lib/finance/finance-market-news-resource.ts",
         service_methods: ["getStaleFirst", "refresh", "invalidateUser"],
-        nextjs_api_route: "/api/kai/{path*}",
-        nextjs_proxy_file: "app/api/kai/[...path]/route.ts",
-        backend_endpoint_family: "/api/kai/market/news/*",
+        nextjs_api_route: "/api/finance/{path*}",
+        nextjs_proxy_file: "app/api/finance/[...path]/route.ts",
+        backend_endpoint_family: "/api/finance/market/news/*",
         native_transport:
           "CapacitorHttp direct backend via ApiService.apiFetch on native",
       },

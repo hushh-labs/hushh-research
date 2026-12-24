@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { ROUTES, isRiaActionBarRoute } from "@/lib/navigation/routes";
 
 describe("RIA action bar route contract", () => {

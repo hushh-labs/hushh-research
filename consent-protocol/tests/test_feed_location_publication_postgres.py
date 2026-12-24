@@ -69,7 +69,7 @@ def publication_db(feed_db):
     return feed_db
 
 
-def audit(c, grant_id, event, *, actor=SOS_SENDER, share_kind="sos", envelope_id=None):
+def audit(c, grant_id, event, *, actor=SOS_SENDER, share_kind="sos", envelope_id=None, reason=None):
     c.execute(
         text("""INSERT INTO one_location_events(owner_user_id,recipient_user_id,
       actor_user_id,grant_id,envelope_id,event_type,metadata)
@@ -84,7 +84,7 @@ def audit(c, grant_id, event, *, actor=SOS_SENDER, share_kind="sos", envelope_id
             "meta": json.dumps(
                 {
                     "share_kind": share_kind,
-                    "reason": "recipient_revoke" if actor == OWNER else "owner_revoke",
+                    "reason": reason or ("recipient_revoke" if actor == OWNER else "owner_revoke"),
                 }
             ),
         },
@@ -176,6 +176,16 @@ def test_recipient_and_owner_stops_are_exact_quiet_history(publication_db):
         audit(c, owner_stopped, "location_share_revoked", share_kind="live")
     assert set(listed_ids(session(db), OWNER)) == {*stopped, receipts(db)[-1]["id"]}
     assert session(db).unread_count(OWNER) == 0
+
+
+def test_replaced_share_keeps_its_reason_in_the_recipient_feed(publication_db):
+    db = publication_db
+    grant = create_grant(db, share_kind="live")
+    with db.begin() as c:
+        audit(c, grant, "location_share_revoked", share_kind="live", reason="replaced")
+    revoked = receipts(db)[-1]["id"]
+    items = {int(item["id"]): item for item in session(db).list_feed(OWNER, limit=100)["items"]}
+    assert items[revoked]["metadata"]["reason"] == "replaced"
 
 
 def test_atomic_with_envelope_creation_publishes_one_receipt(publication_db):

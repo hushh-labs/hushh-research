@@ -121,6 +121,7 @@ final class NativeDockModel: ObservableObject {
     @Published var expanded = false
     @Published var editable = false
     @Published var attachEnabled = false
+    @Published private(set) var chatTasksChoice: UUID?
     @Published var awaitingConsumption = false
     @Published var awaitingTransition = false
     @Published var sendEnabled = false
@@ -140,11 +141,21 @@ final class NativeDockModel: ObservableObject {
     var emit: ((String, String?, String?, String?, NSRange?) -> Void)?
     var changedHeight: ((CGFloat?) -> Void)?
     var canSendNow: Bool { mode == "text" && sendEnabled && sendNowEnabled }
-    func action(_ name: String, attachment: String? = nil) {
+    // A presented Menu can outlive its editor. Keep its choice stable across
+    // layout updates, but never reuse it after withdrawal or a chat switch.
+    func configureChatTasks(available: Bool) {
+        let enabled = available && mode == "text" && attachEnabled && visible && interactionEnabled
+        if enabled != (chatTasksChoice != nil) { chatTasksChoice = enabled ? UUID() : nil }
+    }
+    func action(_ name: String, attachment: String? = nil, choice: UUID? = nil) {
         guard visible, interactionEnabled, editor?.markedTextRange == nil else { return }
+        if name == "open-chat-tasks" {
+            guard let choice, choice == chatTasksChoice, mode == "text", attachEnabled else { return }
+        }
         emit?("action", name, attachment, nil, nil)
     }
     func clear() {
+        configureChatTasks(available: false)
         editor?.resignFirstResponder()
         consumeText(); attachments = []; visible = false; interactionEnabled = false; awaitingConsumption = false; awaitingTransition = false
     }
@@ -466,6 +477,11 @@ struct NativeAgentDockView: View {
             Button { dismissKeyboard(); model.action("attach-one-files") } label: {
                 Label("One Files", systemImage: "lock.doc")
             }
+            if let choice = model.chatTasksChoice {
+                Button { dismissKeyboard(); model.action("open-chat-tasks", choice: choice) } label: {
+                    Label("Chat tasks", systemImage: "checklist")
+                }
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: glyphSize, weight: .semibold))
@@ -580,6 +596,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
                     if notification.name == NativePresentationContainer.isolationDidChange {
                         guard notification.object as? NativePresentationContainer === self.compositor else { return }
                         self.fence.invalidateChoices()
+                        self.model.configureChatTasks(available: false)
                         if self.compositor?.interactionIsolated == false {
                             self.notifyListeners("readmissionRequested", data: [:], retainUntilConsumed: false)
                         }
@@ -600,6 +617,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     // Release is not admission. A fresh owner-fenced apply is
                     // required; a queued JS revocation must never flash text.
+                    self.model.configureChatTasks(available: false)
                     self.requestedVisible = false; self.model.visible = false; self.model.interactionEnabled = false
                     self.model.editor?.resignFirstResponder()
                     self.hosting?.view.isHidden = true
@@ -746,6 +764,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
             self.requestedVisible = call.getBool("visible") ?? false
             self.model.visible = self.requestedVisible && self.safe
             self.model.interactionEnabled = self.model.visible && (call.getBool("interactionEnabled") ?? true) && self.compositor?.interactionIsolated != true
+            self.model.configureChatTasks(available: call.getBool("chatTasksAvailable") ?? false)
             // A real modal takes focus; a temporary admission/disabled echo
             // does not dismiss the keyboard or replace the retained editor.
             if self.compositor?.interactionIsolated == true { self.model.editor?.resignFirstResponder() }
@@ -808,6 +827,7 @@ final class HushhNativeDockPlugin: CAPPlugin, CAPBridgedPlugin {
                   #available(iOS 26.0, *) else { call.reject("NATIVE_DOCK_STALE"); return }
             self.requestedVisible = false; self.model.visible = false; self.model.interactionEnabled = false
             self.model.editor?.resignFirstResponder()
+            self.model.configureChatTasks(available: false)
             // WK drawers cannot interleave with foreground UIKit controls.
             // Retain the editor/host, but conceal the foreground pilot until
             // the current React owner acknowledges fresh admission.

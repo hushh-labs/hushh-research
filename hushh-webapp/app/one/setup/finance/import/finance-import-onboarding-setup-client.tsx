@@ -3,18 +3,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
-import styles from "@/components/kai/onboarding/finance-onboarding.module.css";
+import styles from "@/components/finance/onboarding/finance-onboarding.module.css";
 
-import { FinanceOnboardingPages } from "@/components/kai/onboarding/finance-onboarding-pages";
-import { FinancePersonaForm } from "@/components/kai/onboarding/finance-persona-form";
+import { FinanceOnboardingPages } from "@/components/finance/onboarding/finance-onboarding-pages";
+import { FinancePersonaForm } from "@/components/finance/onboarding/finance-persona-form";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import { requireFinanceSession } from "@/lib/services/finance-sharing-service";
-import { KaiProfileService } from "@/lib/services/kai-profile-service";
-import type { PersonaPreferences } from "@/lib/kai/investing-persona";
+import { KaiProfileService } from "@/lib/services/finance-profile-service";
+import type { PersonaPreferences } from "@/lib/finance/investing-persona";
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { KaiFlow } from "@/components/kai/kai-flow";
+import { KaiFlow } from "@/components/finance/finance-flow";
 import {
   SetupCapabilityLoading,
   useSetupCapabilityCoordinator,
@@ -25,8 +25,8 @@ import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitiv
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { resolveOneSetupReturnTo } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { takeFinanceSetupPlaidSuccess } from "@/lib/kai/brokerage/plaid-oauth-session";
-import { FinanceOnboardingComplete } from "@/components/kai/onboarding/finance-onboarding";
+import { takeFinanceSetupPlaidSuccess } from "@/lib/finance/brokerage/plaid-oauth-session";
+import { FinanceOnboardingComplete } from "@/components/finance/onboarding/finance-onboarding";
 import {
   snapshotValidatedAuthSessionOwner,
   isValidatedAuthSessionOwnerCurrent,
@@ -213,6 +213,7 @@ function OwnedFinanceImportSetup({
       width="agent"
       data-finance-setup-flow
       className={`${styles.setupFlowShell} relative shrink-0 px-[var(--page-inline-gutter-standard)]`}
+      data-one-type-scale="16-14-12"
     >
       <NativeTestBeacon
         routeId={

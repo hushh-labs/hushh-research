@@ -6,7 +6,7 @@ import { Loader2 } from "@/components/icons";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { cn } from "@/lib/utils";
 import type { PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 
 /**
  * Shared row furniture for the SMS contact picker.
@@ -27,7 +27,7 @@ export const CONTACT_AVATAR_TONE = cn(
 );
 
 /** The row height every list here is measured and virtualized against. */
-export const CONTACT_ROW_HEIGHT_PX = 58;
+export const CONTACT_ROW_HEIGHT_PX = 60;
 
 export function initials(value: string): string {
   const parts = value.trim().split(/\s+/).filter(Boolean);

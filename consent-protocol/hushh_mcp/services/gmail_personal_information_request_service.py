@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -117,6 +118,20 @@ class PersonalGmailInformationRequestError(RuntimeError):
         self.status_code = status_code
 
 
+def _dark_stage() -> bool:
+    return os.getenv("HUSHH_TRAFFIC_POSTURE", "").strip().lower() == "stage_dark"
+
+
+def require_gmail_request_monitor_available() -> None:
+    """Keep dark revisions off the live writer's queue until strict grants are installed."""
+    if _dark_stage():
+        raise PersonalGmailInformationRequestError(
+            "Personal Gmail monitoring is temporarily unavailable.",
+            code="PERSONAL_GMAIL_INFORMATION_REQUEST_UNAVAILABLE",
+            status_code=503,
+        )
+
+
 @dataclass(frozen=True)
 class _Classification:
     is_information_request: bool
@@ -145,9 +160,17 @@ def _json_value(value: Any, *, fallback: Any) -> Any:
     return decoded if isinstance(decoded, type(fallback)) else fallback
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _array(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _header_map(message: dict[str, Any]) -> dict[str, str]:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
-    raw_headers = payload.get("headers") if isinstance(payload.get("headers"), list) else []
+    payload = _object(message.get("payload"))
+    raw_headers = _array(payload.get("headers"))
     headers: dict[str, str] = {}
     for item in raw_headers:
         if not isinstance(item, dict):
@@ -172,19 +195,19 @@ def _decode_b64url(value: Any) -> str:
 
 def _iter_parts(payload: dict[str, Any]) -> Iterable[dict[str, Any]]:
     yield payload
-    parts = payload.get("parts") if isinstance(payload.get("parts"), list) else []
+    parts = _array(payload.get("parts"))
     for part in parts:
         if isinstance(part, dict):
             yield from _iter_parts(part)
 
 
 def _message_text(message: dict[str, Any]) -> str:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    payload = _object(message.get("payload"))
     plain: list[str] = []
     html: list[str] = []
     for part in _iter_parts(payload):
         mime_type = _text(part.get("mimeType")).lower()
-        body = part.get("body") if isinstance(part.get("body"), dict) else {}
+        body = _object(part.get("body"))
         content = _decode_b64url(body.get("data"))
         if not content:
             continue
@@ -197,9 +220,9 @@ def _message_text(message: dict[str, Any]) -> str:
 
 
 def _has_attachments(message: dict[str, Any]) -> bool:
-    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    payload = _object(message.get("payload"))
     for part in _iter_parts(payload):
-        body = part.get("body") if isinstance(part.get("body"), dict) else {}
+        body = _object(part.get("body"))
         if _text(body.get("attachmentId")):
             return True
     return False
@@ -248,7 +271,7 @@ def _kyc_identity_fields() -> dict[str, dict[str, Any]]:
         logger.warning("gmail.personal_information_request.kyc_registry_unavailable")
         _KYC_IDENTITY_FIELDS = {}
         return _KYC_IDENTITY_FIELDS
-    raw_fields = payload.get("fields") if isinstance(payload, dict) else []
+    raw_fields = _array(_object(payload).get("fields"))
     _KYC_IDENTITY_FIELDS = {
         _text(field.get("id")): field
         for field in raw_fields
@@ -514,6 +537,7 @@ class PersonalGmailInformationRequestService:
         return self._delivery_service or get_gmail_delivery_service()
 
     async def get_preference(self, *, user_id: str) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -538,18 +562,39 @@ class PersonalGmailInformationRequestService:
             "updated_at": row["updated_at"] if row else None,
         }
 
-    async def set_preference(self, *, user_id: str, enabled: bool) -> dict[str, Any]:
+    async def set_preference(
+        self, *, user_id: str, enabled: bool, mailbox_grant_revision: str | None = None
+    ) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
+        subject = ""
+        monitor_history_id = None
         if enabled:
             await self._require_private_vault(user_id=user_id)
-        monitor_state = await self._monitor_state(user_id=user_id) if enabled else {}
-        monitor_history_id = (
-            await self.gmail_service.capture_personal_inbox_monitor_history_id(user_id=user_id)
-            if enabled and not _text(monitor_state.get("monitor_history_id"))
-            else None
-        )
+            if not mailbox_grant_revision:
+                raise self._monitoring_changed_error()
+            subject = await self.gmail_service.verify_personal_monitor_subject(
+                user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+            )
+            monitor_history_id = await self.gmail_service.capture_personal_inbox_monitor_history_id(
+                user_id=user_id, mailbox_grant_revision=mailbox_grant_revision
+            )
         pool = await get_pool()
         async with pool.acquire() as conn:
             async with conn.transaction():
+                # Serialize with disconnect/replacement after both provider waits.
+                # Lock the grant before the preference, as the reset trigger does.
+                if enabled and not await conn.fetchval(
+                    """
+                    SELECT TRUE FROM kai_gmail_connections
+                    WHERE user_id = $1 AND google_sub = $2 AND followup_read_generation::text = $3
+                      AND status = 'connected' AND revoked IS FALSE
+                    FOR SHARE
+                    """,
+                    user_id,
+                    subject,
+                    mailbox_grant_revision,
+                ):
+                    raise self._monitoring_changed_error()
                 row = await conn.fetchrow(
                     """
                     SELECT monitoring_enabled, monitoring_generation
@@ -568,6 +613,8 @@ class PersonalGmailInformationRequestService:
                             UPDATE gmail_personal_information_request_preferences
                             SET monitoring_enabled = TRUE,
                                 monitoring_enabled_at = NOW(),
+                                monitor_mail_generation = $5::uuid,
+                                monitor_subject_sha256 = $6,
                                 monitoring_generation = $2,
                                 classifier_policy_version = $4,
                                 monitor_history_id = $3,
@@ -585,6 +632,8 @@ class PersonalGmailInformationRequestService:
                             current_generation + 1,
                             monitor_history_id,
                             _CLASSIFIER_POLICY_VERSION,
+                            mailbox_grant_revision,
+                            hashlib.sha256(subject.encode()).hexdigest(),
                         )
                     else:
                         await conn.execute(
@@ -592,15 +641,17 @@ class PersonalGmailInformationRequestService:
                             INSERT INTO gmail_personal_information_request_preferences (
                                 user_id, monitoring_enabled, monitoring_enabled_at,
                                 monitoring_generation, monitor_history_id, monitor_message_offset,
-                                classifier_policy_version,
+                                classifier_policy_version, monitor_mail_generation, monitor_subject_sha256,
                                 initial_inbox_scan_completed_at, initial_inbox_cursor,
                                 initial_inbox_backfill_completed_at
-                            ) VALUES ($1, TRUE, NOW(), $2, $3, 0, $4, NULL, NULL, NULL)
+                            ) VALUES ($1, TRUE, NOW(), $2, $3, 0, $4, $5::uuid, $6, NULL, NULL, NULL)
                             """,
                             user_id,
                             current_generation + 1,
                             monitor_history_id,
                             _CLASSIFIER_POLICY_VERSION,
+                            mailbox_grant_revision,
+                            hashlib.sha256(subject.encode()).hexdigest(),
                         )
                 elif not enabled:
                     if row:
@@ -609,6 +660,8 @@ class PersonalGmailInformationRequestService:
                             UPDATE gmail_personal_information_request_preferences
                             SET monitoring_enabled = FALSE,
                                 monitoring_enabled_at = NULL,
+                                monitor_mail_generation = NULL,
+                                monitor_subject_sha256 = NULL,
                                 monitoring_generation = monitoring_generation
                                     + CASE WHEN monitoring_enabled THEN 1 ELSE 0 END,
                                 monitor_history_id = NULL,
@@ -669,6 +722,7 @@ class PersonalGmailInformationRequestService:
         offset: int = 0,
         view: str = "active",
     ) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         page_size = max(1, min(int(limit or 25), _MAX_WORKFLOW_LIMIT))
         page_offset = max(0, int(offset or 0))
         status_filter = ["detected"] if view != "activity" else ["ignored", "blocked", "sent"]
@@ -680,7 +734,7 @@ class PersonalGmailInformationRequestService:
                        classification_confidence, requested_field_labels,
                        candidate_scopes, attachment_review_required, created_at, updated_at
                 FROM gmail_personal_information_requests
-                WHERE user_id = $1 AND status = ANY($2::text[])
+                WHERE user_id = $1 AND status = ANY($2::text[]) AND NOT monitor_retired
                 ORDER BY received_at DESC NULLS LAST, created_at DESC, workflow_id DESC
                 LIMIT $3
                 OFFSET $4
@@ -694,7 +748,7 @@ class PersonalGmailInformationRequestService:
                 """
                 SELECT COUNT(*)
                 FROM gmail_personal_information_requests
-                WHERE user_id = $1 AND status = ANY($2::text[])
+                WHERE user_id = $1 AND status = ANY($2::text[]) AND NOT monitor_retired
                 """,
                 user_id,
                 status_filter,
@@ -726,6 +780,7 @@ class PersonalGmailInformationRequestService:
         original email, and preserves the workflow's model-classified labels.
         """
 
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -786,6 +841,7 @@ class PersonalGmailInformationRequestService:
     ) -> dict[str, Any]:
         """Run one traceable KYC scan without exposing diagnostics to callers."""
 
+        require_gmail_request_monitor_available()
         run_id = new_kyc_debug_run_id()
         token = bind_kyc_debug_run(run_id)
         try:
@@ -876,7 +932,9 @@ class PersonalGmailInformationRequestService:
         monitor_history_id = _text(monitor_state.get("monitor_history_id"))
         if not monitor_history_id:
             monitor_history_id = await self._monitor_provider_read(
-                user_id, self.gmail_service.capture_personal_inbox_monitor_history_id
+                user_id,
+                expected_generation,
+                self.gmail_service.capture_personal_inbox_monitor_history_id,
             )
             checkpointed = await self._set_monitor_checkpoint(
                 user_id=user_id,
@@ -903,6 +961,7 @@ class PersonalGmailInformationRequestService:
                     next_message_offset,
                 ) = await self._monitor_provider_read(
                     user_id,
+                    expected_generation,
                     self.gmail_service.list_personal_inbox_monitor_history_page,
                     start_history_id=monitor_history_id,
                     page_token=_text(monitor_state.get("monitor_cursor")) or None,
@@ -914,7 +973,9 @@ class PersonalGmailInformationRequestService:
                 if exc.status_code != 404:
                     raise
                 monitor_history_id = await self._monitor_provider_read(
-                    user_id, self.gmail_service.capture_personal_inbox_monitor_history_id
+                    user_id,
+                    expected_generation,
+                    self.gmail_service.capture_personal_inbox_monitor_history_id,
                 )
                 checkpointed = await self._set_monitor_checkpoint(
                     user_id=user_id,
@@ -1005,6 +1066,7 @@ class PersonalGmailInformationRequestService:
                 next_page_token,
             ) = await self._monitor_provider_read(
                 user_id,
+                expected_generation,
                 self.gmail_service.list_personal_inbox_monitor_page,
                 # Setup intentionally uses one newest-first page only. History
                 # is the durable, incremental source for every later scan.
@@ -1088,12 +1150,22 @@ class PersonalGmailInformationRequestService:
             "retry_pending": True,
         }
 
-    @staticmethod
-    async def _monitor_provider_read(user_id: str, operation: Any, **kwargs: Any) -> Any:
+    async def _require_monitor_generation(self, user_id: str, expected_generation: int) -> str:
+        state = await self._monitor_state(user_id=user_id)
+        revision = _text(state.get("monitor_mail_generation"))
+        if state["monitoring_generation"] != expected_generation or not revision:
+            raise self._monitoring_changed_error()
+        return revision
+
+    async def _monitor_provider_read(
+        self, user_id: str, expected_generation: int, operation: Any, **kwargs: Any
+    ) -> Any:
         """A placement change during a provider wait stops the next content step."""
         await GmailReceiptsService._require_hub_content(user_id, "gmail_personal_monitor")
-        result = await operation(user_id=user_id, **kwargs)
+        revision = await self._require_monitor_generation(user_id, expected_generation)
+        result = await operation(user_id=user_id, mailbox_grant_revision=revision, **kwargs)
         await GmailReceiptsService._require_hub_content(user_id, "gmail_personal_monitor")
+        await self._require_monitor_generation(user_id, expected_generation)
         return result
 
     async def _classify_messages(
@@ -1131,6 +1203,7 @@ class PersonalGmailInformationRequestService:
             message_id = _text(message.get("id"))
             try:
                 async with semaphore:
+                    await self._require_monitor_generation(user_id, expected_generation)
                     workflow_id = await self._classify_and_record(
                         user_id=user_id,
                         message=message,
@@ -1250,6 +1323,9 @@ class PersonalGmailInformationRequestService:
         The KYC reply writer's capability is bound to an open request, so an
         ignored or answered request stops authorizing identity writes.
         """
+        # Never authorize a PKM write against the legacy writer's open requests.
+        if _dark_stage():
+            return False
         try:
             uuid.UUID(str(workflow_id))
         except ValueError:
@@ -1267,6 +1343,7 @@ class PersonalGmailInformationRequestService:
         sync cursor or worker state.
         """
 
+        require_gmail_request_monitor_available()
         started_at = time.monotonic()
         bounded = max(1, min(int(max_users or 20), _BACKGROUND_USER_LIMIT))
         rows = await self._claim_enabled_users(max_users=bounded)
@@ -1357,7 +1434,10 @@ class PersonalGmailInformationRequestService:
                     JOIN kai_gmail_connections connection ON connection.user_id = preference.user_id
                     WHERE preference.monitoring_enabled = TRUE
                       AND connection.status = 'connected'
-                      AND COALESCE(connection.revoked, FALSE) = FALSE
+                      AND connection.revoked IS FALSE
+                      AND connection.followup_read_generation = preference.monitor_mail_generation
+                      AND encode(sha256(convert_to(connection.google_sub, 'UTF8')), 'hex')
+                            = preference.monitor_subject_sha256
                       AND (
                         preference.scan_lease_expires_at IS NULL
                         OR preference.scan_lease_expires_at < NOW()
@@ -1457,12 +1537,20 @@ class PersonalGmailInformationRequestService:
             async with pool.acquire() as conn:
                 row = await conn.fetchrow(
                     """
-                    SELECT monitor_history_id, monitor_cursor, monitor_message_offset,
+                    SELECT monitor_mail_generation, monitor_history_id, monitor_cursor, monitor_message_offset,
                            monitoring_generation, classifier_policy_version,
                            initial_inbox_scan_completed_at,
                            initial_inbox_cursor, initial_inbox_backfill_completed_at
-                    FROM gmail_personal_information_request_preferences
+                    FROM gmail_personal_information_request_preferences preference
                     WHERE user_id = $1 AND monitoring_enabled = TRUE
+                      AND EXISTS (
+                        SELECT 1 FROM kai_gmail_connections c
+                        WHERE c.user_id = preference.user_id
+                          AND c.status = 'connected' AND c.revoked IS FALSE
+                          AND c.followup_read_generation = preference.monitor_mail_generation
+                          AND encode(sha256(convert_to(c.google_sub, 'UTF8')), 'hex')
+                                = preference.monitor_subject_sha256
+                      )
                     """,
                     user_id,
                 )
@@ -1474,6 +1562,7 @@ class PersonalGmailInformationRequestService:
             ) from exc
         return {
             "monitoring_enabled": row is not None,
+            "monitor_mail_generation": _text(row["monitor_mail_generation"]) if row else None,
             "monitor_history_id": _text(row["monitor_history_id"]) if row else None,
             "monitor_cursor": _text(row["monitor_cursor"]) if row else None,
             "monitor_message_offset": int(row["monitor_message_offset"] or 0) if row else 0,
@@ -1722,6 +1811,7 @@ class PersonalGmailInformationRequestService:
         after current owner authentication and the source/thread fingerprint
         check used by draft preparation and sending.
         """
+        require_gmail_request_monitor_available()
         _workflow, message = await self._validated_workflow_source(
             user_id=user_id,
             workflow_id=workflow_id,
@@ -1735,14 +1825,15 @@ class PersonalGmailInformationRequestService:
         }
 
     async def get_chat_reply_context(self, *, user_id: str, workflow_id: str) -> str:
-        """Resolve the selected email as transient context for one One turn."""
-
-        source = await self.get_source_preview(user_id=user_id, workflow_id=workflow_id)
-        return f"From: {source['from']}\nSubject: {source['subject']}\nEmail:\n{source['body']}"[
-            :14_000
-        ]
+        """A workflow identifier does not prove selected-field disclosure consent."""
+        raise PersonalGmailInformationRequestError(
+            "Choose the requested fields and prepare a private draft in Mail.",
+            code="PERSONAL_GMAIL_FIELD_DISCLOSURE_REQUIRED",
+            status_code=403,
+        )
 
     async def ignore_workflow(self, *, user_id: str, workflow_id: str) -> dict[str, Any]:
+        require_gmail_request_monitor_available()
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -1808,6 +1899,7 @@ class PersonalGmailInformationRequestService:
         recipients, subject, and thread metadata.
         """
 
+        require_gmail_request_monitor_available()
         return await self._source_bound_reply(
             user_id=user_id,
             workflow_id=workflow_id,
@@ -1824,6 +1916,7 @@ class PersonalGmailInformationRequestService:
     ) -> dict[str, Any]:
         """Advance the workflow only after the shared delivery boundary sends."""
 
+        require_gmail_request_monitor_available()
         if result.get("state") == "sent":
             pool = await get_pool()
             async with pool.acquire() as conn:
@@ -1891,9 +1984,12 @@ class PersonalGmailInformationRequestService:
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                SELECT gmail_message_id, gmail_thread_id, source_hmac, status
-                FROM gmail_personal_information_requests
-                WHERE workflow_id = $1 AND user_id = $2
+                SELECT w.gmail_message_id, w.gmail_thread_id, w.source_hmac, w.status,
+                       p.monitoring_generation
+                FROM gmail_personal_information_requests w
+                JOIN gmail_personal_information_request_preferences p USING (user_id)
+                WHERE w.workflow_id = $1 AND w.user_id = $2 AND p.monitoring_enabled
+                  AND NOT w.monitor_retired
                 """,
                 workflow_id,
                 user_id,
@@ -1911,8 +2007,10 @@ class PersonalGmailInformationRequestService:
                 code="PERSONAL_GMAIL_INFORMATION_REQUEST_NOT_REPLYABLE",
                 status_code=409,
             )
-        message = await self.gmail_service.get_personal_inbox_message_for_monitoring(
-            user_id=user_id,
+        message = await self._monitor_provider_read(
+            user_id,
+            workflow["monitoring_generation"],
+            self.gmail_service.get_personal_inbox_message_for_monitoring,
             gmail_message_id=_text(workflow.get("gmail_message_id")),
         )
         if _text(message.get("threadId")) != _text(
@@ -1991,6 +2089,17 @@ class PersonalGmailInformationRequestService:
                 if not self._monitoring_matches(preference, expected_generation):
                     return None
                 await GmailReceiptsService._require_hub_content(user_id, "gmail_personal_monitor")
+                # A provider ID can recur across mailboxes. Only a fresh positive
+                # classification under this locked grant can replace its retired
+                # row. The new workflow gets a fresh identity and Feed event.
+                await conn.execute(
+                    """
+                    DELETE FROM gmail_personal_information_requests
+                    WHERE user_id = $1 AND gmail_message_id = $2 AND monitor_retired
+                    """,
+                    user_id,
+                    message_id,
+                )
                 row = await conn.fetchrow(
                     """
                     INSERT INTO gmail_personal_information_requests (
@@ -2196,4 +2305,5 @@ __all__ = [
     "PersonalGmailInformationRequestError",
     "PersonalGmailInformationRequestService",
     "get_personal_gmail_information_request_service",
+    "require_gmail_request_monitor_available",
 ]

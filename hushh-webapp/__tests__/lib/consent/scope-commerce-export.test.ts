@@ -14,7 +14,7 @@ vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
     decryptDomainSnapshot: ports.decryptDomainSnapshot,
   },
 }));
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   hasVaultConnections: (financial: Record<string, unknown> | null | undefined) =>
     Boolean(financial?.connections_v1 && Object.keys(financial.connections_v1 as object).length > 0),
   refreshVaultConnections: ports.refreshVaultConnections,

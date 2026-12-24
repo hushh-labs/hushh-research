@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -109,7 +110,12 @@ class Subject:
 
 
 @pytest.fixture
-async def pod(tmp_path, monkeypatch, hub_key):
+def pod_environment():
+    return "dev"
+
+
+@pytest.fixture
+async def pod(tmp_path, monkeypatch, hub_key, pod_environment):
     """A pod app with the session router, the wall and a live local authority."""
     # The shared SlowAPI limiter also serves other route tests in this worker.
     # Keep their TestClient admission traffic from exhausting this fixture's
@@ -128,7 +134,7 @@ async def pod(tmp_path, monkeypatch, hub_key):
         dek=DEK,
         pod_key_id=POD_KEY_ID,
         pod_public_key=POD_PUBLIC_KEY,
-        environment="dev",
+        environment=pod_environment,
     )
     psa.set_active_session_authority(authority)
     pod_config.set_active_pod_config(None)
@@ -149,6 +155,11 @@ async def pod(tmp_path, monkeypatch, hub_key):
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
     monkeypatch.setenv("HUSSH_POD_TURN_ENABLED", "true")
     monkeypatch.setattr(pod_agui_context, "_projection", None)
+    from api.routes.one.pod_chat_tasks import router as tasks_router
+    from api.routes.one.pod_first_tool_replay import router as replay_router
+
+    app.include_router(replay_router)
+    app.include_router(tasks_router)
     app.include_router(chat_router)
     app.add_middleware(ChatKeyMiddleware)
     for error in CHAT_KEY_ERRORS:
@@ -827,6 +838,341 @@ def test_the_owner_revokes_a_device_at_the_pod_and_its_session_dies(pod):
     assert {s["subjectId"]: s["state"] for s in status["subjects"]}["tdv_mac_1"] == "revoked"
 
 
+class _Turns:
+    """Real pod chat turns with a scripted model whose first tool waits to be released."""
+
+    def __init__(self, pod, monkeypatch, *, late=None, thinks_after_first=False, in_helper=False):
+        import asyncio
+        import threading
+
+        from google.adk.agents import LlmAgent
+        from google.adk.models.base_llm import BaseLlm
+        from google.adk.models.llm_response import LlmResponse
+        from google.adk.tools.agent_tool import AgentTool
+        from google.genai import types
+
+        from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+
+        self.pod, self.started = pod, []
+        self.entered = {name: asyncio.Event() for name in ("a", "b")}
+        self.release = asyncio.Event()
+        self.thread_release, self.thread_done = threading.Event(), threading.Event()
+        self.thinking = asyncio.Event()
+
+        def call(name, **args):
+            part = types.Part(function_call=types.FunctionCall(name=name, args=args))
+            return LlmResponse(content=types.Content(role="model", parts=[part]))
+
+        def head(chat):
+            result = {"status": "ok", "note": "LATE-RESULT"}
+
+            def in_thread() -> dict:
+                self.thread_release.wait(10)
+                self.thread_done.set()
+                return result
+
+            async def first_step() -> dict:
+                self.started.append(f"{chat}:first")
+                self.entered[chat].set()
+                if late == "thread":
+                    return await asyncio.to_thread(in_thread)
+                try:
+                    await self.release.wait()
+                except asyncio.CancelledError:
+                    if late != "ignores_cancel":
+                        raise
+                return result
+
+            async def second_step() -> dict:
+                self.started.append(f"{chat}:second")
+                return {"status": "ok"}
+
+            done = types.Content(role="model", parts=[types.Part(text="All done.")])
+            self_ = self
+
+            def agent(name, tools, *script):
+                replies = iter([*script, LlmResponse(content=done)])
+
+                class Scripted(BaseLlm):
+                    async def generate_content_async(self, llm_request, stream=False):
+                        if thinks_after_first and self_.started:
+                            self_.thinking.set()
+                            await asyncio.Event().wait()
+                        yield next(replies)
+
+                return LlmAgent(name=name, model=Scripted(model="offline"), tools=tools)
+
+            steps = [first_step, second_step], call("first_step"), call("second_step")
+            if in_helper:
+                helper = AgentTool(agent=agent("helper", *steps))
+                return agent("one", [helper], call("helper", request="Do both steps"))
+            return agent("one", *steps)
+
+        async def prepare(context, options, **_):
+            async def no_memory(_turn):
+                return None
+
+            await context.require_access()
+            context.runtime = SimpleNamespace(owner_user_id=USER)
+            return head(context._active_conversation_id), None, no_memory
+
+        monkeypatch.setattr(PodChatContext, "_prepare_text_head", prepare)
+
+    def http(self):
+        from httpx import ASGITransport, AsyncClient
+
+        return AsyncClient(
+            transport=ASGITransport(app=self.pod["client"].app), base_url="https://p"
+        )
+
+    def send(self, http, session, chat):
+        import asyncio
+
+        return asyncio.create_task(
+            http.post(
+                "/api/one/pod/agent-chat",
+                headers={**_auth(session), "X-Hussh-Chat-Key": "hck1." + (b"c" * 32).hex()},
+                json={
+                    "transport": "native-adk-v1",
+                    "threadId": chat,
+                    "runId": f"run-{chat}",
+                    "message": "Do both steps",
+                    "forwardedProps": {},
+                },
+            )
+        )
+
+
+async def test_revoking_a_device_ends_its_reply_and_nobody_elses(pod, monkeypatch):
+    import asyncio
+
+    turns = _Turns(pod, monkeypatch)
+    lost = _admit(pod["client"], Subject("tdv_lost", "web"))
+    kept = _admit(pod["client"], Subject("tdv_kept", "web"))
+    async with turns.http() as http:
+        lost_reply, kept_reply = turns.send(http, lost, "a"), turns.send(http, kept, "b")
+        for name in ("a", "b"):
+            await asyncio.wait_for(turns.entered[name].wait(), 10)
+        # The lost device also watches the other device's reply.
+        watching = asyncio.create_task(
+            http.get("/api/one/pod/agent-chat/runs/b/stream", headers=_auth(lost))
+        )
+        events = asyncio.create_task(
+            http.get("/api/one/pod/agent-chat/events", headers=_auth(lost))
+        )
+        await asyncio.sleep(0.1)
+        response = await http.post(
+            "/api/one/pod/session/revoke", json={"subjectId": "tdv_lost"}, headers=_auth(kept)
+        )
+        assert response.status_code == 200
+        # The first tool is never released, so only the revoke can end this reply.
+        ended = await asyncio.wait_for(lost_reply, 5)
+        assert b"All done." not in ended.content
+        assert b"TEXT_AUTHORITY_ENDED" in ended.content
+        assert b"All done." not in (await asyncio.wait_for(watching, 5)).content
+        await asyncio.wait_for(events, 5)
+        assert not kept_reply.done()
+        turns.release.set()
+        assert b"All done." in (await asyncio.wait_for(kept_reply, 10)).content
+    assert sorted(turns.started) == ["a:first", "b:first", "b:second"]
+
+
+async def test_a_revoke_between_two_steps_refuses_the_next_one_at_the_shared_gate(pod, monkeypatch):
+    """Inside a helper that shares the chat's plugins, only its access check can refuse.
+
+    The helper's steps never reach the reply's own checks. Ending the reply is off here.
+    """
+    import asyncio
+
+    from hushh_mcp.services import pod_subject_work
+
+    monkeypatch.setattr(pod_subject_work, "end_subject_work", lambda _subject: False)
+    turns = _Turns(pod, monkeypatch, in_helper=True)
+    lost = _admit(pod["client"], Subject("tdv_lost", "web"))
+    async with turns.http() as http:
+        reply = turns.send(http, lost, "a")
+        await asyncio.wait_for(turns.entered["a"].wait(), 10)
+        await pod["authority"].revoke_subject("tdv_lost")
+        turns.release.set()
+        assert b"All done." not in (await asyncio.wait_for(reply, 10)).content
+    assert turns.started == ["a:first"]
+
+
+async def test_a_removed_devices_queued_message_goes_back_and_never_runs(pod, monkeypatch):
+    import asyncio
+
+    turns = _Turns(pod, monkeypatch)
+    lost = _admit(pod["client"], Subject("tdv_lost", "web"))
+    kept = _admit(pod["client"], Subject("tdv_kept", "web"))
+    queue = "/api/one/pod/agent-chat/runs/b/queue"
+    async with turns.http() as http:
+        reply = turns.send(http, kept, "b")
+        await asyncio.wait_for(turns.entered["b"].wait(), 10)
+        for session, key in ((lost, "msg_from_lost"), (kept, "msg_from_kept")):
+            queued = await http.post(
+                queue,
+                json={"client_message_id": key, "text": f"QUEUED {key}"},
+                headers=_auth(session),
+            )
+            assert queued.json()["status"] == "queued"
+        await pod["authority"].revoke_subject("tdv_lost")
+        status = await http.get(
+            queue, params={"ids": ["msg_from_lost", "msg_from_kept"]}, headers=_auth(kept)
+        )
+        assert [row["status"] for row in status.json()["receipts"]] == ["returned", "queued"]
+        turns.release.set()
+        assert b"All done." in (await asyncio.wait_for(reply, 10)).content
+
+
+async def test_work_that_starts_just_after_the_revoke_ends_at_once(pod):
+    """The request was let in, then the revoke landed, then the work began."""
+    import asyncio
+
+    from hushh_mcp.one_adk.pod_chat_transport import subscribe_owner_run_events
+    from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
+
+    _admit(pod["client"], Subject("tdv_lost", "web"))
+    events = subscribe_owner_run_events(USER, subject_id="tdv_lost", keepalive_seconds=0.02)
+    await pod["authority"].revoke_subject("tdv_lost")
+    async with asyncio.timeout(2):
+        assert [frame async for frame in events] == []
+        with pytest.raises(SubjectRevoked):
+            await run_until_revoked("tdv_lost", asyncio.sleep(30))
+
+
+async def test_subject_context_resets_after_revoke_scoped_work(pod):
+    """Caller tasks must not retain another device's subject_id after scoped work ends."""
+    import asyncio
+
+    from hushh_mcp.services.pod_subject_work import (
+        CURRENT_SUBJECT,
+        SubjectRevoked,
+        ends_on_revoke,
+        run_until_revoked,
+    )
+
+    _admit(pod["client"], Subject("tdv_keep", "web"))
+    _admit(pod["client"], Subject("tdv_gone", "web"))
+    await pod["authority"].revoke_subject("tdv_gone")
+
+    assert CURRENT_SUBJECT.get() == ""
+    with ends_on_revoke("tdv_keep"):
+        assert CURRENT_SUBJECT.get() == "tdv_keep"
+    assert CURRENT_SUBJECT.get() == ""
+
+    async def read_subject() -> str:
+        return CURRENT_SUBJECT.get()
+
+    assert await run_until_revoked("tdv_keep", read_subject()) == "tdv_keep"
+    assert CURRENT_SUBJECT.get() == ""
+
+    with pytest.raises(SubjectRevoked):
+        await run_until_revoked("tdv_gone", asyncio.sleep(30))
+    assert CURRENT_SUBJECT.get() == ""
+
+
+async def test_stop_after_a_finished_step_does_not_doubt_it(pod, monkeypatch):
+    import asyncio
+
+    turns = _Turns(pod, monkeypatch, thinks_after_first=True)
+    turns.release.set()
+    session = _admit(pod["client"], Subject("tdv_stop", "web"))
+    async with turns.http() as http:
+        reply = turns.send(http, session, "a")
+        await asyncio.wait_for(turns.thinking.wait(), 10)
+        stop = await http.post("/api/one/pod/agent-chat/runs/a/stop", headers=_auth(session))
+        assert stop.json()["stopped"] is True
+        assert "stepMayHaveFinished" not in stop.json()
+        await asyncio.wait_for(reply, 10)
+
+
+async def test_revoking_a_device_ends_its_voice_session(pod, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from api.routes.one import adk_live, pod_live_direct, pod_live_session
+
+    ended, talking = asyncio.Event(), asyncio.Event()
+
+    async def talk(*_args, **_kwargs):
+        talking.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(adk_live, "run_one_live_session", talk)
+    monkeypatch.setattr(pod_live_direct, "voice_available", lambda: True)
+    monkeypatch.setattr(
+        pod_live_session, "_validate_consent", AsyncMock(return_value={"user_id": USER})
+    )
+    monkeypatch.setattr(pod_live_session, "_resolve_log", lambda: pod["log"])
+    _admit(pod["client"], Subject("tdv_voice", "web"))
+
+    def socket():
+        ticket, _ = pod_live_direct.issue_pod_live_ticket(
+            user_id=USER,
+            hushh_id=OWNER,
+            consent_token="synthetic",  # noqa: S106
+            subject_id="tdv_voice",
+        )
+        return SimpleNamespace(
+            query_params={"ticket": ticket}, accept=AsyncMock(), close=AsyncMock()
+        )
+
+    live = socket()
+    session = asyncio.create_task(pod_live_direct.pod_live_direct_websocket(live))
+    await asyncio.wait_for(talking.wait(), 5)
+    await pod["authority"].revoke_subject("tdv_voice")
+    await asyncio.wait_for(session, 5)
+    assert ended.is_set()
+    live.close.assert_awaited_once()
+    # A ticket taken before the revoke opens nothing after it.
+    late = socket()
+    await pod_live_direct.pod_live_direct_websocket(late)
+    late.accept.assert_not_awaited()
+
+
+@pytest.mark.parametrize("late", ["ignores_cancel", "thread"])
+async def test_after_stop_no_step_starts_nothing_is_saved_and_the_answer_is_honest(
+    pod, monkeypatch, late
+):
+    """The first step already left and finishes anyway, as a sent request would."""
+    import asyncio
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+
+    turns = _Turns(pod, monkeypatch, late=late)
+    session = _admit(pod["client"], Subject("tdv_stop", "web"))
+    async with turns.http() as http:
+        reply = turns.send(http, session, "a")
+        await asyncio.wait_for(turns.entered["a"].wait(), 10)
+        stop = await http.post("/api/one/pod/agent-chat/runs/a/stop", headers=_auth(session))
+        assert stop.json() == {
+            "stopped": True,
+            "returned": [],
+            "reason": "cancelled",
+            "stepMayHaveFinished": True,
+        }
+        ended = await asyncio.wait_for(reply, 10)
+    assert ended.content.endswith(b"event: done\ndata: {}\n\n")
+    if late == "thread":
+        # Stop has answered and the thread is still running. Let it finish now.
+        assert not turns.thread_done.is_set()
+        turns.thread_release.set()
+        assert await asyncio.to_thread(turns.thread_done.wait, 5)
+        await asyncio.sleep(0.1)
+    assert turns.started == ["a:first"]
+    with bind_request_chat_key(RequestChatKey(b"c" * 32)):
+        saved = await PodChatContext(_auth(session)["Authorization"]).sessions.get_session(
+            app_name=ONE_APP_NAME, user_id=USER, session_id="a"
+        )
+    text = saved.model_dump_json()
+    assert "Do both steps" in text and "LATE-RESULT" not in text
+
+
 def test_the_wall_passes_the_app_surface_and_walls_the_rest(pod):
     client = pod["client"]
     assert client.get("/api/one/pod/status").status_code == 401  # the route answered
@@ -893,3 +1239,258 @@ async def test_private_chat_recovers_with_owner_key_and_refuses_device_or_other_
         == 404
     )
     assert client.get(path, headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("pod_environment", ["uat", "dev"])
+async def test_signed_first_tool_replay(pod, pod_environment, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from api.routes.one import pod_first_tool_replay as replay
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-uat")
+    # The offline Protocol runner supplies a CI project, not this simulated Pod's project.
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    for alias in ("APP_ENV", "ENVIRONMENT", "DEPLOY_ENV", "_DEPLOY_ENV"):
+        monkeypatch.delenv(alias, raising=False)
+    monkeypatch.setenv("HUSSH_POD_IMAGE_TAG", f"uat-{'a' * 40}-12345-1")
+    monkeypatch.setenv("ACE_SANDBOX_ID", "sandbox-fixture")
+    monkeypatch.setenv("ACE_SANDBOX_REVISION", "replay-fixture")
+    monkeypatch.delenv("CONTAINER_APP_NAME", raising=False)
+    managed = Mock(return_value=None)
+    selection = AsyncMock(return_value=("list_active_grants", "b" * 64))
+    monkeypatch.setattr(replay, "_managed_model", managed)
+    monkeypatch.setattr(replay, "_selection", selection)
+    client = pod["client"]
+    path = "/api/one/pod/first-tool-replay"
+    body = {"case_id": "consent.stop_sharing_finances", "attempt": 1}
+    key = {"X-Hussh-Chat-Key": "hck1." + (b"c" * 32).hex()}
+
+    def admit(name, platform="web", scopes=None):
+        subject = Subject(f"tdv_replay_{name}", platform)
+        binding = {**subject.binding(scopes=scopes), "environment": pod_environment}
+        return _auth(_admit(client, subject, binding))
+
+    owner = admit("owner")
+    headers = {**owner, **key}
+    if pod_environment == "dev":
+        # A UAT deployment cannot authorize a different environment's session.
+        assert client.post(path, headers=headers, json=body).status_code == 403
+        managed.assert_not_called()
+        selection.assert_not_awaited()
+        return
+
+    for refused in (
+        owner,
+        {**admit("device", "macos"), **key},
+        {**admit("reader", scopes=[psa.SCOPE_PKM_READ]), **key},
+        {**admit("status", scopes=[psa.SCOPE_POD_STATUS]), **key},
+    ):
+        response = client.post(path, headers=refused, json=body)
+        assert response.status_code == 403, response.text
+    with monkeypatch.context() as changed:
+        changed.setenv("HUSHH_DEPLOY_ENV", "dev")
+        assert client.post(path, headers=headers, json=body).status_code == 404
+    managed.assert_not_called()
+    selection.assert_not_awaited()
+
+    response = client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["first_tool"] == "list_active_grants"
+    assert response.json()["tools_executed"] == 0
+    managed.assert_called_once_with()
+    selection.assert_awaited_once_with(body["case_id"])
+
+
+async def test_direct_chat_task_admission_and_recovery(pod, monkeypatch):
+    from uuid import uuid4
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+    from tests.test_pod_chat_tasks import fixture_model
+
+    monkeypatch.setenv("ONE_CHAT_TASKS_ENABLED", "1")
+    model = fixture_model(monkeypatch, [])
+    client = pod["client"]
+    app = _admit(client, Subject("tdv_tasks_app", "web"))
+    device = _admit(client, Subject("tdv_tasks_device", "macos"))
+    restricted = Subject("tdv_tasks_restricted", "web")
+    limited = _admit(client, restricted, restricted.binding(scopes=["pod.act"]))
+    reader = Subject("tdv_tasks_reader", "web")
+    read_only = _admit(client, reader, reader.binding(scopes=["pkm.read"]))
+    headers = {**_auth(app), "X-Hussh-Chat-Key": "hck1." + (b"c" * 32).hex()}
+    with bind_request_chat_key(RequestChatKey(b"c" * 32)):
+        owner = PodChatContext(headers["Authorization"])
+        await owner.sessions.create_session(
+            app_name=ONE_APP_NAME, user_id=USER, session_id="parent"
+        )
+
+    path = "/api/one/pod/chat-tasks"
+    key = dict(conversation_id="parent", task_id=str(uuid4()))
+    proposal = dict(**key, operation="propose", request="Make a plan")
+    for refused in (
+        _auth(app),
+        {**headers, **_auth(limited)},
+        {**headers, **_auth(read_only)},
+        {**headers, **_auth(device)},
+        {**headers, "X-Hussh-Chat-Key": "hck1." + (b"x" * 32).hex()},
+    ):
+        response = client.post(path, headers=refused, json=proposal)
+        assert response.status_code == 403, response.text
+        assert "Make a plan" not in response.text
+    proposed = client.post(path, headers=headers, json=proposal)
+    assert proposed.status_code == 200, proposed.text
+    assert not model._advertised
+    confirmed = client.post(
+        path,
+        headers=headers,
+        json=dict(**key, operation="confirm", revision=1, runtimeCredential="offline-fixture"),
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert "offline-fixture" not in confirmed.text
+    task = confirmed.json()["tasks"][0]
+    assert task["state"] == "completed"
+    for chat in ("parent", task["child_conversation_id"]):
+        history = client.get("/api/one/pod/agent-chat/history/" + chat, headers=headers)
+        assert history.status_code == 200
+        assert "Chat task finished." in history.text
+        assert "offline-fixture" not in history.text
+
+    from unittest.mock import AsyncMock
+
+    # Read the same owner's request through the actual Edge route and Pod ASGI
+    # middleware. Substitute only local HTTP transport and the pre-leased address.
+    import httpx
+
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        ActiveOwnerLease,
+        SandboxEdgeGatewayManager,
+        create_sandbox_edge_gateway_app,
+    )
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=AsyncMock(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+        allowed_app_origins="https://dev.one.hussh.ai",
+    )
+    manager._leases[OWNER] = ActiveOwnerLease(
+        hushh_id=OWNER,
+        lease_id="lease-fixture",
+        claim_name="claim-fixture",
+        sandbox_name="sandbox-fixture",
+        pod_ip="127.0.0.1",
+        port=8000,
+        pod_key_id=POD_KEY_ID,
+        pod_public_key=POD_PUBLIC_KEY,
+        last_activity_s=manager._clock_s(),
+    )
+
+    async def local_send(_client, request, **kwargs):
+        assert request.url.path == path
+        return await httpx.ASGITransport(app=client.app).handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", local_send)
+    with TestClient(create_sandbox_edge_gateway_app(manager, enable_reaper=False)) as edge:
+        response = edge.post(
+            f"/u/{OWNER}{path}",
+            headers=headers,
+            json={"operation": "status", "conversation_id": "parent"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["tasks"] == [task]
+        assert "offline-fixture" not in response.text
+
+
+async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod, monkeypatch):
+    from hushh_mcp.one_adk import pod_agui_context
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_chat_tools import (
+        PodChatSessionAccess,
+        pod_chat_session_scope,
+        rename_chat,
+    )
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+    from tests.test_pod_chat_inspection import _context, _message
+
+    client = pod["client"]
+    app = _admit(client, Subject("tdv_title_app", "web"))
+    auth = _auth(app)
+    headers = {**auth, "X-Hussh-Chat-Key": "hck1." + (b"t" * 32).hex()}
+    endpoint = "/api/one/pod/agent-chat/conversations/"
+    with bind_request_chat_key(RequestChatKey(b"t" * 32)):
+        owner = pod_agui_context.PodChatContext(auth["Authorization"])
+        for chat in ("main", "secondary", "other"):
+            if chat == "main":
+                owner.sessions.request_main_chat(user_id=USER, session_id=chat)
+            session = await owner.sessions.create_session(
+                app_name=ONE_APP_NAME,
+                user_id=USER,
+                session_id=chat,
+                state={"hussh:thread_summary_title": "Generated title"},
+            )
+            await owner.sessions.append_event(session, _message("first", "user", "Planning"))
+        ctx = _context()
+        ctx.user_id = USER
+        ctx.state["hussh:user_id"] = USER
+        with pod_chat_session_scope(
+            PodChatSessionAccess(USER, owner.sessions, owner.require_access)
+        ):
+            result = await rename_chat("secondary", "Plans", ctx)
+            previous_head = len(await pod["log"].replay())
+            repeated = await rename_chat("secondary", "Plans", ctx)
+            assert len(await pod["log"].replay()) == previous_head
+            assert repeated["undoable"] is False
+            assert repeated["directive"]["payload"]["titleRevision"] is None
+        assert result["status"] == "ok" and result["undoable"]
+        receipt = result["directive"]["payload"]
+        assert receipt["previousTitle"] == "Generated title"
+        revision = receipt["titleRevision"]
+    monkeypatch.setattr(pod_agui_context, "_projection", None)
+    listed = client.get(endpoint + USER, headers=headers).json()["conversations"]
+    renamed = next(row for row in listed if row["id"] == "secondary")
+    assert renamed["title"] == "Plans" and renamed["title_revision"] == revision
+
+    def change(chat="secondary", **kwargs):
+        return client.patch(endpoint + chat, headers=headers, json=kwargs)
+
+    # No-op submissions must not reissue the prior action's Undo.
+    for fields in ({"title": " Plans "}, {"title": "Plans", "category": "work"}):
+        unchanged = change(**fields).json()
+        assert unchanged["title"] == "Plans"
+        if "category" in fields:
+            assert unchanged["category"] == fields["category"]
+        assert unchanged["title_revision"] is None and unchanged["undoable"] is False
+    listed = client.get(endpoint + USER, headers=headers).json()["conversations"]
+    assert next(row for row in listed if row["id"] == "secondary")["title_revision"] == revision
+
+    undo = {"undo_title_revision": revision}
+    assert change("other", **undo).status_code == 409
+    assert change("main", **undo).status_code == 409
+    assert change("main", title="Home").status_code == 409
+    assert change(**undo, title="Override").status_code == 422
+    assert change(**undo, category=None).status_code == 422
+    assert client.patch(endpoint + "secondary", headers=auth, json=undo).status_code == 403
+    assert change(category="other").status_code == 200
+    restored = change(**undo).json()
+    assert restored["title"] == "Generated title" and restored["title_revision"] is None
+    assert not restored["undoable"]
+    assert change(**undo).status_code == 409
+
+    first = change(title="Version one").json()
+    assert first["undoable"] and first["title_revision"]
+    assert change(title="Version two").status_code == 200
+    latest = change(title="Version one").json()
+    assert first["title_revision"] != latest["title_revision"]
+    assert change(undo_title_revision=first["title_revision"]).status_code == 409
+    assert change(undo_title_revision=latest["title_revision"]).json()["title"] == "Version two"
+    sealed = json.dumps(await pod["log"].replay())
+    assert "Version two" not in sealed and revision not in sealed
+
+    capped = client.get(f"{endpoint}{USER}?limit=2", headers=headers)
+    assert capped.status_code == 200
+    capped_payload = capped.json()
+    assert len(capped_payload["conversations"]) == 2
+    assert capped_payload["total_count"] == 3
+    assert capped_payload["focused_count"] == 2

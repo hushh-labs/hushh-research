@@ -35,6 +35,7 @@ vi.mock("@ag-ui/client", async () => {
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     getPersonalAgentStatus: vi.fn().mockResolvedValue({ hostingMode: "byoc" }),
+    getPersonalAgentStatusForRouting: vi.fn().mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" }),
     apiFetch: vi.fn(),
     apiFetchStream: vi.fn(),
     agentChatRequest: vi.fn(),
@@ -54,8 +55,8 @@ vi.mock("@/lib/services/account-chat-context", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/account-chat-context")>(), readAccountContext: accountRead,
 }));
 const portfolioRead = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/kai/portfolio-chat-context", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/kai/portfolio-chat-context")>(),
+vi.mock("@/lib/finance/portfolio-chat-context", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/finance/portfolio-chat-context")>(),
   readPortfolioContext: portfolioRead,
 }));
 const receiptResetSignal = vi.hoisted(() => ({ listener: null as null | ((owner: string) => void), unsubscribe: vi.fn() }));
@@ -68,9 +69,13 @@ import {
   AGENT_CHAT_STREAM_LOST_ERROR,
   AGENT_CHAT_STREAM_IDLE_MS,
   AgentChatStreamLostError,
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
+  deleteAgentChatConversation,
   formatAgentChatErrorMessage,
   findInformationRequestConversation,
   parseRestoredTurnActivity,
+  getAgentChatConsentOutcomes,
   getAgentChatHistory,
   searchAgentChatHistory,
   AgentChatSearchUnavailableError,
@@ -85,6 +90,9 @@ import {
   type SpecialistDirectiveEvent,
   type AgentChatStreamHandlers,
 } from "@/lib/services/agent-chat-client";
+import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
+import { RESTART_RETRY_DELAY_MS } from "@/lib/services/native-cloud-chat";
+import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
 import * as turnLocation from "@/lib/agent/turn-location";
@@ -103,6 +111,7 @@ import {
   waitForWatchedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
+import { AGENT_TURN_FINALIZE_WATCHDOG_REASON } from "@/lib/agent/chat-finalization-watchdog";
 
 const TEST_VAULT_KEY = "0f".repeat(32);
 const TEST_CHAT_KEY = "hck1.0a3419cafc7896f9384d95ec76704bb30b272e913e80702075270f69a2feae8b";
@@ -218,6 +227,73 @@ describe("native Cloud chat", () => {
     }
   });
 
+  // 2026-12-18 UAT: a Spot preemption restarted the pod under a turn. The pod now
+  // ends the turn with the typed, retryable SERVER_RESTARTING error.
+  const restarting = 'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n';
+  const partial = 'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Look"}]}}\n\n';
+
+  it("resends a turn once when its pod restarted before it acted", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest)
+        .mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+          admitted?.("pod-a");
+          return stream(start + partial + restarting);
+        })
+        .mockResolvedValueOnce(stream(start + 'event: done\ndata: {}\n\n'));
+      const onStreamHealth = vi.fn();
+      const onStart = vi.fn();
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onStreamHealth, onStart } });
+      const settled = expect(turn).resolves.toMatchObject({ conversationId: "native-thread" });
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(RESTART_RETRY_DELAY_MS);
+      await settled;
+      const sends = pod.mock.calls.slice(1);
+      expect(sends).toHaveLength(2);
+      // The same request, so the same runId: the pod reuses the saved message.
+      expect(new Set(sends.map(call => call[1]?.body)).size).toBe(1);
+      expect(JSON.parse(String(sends[0][1]?.body)).runId).toEqual(expect.any(String));
+      expect(onStreamHealth).toHaveBeenCalledWith({ kind: "moving" });
+      expect(onStart).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never resends a restarted turn that had started a tool; Retry checks history", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+      admitted?.("pod-a");
+      return stream(start +
+        'event: activity\ndata: {"phase":"start","callId":"call-1","tool":"send_email"}\n\n' + restarting);
+    });
+    const onStreamHealth = vi.fn();
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onStreamHealth } });
+    await expect(turn).rejects.toMatchObject({
+      name: "AgentChatStreamLostError", conversationId: "native-thread",
+      message: "One was interrupted because the service restarted. Please send that again.",
+    });
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(onStreamHealth).not.toHaveBeenCalledWith({ kind: "moving" });
+  });
+
+  it("resends a restarted turn at most once", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementation(async (_route, _init, _streaming, admitted) => {
+        admitted?.("pod-a");
+        return stream(start + restarting);
+      });
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+      const failure = expect(turn).rejects.toBeInstanceOf(AgentChatStreamLostError);
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(RESTART_RETRY_DELAY_MS * 3);
+      await failure;
+      expect(pod).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retries only the read when a cold pod explicitly says it is waking", async () => {
     vi.useFakeTimers();
     try {
@@ -254,13 +330,68 @@ describe("native Cloud chat", () => {
       const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
       const result = expect(turn).rejects.toThrow(/your message was not sent/);
       await started;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(125_000);
       await result;
       expect(pod).toHaveBeenCalledTimes(1);
       expect(mockTransport.runAgent).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    ["AUTH_INDEPENDENT_SIGN_IN_REQUIRED", "Sign in to this account with Google or Apple, then try again."],
+    ["TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED", "This session cannot register this device. Open One in a browser and sign in directly to this account."],
+    ["TRUSTED_DEVICE_REVIEW_SESSION_REFUSED", "A review session cannot register this device. Use your regular account sign-in to continue."],
+    ["private transport detail", "This device could not be registered. Check your sign-in, then try again."],
+  ])("stops after an enrollment refusal during capability discovery (%s)", async (code, message) => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockRejectedValueOnce(new OwnerPodEnrollmentError(code));
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toBeInstanceOf(ChatEnrollmentRefusal);
+    await expect(turn).rejects.toMatchObject({ message });
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("preserves an enrollment refusal during native send without retry", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(
+      new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED"),
+    );
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow("Sign in to this account with Google or Apple, then try again.");
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [413, { detail: { code: "PAYLOAD_TOO_LARGE" } }],
+    [500, { detail: { code: "AGENT_ERROR" } }],
+    [400, null],
+  ])("shows a sentence, never a bare code, when the pod refuses the send (%s)", async (status, body) => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      body ? Response.json(body, { status }) : new Response("refused", { status }),
+    );
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toThrow("One couldn't complete that response. Please try again.");
+    await expect(turn).rejects.not.toThrow(/^[A-Z_]+$/);
+  });
+
+  it("refuses a pasted text an older agent cannot read, before anything is sent", async () => {
+    const pasted = { name: "Pasted text", mimeType: "text/plain", text: "Synthetic profile line.\n".repeat(400) };
+    const turn = streamAgentChat({ ...input, message: "Save this about me", attachments: [pasted], handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toThrow("This message is too long for One to read at once (8,000 characters at most).");
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the same pasted text whole to an agent that reads longer messages", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, chatMessageMaxChars: 64_000 }))
+      .mockResolvedValueOnce(Response.json({ detail: { code: "AGENT_ERROR" } }, { status: 500 }));
+    const pasted = { name: "Pasted text", mimeType: "text/plain", text: "Synthetic profile line.\n".repeat(400) };
+    await expect(streamAgentChat({ ...input, message: "Save this about me", attachments: [pasted], handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow("One couldn't complete that response.");
+    const sent = JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[1]![1]!.body));
+    expect(sent.message).toContain(pasted.text);
   });
 
   it("does not interpret service failure as an older compatible pod", async () => {
@@ -563,6 +694,97 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: "a sandbox agent that supports it", target: "ace", supported: 1, sent: true },
+    { name: "an older sandbox agent", target: "ace", supported: undefined, sent: undefined },
+    { name: "an own-cloud agent", target: "gcp", supported: 1, sent: undefined },
+  ])("sends the one-memory flag only to $name", async ({ target, supported, sent }) => {
+    advanceVaultSessionEpoch();
+    const status = vi.mocked(ApiService.getPersonalAgentStatusForRouting).mockResolvedValue(
+      { hostingMode: target === "ace" ? "hussh_pods" : "byoc", deploymentTarget: target } as never);
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, singleMemoryVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    status.mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" } as never);
+    advanceVaultSessionEpoch();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    expect(forwardedProps.timezone).toBeTruthy();
+    expect(forwardedProps.singleMemory).toBe(sent);
+  });
+
+  it.each([
+    { name: "pod advertising pendingEmailDraftVersion=1", supported: 1, sent: true },
+    { name: "older pod without pendingEmailDraftVersion", supported: undefined, sent: false },
+  ])("keeps pendingEmailDraft follow-ups on native-adk-v1 for $name", async ({ supported, sent }) => {
+    const pendingEmailDraft = {
+      to: "pat@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Launch notes",
+      body: "Hi Pat, please review.",
+      sourceBound: false,
+    };
+    const draftFrame = `data: ${JSON.stringify({
+      id: "evt-draft-1",
+      author: "one",
+      partial: false,
+      content: {
+        parts: [{
+          functionResponse: {
+            id: "call-draft-1",
+            name: "open_gmail_email_draft",
+            response: {
+              status: "draft_opened",
+              envelope: { to: "pat@example.com", cc: "priya@example.com", bcc: "" },
+              draft: {
+                instruction: "Add priya@example.com to cc",
+                to: "pat@example.com",
+                cc: "priya@example.com",
+                bcc: "",
+                subject: "Launch notes",
+                body: "Hi Pat, please review.",
+              },
+              gmail_send: "ready",
+            },
+          },
+        }],
+      },
+    })}\n\n`;
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, pendingEmailDraftVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}${draftFrame}event: done\ndata: {}\n\n`));
+    const onToolResult = vi.fn();
+    await streamAgentChat({
+      ...input,
+      message: "Add priya@example.com to cc",
+      pendingEmailDraft,
+      handlers: { onNativeOutput: vi.fn(), onToolResult },
+    });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    if (sent) {
+      expect(forwardedProps.pendingEmailDraft).toEqual(pendingEmailDraft);
+    } else {
+      expect(forwardedProps).not.toHaveProperty("pendingEmailDraft");
+    }
+    expect(onToolResult).toHaveBeenCalledWith(expect.objectContaining({
+      callId: "call-draft-1",
+      slots: expect.objectContaining({
+        request: "Add priya@example.com to cc",
+        to: "pat@example.com",
+        cc: "priya@example.com",
+        subject: "Launch notes",
+        body: "Hi Pat, please review.",
+      }),
+      raw: expect.objectContaining({
+        protocol: "native-adk",
+        toolName: "open_gmail_email_draft",
+        result: expect.objectContaining({ status: "draft_opened", gmail_send: "ready" }),
+      }),
+    }));
+  });
+
   it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {
     const abort = new AbortController();
     const receipt = { invocationId: "run-1", toolCallId: "call-1", status: "accepted",
@@ -623,6 +845,76 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { state: "still writing", history: { messages: [], turn: { pending: true } }, kept: true },
+    { state: "already answered", history: { messages: [
+      { role: "user", content: input.message }, { role: "assistant", content: "Done." }] }, kept: true },
+    { state: "never answered", history: { messages: [{ role: "user", content: input.message }] }, kept: false },
+  ])("after a lost connection, a turn the agent has $state loads by itself: $kept", async ({ history, kept }) => {
+    clearWatchedAgentTurns();
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      `event: start\ndata: {"sessionId":"native-thread"}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify(history)));
+    const turn = streamAgentChat({ ...input, vaultKey: TEST_VAULT_KEY });
+    if (kept) await expect(turn).resolves.toMatchObject({ detached: true, conversationId: "native-thread" });
+    else await expect(turn).rejects.toMatchObject({ name: "AgentChatStreamLostError" });
+    expect(isAgentTurnWatched(input.userId, "native-thread")).toBe(kept);
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat")).toHaveLength(1);
+    clearWatchedAgentTurns();
+  });
+
+  // The pod accepted the POST and the network then fails mid-body (a TypeError
+  // from fetch's reader), not a clean end of stream.
+  const brokenStream = (frames: string) => {
+    let sent = false;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent && frames) {
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(frames));
+          return;
+        }
+        controller.error(new TypeError("network error"));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  };
+
+  // Regression guard: the bounded event reader turns a mid-body network error
+  // into a clean end of stream, so an admitted turn surfaces as lost.
+  it("checks for the reply instead of resending when the network drops an admitted native turn", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      brokenStream('event: start\ndata: {"sessionId":"native-thread"}\n\n'),
+    );
+    // Retry must look for this turn in history: the pod already has it and may
+    // be acting on it, so sending it again could repeat that action.
+    await expect(streamAgentChat(input)).rejects.toMatchObject({
+      name: "AgentChatStreamLostError", conversationId: "native-thread",
+    });
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat"))
+      .toHaveLength(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps an ordinary error when the request fails before the pod admits the turn", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new TypeError("network error"));
+    const turn = streamAgentChat(input);
+    await expect(turn).rejects.toThrow();
+    // Never admitted: nothing ran, so Retry may safely send it again.
+    await expect(turn).rejects.not.toBeInstanceOf(AgentChatStreamLostError);
+  });
+
+  it("keeps a reported turn error an ordinary error after the turn was admitted", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\nevent: error\ndata: {"code":"AGENT_ERROR"}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const turn = streamAgentChat(input);
+    await expect(turn).rejects.toThrow();
+    await expect(turn).rejects.not.toBeInstanceOf(AgentChatStreamLostError);
+  });
+
   it.each(["holdings", "allocation"] as const)("reads current %s on demand after reopening a native conversation", async (section) => {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "0");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
@@ -665,6 +957,102 @@ describe("native Cloud chat", () => {
     expect(route).toBe("agent-chat/portfolio-context");
     expect(pod).toBe("dev-pod");
     expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
+  });
+
+  it("uses the account read once on a fresh native turn without sending profile details in the prompt", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const read = { requestId: "c".repeat(48), tool: "read_account_context", request: { section: "identity" } };
+    const frame = `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`;
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    const result = { status: "ok", source: "committed_account_identity", identity: {
+      display_name: "Synthetic Name", masked_email: null, masked_phone: null, email_verified: null,
+      phone_verified: null, has_photo: null, last_synced_at: null,
+    } };
+    accountRead.mockReset().mockResolvedValue(result);
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    ownerPod.mockReset().mockImplementation(async (route, _request, _wake, admitted) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeAccountReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frame}${frame}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Answered."}]}}\n\nevent: done\ndata: {}\n\n'));
+      controller.close();
+      return new Response(null, { status: 204 });
+    });
+    await streamAgentChat({ ...input, message: "What is my name?", handlers: { onReceiptPrivate, onNativeOutput } });
+    const sent = JSON.parse(String(ownerPod.mock.calls[1]![1]?.body));
+    expect(sent.accountContext).toBe(true);
+    expect(sent).not.toHaveProperty("receiptContext");
+    expect(JSON.stringify(sent)).not.toContain("Synthetic Name");
+    expect(accountRead).toHaveBeenCalledTimes(1);
+    expect(onReceiptPrivate).toHaveBeenCalledWith("account");
+    const [path, response, , , pod] = ownerPod.mock.calls[2]!;
+    expect([path, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+    expect(JSON.parse(String(response?.body))).toEqual({
+      requestId: read.requestId, threadId: "native-thread", runId: sent.runId, result,
+    });
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Synthetic Name");
+  });
+
+  // QA 11466: private chat said it could not see bills that were saved on this device.
+  it("answers two receipt reads that arrive together, each from this device and once", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const query = (year: number) => ({ from_date: `${year}-01-01`, to_date: `${year + 1}-01-01`, timezone: "UTC", limit: 10 });
+    const reads = [["a", 2025], ["b", 2026]].map(([id, year]) => ({
+      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)),
+    }));
+    const frames = reads.map(read => `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`).join("");
+    receiptTools.run.mockReset().mockImplementation(async (_session, operation, request) =>
+      ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const replies: Array<Record<string, unknown>> = [];
+    ownerPod.mockReset().mockImplementation(async (route, request, _wake, admitted, pod) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          // The same read repeated is still answered once.
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frames}${frames}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      expect([route, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+      replies.push(JSON.parse(String(request?.body)));
+      if (replies.length === 2) {
+        controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Compared."}]}}\n\nevent: done\ndata: {}\n\n'));
+        controller.close();
+      }
+      return new Response(null, { status: 204 });
+    });
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onReceiptPrivate, onNativeOutput } });
+
+    const sent = JSON.parse(String(ownerPod.mock.calls.find(([route]) => route === "agent-chat")![1]?.body));
+    expect(sent.receiptContext).toBe(true);
+    expect(replies.map(({ requestId, result }) => [requestId, (result as { from: string }).from]).sort())
+      .toEqual(reads.map(read => [read.requestId, read.request.from_date]));
+    expect(replies.every(reply => reply.runId === sent.runId && reply.threadId === "native-thread")).toBe(true);
+    // The turn is marked private, and neither the read nor its values reach the screen's output.
+    expect(onReceiptPrivate).toHaveBeenCalled();
+    expect(onNativeOutput.mock.calls.every(([output]) => !("receiptContexts" in output))).toBe(true);
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("PRIVATE_MERCHANT");
+  });
+
+  it("never offers receipt reads to an agent that does not know them", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("receiptContext");
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("accountContext");
   });
 });
 
@@ -1074,6 +1462,16 @@ describe("One chat key transport", () => {
       expect(lockRequests).toEqual(["CHAT_KEY_REFUSED", "CHAT_KEY_REFUSED"]);
     });
 
+    it("routes consent history key refusal through one unlock without retry", async () => {
+      vi.mocked(ApiService.getAgentChatHistory).mockReset().mockResolvedValueOnce(
+        Response.json({ detail: { code: "CHAT_KEY_REQUIRED" } }, { status: 403 }),
+      );
+      await expect(getAgentChatConsentOutcomes({ conversationId: "c1", vaultOwnerToken: "t", vaultKey: TEST_VAULT_KEY }))
+        .rejects.toMatchObject({ code: "CHAT_KEY_REQUIRED", recovery: "unlock" });
+      expect(ApiService.getAgentChatHistory).toHaveBeenCalledOnce();
+      expect(lockRequests).toEqual(["CHAT_KEY_REFUSED"]);
+    });
+
     it("refuses history once per call with no retry, and a late refusal never locks a newer session", async () => {
       const refused = () => new Response(JSON.stringify({ detail: { code: "CHAT_KEY_REQUIRED" } }), {
         status: 403, headers: { "content-type": "application/json" },
@@ -1433,6 +1831,25 @@ describe("AG-UI Agent One client", () => {
     expect(isRetryableReceiptStatus(null)).toBe(true);
     expect(isRetryableReceiptStatus(403)).toBe(false);
   });
+  it.each([
+    ["get_market_quotes", "Finance is checking market prices"],
+    ["get_market_movers", "Finance is checking market movers"],
+    ["get_ticker_news", "Finance is reading stock headlines"],
+    ["get_cached_stock_verdict", "Finance is checking the stock"],
+    ["get_stock_verdict", "Finance is checking the stock"],
+    ["read_portfolio_snapshot", "Finance is reading your portfolio"],
+    ["read_portfolio_context", "Finance is reading your portfolio"],
+  ])("names Finance while %s runs", async (toolCallName, activity) => {
+    const onToolStart = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      subscriber.onToolCallStartEvent({ event: { toolCallId: "finance-call", toolCallName } });
+    };
+
+    await streamAgentChat({ vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Should I hold it?",
+      vaultOwnerToken: "fixture", handlers: { onToolStart } });
+
+    expect(onToolStart.mock.calls[0][0]).toMatchObject({ activity });
+  });
   it("shows Drive search progress without exposing the private tool request", async () => {
     const onToolStart = vi.fn();
     const onToolWaiting = vi.fn();
@@ -1469,7 +1886,7 @@ describe("AG-UI Agent One client", () => {
     // all rendered as "Agent step · Completing a step for your request."
     const onToolStart = vi.fn();
     const onToolWaiting = vi.fn();
-    const tools = ["calendar_events", "google_search", "ask_memory_agent", "finance", "ask_email_agent", "list_app_actions"];
+    const tools = ["calendar_events", "google_search", "ask_memory_agent", "finance", "run_stock_debate", "ask_email_agent", "list_app_actions"];
     mockTransport.emitEvents = (subscriber) => {
       for (const name of tools) {
         subscriber.onToolCallStartEvent({ event: { toolCallId: `call-${name}`, toolCallName: name } });
@@ -1489,6 +1906,7 @@ describe("AG-UI Agent One client", () => {
       ["Web search", "Searching the web"],
       ["Your memory", "Checking your memory"],
       ["Finance", "Checking your finances"],
+      ["Stock research", "Checking stock research"],
       ["Gmail", "Checking your Gmail"],
       ["App actions", "Looking up actions"],
       ["Connector access", "Checking connector access"],
@@ -2427,6 +2845,21 @@ describe("AG-UI Agent One client", () => {
   });
 
 
+  it("passes safe enrollment refusal guidance to the AG-UI transcript once", async () => {
+    const onError = vi.fn();
+    mockTransport.failWith = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+    try {
+      await expect(streamAgentChat({
+        vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Hello",
+        vaultOwnerToken: "owner-token", handlers: { onError },
+      })).rejects.toBeInstanceOf(ChatEnrollmentRefusal);
+    } finally {
+      mockTransport.failWith = null;
+    }
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith("Sign in to this account with Google or Apple, then try again.");
+  });
+
   it("explains a refused pod endpoint before dispatch without exposing transport details", async () => {
     const onError = vi.fn();
     mockTransport.failWith = Object.assign(new Error("private transport detail"), {
@@ -3073,6 +3506,119 @@ describe("a turn the app stops reading keeps running server-side", () => {
     expect(result.detached).toBe(true);
     expect(isAgentTurnWatched("user-1", "thread-unstarted")).toBe(false);
   });
+
+  it.each([
+    ["stopped:false", () => Promise.resolve(Response.json({ stopped: false, returned: [] }))],
+    ["already_idle", () => Promise.resolve(Response.json({ stopped: true, returned: [], reason: "already_idle" }))],
+    ["network failure", () => Promise.reject(new Error("Pod still waking"))],
+  ])(
+    "treats pre-RUN_STARTED Stop as a clean local abort without false error (%s)",
+    async (_label, stopReply) => {
+      mockTransport.nativeMode = true;
+      const controller = new AbortController();
+      const onError = vi.fn();
+      vi.mocked(ApiService.agentChatRequest).mockReset().mockImplementation((path, init) => {
+        if (path === "/api/one/agent-chat/runs/thread-prestart-stop/stop") {
+          return stopReply();
+        }
+        // Simulate waking / connecting before RUN_STARTED arrives, then user clicks Stop.
+        return new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal;
+          const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+          if (sig?.aborted) {
+            onAbort();
+            return;
+          }
+          sig?.addEventListener("abort", onAbort, { once: true });
+          queueMicrotask(() => controller.abort());
+        });
+      });
+
+      try {
+        const result = await streamAgentChat({
+          vaultKey: TEST_VAULT_KEY,
+          userId: "user-1",
+          message: "Wake up and answer",
+          conversationId: "thread-prestart-stop",
+          vaultOwnerToken: "owner-token",
+          signal: controller.signal,
+          handlers: { onError },
+        }).catch((err) => {
+          // Aborting an in-flight fetch before RUN_STARTED may surface AbortError,
+          // but must NEVER surface "Could not confirm that One stopped".
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return { detached: false };
+          }
+          throw err;
+        });
+
+        expect(result.detached).toBe(false);
+        expect(onError).not.toHaveBeenCalled();
+        const stopCalls = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+          ([path]) => path === "/api/one/agent-chat/runs/thread-prestart-stop/stop",
+        );
+        expect(stopCalls).toHaveLength(1);
+      } finally {
+        mockTransport.nativeMode = false;
+      }
+    },
+  );
+
+  it("settles mid-stream Stop cleanly when the server cancels the active run", async () => {
+    vi.mocked(ApiService.agentChatRequest)
+      .mockReset()
+      .mockResolvedValueOnce(Response.json({ stopped: true, returned: [], reason: "cancelled" }));
+    const controller = new AbortController();
+    const onError = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      liveTurnEvents(subscriber);
+      controller.abort();
+    };
+
+    const result = await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Write a long report",
+      conversationId: "thread-midstream-stop",
+      vaultOwnerToken: "owner-token",
+      signal: controller.signal,
+      handlers: { onError },
+    });
+
+    expect(result.detached).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+    const stopCalls = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+      ([path]) => path === "/api/one/agent-chat/runs/thread-midstream-stop/stop",
+    );
+    expect(stopCalls).toHaveLength(1);
+  });
+
+  it("still surfaces stop confirmation error when a started turn fails to confirm stop", async () => {
+    vi.mocked(ApiService.agentChatRequest)
+      .mockReset()
+      .mockResolvedValueOnce(Response.json({ stopped: false, returned: [] }));
+    const controller = new AbortController();
+    const onError = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      liveTurnEvents(subscriber);
+      controller.abort();
+    };
+
+    await expect(
+      streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Write a long report",
+        conversationId: "thread-midstream-unconfirmed",
+        vaultOwnerToken: "owner-token",
+        signal: controller.signal,
+        handlers: { onError },
+      }),
+    ).rejects.toThrow("Could not confirm that One stopped");
+    expect(onError).toHaveBeenCalledWith(
+      "Could not confirm that One stopped. Reconnect before continuing.",
+    );
+  });
 });
 
 // Incident 2026-09-27: the serving instance was OOM-killed 6 s into a turn and
@@ -3191,8 +3737,130 @@ describe("a chat turn never waits forever", () => {
     expect(mockTransport.aborted).toBe(true);
   });
 
+  it("completes cleanly when native ADK stream hits EOF after settled text without done", async () => {
+    const onError = vi.fn();
+    const onComplete = vi.fn();
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    vi.mocked(ApiService.ownerPodRequest)
+      .mockReset()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1 })))
+      .mockResolvedValueOnce(
+        new Response(
+          'event: start\ndata: {"sessionId":"thread-settled-eof"}\n\n' +
+            'data: {"id":"m1","author":"one","content":{"parts":[{"text":"Settled answer."}]}}\n\n',
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        ),
+      );
+    try {
+      const result = await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Summarize my day",
+        conversationId: "thread-settled-eof",
+        vaultOwnerToken: "owner-token",
+        handlers: { onNativeOutput: vi.fn(), onComplete, onError },
+      });
+      expect(result).toMatchObject({
+        conversationId: "thread-settled-eof",
+        text: "Settled answer.",
+        interrupted: false,
+        detached: false,
+      });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
+  it("completes cleanly when AG-UI stream hits EOF after TEXT_MESSAGE_END without RUN_FINISHED", async () => {
+    const onError = vi.fn();
+    const onComplete = vi.fn();
+    const onTextEnd = vi.fn();
+    const frames = [
+      'data: {"type":"RUN_STARTED","threadId":"thread-agui-eof","runId":"r1"}\n\n',
+      'data: {"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}\n\n',
+      'data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"Settled AG-UI answer."}\n\n',
+      'data: {"type":"TEXT_MESSAGE_END","messageId":"m1"}\n\n',
+    ].join("");
+    vi.mocked(ApiService.agentChatRequest).mockResolvedValueOnce(
+      new Response(frames, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    mockTransport.nativeMode = true;
+    try {
+      const result = await streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Summarize my day",
+        conversationId: "thread-agui-eof",
+        vaultOwnerToken: "owner-token",
+        handlers: { onTextEnd, onComplete, onError },
+      });
+      expect(result).toMatchObject({
+        conversationId: "thread-agui-eof",
+        text: "Settled AG-UI answer.",
+      });
+      expect(onTextEnd).toHaveBeenCalledTimes(1);
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      mockTransport.nativeMode = false;
+    }
+  });
 
+  it("closes a hanging tail via AGENT_TURN_FINALIZE_WATCHDOG_REASON without calling server /stop", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(
+          encoder.encode(
+            'event: start\ndata: {"sessionId":"thread-watchdog"}\n\n' +
+              'data: {"id":"m1","author":"one","content":{"parts":[{"text":"Answer complete."}]}}\n\n',
+          ),
+        );
+        // Intentionally never closes or sends event: done.
+      },
+    });
+    const podSpy = vi.mocked(ApiService.ownerPodRequest)
+      .mockReset()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1 })))
+      .mockResolvedValueOnce(
+        new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      );
+    try {
+      let sawSettled!: () => void;
+      const settledPromise = new Promise<void>((resolve) => {
+        sawSettled = resolve;
+      });
+      const turn = streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Tell me my schedule",
+        conversationId: "thread-watchdog",
+        vaultOwnerToken: "owner-token",
+        signal: controller.signal,
+        handlers: {
+          onNativeOutput: (output) => {
+            if (output.settledText === "Answer complete." && !output.partialText) {
+              sawSettled();
+            }
+          },
+        },
+      });
+      await settledPromise;
+      controller.abort(AGENT_TURN_FINALIZE_WATCHDOG_REASON);
+      await expect(turn).rejects.toBe(AGENT_TURN_FINALIZE_WATCHDOG_REASON);
+      const calledPaths = podSpy.mock.calls.map(([route]) => route);
+      expect(calledPaths).not.toContain("agent-chat/runs/thread-watchdog/stop");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 // The slow-reply notice is fed only by the transport: bytes, the first visible
@@ -3277,6 +3945,13 @@ describe("stream health for the slow-reply notice", () => {
     const request = { vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" };
     const row = { id: "m1", conversation_id: "c1", role: "user", content: "Hello" };
 
+    it.each([undefined, "c2"])("rejects consent history with identity %s before projecting receipts", async (id) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(
+        Response.json({ conversation_id: id, messages: [], consentOutcomes: { bundle: "denied" } }),
+      );
+      await expect(getAgentChatConsentOutcomes(request)).rejects.toThrow("Invalid chat history response.");
+    });
+
     it.each([true, false])("accepts an empty owned transcript with pending=%s", async (pending) => {
       vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(
         Response.json({ conversation_id: "c1", messages: [], turn: { pending } }),
@@ -3315,6 +3990,28 @@ describe("stream health for the slow-reply notice", () => {
         vaultOwnerToken: "owner-token",
       }),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("says a repeat read was already done instead of asking for Gmail access", async () => {
+    // UAT QA 2026-12-18: the first read showed 12 messages, the refused repeat
+    // read rendered "Needs Gmail access." while Gmail had just worked.
+    const { formatAdkTraceSummary, parseSafeAdkTrace } = await import(
+      "@/lib/services/agent-chat-client"
+    );
+    const repeat = parseSafeAdkTrace({
+      adk_trace: {
+        tool: "ask_email_agent",
+        provider: "gmail",
+        status: "blocked",
+        error_code: "connector_read_complete",
+      },
+    });
+    expect(repeat).not.toBeNull();
+    expect(formatAdkTraceSummary(repeat!)).toBe("Already read this turn.");
+    const access = parseSafeAdkTrace({
+      adk_trace: { tool: "ask_email_agent", provider: "gmail", status: "blocked" },
+    });
+    expect(formatAdkTraceSummary(access!)).toBe("Needs Gmail access.");
   });
 
   it("projects sanitized adk_trace counts on AG-UI tool results and rejects malformed trace payloads", async () => {
@@ -3444,4 +4141,49 @@ it.each([404, 405, 403])("distinguishes unavailable message search from authoriz
   const failure = await searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token" }).catch(error => error);
   expect(failure instanceof AgentChatSearchUnavailableError).toBe(status === 404 || status === 405);
   publishValidatedAuthSessionOwner(null);
+});
+
+describe("deleteAgentChatConversation receipt", () => {
+  const input = { conversationId: "chat-delete-1", vaultOwnerToken: "synthetic-token", vaultKey: "a".repeat(64) };
+
+  it("rejects an unavailable agent with its status and request id, and a plain cause", async () => {
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ detail: "upstream connect error" }),
+      { status: 503, headers: { "content-type": "application/json", "x-request-id": "req-delete-503" } },
+    ));
+    const failure = await deleteAgentChatConversation(input).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AgentChatDeleteError);
+    expect(failure).toMatchObject({ status: 503, requestId: "req-delete-503" });
+    const cause = chatDeleteFailureCause(failure);
+    expect(cause).toBe("Your private agent did not answer. Try again in a moment.");
+    expect(cause).not.toMatch(/upstream|503|[A-Z]{3,}_[A-Z]/);
+  });
+
+  it("never treats a receipt for another chat as deleted", async () => {
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ conversation_id: "another-chat", deleted: true }), { status: 200 },
+    ));
+    await expect(deleteAgentChatConversation(input)).rejects.toBeInstanceOf(AgentChatDeleteError);
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ conversation_id: input.conversationId, deleted: true }), { status: 200 },
+    ));
+    await expect(deleteAgentChatConversation(input)).resolves.toEqual({ conversation_id: input.conversationId, deleted: true });
+  });
+
+  it("keeps every chat-delete failure toast title within the 86-character two-line phone ceiling", () => {
+    const errors: unknown[] = [
+      new ChatKeyRefusalError("CHAT_KEY_REQUIRED", "unlock"),
+      new TypeError("Failed to fetch"),
+      new AgentChatDeleteError({ message: "unauthorized", status: 401 }),
+      new AgentChatDeleteError({ message: "forbidden", status: 403 }),
+      new AgentChatDeleteError({ message: "missing", status: 404 }),
+      new AgentChatDeleteError({ message: "protected", status: 409 }),
+      new AgentChatDeleteError({ message: "unavailable", status: 503 }),
+      new AgentChatDeleteError({ message: "bad request", status: 400 }),
+    ];
+    for (const error of errors) {
+      const title = `Could not delete chat. ${chatDeleteFailureCause(error)}`;
+      expect(title.length, title).toBeLessThanOrEqual(86);
+    }
+  });
 });

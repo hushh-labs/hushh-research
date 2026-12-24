@@ -8,7 +8,7 @@ import { CardAccessUnavailableError } from "@/lib/services/wallet-card-access-se
 vi.mock("@/components/wallet/wallet-saved-card-sharing", () => ({ WalletSavedCardSharing: ({ card }: { card: { cardId: string } }) => <button>Share {card.cardId}</button> }));
 vi.mock("@/components/wallet/wallet-card-access-message", () => ({ WalletCardAccessMessage: ({ grantId, openRequest }: { grantId: string; openRequest: number }) => <div data-testid="protected-recipient-viewer">{grantId}:{openRequest}</div> }));
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
 import { WalletSharingHistory, type WalletNativeHistoryProjection } from "@/components/wallet/wallet-sharing-history";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 

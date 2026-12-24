@@ -3,7 +3,7 @@ import { financeFeedRecords, searchFinanceFeedRecords } from "@/lib/feed/finance
 import { historicalFundingTerms } from "@/lib/feed/historical-funding";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
 import type { FeedItem } from "@/lib/services/feed-service";
-import { findAnalysisHistoryEntryByRouteId, type AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+import { findAnalysisHistoryEntryByRouteId, type AnalysisHistoryEntry } from "@/lib/services/finance-history-service";
 
 function feedItem(
   eventType: string,

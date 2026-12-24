@@ -175,7 +175,14 @@ def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
 
 
 def _resolve_path_outputs(
-    event: str, filter_outputs: dict[str, str], tmp_path: Path, *, override: bool, level="focused"
+    event: str,
+    filter_outputs: dict[str, str],
+    tmp_path: Path,
+    *,
+    override: bool,
+    level="focused",
+    target="main",
+    owner_route="false",
 ) -> dict[str, str]:
     """Run the workflow's real resolver with bounded synthetic filter outputs."""
     step = next(
@@ -207,6 +214,12 @@ def _resolve_path_outputs(
         "CI_VALIDATION_LEVEL": level,
         "AUTH_HEALTH_FILTER": filter_outputs.get("auth_health", ""),
         "NON_AUTH_HEALTH_FILTER": filter_outputs.get("non_auth_health", ""),
+        "TARGET_REF": target,
+        "IOS_FILTER": filter_outputs.get("ios", ""),
+        "IOS_NATIVE_FILTER": filter_outputs.get("ios_native", ""),
+        "INTEGRATION_FILTER": filter_outputs.get("integration_input", ""),
+        "MCP_FILTER": filter_outputs.get("mcp_input", ""),
+        "OWNER_ROUTE": owner_route,
     }
     completed = subprocess.run(  # noqa: S603 - executes the workflow's real resolver
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
@@ -218,6 +231,97 @@ def _resolve_path_outputs(
     )
     assert completed.returncode == 0, completed.stderr
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+def _core_outputs(
+    event: str, target: str, tmp_path: Path, owner_route: str = "false", **filters: str
+) -> dict[str, str]:
+    names = ("frontend", "backend", "document", "ios", "android", "editor")
+    values = {**dict.fromkeys(names, "true"), **filters}
+    outputs = _resolve_path_outputs(
+        event, values, tmp_path, override=False, target=target, owner_route=owner_route
+    )
+    return {name: outputs[name] for name in ("ios", "integration_lane", "mcp_lane")}
+
+
+def test_only_dev_pull_requests_leave_unaffected_lanes_to_the_queue(tmp_path: Path) -> None:
+    unaffected = {"ios_native": "false", "integration_input": "false", "mcp_input": "false"}
+    cases = {
+        ("pull_request", "dev"): ("false", "false", "false"),
+        # The dev queue runs the deferred lanes, and keeps the native-only iOS rule.
+        ("merge_group", "refs/heads/dev"): ("false", "true", "true"),
+        ("pull_request", "uat"): ("true", "true", "true"),
+        ("pull_request", "main"): ("true", "true", "true"),
+        ("merge_group", "refs/heads/uat"): ("true", "true", "true"),
+        ("merge_group", "refs/heads/main"): ("true", "true", "true"),
+        ("workflow_dispatch", ""): ("true", "true", "true"),
+        ("pull_request", "dev-other"): ("true", "true", "true"),
+    }
+    for index, ((event, target), expected) in enumerate(cases.items()):
+        run_dir = tmp_path / str(index)
+        run_dir.mkdir()
+        assert tuple(_core_outputs(event, target, run_dir, **unaffected).values()) == expected, (
+            event,
+            target,
+        )
+    # A touched or unknown input always runs the lane.
+    for index, value in enumerate(("true", "")):
+        run_dir = tmp_path / f"touched-{index}"
+        run_dir.mkdir()
+        outputs = _core_outputs(
+            "pull_request",
+            "dev",
+            run_dir,
+            ios_native="true",
+            integration_input=value,
+            mcp_input=value,
+        )
+        assert set(outputs.values()) == {"true"}, (value, outputs)
+    # A protected pull request lands through the owner route, which runs no merge
+    # queue pass, so it defers nothing. An unknown owner-route answer defers nothing.
+    for index, owner_route in enumerate(("true", "")):
+        run_dir = tmp_path / f"owner-route-{index}"
+        run_dir.mkdir()
+        outputs = _core_outputs(
+            "pull_request", "dev", run_dir, owner_route=owner_route, **unaffected
+        )
+        assert (outputs["integration_lane"], outputs["mcp_lane"]) == ("true", "true"), (
+            owner_route,
+            outputs,
+        )
+
+
+def test_deferrable_lane_inputs_cover_what_the_lanes_own() -> None:
+    filters = _filters()
+    ios, ios_native = filters["ios"], filters["ios_native"]
+    for path in (
+        "hushh-webapp/ios/App/App.xcodeproj/project.pbxproj",
+        "hushh-webapp/capacitor.config.ts",
+    ):
+        assert ios_native.match_file(path) and ios.match_file(path), path
+    for path in ("hushh-webapp/package-lock.json", "hushh-webapp/lib/firebase/auth-context.tsx"):
+        assert ios.match_file(path) and not ios_native.match_file(path), path
+
+    script = _read("scripts/ci/account-deletion-check.sh")
+    owned = {f"hushh-webapp/{p}" for p in re.findall(r"__tests__/[\w./-]+\.tsx?", script)}
+    backend = set(re.findall(r"tests/[\w./-]+\.py", script))
+    assert len(owned) >= 8 and len(backend) >= 12
+    # Nothing is lost while the lane waits: every backend file it runs is also in
+    # the manifest, which the queue always runs in full.
+    manifest = set(_read("consent-protocol/scripts/test-ci.manifest.txt").splitlines())
+    assert backend <= manifest, backend - manifest
+    for path in (
+        "scripts/ci/account-deletion-check.sh",
+        "consent-protocol/db/migrations/999_new.sql",
+        "hushh-webapp/lib/flows/delete-account.ts",
+        "deploy/frontend.cloudbuild.yaml",
+    ):
+        assert filters["integration_input"].match_file(path), path
+    for path in ("packages/hushh-mcp/package.json", "consent-protocol/mcp_server.py"):
+        assert filters["mcp_input"].match_file(path), path
+    for name in ("integration_input", "mcp_input"):
+        assert filters[name].match_file(".github/workflows/ci.yml")
+        assert not filters[name].match_file("hushh-webapp/components/goals/goals-workspace.tsx")
 
 
 def _governance_plan(paths: tuple[str, ...]) -> dict:

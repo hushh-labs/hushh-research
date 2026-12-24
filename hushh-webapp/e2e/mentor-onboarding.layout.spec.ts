@@ -24,7 +24,7 @@ test.beforeAll(async () => {
     publicDir: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
-    resolve: { alias: { "@": process.cwd() } },
+    resolve: { alias: { "@hushh/morphy": process.cwd() + "/packages/morphy/src", "@": process.cwd() } },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir,

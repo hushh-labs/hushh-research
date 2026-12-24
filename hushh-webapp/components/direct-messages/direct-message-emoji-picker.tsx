@@ -9,7 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import catalogue from "@/lib/circle-chat/emoji-reactions.generated.json";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 
 import styles from "./direct-message-emoji-picker.module.css";
@@ -233,6 +233,7 @@ export function DirectMessageEmojiPicker({
       {anchorToComposer ? <PopoverAnchor aria-hidden className={styles.composerAnchor} /> : null}
       <PopoverContent
         ref={content}
+        data-one-type-scale={messagesLane ? "16-14-12" : undefined}
         data-messages-type-scale={messagesLane || undefined}
         side="top"
         align="end"

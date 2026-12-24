@@ -301,7 +301,7 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
     reconcile_called = False
 
     class _SlowBell:
-        async def queued_work(self) -> Any:
+        async def queued_work(self, *, account_id: str) -> Any:
             await asyncio.sleep(2.0)
             return SimpleNamespace(history_ids=["h1"])
 
@@ -332,7 +332,7 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
                     "thread_id": "t1",
                     "subject": "Follow up",
                     "from": "boss@hussh.si",
-                    "gmail_web_link": "https://mail.google.com/mail/u/fast%40hussh.si/#all/t1",
+                    "gmail_web_link": "https://mail.google.com/mail/?authuser=fast%40hussh.si#all/t1",
                 }
             ],
             "count": 1,
@@ -394,7 +394,7 @@ def test_gmail_metadata_reader_direct_links_and_preserved_plain_body_urls() -> N
     reader_named._account_email = "kushal@hussh.si"
     assert (
         reader_named._gmail_web_link("18f123abc")
-        == "https://mail.google.com/mail/u/kushal%40hussh.si/#all/18f123abc"
+        == "https://mail.google.com/mail/?authuser=kushal%40hussh.si#all/18f123abc"
     )
 
     merged = gmail_metadata_reader._merge_plain_body_links(
@@ -654,7 +654,7 @@ def test_calendar_proposal_surface_preserves_case_sensitive_id_local_ist_and_dur
         date_label="Sun, Dec 13",
         time_window="9:20 PM - 9:50 PM",
         duration_label="Event",
-        attendees_summary="jhumma@hussh.si",
+        attendees_summary="Jhumma Roy <jhumma@hussh.si>, alex@hussh.si",
         proposal_id=mixed_id,
         time_zone="Asia/Kolkata",
         start_at="2026-12-13T21:20:00Z",
@@ -662,16 +662,64 @@ def test_calendar_proposal_surface_preserves_case_sensitive_id_local_ist_and_dur
     )
     validated = validate_surface_message(surface)
     comps = {c["id"]: c for c in validated["createSurface"]["components"]}
-    metrics = {item["label"]: item["value"] for item in comps["time_block_metrics"]["items"]}
-    assert metrics["Date"] == "Mon, Dec 14"
-    assert metrics["Window"] == "2:50 AM - 3:20 AM IST"
-    assert metrics["Duration"] == "30 min"
+    assert "subtitle" not in comps["root"]
+    assert "time_block_metrics" not in comps
+    rows = {row["label"]: row["value"] for row in comps["event_details"]["rows"]}
+    assert rows["When"] == "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)"
+    assert rows["Guests"] == "Jhumma Roy, alex@hussh.si"
 
     actions = {a["label"]: a for a in comps["actions"]["actions"]}
     assert "Add to Calendar" in actions
     assert actions["Add to Calendar"]["intent"] == f"calendar.confirm_proposal:{mixed_id}"
     assert actions["Not now"]["intent"] == f"calendar.dismiss_proposal:{mixed_id}"
     assert validated["createSurface"]["dataModel"]["proposalId"] == mixed_id
+    assert validated["createSurface"]["dataModel"]["title"] == "Product Review"
+    assert (
+        validated["createSurface"]["dataModel"]["when"]
+        == "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)"
+    )
+
+
+def test_calendar_conflict_card_uses_the_tools_label_not_add_to_calendar() -> None:
+    """QA 2026-12-18 p6-7: on a conflict One said "Schedule anyway" while the
+    card button read "Add to Calendar". The tool's label is the one source."""
+    surface = build_calendar_proposal_surface(
+        action="create",
+        title="Client call",
+        date_label="Tue, Aug 11",
+        time_window="10:00 AM - 10:30 AM",
+        conflict_summary="Overlaps Design review at 10:00 AM.",
+        proposal_id="gcal_conflict",
+        confirm_label="Schedule anyway",
+    )
+    comps = {c["id"]: c for c in validate_surface_message(surface)["createSurface"]["components"]}
+    labels = [a["label"] for a in comps["actions"]["actions"]]
+    assert labels == ["Not now", "Schedule anyway"]
+
+    # A proposal result that renders as a card (no review directive) carries
+    # the same label the reply names.
+    [rendered] = _enriched_tool_a2ui_surfaces(
+        "propose_calendar_event",
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_conflict",
+            "confirm_label": "Schedule anyway",
+            "plan": {
+                "title": "Client call",
+                "start_at": "2026-08-11T10:00:00+05:30",
+                "end_at": "2026-08-11T10:30:00+05:30",
+                "conflict_summary": "Overlaps Design review at 10:00 AM.",
+            },
+            "message": 'Tap "Schedule anyway" to confirm.',
+        },
+    )
+    rendered_comps = {
+        c["id"]: c for c in validate_surface_message(rendered)["createSurface"]["components"]
+    }
+    assert [a["label"] for a in rendered_comps["actions"]["actions"]] == [
+        "Not now",
+        "Schedule anyway",
+    ]
 
 
 @pytest.mark.asyncio
@@ -735,21 +783,10 @@ async def test_propose_calendar_event_outputs_owner_ist_real_duration_and_aligne
     assert "Add to Calendar" in result["message"]
     assert "Schedule meeting" not in result["message"]
 
-    # End-to-end check through native_chat_output A2UI projection.
-    surfaces = _enriched_tool_a2ui_surfaces("propose_calendar_event", result)
-    assert len(surfaces) == 1
-    comps = {c["id"]: c for c in surfaces[0]["createSurface"]["components"]}
-    metrics = {item["label"]: item["value"] for item in comps["time_block_metrics"]["items"]}
-    assert metrics == {
-        "Date": "Mon, Dec 14",
-        "Window": "2:50 AM - 3:20 AM IST",
-        "Duration": "30 min",
-    }
-    actions = {a["label"]: a for a in comps["actions"]["actions"]}
-    assert (
-        actions["Add to Calendar"]["intent"]
-        == "calendar.confirm_proposal:gcal_MixedCaseToken_9876543210"
-    )
+    # The directive is the one review card; no second A2UI card repeats it (R207-09).
+    assert result["directive"]["payload"]["proposalId"] == "gcal_MixedCaseToken_9876543210"
+    assert result["directive"]["payload"]["timeWindow"] == "2:50 AM - 3:20 AM IST"
+    assert _enriched_tool_a2ui_surfaces("propose_calendar_event", result) == []
 
 
 @pytest.mark.asyncio
@@ -1048,5 +1085,76 @@ async def test_manage_connector_checks_one_grant_snapshot(monkeypatch, case, exp
     result = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
     assert result["status"] == expected
     assert "synthetic-refresh-token" not in str(result)
+    if case == "read":
+        # A readable account is not a read-only one.
+        assert "changes is checked when you ask" in result["message"]
     previous.assert_not_called()
     grants.assert_called_once_with("gmail", include_hub_bridge=True)
+
+
+_CALENDAR = "https://www.googleapis.com/auth/calendar."
+_CALENDAR_EDIT = (_CALENDAR + "events", _CALENDAR + "freebusy")
+_CALENDAR_READ = (_CALENDAR + "events.readonly", _CALENDAR + "freebusy")
+
+
+async def _calendar_status(monkeypatch: pytest.MonkeyPatch, *grants: Any) -> dict[str, Any]:
+    monkeypatch.setattr(
+        connector_chat_tools, "_admit_connector_owner", AsyncMock(return_value="owner-1")
+    )
+    monkeypatch.setattr(connector_chat_tools, "pod_mode", lambda: True)
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: True)
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    monkeypatch.setattr(creds, "connector_account_credentials", lambda *_a, **_k: grants)
+    ctx: Any = SimpleNamespace(
+        state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
+    )
+    return await connector_chat_tools.manage_connector("calendar", ctx, operation="status")
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_tells_one_when_changes_are_allowed(monkeypatch) -> None:
+    """UAT-15: the card said "Reading & changes" while One said read-only."""
+    grant = _cred("calendar", scopes=_CALENDAR_EDIT)
+    result = await _calendar_status(monkeypatch, grant)
+
+    # The app's card reads the same permission, so the two must agree.
+    assert creds.connector_permissions(grant, connector_id="calendar")["accessLevel"] == "manage"
+    assert [item["access"] for item in result["accounts"]] == ["read_and_change"]
+    assert "create, move or cancel" in result["message"]
+    assert "after you confirm" in result["message"]
+    assert "read permission" not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_stays_read_only_without_edit_access(monkeypatch) -> None:
+    result = await _calendar_status(monkeypatch, _cred("calendar", scopes=_CALENDAR_READ))
+
+    assert result["status"] == "manage_available"
+    assert [item["access"] for item in result["accounts"]] == ["read_only"]
+    assert "until you allow Calendar scheduling" in result["message"]
+    assert "after you confirm" not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_names_only_the_accounts_that_allow_changes(monkeypatch) -> None:
+    result = await _calendar_status(
+        monkeypatch,
+        _cred("calendar", email="edit@hussh.si", scopes=_CALENDAR_EDIT),
+        _cred("calendar", account_id="a" * 32, email="read@hussh.si", scopes=_CALENDAR_READ),
+        _cred(
+            "calendar",
+            account_id="b" * 32,
+            email="expired@hussh.si",
+            scopes=_CALENDAR_EDIT,
+            status=creds.STATUS_NEEDS_REAUTH,
+        ),
+    )
+
+    assert [item["access"] for item in result["accounts"]] == [
+        "read_and_change",
+        "read_only",
+        "none",
+    ]
+    assert "edit@hussh.si" in result["message"]
+    assert "read@hussh.si" not in result["message"]
+    assert "expired@hussh.si" not in result["message"]

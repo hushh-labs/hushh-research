@@ -27,6 +27,7 @@ import type { VoiceSessionController } from "@/lib/one-voice/session-types";
 import type { MailDraftChange } from "@/lib/one-voice/protocol";
 
 import { pendingActionFrame, readyFrame } from "../../../__tests__/one-voice/fixtures/scripted-server";
+import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
 
 const harness = vi.hoisted(() => ({
   vault: { isVaultUnlocked: true, vaultOwnerToken: "vault-owner-token" },
@@ -43,6 +44,9 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => harness.pathname }));
+vi.mock("@/lib/agent/main-chat-location-contract", () => ({
+  MAIN_CHAT_LOCATION_ENABLED: true,
+}));
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: harness.user, userId: harness.user?.uid ?? null }),
 }));
@@ -58,7 +62,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { getFirebaseIdToken: vi.fn(async () => "firebase-proof") },
   normalizeNativeBackendUrl: (value: string) => value,
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   getVoiceSurfaceMetadata: () => null,
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
@@ -1675,5 +1679,91 @@ describe("VoiceSessionProvider typed name edit", () => {
     expect(client.nameEdits.map(([id, name]) => [id, name])).toEqual([
       [CARD_ID, "Hush Garage V4"],
     ]);
+  });
+
+  it("F3: enables locationChatReview on /one/location and /one/location/* as well as Home, and omits it elsewhere", async () => {
+    harness.pathname = "/one/location";
+    const view = mount();
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[0]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/one/location/map";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[1]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[2]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/one/connect";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[3]!.options.auth()?.locationChatReview).toBeUndefined();
+  });
+
+  it("maps genuine microphone 401 unauthorized errors to auth and never shows a voice error on typed fallback", async () => {
+    const view = mount();
+    const unauthorized = new VoiceUnavailableError("unauthorized", {
+      status: 401,
+      message: "Pod voice session unavailable (401).",
+    });
+    const failingDeps: VoiceSessionDeps = {
+      ...view.deps,
+      createClient: (options) => {
+        const client = new FakeClient(options);
+        client.connect = async () => {
+          throw unauthorized;
+        };
+        return client;
+      },
+    };
+    view.rerender(
+      <VoiceSessionProvider enabled deps={failingDeps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+
+    // Microphone voice 401 maps to `auth` with clear session-expired copy.
+    await act(async () => {
+      await controller!.start({ source: "agent_bar" });
+    });
+    expect(useVoiceSessionStore.getState().state.error).toMatchObject({
+      code: "auth",
+      recoverable: true,
+    });
+    expect(useVoiceSessionStore.getState().state.error?.message).toMatch(/session expired/i);
+
+    // Reset, then typed Ask One 401 rejects cleanly without leaving a voice error card.
+    act(() => {
+      useVoiceSessionStore.getState().dispatch({ type: "reset" });
+    });
+    let typedError: unknown = null;
+    await act(async () => {
+      try {
+        await controller!.start({ source: "typed" });
+      } catch (err) {
+        typedError = err;
+      }
+    });
+    expect(typedError).toBeInstanceOf(Error);
+    expect((typedError as Error).message).toBe("typed_voice_unavailable");
+    expect(useVoiceSessionStore.getState().state.error).toBeNull();
   });
 });

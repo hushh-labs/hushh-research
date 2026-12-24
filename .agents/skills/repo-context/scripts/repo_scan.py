@@ -497,7 +497,7 @@ def build_frontend_section() -> dict[str, Any]:
         api_proxy_groups=_rel_dirs(REPO_ROOT / "hushh-webapp/app/api", max_depth=1),
         layer_surfaces=[
             "hushh-webapp/components/ui",
-            "hushh-webapp/lib/morphy-ux",
+            "hushh-webapp/packages/morphy/src",
             "hushh-webapp/components/app-ui",
             "hushh-webapp/components",
             "hushh-webapp/lib/navigation",

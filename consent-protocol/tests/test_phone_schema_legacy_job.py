@@ -7,8 +7,9 @@ import hashlib
 import importlib
 import io
 import json
+import time
 from types import SimpleNamespace
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 
@@ -140,7 +141,9 @@ def _archive_ports(state, identity, monkeypatch):
         stream = io.BytesIO()
         with ZipFile(stream, "w") as zipped:
             for name, document in docs.items():
-                zipped.writestr(name, json.dumps(document))
+                # A plain name stamps the current time, so a rebuild two seconds
+                # later would not match the digest taken below.
+                zipped.writestr(ZipInfo(name, (2026, 10, 2, 2, 33, 4)), json.dumps(document))
         return stream.getvalue()
 
     content = archive()
@@ -228,6 +231,13 @@ def legacy(monkeypatch):
     state.live_job = _live_job(module)
     monkeypatch.setattr(module, "SPEC_DIGEST", producer.fingerprint(state.live_job["spec"]))
     return state
+
+
+def test_archive_fixture_does_not_depend_on_the_clock(legacy, monkeypatch):
+    """A clock tick between building and reading the archive once failed a healthy queue build."""
+    later = time.time() + 60
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert "sha256:" + hashlib.sha256(legacy.archive()).hexdigest() == legacy.module.DIGEST
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,7 @@
 
 Mounts the real market_insights.router so the actual route declarations are
 exercised. FastAPI validates the Path(max_length=...) constraint before
-dependencies and the handler body run, so an oversized user_id is rejected
-with 422 ahead of any auth check.
+the handler body runs, so an oversized user_id is rejected with 422.
 """
 
 import pytest
@@ -11,9 +10,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import market_insights
+from api.routes.finance import market_insights
 
 _TOO_LONG = "x" * 129
+
+# Hub content admission wraps the overridden auth dependency; admit a live
+# Confidential Sandbox owner so the path bound is what rejects the request.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 
 def _client() -> TestClient:

@@ -7,19 +7,25 @@ let css: string;
 let profileClass: string;
 let dialogClass: string;
 let calendarCss: string;
+let pickerClass: string;
+let pickerValueClass: string;
 
 test.beforeAll(async () => {
   const root = process.cwd();
-  const profile = fs.readFileSync(path.join(root, "components/app-ui/profile-pane.tsx"), "utf8");
+  const profile = fs.readFileSync(path.join(root, "components/app-ui/side-pane-surface.ts"), "utf8");
   const sheet = fs.readFileSync(path.join(root, "components/ui/sheet.tsx"), "utf8");
   profileClass = [
-    profile.match(/className="(profile-pane-sheet[^"]+)"/)![1],
+    profile.match(/SIDE_PANE_SHEET_SURFACE_CLASSNAME\s*=\s*"(profile-pane-sheet[^"]+)"/)![1],
     sheet.match(/"(data-\[state=open\]:animate-in data-\[state=closed\]:animate-out fixed[^"]+)"/)![1],
     sheet.match(/side === "right" &&\s*"([^"]+)"/)![1],
   ].join(" ");
   const dialog = fs.readFileSync(path.join(root, "components/ui/dialog.tsx"), "utf8");
   dialogClass = dialog.match(/"(data-\[state=open\]:animate-in[^"\n]*fixed top-\[50%\][^"\n]*)"/)![1];
   calendarCss = fs.readFileSync(path.join(root, "components/calendar/calendar-booking-dialog.module.css"), "utf8");
+  // The dialog's account picker is the shared combobox trigger, never a raw <select>.
+  const picker = fs.readFileSync(path.join(root, "packages/morphy/src/ui/searchable-combobox.tsx"), "utf8");
+  pickerClass = picker.match(/"(border-input text-foreground[^"]*inline-flex w-full[^"]*)"/)![1];
+  pickerValueClass = picker.match(/"(flex min-w-0 flex-1 items-center gap-2 truncate)"/)![1];
   const { compile } = await import("tailwindcss");
   const compiler = await compile(fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""), {
     base: path.join(root, "app"),
@@ -29,7 +35,7 @@ test.beforeAll(async () => {
       return { path: file, base: path.dirname(file), content: fs.readFileSync(file, "utf8") };
     },
   });
-  css = stripAppFontFaces(compiler.build([...profileClass.split(/\s+/), ...dialogClass.split(/\s+/), "whitespace-nowrap"]));
+  css = stripAppFontFaces(compiler.build([...profileClass.split(/\s+/), ...dialogClass.split(/\s+/), ...pickerClass.split(/\s+/), ...pickerValueClass.split(/\s+/), "whitespace-nowrap"]));
   const { transform } = await import("lightningcss");
   css = transform({ filename: "mobile-overlay-safe-area.css", code: Buffer.from(css), minify: true }).code.toString();
 });
@@ -85,7 +91,7 @@ test("opening mobile Profile preserves the canvas and exits beyond its bounded i
 
 test("reserved centered dialog counts keyboard clearance once and bounds the booking form", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
-  await page.setContent(`<html class="native-ios kb-open" style="--native-overlay-top:154px;--native-overlay-bottom:335px;--kb-height:335px;--app-native-safe-area-top:62px"><head><style>${css} ${calendarCss}</style></head><body><div data-native-workspace-seat="true"></div><section data-slot="dialog-content" class="${dialogClass} dialog"><h2>Schedule meeting</h2><div class="fields"><label>Title<input style="width:100%;min-width:0" /></label><label>Calendar account and destination<select><option>long-calendar-owner@example.com · Primary calendar</option></select></label><button class="whitespace-nowrap">Allow scheduling on long-calendar-owner@example.com</button></div></section></body></html>`);
+  await page.setContent(`<html class="native-ios kb-open" style="--native-overlay-top:154px;--native-overlay-bottom:335px;--kb-height:335px;--app-native-safe-area-top:62px"><head><style>${css} ${calendarCss}</style></head><body><div data-native-workspace-seat="true"></div><section data-slot="dialog-content" class="${dialogClass} dialog"><h2>Schedule meeting</h2><div class="fields"><label>Title<input style="width:100%;min-width:0" /></label><label>Calendar account and destination<button type="button" class="${pickerClass}"><span class="${pickerValueClass}"><span class="truncate">long-calendar-owner@example.com · Primary calendar</span></span></button></label><button class="whitespace-nowrap">Allow scheduling</button></div></section></body></html>`);
   const dialog = page.locator('[data-slot="dialog-content"]');
   const metrics = await dialog.evaluate(node => [node, ...node.querySelectorAll(".fields,label,input,select,button,h2")].map(n => ({ tag: n.tagName, width: n.getBoundingClientRect().width, scroll: n.scrollWidth, min: getComputedStyle(n).minWidth, grid: getComputedStyle(n).gridTemplateColumns, whiteSpace: getComputedStyle(n).whiteSpace })));
   const metricsPath = test.info().outputPath("booking-layout-metrics.json");

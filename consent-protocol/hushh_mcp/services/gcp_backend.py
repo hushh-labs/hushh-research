@@ -33,7 +33,11 @@ import re
 from typing import Any, Optional
 
 from hushh_mcp.runtime_environment import pod_connector_public_environment
-from hushh_mcp.runtime_settings import pod_turn_enabled
+from hushh_mcp.runtime_settings import (
+    one_calendar_enabled,
+    one_mail_enabled,
+    pod_turn_enabled,
+)
 from hushh_mcp.services.compute_backend import (
     BACKEND_GCP,
     POD_CPU,
@@ -382,6 +386,14 @@ class GcpBackend:
                 {
                     "name": "ONE_MAIN_CHAT_LOCATION_ENABLED",
                     "value": "true" if _flag("ONE_MAIN_CHAT_LOCATION_ENABLED") else "false",
+                },
+                {
+                    "name": "ONE_MAIL_ENABLED",
+                    "value": "true" if one_mail_enabled() else "false",
+                },
+                {
+                    "name": "ONE_CALENDAR_ENABLED",
+                    "value": "true" if one_calendar_enabled() else "false",
                 },
                 # Whether this pod may export or import its log for a migration,
                 # propagated from the hub for the same reason the turn flag is:

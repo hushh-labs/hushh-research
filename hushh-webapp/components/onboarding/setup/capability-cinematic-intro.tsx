@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   getCapabilitySetupCopy,
   type CapabilitySetupCopy,
@@ -204,7 +204,7 @@ export function CapabilityCinematicIntroGate({
           effect="fill"
           size="prominent"
           fullWidth
-
+          className={capabilityId === "gmail" ? "min-h-[50px]" : undefined}
           onClick={() => {
             markCapabilityIntroSeen(capabilityId);
             setShouldFocusCapabilityBody(true);

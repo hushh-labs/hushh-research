@@ -37,7 +37,7 @@ from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.services import mail_roles
 from hushh_mcp.services.mail_card_copy import has_next_step
@@ -410,6 +410,84 @@ def reply_parts(
 
 Writer = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
+
+class WritingChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    text: str = Field(min_length=5, max_length=140)
+    evidence: str = Field(min_length=4, max_length=100)
+
+
+class WritingChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    directions: list[WritingChoice] = Field(min_length=2, max_length=2)
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.casefold().split()).strip(" .!?,:;")
+
+
+async def write_directions(prompt: dict[str, Any], write: Writer) -> list[str]:
+    """Validate the writer's two choices against email text. Never invent missing suggestions."""
+    sources = [
+        _normalized(row.get(field) or "")
+        for row in prompt["untrusted_thread"]
+        for field in ("subject", "text")
+    ]
+    known = "\n".join(sources)
+    for attempt in range(2):
+        answer = await write(
+            prompt
+            if not attempt
+            else {
+                **prompt,
+                "revision": {
+                    "fix": "Return two distinct choices, each containing its own exact topic phrase from this thread."
+                },
+            }
+        )
+        try:
+            choices = WritingChoices.model_validate(answer).directions
+        except ValueError:
+            continue
+        texts = [_normalized(choice.text) for choice in choices]
+        if texts[0] == texts[1]:
+            continue
+        for choice, text in zip(choices, texts, strict=True):
+            phrase = _normalized(choice.evidence)
+            if (
+                len(phrase) < 4
+                or phrase not in text
+                or not any(phrase in row for row in sources)
+                or has_placeholder(text)
+                or _ADDRESS.search(text)
+                or _LINK.search(text)
+                or ungrounded(text, known)
+                or "\n" in choice.text
+            ):
+                break
+        else:
+            return [choice.text for choice in choices]
+    raise ValueError("directions")
+
+
+def _complete_reply(answer: dict[str, Any], prompt: dict[str, Any]) -> tuple[str, bool]:
+    """Keep writing instructions out of the two recipient-facing paragraphs."""
+
+    def paragraph(key: str) -> str:
+        value = answer.get(key)
+        return " ".join(value.split()) if isinstance(value, str) else ""
+
+    opening, step = paragraph("body"), paragraph("next_step")
+    paragraphs = {_normalized(opening), _normalized(step)}
+    note = _normalized(prompt.get("owner_note") or "")
+    body = assemble("", opening, step)
+    echoed = any(
+        value and (value in paragraphs or (len(value.split()) >= 4 and value in _normalized(body)))
+        for value in (note, _normalized(prompt["instruction"]))
+    )
+    return body, len(paragraphs) == 2 and "" not in paragraphs and not echoed
+
+
 _NO_NEXT_STEP_NOTE = "The reply only thanks: add the answer, a question or a time before sending."
 _SCHEDULING = re.compile(
     r"\b(?:demo|meeting|call|appointment|slot|schedule|reschedul\w*|availab\w*|session|interview)\b",
@@ -435,6 +513,10 @@ def _echoes_request(body: str, thread: list[dict[str, Any]]) -> bool:
 
 
 _FIXES = {
+    "incomplete_email": (
+        "Write the context in body and the next step in next_step. Each needs its own sentence. "
+        "Address the recipient directly. Never restate the writing instruction."
+    ),
     "echoed_request": (
         "Answer in your own words. Do not copy seven consecutive words from the incoming mail. "
         "Keep names, dates, amounts and required scheduling proposals exact. Change the surrounding phrasing."
@@ -572,8 +654,9 @@ async def write_reply(
     never shown: `fallback` is a reply code writes from the roles alone, or the draft is refused.
     """
     known = json.dumps(prompt, ensure_ascii=False)
-    # What One already worked out about this email names an open request exactly when there is one to answer.
-    asks = bool(prompt.get("saved_intelligence"))
+    # The guided writer returns an explicit next_step paragraph. A question-mark or
+    # commitment heuristic would reject a truthful acknowledgement and invite a promise.
+    asks = not prompt.get("tone") and bool(prompt.get("saved_intelligence"))
 
     def faults(parts: dict[str, Any]) -> list[str]:
         if parts.get("delegate"):
@@ -597,12 +680,12 @@ async def write_reply(
             return {**result, "greeting": f"Hi {named},"}
         # The greeting is the first name of the person the reply goes to. Code sets it when the writer
         # greeted anyone else, so a reply is never addressed to the wrong person by name.
-        if greet and isinstance(result, dict):
+        if (greet or prompt.get("tone")) and isinstance(result, dict):
             # A transport display name can differ from the writer's signature.
             # Accept the model's greeting only with an exact signed tail on the
             # selected incoming message. The envelope and role checks still apply.
             signed = str(result.get("signed_by") or "").strip()
-            selected = next(
+            selected: dict[str, Any] = next(
                 (
                     row
                     for row in prompt.get("untrusted_thread", [])
@@ -619,10 +702,15 @@ async def write_reply(
                 and mail_roles.greeting_name(str(result.get("greeting") or "")) == signed
                 and re.search(
                     r"(?<!\w)" + re.escape(signed) + r"[.!\s]*$",
-                    _authored_tail(selected.get("text")),
+                    _authored_tail(str(selected.get("text") or "")),
                 )
             ):
                 return {**result, "greeting": f"Hi {signed},"}
+            if not greet:
+                return {**result, "greeting": "Hello,"}
+            if prompt.get("tone"):
+                # A matching first word does not verify an extra surname or a second greeting line.
+                return {**result, "greeting": f"Hi {greet},"}
             named = mail_roles.greeting_name(str(result.get("greeting") or ""))
             if named is None or named.split()[0].casefold() != greet.casefold():
                 result = {**result, "greeting": f"Hi {greet},"}
@@ -636,7 +724,22 @@ async def write_reply(
     answer = await ask(prompt)
 
     def checked(answer: dict[str, Any]) -> dict[str, Any]:
-        parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        complete = True
+        if prompt.get("tone"):
+            body, complete = _complete_reply(answer, prompt)
+            answer = {**answer, "body": body, "suggestions": []}
+        try:
+            parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        except ValidationError:
+            if not prompt.get("tone"):
+                raise
+            # Missing paragraphs or malformed fields get the same single repair as an echo.
+            # Never use raw invalid output as either a recipient address or a draft.
+            return {"body": "", "problems": ["incomplete_email"]}
+        if not complete:
+            parts["problems"].append("incomplete_email")
+        if prompt.get("tone") and not name:
+            parts["body"] = assemble("", parts["body"], "Thank you.")
         if _echoes_request(parts["body"], prompt.get("untrusted_thread") or []):
             parts["problems"].append("echoed_request")
         if "proposals" in prompt:
@@ -664,6 +767,9 @@ async def write_reply(
         answer = await ask(again)
         parts = checked(answer)
         wrong = faults(parts)
+    if prompt.get("tone") and (wrong or parts["problems"]):
+        # A guessed role, echoed instruction or unsupported fact requires another owner review.
+        raise ValueError("guided_reply")
     if wrong:
         # A backwards reply is never shown. Code writes the plain one the roles call for, or there is none.
         if fallback is None:
@@ -687,14 +793,14 @@ async def write_reply(
         # the one question that always applies.
         parts["missing"] = [*parts["missing"], _NO_NEXT_STEP_NOTE][:3]
         if _SCHEDULING.search(known):
-            ask = assemble(
+            availability = assemble(
                 str(answer.get("greeting") or ""),
                 "Could you let me know a time that works for you?",
                 sign_off(str(answer.get("closing") or ""), name),
             )
-            if all(item["body"] != ask for item in parts["suggestions"]):
+            if all(item["body"] != availability for item in parts["suggestions"]):
                 parts["suggestions"] = [
-                    {"label": "Ask for availability", "body": ask},
+                    {"label": "Ask for availability", "body": availability},
                     *parts["suggestions"],
                 ][:3]
     if "proposals" in prompt:

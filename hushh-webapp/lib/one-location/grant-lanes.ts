@@ -122,11 +122,11 @@ export function groupGrantsByCounterpart(
  * How to label one share inside a per-person row.
  *
  * Keeps the lane name aligned to the product-facing action. The server keeps
- * the internal `sos` identifier; the UI says Save My Soul.
+ * the internal `sos` identifier; the UI says SMS.
  */
 export function grantLaneLabel(grant: OneLocationGrant): string {
   if (grant.shareKind === "pin") return "Current location pin";
-  return isSmsTriggeredGrant(grant) ? "Save My Soul" : "Location share";
+  return isSmsTriggeredGrant(grant) ? "SMS" : "Location share";
 }
 
 /**

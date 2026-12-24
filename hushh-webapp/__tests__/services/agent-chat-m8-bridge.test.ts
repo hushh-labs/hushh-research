@@ -39,7 +39,7 @@ vi.mock("@/lib/agent/one-chat-transport", () => ({
   wakingChatTransport: vi.fn(),
 }));
 
-vi.mock("@/lib/kai/plaid-vault/agent-turn-nws", () => ({
+vi.mock("@/lib/finance/plaid-vault/agent-turn-nws", () => ({
   loadAgentTurnFinancialProjection: vi.fn().mockResolvedValue({
     nwsReport: null,
     plaidPosture: "",

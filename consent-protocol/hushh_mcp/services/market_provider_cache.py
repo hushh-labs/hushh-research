@@ -54,6 +54,30 @@ def _has_positive_price(quote: Any) -> bool:
     )
 
 
+def _quote_observation_ts(row: dict[str, Any] | None, *, fallback_ts: float = 0.0) -> float:
+    """Parse the quote's observed market timestamp into UTC epoch seconds for monotonic comparison."""
+    if not isinstance(row, dict):
+        return fallback_ts
+    for key in ("quoted_at", "fetched_at", "as_of"):
+        raw = row.get(key)
+        if not raw:
+            continue
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
+            return float(raw)
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.timestamp()
+            except ValueError:
+                continue
+    return fallback_ts
+
+
 def _extract_symbol_quote_from_payload(payload: Any, symbol: str) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
@@ -64,11 +88,11 @@ def _extract_symbol_quote_from_payload(payload: Any, symbol: str) -> dict[str, A
     if isinstance(nested_quotes, dict):
         for variant in variants:
             candidate = nested_quotes.get(variant)
-            if _has_positive_price(candidate):
+            if isinstance(candidate, dict) and _has_positive_price(candidate):
                 return dict(candidate)
     for variant in variants:
         candidate = payload.get(variant)
-        if _has_positive_price(candidate):
+        if isinstance(candidate, dict) and _has_positive_price(candidate):
             return dict(candidate)
     if _has_positive_price(payload):
         payload_symbol = str(payload.get("ticker") or payload.get("symbol") or "").strip().upper()
@@ -196,16 +220,30 @@ async def _resolve_closed_shared_quote_fallback(
     for sym in symbols:
         found: dict[str, Any] | None = None
         found_tier = "memory"
-        found_at = now_ts
+        found_at = 0.0
+        found_obs_ts = 0.0
+
+        def _consider(candidate: dict[str, Any] | None, *, tier: str, cached_ts: float) -> None:
+            nonlocal found, found_tier, found_at, found_obs_ts
+            if not candidate:
+                return
+            obs_ts = _quote_observation_ts(candidate, fallback_ts=cached_ts)
+            if found is None or obs_ts > found_obs_ts + 0.5:
+                found = candidate
+                found_tier = tier
+                found_at = cached_ts
+                found_obs_ts = obs_ts
+
         for _, cached_entry in l1_entries:
             if not last_close_snapshot_usable(cached_entry.fetched_at, now_ts):
                 continue
-            found = _extract_symbol_quote_from_payload(cached_entry.value, sym)
-            if found:
-                found_at = cached_entry.fetched_at
-                break
+            _consider(
+                _extract_symbol_quote_from_payload(cached_entry.value, sym),
+                tier="memory",
+                cached_ts=cached_entry.fetched_at,
+            )
 
-        if found is None and hasattr(store, "find_latest_by_prefix"):
+        if hasattr(store, "find_latest_by_prefix"):
             if l2_picks_entries is None:
                 try:
                     l2_picks_entries = await store.find_latest_by_prefix("picks:us:", limit=6)
@@ -214,32 +252,50 @@ async def _resolve_closed_shared_quote_fallback(
             for entry in l2_picks_entries:
                 if not last_close_snapshot_usable(entry.updated_at_ts, now_ts):
                     continue
-                found = _extract_symbol_quote_from_payload(entry.payload, sym)
-                if found:
-                    found_at = entry.updated_at_ts
-                    found_tier = "postgres"
-                    break
+                _consider(
+                    _extract_symbol_quote_from_payload(entry.payload, sym),
+                    tier="postgres",
+                    cached_ts=entry.updated_at_ts,
+                )
 
-        # 3. Cached daily close history (stock_history:v1:{SYM}:1mo) in L1 or L2.
-        if found is None:
+        # 2b. Per-symbol L2 Postgres quote row (`quotes:sym:v1:{SYM}`) within 7-day last-close window.
+        if hasattr(store, "get_entry"):
             for variant in _symbol_variants(sym):
-                hist_key = f"stock_history:v1:{variant}:1mo"
-                hist_l1 = market_insights_cache.peek(hist_key)
-                if hist_l1 and last_close_snapshot_usable(hist_l1.fetched_at, now_ts):
-                    found = _quote_from_history_payload(sym, hist_l1.value)
-                    if found:
-                        found_at = hist_l1.fetched_at
-                        break
+                sym_l2_key = f"quotes:sym:v1:{variant}"
                 try:
-                    hist_l2 = await store.get_entry(hist_key)
-                    if hist_l2 and last_close_snapshot_usable(hist_l2.updated_at_ts, now_ts):
-                        found = _quote_from_history_payload(sym, hist_l2.payload)
-                        if found:
-                            found_at = hist_l2.updated_at_ts
-                            found_tier = "postgres"
-                            break
+                    sym_l2 = await store.get_entry(sym_l2_key)
+                    if sym_l2 and last_close_snapshot_usable(sym_l2.updated_at_ts, now_ts):
+                        _consider(
+                            _extract_symbol_quote_from_payload(sym_l2.payload, sym),
+                            tier="postgres",
+                            cached_ts=sym_l2.updated_at_ts,
+                        )
                 except Exception:
                     continue
+
+        # 3. Cached daily close history (stock_history:v1:{SYM}:{period}) in L1 or L2.
+        if found is None:
+            for variant in _symbol_variants(sym):
+                for period in ("1mo", "1w", "3mo", "1y", "max"):
+                    hist_key = f"stock_history:v1:{variant}:{period}"
+                    hist_l1 = market_insights_cache.peek(hist_key)
+                    if hist_l1 and last_close_snapshot_usable(hist_l1.fetched_at, now_ts):
+                        found = _quote_from_history_payload(sym, hist_l1.value)
+                        if found:
+                            found_at = hist_l1.fetched_at
+                            break
+                    try:
+                        hist_l2 = await store.get_entry(hist_key)
+                        if hist_l2 and last_close_snapshot_usable(hist_l2.updated_at_ts, now_ts):
+                            found = _quote_from_history_payload(sym, hist_l2.payload)
+                            if found:
+                                found_at = hist_l2.updated_at_ts
+                                found_tier = "postgres"
+                                break
+                    except Exception:
+                        continue
+                if found:
+                    break
 
         if found:
             resolved[sym] = _quote_stale_view(found, "market_closed", batch=False)
@@ -257,7 +313,7 @@ async def _resolve_closed_shared_quote_fallback(
         from hushh_mcp.runtime_settings import pod_mode
 
         if pod_mode():
-            from hushh_mcp.operons.kai.fetchers import _fetch_hub_public_quotes
+            from hushh_mcp.operons.finance.fetchers import _fetch_hub_public_quotes
 
             try:
                 hub_quotes = await _fetch_hub_public_quotes(still_missing)

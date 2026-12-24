@@ -39,14 +39,14 @@ import {
   appInteractionCoordinator,
   type VoiceSessionLease,
 } from "@/lib/interaction/interaction-intent-coordinator";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import { CommandCapture } from "@/lib/voice/command-capture";
-import { snapKaiBottomChromeVisible } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { snapKaiBottomChromeVisible } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 
@@ -193,7 +193,7 @@ function useCommandController(enabled = true) {
             latest.current.userId !== ownerId ||
             !latest.current.isVaultUnlocked
           )
-            throw new Error("Your session changed. Unlock to continue.");
+            throw new Error("Your session changed. Unlock your vault to continue.");
           if (connection.mode === "byok" && !connection.credential)
             throw new Error(
               "Reconnect your model key before using this command.",

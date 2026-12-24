@@ -28,7 +28,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { isRiaAdvisoryAccessReady } from "@/lib/ria/ria-profile-view-model";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import {
   PreVaultUserStateService,
@@ -39,8 +39,8 @@ import {
   ROUTES,
 } from "@/lib/navigation/routes";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { resolveEffectiveDisabledDomains } from "@/lib/agent/voice-engine-domains";
 import {
@@ -49,12 +49,12 @@ import {
   type OneVoicePreferencesState,
 } from "@/lib/agent/voice-preferences";
 import type { Persona } from "@/lib/services/ria-service";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 import {
   buildOneVoiceContextSnapshot,
   type OneVoiceContextSnapshot,
 } from "@/lib/voice/screen-context-builder";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import {
   buildMorphyAxSnapshot,
   resolveMorphyAxPresentation,
@@ -68,7 +68,7 @@ import { useLocalOnboardingHandlerRevision } from "@/lib/agent/local-onboarding-
 import {
   deriveVoiceCapabilityState,
   type VoiceCapabilityStateV1,
-} from "@/lib/kai/actions/capability-projection";
+} from "@/lib/finance/actions/capability-projection";
 
 // The access tier the agent should operate at. This is what drives how the
 // bar presents itself and which persona the backend should compose.
