@@ -421,11 +421,6 @@ function entrySummary(entry: ConsentCenterEntry) {
     const line = price ? requesterPriceLine(price) : null;
     if (line) return line;
   }
-  if (isOwnerReceiptEntry(entry)) {
-    return [entry.scope_description, formatDate(entry.issued_at)]
-      .filter(Boolean)
-      .join(" · ");
-  }
   if (entry.consent_trails && entry.consent_trails.length > 0) {
     const trailCount = entry.trail_count || entry.consent_trails.length;
     const eventCount =

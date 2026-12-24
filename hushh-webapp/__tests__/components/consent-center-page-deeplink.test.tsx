@@ -1477,8 +1477,8 @@ describe("ConsentCenterPage requestId deep links", () => {
     mocks.listEntries.mockResolvedValue(ownerReceiptsListResponse());
     render(<ConsentCenterPage />);
 
-    // The row: the newest receipt and its time, and no count of events.
-    expect(await screen.findByText(/^A device's access was removed · /)).toBeInTheDocument();
+    // The row: the newest receipt and how many more, and no count of events.
+    expect(await screen.findByText("A device's access was removed and 2 more")).toBeInTheDocument();
     expect(screen.queryByText(/events across/)).toBeNull();
     const sheet = within(await screen.findByRole("dialog"));
     for (const text of [
