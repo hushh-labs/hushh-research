@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { Archive, ArrowBendUpLeft, ChevronLeft, Clock3, Mail, Star, Trash2 } from "@/components/icons";
 import type { InboxItem } from "@/lib/mail/mail-inbox-list";
@@ -10,7 +10,7 @@ import { MailThread } from "./mail-thread";
 import styles from "./mail-inbox.module.css";
 
 /** An opened conversation, in the list's place. Everything a swipe or a hover does is a button here. */
-export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, onReply, onChange, onSnooze }: {
+export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, onReply, onChange, onSnooze, tools }: {
   item: InboxItem;
   kind: MailRowKind;
   backLabel: string;
@@ -21,6 +21,8 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
   /** The change was made; the ones that take the conversation out of the list also go back to it. */
   onChange: (action: MailInboxAction) => void;
   onSnooze?: () => void;
+  /** What this list adds, such as a receipt's category. */
+  tools?: ReactNode;
 }) {
   const { box, source } = item;
   const reader = useRef<HTMLElement>(null);
@@ -51,6 +53,7 @@ export function MailInboxReader({ item, kind, backLabel, showMailbox, onBack, on
       </div>
       <div className={`${styles.card} ${styles.readerCard}`}>
         {showMailbox ? <p className={styles.readerMailbox}>{box.address}</p> : null}
+        {tools}
         <MailThread box={box} source={source} subject={item.subject} sender={item.sender} receivedAt={item.received_at} count={item.message_count} marked={null}
           onReply={(from) => onReply({ ...item, source: from })} />
       </div>

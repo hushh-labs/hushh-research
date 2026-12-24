@@ -12,6 +12,10 @@ import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mai
 import { MailInboxList, type InboxItem, type KnownMail } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import type { ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
+import { applyAdded, reminderItem } from "@/lib/mail/mail-receipt-added";
+import type { RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
+import { mailItemTaskId } from "@/lib/mail/mail-reminder-model";
+import type { ReceiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { MAIL_PAGE_SIZE, type MailInboxAction } from "@/lib/mail/mail-inbox-model";
@@ -26,8 +30,10 @@ import type { MailboxUnread } from "./mail-header";
 import { MailInboxBanner } from "./mail-inbox-frame";
 import { MailControl, MailControls, MailTabs } from "./mail-sections";
 import { openGmailInbox } from "./mail-inbox-gmail";
+import { MailReceiptActions } from "./mail-receipt-actions";
 import { MailReceiptMath } from "./mail-receipt-math";
-import { monthName } from "@/lib/mail/mail-receipt-month";
+import { MailReceiptRecurring } from "./mail-receipt-recurring";
+import { monthName, monthStart } from "@/lib/mail/mail-receipt-month";
 import { MailReceiptTotal } from "./mail-receipt-total";
 import { MailSearchBox } from "./mail-search";
 import { MailSnoozeDialog, MailSnoozedDialog } from "./mail-snooze";
@@ -37,6 +43,7 @@ import { MailMessageList, MailMessageListSkeleton, type MailRowHandlers, type Ma
 import { useDraftCount } from "./use-mail-inbox-counts";
 import { changeMailAddress, type LeaveMailPlace } from "./use-mail-workspace-place";
 import { useReceiptMonth } from "./use-receipt-month";
+import { useReceiptNotes, useReceiptRecurring } from "./use-receipt-recurring";
 import { useMailListView } from "./mail-view-toggle";
 import styles from "./mail-inbox.module.css";
 
@@ -66,6 +73,10 @@ export type MailInboxProps = {
   onSnooze?: (item: InboxItem, until: Date | null) => Promise<void>;
   /** Where the owner's answers about unclear receipts are kept. Without it they are not asked. */
   answers?: ReceiptAnswerStore;
+  /** Where the owner's categories, filed receipts and "not recurring" are kept. */
+  receiptNotes?: ReceiptNoteStore;
+  /** Sets, moves or takes away the reminder for a recurring payment. */
+  onRemind?: (payment: RecurringPayment, box: FollowupMailbox, on: string, at: Date | null) => Promise<void>;
 };
 
 const NO_TASKS: readonly TodoItem[] = [];
@@ -113,7 +124,7 @@ function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new 
   });
 }
 
-function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps) {
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers, receiptNotes, onRemind }: MailInboxProps) {
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
@@ -147,7 +158,26 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
   const frame = useRef<HTMLElement>(null);
 
   const receipts = useReceiptMonth(boxes, section === "receipts", answers);
+  const notes = useReceiptNotes(boxes, section === "receipts", receiptNotes);
   const [showMath, setShowMath] = useState(false);
+  /** Open at the list, or at one payment. */
+  const [showRecurring, setShowRecurring] = useState<{ first: string | null } | null>(null);
+  // After the month itself, so the total never waits for the year behind it.
+  const recurring = useReceiptRecurring(boxes, section === "receipts" && (showRecurring !== null || !receipts.current || (receipts.state?.status === "ready" && !receipts.state.month.pending)), receipts.answers, notes.hidden, notes.bills);
+  const reminders = useMemo(() => onRemind && {
+    of: (payment: RecurringPayment, box: FollowupMailbox) => {
+      const id = mailItemTaskId({ account: box.account, connection: box.connection, subject: "reminder", item: reminderItem(payment.key) });
+      const reminder = tasks.find((task) => task.id === id && task.status === "pending")?.personalReminder;
+      return reminder?.state === "pending" ? new Date(reminder.dueAt) : null;
+    },
+    set: onRemind,
+  }, [onRemind, tasks]);
+  // The owner's own costs are part of what the month adds up to.
+  const monthState = useMemo(() => {
+    if (receipts.state?.status !== "ready") return receipts.state;
+    const { start, month } = receipts.state;
+    return { ...receipts.state, month: applyAdded(month, notes.bills.filter(({ bill }) => bill.source === "manual"), start, monthStart(start, 1), new Date(), recurring.state.status === "ready" ? recurring.state.rows : []) };
+  }, [receipts.state, notes.bills, recurring.state]);
   const drafts = useDraftCount(boxes, true, draftsChanged);
   // The menu counts the Inbox, so that is always read. Another section is read when it is first opened.
   const started = useRef(new Set<MailInboxList>());
@@ -447,6 +477,8 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
     </div>
   ) : null;
   const openedNow = opened && (changes.view(opened, true) ?? opened);
+  const openedReceipt = openedNow && section === "receipts" && receipts.state?.status === "ready"
+    ? receipts.state.month.rows.find((row) => row.thread_ref === openedNow.thread_ref && row.box.connection === openedNow.box.connection) : undefined;
   const copy = sectionCopy(listed);
   const narrowing = search ? search.filters : filters;
 
@@ -457,6 +489,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         <>
           {allow}
           <MailInboxReader key={openedNow.source} item={openedNow} kind={kind} showMailbox={boxes.length > 1} backLabel={search ? "Results" : placeLabel(section)} onBack={close} onReply={onReply} onSnooze={onSnooze && (() => setSnoozing(openedNow))}
+            tools={openedReceipt ? <MailReceiptActions row={openedReceipt} notes={notes} /> : null}
             onChange={(action) => {
               change(action, [openedNow]);
               if (action !== "star" && action !== "unstar") close();
@@ -490,7 +523,7 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
             <MailFilterRow offered={mailListFilters[search ? "results" : filterable!]} filters={narrowing} people={people} onChange={narrow} />
           </div>
         ) : null}
-        {section === "receipts" && !search ? <MailReceiptTotal state={receipts.state} mailboxes={boxes.length} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} /> : null}
+        {section === "receipts" && !search ? <MailReceiptTotal state={monthState} withoutAdded={notes.failed} onEarlier={receipts.earlier} onLater={receipts.later} onRetry={() => void receipts.read()} onShowMath={() => setShowMath(true)} onShowRecurring={() => setShowRecurring({ first: null })} /> : null}
         <div className={styles.browse}>
         {allow}
         {state.unread.length ? (
@@ -560,8 +593,10 @@ function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, on
         if (opened && !search) close();
         snooze(item, until);
       }} />
-      {showMath && receipts.state?.status === "ready" ? (
-        <MailReceiptMath title={`${monthName(receipts.state.start)} spending`} month={receipts.state.month} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
+      {showRecurring ? <MailReceiptRecurring state={recurring.state} notes={notes} box={boxes[0]!} first={showRecurring.first} reminders={reminders}
+        currency={(monthState?.status === "ready" && monthState.month.net[0]?.currency) || "USD"} onRetry={recurring.retry} onClose={() => setShowRecurring(null)} /> : null}
+      {showMath && monthState?.status === "ready" ? (
+        <MailReceiptMath title={`${monthName(monthState.start)} spending`} month={monthState.month} notes={notes} onAdded={(first) => { setShowMath(false); setShowRecurring({ first }); }} onAnswer={receipts.answer} unsaved={receipts.unsaved} onClose={() => setShowMath(false)} />
       ) : null}
       <MailSnoozedDialog open={showSnoozed} rows={snoozed} onClose={() => setShowSnoozed(false)}
         onOpenMail={(item) => { setShowSnoozed(false); open(pages.flat().find((row) => row.source === item.source) ?? item); }}

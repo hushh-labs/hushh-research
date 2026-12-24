@@ -1,6 +1,9 @@
 import { applyAnswers, receiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { addMailboxes, monthStart, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
+import { applyAdded, withAdded, type AddedCost } from "@/lib/mail/mail-receipt-added";
+import { receiptNoteStore } from "@/lib/mail/mail-receipt-notes";
+import { findRecurring, RECURRING_MONTHS_BACK } from "@/lib/mail/mail-receipt-recurring";
 import { formatMinorBigInt } from "@/lib/mail/receipt-money";
 import type { ReceiptAnalysisRequest, ReceiptFunction } from "@/lib/mail/receipt-analysis";
 import { receiptStoreGuard, type ReceiptStoreSession } from "@/lib/mail/receipt-store";
@@ -82,6 +85,20 @@ export function inboxReceiptResult(operation: ReceiptFunction, request: ReceiptA
   return { ...common, truncated, results };
 }
 
+/** The same payments, in the same order, as the Recurring list in Receipts. The range asked for does not narrow it. */
+export function recurringReceiptResult(request: ReceiptAnalysisRequest, month: ReceiptMonthTotal, hidden: readonly string[], bills: readonly AddedCost[], now: Date) {
+  const date = calendar(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const found = withAdded(findRecurring(month, now), bills, now).filter(({ key, added }) => (key === added?.bill.patternKey ? added.bill.status === "tracking" : !hidden.includes(key)));
+  const limit = request.limit ?? 10;
+  return { ...base("receipt_spending", request), status: "ok", group_by: "recurring", partial: month.partial, still_reading: Boolean(month.pending),
+    through: date.format(now), truncated: found.length > limit, results: found.slice(0, limit).map(({ shop, every, last, up, rise, nextOn, payments }) => ({
+      merchant: label(shop), every, currency: last.currency, amount: formatMinorBigInt(BigInt(last.minor), last.currency),
+      last_date: payments[0] ? date.format(new Date(payments[0].received_at)) : null, next_date: nextOn,
+      previous_amount: payments[1] ? formatMinorBigInt(BigInt(payments[1].money.minor), payments[1].money.currency) : null, went_up: up !== null,
+      percent_above_usual: rise ? rise.percent : null,
+    })) };
+}
+
 /** Month boundaries follow the device calendar, including DST and February 29. */
 
 /** Two minutes apart, so Gmail's limit still leaves room for the Inbox. */
@@ -125,6 +142,7 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
   oldest.setDate(Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
   const cache = new Map<string, Promise<ReceiptMonthTotal & { mailboxes: ReceiptMailbox[] }>>();
   let deadline = 0;
+  let notes: ReturnType<typeof ownerNotes> | undefined;
 
   async function inventory(abort: AbortSignal) {
     const accounts = await privateMailAccounts(abort);
@@ -141,6 +159,14 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
       mailboxes: named ? mailboxes : [] };
   }
   let mail: ReturnType<typeof inventory> | undefined;
+
+  /** What the owner marked as not recurring in Receipts, and the costs they added. */
+  async function ownerNotes() {
+    const { boxes } = await mail!;
+    const store = receiptNoteStore({ ...session, isCurrent: guard });
+    const held = await Promise.all(boxes.map(async box => ({ box, notes: await store.read(box) })));
+    return { hidden: held.flatMap(({ notes }) => notes.hidden), bills: held.flatMap(({ box, notes }) => notes.bills.map((bill): AddedCost => ({ bill, box }))) };
+  }
 
   async function load(first: Date, before?: Date) {
     const timeout = createTimeoutSignal(deadline - Date.now());
@@ -168,22 +194,26 @@ export function inboxReceiptChatRunner(session: ReceiptStoreSession, signal: Abo
   return async (operation: ReceiptFunction, request: ReceiptAnalysisRequest) => {
     const unsupported = (reason: string) => ({ ...base(operation, request), status: "unsupported", reason });
     if (request.group_by === "category" || request.group_by === "product" || request.attention || operation === "most_frequently_purchased_products") return unsupported("detail_unavailable");
-    if (calendar(request.timezone).resolvedOptions().timeZone !== zone ||
+    const recurring = request.group_by === "recurring";
+    if (calendar(request.timezone).resolvedOptions().timeZone !== zone || !recurring && (
         request.from_date < date.format(oldest) || request.from_date > date.format(now) ||
-        request.to_date > date.format(monthStart(start, 1))) return unsupported("range_unavailable");
+        request.to_date > date.format(monthStart(start, 1)))) return unsupported("range_unavailable");
     try {
       deadline ||= Date.now() + 45_000;
       // Whole months, so this month's total is the one the Inbox shows.
-      let first = start;
-      while (date.format(first) > request.from_date) first = monthStart(first, -1);
+      let first = recurring ? monthStart(start, RECURRING_MONTHS_BACK) : start;
+      while (!recurring && date.format(first) > request.from_date) first = monthStart(first, -1);
       let end = monthStart(start, 1);
-      while (date.format(monthStart(end, -1)) >= request.to_date) end = monthStart(end, -1);
+      while (!recurring && date.format(monthStart(end, -1)) >= request.to_date) end = monthStart(end, -1);
       const key = `${first.getTime()}:${end.getTime()}`;
       const month = cache.get(key) ?? load(first < oldest ? oldest : first, end > start ? undefined : end);
       cache.set(key, month);
       const total = await month;
+      const { hidden, bills } = await (notes ??= ownerNotes());
       if (!guard() || signal.aborted) throw new Error("Receipt authority changed.");
-      return inboxReceiptResult(operation, request, total, date.format(now), total.mailboxes);
+      if (recurring) return recurringReceiptResult(request, total, hidden, bills, now);
+      const costs = bills.filter(({ bill }) => bill.source === "manual");
+      return inboxReceiptResult(operation, request, { ...total, ...applyAdded(total, costs, first < oldest ? oldest : first, end, now) }, date.format(now), total.mailboxes);
     } catch {
       return { ...base(operation, request), status: "unavailable", reason: "mail_unavailable" };
     }

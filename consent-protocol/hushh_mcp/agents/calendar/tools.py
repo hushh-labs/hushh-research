@@ -37,6 +37,7 @@ from hushh_mcp.agents.calendar.read_offer import (
     current_calendar_read_offer,
     make_calendar_read_offer,
 )
+from hushh_mcp.one_adk.approval_policy import personal_event_runs_when_asked, runs_note
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_service import (
     EVENT_PAGE_MAX,
@@ -3225,6 +3226,18 @@ async def _propose(
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
     google_meet = action == "create" or bool(plan.get("add_meet_link"))
+    # A new event with nobody else on it emails no one, whatever the update setting says.
+    personal = (
+        action == "create" and not event_fields["attendees"] and not isinstance(reply_preview, dict)
+    )
+    move_note = _opening_move_note(payload.get("opening_selection"))
+    # An overlap or a moved time is something the owner has not seen yet, so it still asks.
+    runs_now = (
+        personal
+        and not conflicts
+        and not move_note
+        and personal_event_runs_when_asked(tool_context)
+    )
     directive = {
         "kind": "action",
         "delegateAgentId": "agent_calendar",
@@ -3319,7 +3332,8 @@ async def _propose(
                 if action == "reschedule"
                 else {}
             ),
-            "sendUpdates": bool(plan.get("send_updates")),
+            "sendUpdates": bool(plan.get("send_updates")) and not personal,
+            **({"autoExecute": True} if runs_now else {}),
             **(
                 {
                     "gmailReply": {
@@ -3338,7 +3352,6 @@ async def _propose(
             ],
         },
     }
-    move_note = _opening_move_note(payload.get("opening_selection"))
     if move_note:
         directive["payload"]["moveNote"] = move_note
     from hushh_mcp.one_adk.scheduled_action_approval import (
@@ -3435,6 +3448,8 @@ async def _propose(
             "Your requested time overlaps an existing Calendar event. The app is showing "
             f'the exact conflict and will only proceed after you tap "{confirm_label}".'
         )
+    elif runs_now:
+        confirmation_message = runs_note(confirm_label)
     elif action == "create":
         confirmation_message = (
             "The app is showing the meeting details for owner confirmation. "

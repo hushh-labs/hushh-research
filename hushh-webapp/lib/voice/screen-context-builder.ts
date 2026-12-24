@@ -371,6 +371,8 @@ export type OneVoiceContextSnapshot = {
     voice_enabled: boolean;
     require_tap_confirmation: boolean;
     disabled_domains: string[];
+    /** Kinds of request the person always allows. The server checks each action again. */
+    always_allow?: string[];
   };
   voice: {
     state: OneVoiceUiState;
@@ -1247,6 +1249,7 @@ export function buildOneVoiceContextSnapshot(args: {
     voiceEnabled?: boolean;
     requireTapConfirmation?: boolean;
     disabledDomains?: readonly string[];
+    alwaysAllow?: readonly string[];
   };
   requireMountedLocalHandlers?: boolean;
 }): OneVoiceContextSnapshot {
@@ -1503,6 +1506,7 @@ export function buildOneVoiceContextSnapshot(args: {
       disabled_domains: uniqueStrings([
         ...(args.voiceSettings?.disabledDomains || []),
       ]),
+      ...(args.voiceSettings?.alwaysAllow?.length ? { always_allow: [...args.voiceSettings.alwaysAllow] } : {}),
     },
     voice: {
       state: args.state ?? "idle",

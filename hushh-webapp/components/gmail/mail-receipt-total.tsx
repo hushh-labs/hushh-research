@@ -1,17 +1,19 @@
 import { ChevronLeft, ChevronRight } from "@/components/icons";
-import { monthName, receiptMonthCopy } from "@/lib/mail/mail-receipt-month";
+import { monthName, monthTotalCopy } from "@/lib/mail/mail-receipt-month";
 import type { ReceiptMonthState } from "./use-receipt-month";
 import styles from "./mail-inbox.module.css";
 
 /** One line above the Receipts list: what they add up to in a month, and the months before it. */
-export function MailReceiptTotal({ state, mailboxes, onEarlier, onLater, onRetry, onShowMath }: {
+export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, onShowMath, onShowRecurring }: {
   state: ReceiptMonthState | null;
-  mailboxes: number;
   /** Missing where there is no month to go to. */
   onEarlier?: () => void;
   onLater?: () => void;
   onRetry: () => void;
+  /** The owner's own costs could not be read, so they are not in the sum. */
+  withoutAdded?: boolean;
   onShowMath: () => void;
+  onShowRecurring: () => void;
 }) {
   // The list below already says that the agent needs an update.
   if (!state || state.status === "outdated") return null;
@@ -30,14 +32,15 @@ export function MailReceiptTotal({ state, mailboxes, onEarlier, onLater, onRetry
     </div>
   );
   const ready = state.status === "ready" ? state.month : null;
-  const copy = ready && receiptMonthCopy(ready, mailboxes);
   return (
     <div className={styles.total}>
       <div role="status">
         <p>{month} spending</p>
-        <strong>{!copy ? "Adding up…" : onLater && !ready!.net.length ? "Nothing" : copy.total}</strong>
-        <small>{copy ? copy.detail : "Reading the month’s receipts."}</small>
+        <strong>{!ready ? "Adding up…" : onLater && !ready.net.length ? "Nothing" : monthTotalCopy(ready)}</strong>
+        {ready?.partial ? <small>Some receipts weren’t read.</small> : null}
+        {ready && withoutAdded ? <small>Costs you added aren’t included. They couldn’t be read.</small> : null}
       </div>
+      <button type="button" className={styles.link} onClick={onShowRecurring}>View recurring costs</button>
       <div>
         {ready?.rows.length ? <button type="button" className={styles.link} onClick={onShowMath}>See the math</button> : null}
         {ready?.pending ? <button type="button" className={styles.link} onClick={onRetry}>Read the rest</button> : null}
