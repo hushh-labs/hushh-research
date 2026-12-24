@@ -15964,20 +15964,40 @@ export function AgentChatWorkspace({
   // Keep the active connector card interactive while an OAuth sign-in is open
   // so the person always sees Signing in / Cancel (and immediately gets Connect / Retry back).
   const activeConnectorActionId = !hasActiveReview && !connectorCardBusy ? connectorActionId ?? null : null;
-  const activeConnectingProvider: WorkspaceConnectorProvider | null = useMemo(() => {
+  const activeConnectingProvider: WorkspaceConnectorProvider | "contacts" | null = useMemo(() => {
     const pendingKey = directiveConnect.pending?.key;
     if (!pendingKey) return null;
     if (pendingKey.startsWith("gmail")) return "gmail";
     if (pendingKey === "calendar") return "calendar";
     if (pendingKey === "drive") return "drive";
+    if (pendingKey === "contacts") return "contacts";
     return null;
   }, [directiveConnect.pending?.key]);
+  const directiveConnectCancellable = directiveConnect.pending?.cancellable !== false;
+  const latestVisibleMessageId = latestVisibleMessage?.id ?? null;
+  const latestVisibleServerMessageId = latestVisibleMessage?.serverMessageId;
   const connectorConnectingContextValue = useMemo(
     () => ({
       connectingProvider: activeConnectingProvider,
-      cancelConnect: () => directiveConnect.cancel(),
+      cancelConnect: directiveConnectCancellable
+        ? () => directiveConnect.cancel()
+        : undefined,
+      onDismissConnect: latestVisibleMessageId
+        ? () => {
+            setSettledConnectorMessage({
+              localId: latestVisibleMessageId,
+              serverId: latestVisibleServerMessageId,
+            });
+          }
+        : undefined,
     }),
-    [activeConnectingProvider, directiveConnect],
+    [
+      activeConnectingProvider,
+      directiveConnect,
+      directiveConnectCancellable,
+      latestVisibleMessageId,
+      latestVisibleServerMessageId,
+    ],
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
