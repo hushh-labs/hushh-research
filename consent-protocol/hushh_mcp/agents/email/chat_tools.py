@@ -3452,6 +3452,15 @@ async def open_gmail_forward_draft(
             "envelope": envelope,
         },
     }
+    # The draft's id. Sending it from the card or by typing leaves a receipt under it.
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        _attach_prepared_draft_proposal,
+    )
+
+    prepared = await _attach_prepared_draft_proposal(
+        tool_context=tool_context, user_id=user_id, draft_result={}, **envelope
+    )
+    draft_id = {"proposal_id": prepared["proposal_id"]} if prepared.get("proposal_id") else {}
     attachments = orig.get("attachments") or []
     att_note = (
         f" Note: original attachments ({', '.join(attachments)}) are not re-attached automatically."
@@ -3460,10 +3469,12 @@ async def open_gmail_forward_draft(
     )
     return {
         "status": "draft_opened",
+        **draft_id,
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
         "draft": {
             "instruction": f"Forward: {fwd_subject}",
             **envelope,
+            **({"proposalId": draft_id["proposal_id"]} if draft_id else {}),
         },
         "attachments_omitted": list(attachments),
         "message": (

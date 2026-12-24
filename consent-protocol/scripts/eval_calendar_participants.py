@@ -107,6 +107,7 @@ ANSWERS: list[tuple[str, list[str], list[str], list[str], str]] = [
     ("2", ["Jhumma?"], [], ["2"], "not_said"),
     ("the hushh one", ["Jhumma?", "Ari"], [], ["the hushh one"], "not_said"),
     ("2, at 6 PM", ["Jhumma?"], [], ["2"], "not_said"),
+    ("use the past meeting email", ["Lani?"], [], ["the past meeting email"], "not_said"),
     ("make it 2 PM", ["Jhumma?"], [], [], "not_said"),
     ("skip Bo and book with Ari", ["Bo?", "Ari"], ["Bo"], [], "not_said"),
     ("leave roop, book with others", ["roop?", "Ari", "Giri"], ["roop"], [], "not_said"),
@@ -123,6 +124,20 @@ ANSWERS: list[tuple[str, list[str], list[str], list[str], str]] = [
     ("block focus time at 6, just me", ["Ari"], ["Ari"], [], "only_owner"),
     ("set up a call with someone from finance at 4", [], [], [], "unclear"),
     ("make it 6 PM", ["Ari"], [], [], "not_said"),
+]
+
+# Taking a removal back. (newest message, on the list, left out earlier, restored, removed)
+RESTORES: list[tuple[str, list[str], list[str], list[str], list[str]]] = [
+    ("no keep everyone", ["Giri", "Jhumma"], ["Ankit"], ["Ankit"], []),
+    ("keep everyone", ["Giri"], ["Jhumma", "Ankit"], ["Ankit", "Jhumma"], []),
+    ("add them back", ["Giri"], ["Jhumma", "Ankit"], ["Ankit", "Jhumma"], []),
+    ("dont skip anyone", ["Giri", "Jhumma"], ["Ankit"], ["Ankit"], []),
+    ("nahi sabko rakho", ["Giri", "Jhumma"], ["Ankit"], ["Ankit"], []),
+    ("ankit ko wapas add karo", ["Giri"], ["Jhumma", "Ankit"], ["Ankit"], []),
+    ("keep everyone but drop giri", ["Giri", "Jhumma"], ["Ankit"], ["Ankit"], ["Giri"]),
+    ("giri ko hata do", ["Giri", "Jhumma"], ["Ankit"], [], ["Giri"]),
+    ("make it 6", ["Giri", "Jhumma"], ["Ankit"], [], []),
+    ("skip ankit and book", ["Giri", "Jhumma"], ["Ankit"], [], []),
 ]
 
 
@@ -193,13 +208,18 @@ async def main(name: str, runs: int) -> int:
     await participant_intake._ask(new_context(), hello, seconds=60)
     print(f"{name}: first connection {time.monotonic() - started:.1f}s", flush=True)
 
-    async def ask(messages, on_list, change, known=()):
+    async def ask(messages, on_list, change, known=(), left_out=()):
         people = [{"name": n.rstrip("?"), "settled": not n.endswith("?")} for n in on_list]
         context = new_context()
         async with slots:
             started = time.monotonic()
             intake = await participant_intake.read_participants(
-                context, change=change, messages=messages, on_list=people, known=list(known)
+                context,
+                change=change,
+                messages=messages,
+                on_list=people,
+                known=list(known),
+                left_out=list(left_out),
             )
             seconds.append(time.monotonic() - started)
         return intake
@@ -216,6 +236,19 @@ async def main(name: str, runs: int) -> int:
         got = intake and intake.operation
         return text, got, got == expected
 
+    async def restore(case):
+        text, on_list, left_out, restored, removed = case
+        intake = await ask([text], on_list, "create", left_out=left_out)
+        # Naming someone left out as a guest brings the same person back.
+        got = intake and (
+            sorted(
+                {name for one in intake.restored for name in one.names}
+                | {one.phrase.capitalize() for one in intake.participants}
+            ),
+            sorted(name for one in intake.removed for name in one.names),
+        )
+        return text, got, got == (restored, removed)
+
     async def answer(case):
         text, on_list, removed, chosen, attendance = case
         intake = await ask([text], on_list, "create")
@@ -230,6 +263,7 @@ async def main(name: str, runs: int) -> int:
         *(read(case) for _ in range(runs) for case in [*CASES, *KNOWN]),
         *(answer(case) for _ in range(runs) for case in ANSWERS),
         *(operation(case) for _ in range(runs) for case in OPERATIONS),
+        *(restore(case) for _ in range(runs) for case in RESTORES),
     )
     missed = [(text, got) for text, got, right in results if not right]
     seconds.sort()

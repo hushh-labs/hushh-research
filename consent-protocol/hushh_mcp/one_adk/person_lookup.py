@@ -7,9 +7,16 @@ people, invents an address, or writes the sentence One says:
 - ``ambiguous``: several active connections, every one returned as a choice.
 - ``discoverable_unconnected``: on Hussh, not an active connection. Name and
   relationship only; the directory's contact details are never returned.
+- ``address_from_history``: nobody above, but the owner's own meetings, mail or
+  contacts hold an address for this name. A suggestion, never a recipient.
 - ``similar_name_needs_clarification``: only a different spelling was found.
 - ``not_found``: every source in ``searched`` answered and held no match.
 - ``search_unavailable_or_timeout``: a source failed, so absence is unknown.
+
+Sources are asked in one order, whatever the surface or model: people already
+settled in this chat, active connections, people on Hussh (those with a mutual
+connection first), then addresses in the owner's own accounts. An earlier source that
+answers is never overridden by a later one.
 
 Each source is in exactly one place. ``searched`` answered, so nothing found
 there is a real absence. ``unavailable`` failed. ``unchecked`` was not asked,
@@ -25,7 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -38,12 +45,17 @@ PersonStatus = Literal[
     "matched_unique",
     "ambiguous",
     "discoverable_unconnected",
+    "address_from_history",
     "similar_name_needs_clarification",
     "not_found",
     "search_unavailable_or_timeout",
 ]
 CONNECTIONS = "connections"
-DIRECTORY = "hussh_directory"
+DIRECTORY = "people_on_hussh"
+THIS_CHAT = "this_chat"
+SearchScope = Literal["anywhere", "connections", "mutuals", "no_directory"]
+# Reads the owner's own accounts for the names nobody else settled.
+History = Callable[[list[str]], Awaitable[dict[str, list[dict[str, str]]]]]
 
 MAX_CHOICES = 10
 _MAX_SUGGESTIONS = 5
@@ -58,9 +70,9 @@ _RELATIONSHIPS = frozenset({"connected", "pending_incoming", "pending_outgoing",
 class PersonLookup:
     """What one spoken name resolved to. ``address`` is for the server, not the model.
 
-    A directory match or suggestion also keeps the directory's own ``person_ref`` so a
-    governed action can address that exact person. ``public()`` always leaves it out, so
-    it never reaches the model, the chat state or a log.
+    A directory match or suggestion also keeps the directory's own ``person_ref`` and the
+    ``card`` a connection request is sent from (``people_offers``). ``public()`` always leaves
+    both out, so they never reach the model or a log.
     """
 
     name: str
@@ -69,8 +81,13 @@ class PersonLookup:
     address: str | None = None
     choices: tuple[dict[str, str], ...] = ()
     omitted_choices: int = 0
-    directory: tuple[dict[str, str], ...] = ()
-    suggestions: tuple[dict[str, str], ...] = ()
+    directory: tuple[dict[str, Any], ...] = ()
+    suggestions: tuple[dict[str, Any], ...] = ()
+    # Addresses from the owner's own accounts, each with its source. Never settled by itself,
+    # and never in ``public()``: One reads a hint and an opaque reference in their place.
+    history: tuple[dict[str, str], ...] = ()
+    # Set when this chat had already settled the person.
+    origin: str = ""
     searched: tuple[str, ...] = (CONNECTIONS,)
     unavailable: tuple[str, ...] = ()
     unchecked: tuple[str, ...] = ()
@@ -90,6 +107,10 @@ class PersonLookup:
             result["directory_matches"] = [_without_ref(item) for item in self.directory]
         if self.suggestions:
             result["suggestions"] = [_without_ref(item) for item in self.suggestions]
+        if self.history:
+            from hushh_mcp.one_adk.person_history import shown_rows
+
+            result["past_addresses"] = shown_rows(self.history)
         result["searched"] = list(self.searched)
         if self.unavailable:
             result["unavailable"] = list(self.unavailable)
@@ -97,15 +118,20 @@ class PersonLookup:
             result["unchecked"] = list(self.unchecked)
         return result
 
+    def private(self) -> dict[str, Any]:
+        """The same facts with the suggested addresses, for the server's own checks only."""
+        history = {"past_addresses": [dict(item) for item in self.history]} if self.history else {}
+        return {**self.public(), **history}
+
 
 @dataclass(frozen=True)
 class _Directory:
     status: Literal["observed", "unavailable", "not_checked"]
-    people: tuple[dict[str, str], ...] = field(default=())
+    people: tuple[dict[str, Any], ...] = field(default=())
 
 
 def _without_ref(item: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in item.items() if key != "person_ref"}
+    return {key: value for key, value in item.items() if key not in {"person_ref", "card"}}
 
 
 def _choice(row: dict[str, Any]) -> dict[str, str]:
@@ -168,15 +194,20 @@ def match_connection(rows: list[dict[str, Any]], name: str) -> PersonLookup:
     return PersonLookup(name, "not_found")
 
 
-def _read_directory(owner: str, name: str) -> _Directory:
-    """One owner-signed, name-only directory page. No address is kept, and nothing public names the account."""
+def _read_directory(owner: str, name: str, chat: str = "") -> _Directory:
+    """One owner-signed, name-only directory page. No address is kept, and nothing public names the account.
+
+    With ``chat`` the hub also returns what a profile card needs for that chat.
+    """
     from hushh_mcp.services.pod_command_reads import MetadataCommandReadOptions
     from hushh_mcp.services.pod_information_discovery import private_information_discovery
 
     discovery = private_information_discovery(owner)
     if discovery is None:
         return _Directory("not_checked")
-    options = MetadataCommandReadOptions(kind="directory", query=name, limit=_DIRECTORY_PAGE)
+    options = MetadataCommandReadOptions(
+        kind="directory", query=name, reference=chat, limit=_DIRECTORY_PAGE
+    )
     result = discovery.client.read("command", owner, command=options.model_dump(mode="json"))
     page = result["projection"]
     if page["status"] != "observed":
@@ -196,10 +227,24 @@ def _read_directory(owner: str, name: str) -> _Directory:
             {
                 "name": shown,
                 "relationship": relationship if relationship in _RELATIONSHIPS else "unknown",
+                **_mutuals(item.get("mutualConnections")),
                 **({"person_ref": ref} if (ref := accounts.get(item.get("reference"))) else {}),
+                **({"card": card} if isinstance(card := item.get("connect"), dict) else {}),
             }
         )
     return _Directory("observed", tuple(people))
+
+
+def _mutuals(count: Any) -> dict[str, int]:
+    known = isinstance(count, int) and not isinstance(count, bool) and count >= 0
+    return {"mutual_connections": count} if known else {}
+
+
+def _only_mutuals(found: _Directory) -> _Directory:
+    """The people the owner shares a connection with, for an owner who asked for only those."""
+    if found.people and not any("mutual_connections" in p for p in found.people):
+        return _Directory("unavailable")  # Not told who is a mutual, so nobody can be ruled out.
+    return replace(found, people=tuple(p for p in found.people if p.get("mutual_connections")))
 
 
 def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
@@ -214,7 +259,12 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
             roster.name, status, suggestions=roster.suggestions, unavailable=(DIRECTORY,)
         )
     searched = (CONNECTIONS, DIRECTORY)
-    exact = tuple(p for p in found.people if is_same_name(roster.name, p["name"]))
+    exact = tuple(
+        sorted(
+            (p for p in found.people if is_same_name(roster.name, p["name"])),
+            key=lambda p: not p.get("mutual_connections"),
+        )
+    )
     if exact:
         return PersonLookup(
             roster.name,
@@ -238,17 +288,22 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
     )
 
 
-async def _directory(owner: str, name: str) -> _Directory:
+async def _directory(owner: str, name: str, chat: str = "") -> _Directory:
     try:
         async with asyncio.timeout(_DIRECTORY_TIMEOUT_SECONDS):
-            return await asyncio.to_thread(_read_directory, owner, name)
+            return await asyncio.to_thread(_read_directory, owner, name, chat)
     except Exception as exc:  # noqa: BLE001 - an outage is reported, never read as absence
         logger.info("one.person_lookup.directory outcome=unavailable error=%s", type(exc).__name__)
         return _Directory("unavailable")
 
 
 async def search_directory_for(
-    results: list[PersonLookup], *, owner: str, directory_names: Collection[str]
+    results: list[PersonLookup],
+    *,
+    owner: str,
+    directory_names: Collection[str],
+    mutuals_only: bool = False,
+    chat: str = "",
 ) -> list[PersonLookup]:
     """Check the directory for the permitted names the roster did not settle."""
     allowed = {normalize_spoken_name(name) for name in directory_names}
@@ -265,12 +320,32 @@ async def search_directory_for(
         and item.name.isprintable()
         and any(char.isalpha() for char in item.name)
     ][:_MAX_DIRECTORY_NAMES]
-    found = await asyncio.gather(*(_directory(owner, results[index].name) for index in pending))
+    found = await asyncio.gather(
+        *(_directory(owner, results[index].name, chat) for index in pending)
+    )
     merged = list(results)
     for index in set(unsettled) - set(pending):
         merged[index] = replace(merged[index], unchecked=(DIRECTORY,))
     for index, directory in zip(pending, found, strict=True):
+        if mutuals_only:
+            directory = _only_mutuals(directory)
         merged[index] = _with_directory(merged[index], directory)
+    return merged
+
+
+def _with_history(
+    results: list[PersonLookup], found: dict[str, list[dict[str, str]]]
+) -> list[PersonLookup]:
+    """Add the owner's own past addresses to everyone who still has none."""
+    merged = []
+    for item in results:
+        rows = tuple(found.get(item.name) or ())
+        if not rows or item.address is not None or item.status == "ambiguous":
+            merged.append(item)
+        elif item.status in {"not_found", "search_unavailable_or_timeout"}:
+            merged.append(replace(item, status="address_from_history", history=rows))
+        else:
+            merged.append(replace(item, history=rows))
     return merged
 
 
@@ -295,22 +370,49 @@ async def lookup_people(
     *,
     directory_names: Collection[str] = (),
     rows: list[dict[str, Any]] | None = _UNREAD,
+    mutuals_only: bool = False,
+    history: History | None = None,
+    settled: dict[str, dict[str, Any]] | None = None,
+    chat: str = "",
 ) -> list[PersonLookup]:
     """One result per distinct name, in the order said, from one roster read.
 
     ``directory_names`` are the names that may be searched outside the owner's
     connections; callers pass only names the owner said (``owner_said``). Pass
     ``rows`` when the roster was already read (None means it could not be).
+    ``settled`` are the people this chat already settled and ``history`` reads the owner's
+    own accounts. ``chat`` is the chat a profile card would be shown in.
+    ``people_context.reach`` gives every surface the same of each.
     """
     distinct = {normalize_spoken_name(name): name.strip() for name in reversed(names)}
     distinct.pop("", None)
     wanted = list(reversed(distinct.values()))
     if not wanted:
         return []
-    if rows is _UNREAD:
+    held = {name: (settled or {}).get(normalize_spoken_name(name)) for name in wanted}
+    if rows is _UNREAD and not all(one and not one["connection"] for one in held.values()):
         rows = await active_connections(owner)
-    if rows is None:
-        return [
+    connected = {str(row.get("email") or "").casefold() for row in rows or () if row}
+    kept = {
+        name: PersonLookup(
+            name,
+            "matched_unique",
+            matched_name=one["name"],
+            address=one["email"],
+            origin="" if one["connection"] else THIS_CHAT,
+        )
+        for name, one in held.items()
+        if one and (not one["connection"] or one["email"].casefold() in connected)
+    }
+    fresh = [name for name in wanted if name not in kept]
+
+    async def past(names: list[str]) -> dict[str, list[dict[str, str]]]:
+        return await history(names) if history is not None and names else {}
+
+    if not fresh:
+        results = []
+    elif rows is None:
+        results = [
             PersonLookup(
                 name,
                 "search_unavailable_or_timeout",
@@ -318,11 +420,28 @@ async def lookup_people(
                 unavailable=(CONNECTIONS,),
                 unchecked=(DIRECTORY,),
             )
-            for name in wanted
+            for name in fresh
         ]
-    known = rows
-    results = await asyncio.to_thread(lambda: [match_connection(known, n) for n in wanted])
-    results = await search_directory_for(results, owner=owner, directory_names=directory_names)
+    else:
+        known = rows
+        results = await asyncio.to_thread(lambda: [match_connection(known, n) for n in fresh])
+        open_names = [r.name for r in results if r.address is None and r.status != "ambiguous"]
+        from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
+        with turn_stage("people_lookup"):
+            results, found = await asyncio.gather(
+                search_directory_for(
+                    results,
+                    owner=owner,
+                    directory_names=directory_names,
+                    mutuals_only=mutuals_only,
+                    chat=chat,
+                ),
+                past(open_names),
+            )
+        results = _with_history(results, found)
+    by_name = kept | {item.name: item for item in results}
+    results = [by_name[name] for name in wanted]
     counts: dict[str, int] = {}
     for item in results:
         counts[item.status] = counts.get(item.status, 0) + 1
@@ -367,16 +486,25 @@ _ON_HUSSH = re.compile(
 )
 
 
-def _clause_scope(clause: str) -> Literal["narrow", "wide"] | None:
+_MUTUAL = re.compile(r"\bmutuals?\b", re.IGNORECASE)
+# The strictest limit in one message wins.
+_STRICTEST: tuple[SearchScope, ...] = ("connections", "mutuals", "no_directory", "anywhere")
+
+
+def _clause_scope(clause: str) -> SearchScope | None:
     """What one clause says about looking past the owner's connections, if anything."""
     rest = _NOT_ONLY.sub(" ", clause)
     if elsewhere := _ELSEWHERE.search(rest):
         ruled_out = _NEGATED.search(rest[: elsewhere.start()])
-        return "wide" if _LOOK_THERE.search(rest) and not ruled_out else "narrow"
+        if _LOOK_THERE.search(rest) and not ruled_out:
+            return "anywhere"
+        # "No directory" rules out other people on Hussh, not the owner's own past meetings.
+        directory_only = elsewhere.group().casefold() == "directory"
+        return "no_directory" if directory_only and not _ONLY_THERE.search(rest) else "connections"
     if _ONLY_THERE.search(rest):
-        return "narrow"
+        return "mutuals" if _MUTUAL.search(rest) else "connections"
     asked = rest != clause or _ON_HUSSH.search(rest)
-    return "wide" if asked and not _NEGATED.search(rest) else None
+    return "anywhere" if asked and not _NEGATED.search(rest) else None
 
 
 def _owner_messages(context: Any) -> list[str]:
@@ -395,25 +523,36 @@ def _owner_messages(context: Any) -> list[str]:
     return [*(text for text in earlier if text), *current_user_messages(context)]
 
 
-def connections_only(context: Any) -> bool:
-    """Whether the owner's latest word on where to look is their connections alone."""
+def search_scope(context: Any) -> SearchScope:
+    """The owner's latest word on where to look for people."""
     for text in reversed(_owner_messages(context)):
         scopes = {_clause_scope(clause) for clause in _CLAUSE.split(text)}
-        if scopes & {"narrow", "wide"}:
-            return "narrow" in scopes
-    return False
+        for scope in _STRICTEST:
+            if scope in scopes:
+                return scope
+    return "anywhere"
+
+
+def connections_only(context: Any) -> bool:
+    """Whether the owner has ruled out searching other people on Hussh."""
+    return search_scope(context) in {"connections", "no_directory"}
 
 
 def owner_said(context: Any, names: list[str]) -> list[str]:
-    """The names that may be searched outside the owner's connections.
+    """The names that may be searched among other people on Hussh.
 
-    Only names the owner used in recent typed chat, and none at all while the
-    owner has limited the search to their connections.
+    Only names the owner used in recent typed chat, and none at all while the owner has
+    limited the search. Callers pass ``mutuals_only`` on for an owner who asked for that.
     """
+    return [] if connections_only(context) else owner_named(context, names)
+
+
+def owner_named(context: Any, names: list[str]) -> list[str]:
+    """The names the owner used themselves in recent typed chat."""
     from hushh_mcp.agents.calendar.request_scope import owner_scope_messages
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
-    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat" or connections_only(context):
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return []
     messages = [f" {normalize_spoken_name(text)} " for text in owner_scope_messages(context)]
     return [
@@ -425,16 +564,26 @@ def owner_said(context: Any, names: list[str]) -> list[str]:
 
 # How every people question reads, whatever the surface. Facts stay in the tool result.
 PLAIN_REPLY = (
-    "Write one short reply in everyday words, easy to scan. End with exactly what to type or tap "
-    "next. Take a short answer such as a number, 'the second one' or 'skip them and book' as "
-    "final and act on it at once. Never ask again about anything already settled. Never show "
-    "a status, a code or tool words such as directory, lookup, roster or grant."
+    "Write one short, warm reply in everyday words, easy to scan. End with exactly what to type "
+    "or tap next. Take a short answer such as a number, 'the second one' or 'skip them and book' "
+    "as final and act on it at once. Never ask again about anything already settled, also not "
+    "after a new time. Never say someone is not on Hussh: people choose who can find them, so say "
+    "you couldn't find them in the places in searched, by name ('your connections', 'people I can "
+    "search'). With a source in unavailable, say you couldn't check it just now and offer to try "
+    "again. With one in unchecked, say you only looked in the others. An address in "
+    "past_addresses is only a suggestion: say where it came from (a past meeting, a past email, "
+    "their contacts) with its mailbox_hint, and ask whether to use it. Never write its address_ref "
+    "or guess the full address. Nothing is held, reserved or booked until it is "
+    "confirmed. Never show a status, a code or tool words such as directory, lookup, roster, "
+    "settle, ambiguous or grant."
 )
 
 __all__ = [
     "PLAIN_REPLY",
     "CONNECTIONS",
     "DIRECTORY",
+    "THIS_CHAT",
+    "SearchScope",
     "PersonLookup",
     "PersonStatus",
     "active_connections",
@@ -442,6 +591,8 @@ __all__ = [
     "is_same_name",
     "lookup_people",
     "match_connection",
+    "owner_named",
     "owner_said",
     "search_directory_for",
+    "search_scope",
 ]
