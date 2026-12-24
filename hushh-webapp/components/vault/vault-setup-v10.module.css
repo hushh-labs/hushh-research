@@ -75,9 +75,20 @@
   line-height: var(--one-type-label-line);
 }
 
+.setupDialog {
+  --type-input-value-size: var(--one-type-body-size);
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  .setupDialog {
+    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+  }
+}
+
 .setupDialog :global([data-vault-password-field]),
 .setupDialog :global([data-vault-confirm-field]) {
-  height: 52px;
+  min-height: 52px;
+  height: auto;
   border: 1px solid var(--vault-v10-line);
   border-radius: 15px;
   background: var(--vault-v10-field);

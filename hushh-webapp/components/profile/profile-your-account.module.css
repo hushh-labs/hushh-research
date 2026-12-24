@@ -304,8 +304,21 @@
     text-transform: none !important;
   }
 
+  .paneEditor,
+  :global(.profile-pane-scroll-root) .managedContent {
+    --type-input-value-size: var(--one-type-body-size);
+  }
+
+  @media (max-width: 767px), (any-pointer: coarse) {
+    .paneEditor,
+    :global(.profile-pane-scroll-root) .managedContent {
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+    }
+  }
+
   .paneEditor :global(input) {
-    height: 44px !important;
+    min-height: 44px !important;
+    height: auto !important;
     border: 1px solid var(--account-hair) !important;
     border-radius: 14px !important;
     background: var(--account-field) !important;
@@ -321,20 +334,21 @@
 
   .paneEditor :global(button) {
     min-height: 36px !important;
+    height: auto !important;
     border-radius: 999px !important;
     font-size: var(--one-type-action-size) !important;
   }
 
   .paneEditor :global([data-display-name-actions] > button) {
     width: auto !important;
-    height: 36px !important;
+    height: auto !important;
     min-height: 36px !important;
-    padding: 0 16px !important;
+    padding: 8px 16px !important;
     font-size: var(--one-type-action-size) !important;
     line-height: var(--one-type-action-line) !important;
   }
 
-  @media (max-width: 639px), (pointer: coarse) {
+  @media (max-width: 767px), (any-pointer: coarse) {
     .paneEditor :global([data-display-name-actions] > button) {
       min-height: 44px !important;
     }

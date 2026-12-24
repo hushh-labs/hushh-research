@@ -83,7 +83,10 @@
   text-wrap: balance;
 }
 .inputRegion { width: 100%; margin-top: 27px; }
-.phoneForm { width: 100%; }
+.phoneForm { width: 100%; --type-input-value-size: var(--one-type-body-size); }
+@media (max-width: 767px), (any-pointer: coarse) {
+  .phoneForm { --type-input-value-size: max(16px, var(--one-type-input-mobile-floor)); }
+}
 .phoneForm :global([data-slot="field-set"]) { gap: 0 !important; }
 .phoneForm :global([data-figma-phone-fields]) { display: grid; grid-template-columns: minmax(102px, 114px) minmax(0, 1fr); align-items: start; gap: 10px !important; }
 .phoneForm :global([data-figma-phone-field]) { min-width: 0; gap: 0 !important; }

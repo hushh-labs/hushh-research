@@ -146,16 +146,16 @@ const CircleInboxRow = memo(function CircleInboxRow({
       </div>
       <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
         {!archived ? (
-          <DropdownMenuItem className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onTogglePin}>
+          <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onTogglePin}>
             {pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
             {pinned ? "Unpin circle" : "Pin circle"}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleArchive}>
+        <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={disabled} onSelect={onToggleArchive}>
           {archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
           {archived ? "Unarchive circle" : "Archive circle"}
         </DropdownMenuItem>
-        <DropdownMenuItem className="text-one-label [@media(pointer:coarse)]:min-h-11" variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
+        <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
           {isOwner ? <Trash2 className="size-4" aria-hidden="true" /> : <LogOut className="size-4" aria-hidden="true" />}
           {isOwner ? "Delete circle" : "Leave circle"}
         </DropdownMenuItem>

@@ -7,6 +7,15 @@
   width: 100%;
   color: var(--ios-account-label);
   font-family: var(--font-app-body);
+  --type-input-value-size: var(--one-type-body-size);
+}
+
+@media (max-width: 767px), (any-pointer: coarse) {
+  :global(.profile-pane-scroll-root) .connectors,
+  :global(.profile-pane-scroll-root) .connectedSystems,
+  :global(.profile-pane-scroll-root) .support {
+    --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+  }
 }
 
 :global(.profile-pane-scroll-root) .connectedSystems :global(.text-sm.text-destructive) {

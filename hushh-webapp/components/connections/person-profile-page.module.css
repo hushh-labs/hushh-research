@@ -187,7 +187,9 @@
   .actionCardContent .actionArrow { display: none; }
   .section { gap: 10px; }
   .empty { --type-helper-text-size: var(--one-type-body-size); min-height: 62px; padding: 13px; }
-  .available { --type-input-value-size: var(--one-type-input-mobile-floor); }
+}
+@media (max-width: 767px), (any-pointer: coarse) {
+  .available { --type-input-value-size: max(16px, var(--one-type-input-mobile-floor)); }
 }
 
 .connectedBadge {

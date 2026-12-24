@@ -1193,10 +1193,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 </ShellActionSurface>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
                   Remove connection
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                   Block user
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1218,12 +1218,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" className="text-one-label [@media(pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                    <DropdownMenuItem variant="destructive" className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
                       Block user
                     </DropdownMenuItem>
                     {/* The server only accepts a report on a request this person sent. */}
                     {reportableRequestId ? (
-                      <DropdownMenuItem className="text-one-label [@media(pointer:coarse)]:min-h-11" onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                      <DropdownMenuItem className="text-one-label [@media(max-width:767px),(any-pointer:coarse)]:min-h-11" onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
                         Report user
                       </DropdownMenuItem>
                     ) : null}

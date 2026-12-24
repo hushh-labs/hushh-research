@@ -1,6 +1,18 @@
 /* Gemini and Voice are reused beyond Profile. Delegate to the single-source
    16 / 14 / 12 --one-type-* scale when mounted inside the Profile pane. */
 @layer base {
+  :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
+    :is(.voiceRoot, .geminiRoot) {
+    --type-input-value-size: var(--one-type-body-size);
+  }
+
+  @media (max-width: 767px), (any-pointer: coarse) {
+    :global(.profile-pane-scroll-root .app-page-shell[data-app-density="compact"])
+      :is(.voiceRoot, .geminiRoot) {
+      --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
+    }
+  }
+
   :global(.profile-pane-scroll-root) .voiceHero {
     display: none !important;
   }
