@@ -145,3 +145,63 @@ def test_mailboxes_that_do_not_add_up_or_are_not_addresses_are_refused(mailboxes
         validate_inbox_receipt_result(
             "receipt_spending", REQUEST, {**RESULT, "mailboxes": mailboxes}
         )
+
+
+RECURRING_REQUEST = {**REQUEST, "group_by": "recurring", "limit": 2}
+RECURRING_ROW = {
+    "merchant": "Streambox",
+    "every": "monthly",
+    "currency": "USD",
+    "amount": "19.99",
+    "last_date": "2026-12-09",
+    "next_date": "2027-01-09",
+    "previous_amount": "15.99",
+    "went_up": True,
+    "percent_above_usual": "25.0",
+}
+RECURRING = {
+    **{key: RESULT[key] for key in ("schema", "operation", "requested_range", "status")},
+    "group_by": "recurring",
+    "partial": False,
+    "still_reading": False,
+    "through": "2026-12-23",
+    "truncated": False,
+    "results": [RECURRING_ROW],
+}
+
+
+def test_recurring_payments_are_admitted():
+    for results in ([RECURRING_ROW], []):
+        value = {**RECURRING, "results": results}
+        assert validate_inbox_receipt_result("receipt_spending", RECURRING_REQUEST, value) == value
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"merchant": "private@example.com"},
+        {"subject": "raw email"},
+        {"every": "daily"},
+        {"amount": "0.00"},
+        {"went_up": False},
+        {"previous_amount": "19.99"},
+        {"percent_above_usual": "25"},
+        {"last_date": "2026-12-24"},
+        {"next_date": "2026-12-09"},
+    ],
+)
+def test_bad_recurring_payment_is_refused(patch):
+    value = {**RECURRING, "results": [{**RECURRING_ROW, **patch}]}
+    with pytest.raises(ValueError):
+        validate_inbox_receipt_result("receipt_spending", RECURRING_REQUEST, value)
+
+
+def test_recurring_and_totals_are_not_mixed_up():
+    for request, value in ((REQUEST, RECURRING), (RECURRING_REQUEST, RESULT)):
+        with pytest.raises(ValueError):
+            validate_inbox_receipt_result("receipt_spending", request, value)
+    for patch in ({"truncated": True}, {"still_reading": True}, {"results": [RECURRING_ROW] * 3}):
+        with pytest.raises(ValueError):
+            validate_inbox_receipt_result(
+                "receipt_spending", RECURRING_REQUEST, {**RECURRING, **patch}
+            )

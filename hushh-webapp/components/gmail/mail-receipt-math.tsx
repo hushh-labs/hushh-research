@@ -10,14 +10,17 @@ import { receiptMath, receiptSorts, signedMoney, sortReceipts, whyNotCounted, ty
 import { BriefDialog } from "./mail-brief-menu";
 import styles from "./mail-inbox.module.css";
 import search from "./mail-search.module.css";
+import { MailReceiptActions } from "./mail-receipt-actions";
 import { MailReceiptChoice } from "./mail-receipt-choice";
 import { MailThread } from "./mail-thread";
 import workspace from "./mail-workspace.module.css";
+import type { ReceiptNotesState } from "./use-receipt-recurring";
 
 /** How the month's total was reached: the sum, the emails in it, and the ones left out. */
-export function MailReceiptMath({ title, month, unsaved, onAnswer, onClose }: {
+export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onClose }: {
   title: string;
   month: ReceiptMonthTotal;
+  notes: ReceiptNotesState;
   /** The last answer could not be saved, and was taken back. */
   unsaved: boolean;
   /** Without it the owner's answers cannot be kept, so they are not asked. */
@@ -65,6 +68,7 @@ export function MailReceiptMath({ title, month, unsaved, onAnswer, onClose }: {
       {reading ? (
         <>
           <button type="button" autoFocus className={`${styles.link} ${styles.mathBack}`} onClick={back}><ArrowLeft size={16} aria-hidden="true" />Back to the math</button>
+          <MailReceiptActions row={reading} notes={notes} />
           <MailThread box={reading.box} source={reading.source} subject={reading.subject} sender={reading.sender} receivedAt={reading.received_at} keepOpen />
           {choice(reading)}
         </>
@@ -101,7 +105,7 @@ export function MailReceiptMath({ title, month, unsaved, onAnswer, onClose }: {
               <li key={row.source} data-row={row.source}>
                 <button type="button" data-source={row.source} onClick={() => setReading(row)}>
                   <b>{row.shop || "Unknown sender"}</b>
-                  <small>{[formatMailTime(row.received_at), row.answer === "paid" ? "Added by you" : row.answer ? null : whyNotCounted(row), row.refund ? "Refund" : null, row.emails > 1 ? `${row.emails} emails, counted once` : null, row.subject.trim() || "No subject"].filter(Boolean).join(" · ")}</small>
+                  <small>{[formatMailTime(row.received_at), row.answer === "paid" ? "Added by you" : row.answer ? null : whyNotCounted(row), row.refund ? "Refund" : null, notes.about(row).category, notes.about(row).filed ? "Filed" : null, row.emails > 1 ? `${row.emails} emails, counted once` : null, row.subject.trim() || "No subject"].filter(Boolean).join(" · ")}</small>
                 </button>
                 {row.money ? <span>{signedMoney(row.money)}</span> : null}
                 {row.answer && onAnswer ? <button type="button" className={styles.link} aria-label={`Undo, ${row.shop || "Unknown sender"}`} onClick={() => answer(row, null)}>Undo</button> : null}

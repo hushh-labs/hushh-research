@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { inboxReceiptChatRunner } from "@/lib/services/inbox-receipt-chat";
 import { type ReceiptMonth, monthStart } from "@/lib/mail/mail-receipt-month";
 
-const mocks = vi.hoisted(() => ({ inventory: vi.fn(), read: vi.fn(), answers: vi.fn(), guard: vi.fn() }));
+const mocks = vi.hoisted(() => ({ inventory: vi.fn(), read: vi.fn(), answers: vi.fn(), notes: vi.fn(), guard: vi.fn() }));
 vi.mock("@/lib/services/private-google-connections", () => ({ privateMailAccounts: mocks.inventory }));
 vi.mock("@/lib/services/mail-inbox-service", () => ({ MailInboxService: { receiptsSince: mocks.read } }));
 vi.mock("@/lib/mail/receipt-store", () => ({ receiptStoreGuard: () => mocks.guard }));
@@ -10,6 +10,8 @@ vi.mock("@/lib/mail/mail-receipt-answers", async original => ({
   ...await original<typeof import("@/lib/mail/mail-receipt-answers")>(),
   receiptAnswerStore: () => ({ read: mocks.answers }),
 }));
+
+vi.mock("@/lib/mail/mail-receipt-notes", () => ({ receiptNoteStore: () => ({ read: mocks.notes }) }));
 
 const account = { accountId: "account", credentialId: "credential", email: "private@example.com", status: "connected", capabilities: { read: true } };
 const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
@@ -139,6 +141,24 @@ describe("Inbox receipt chat", () => {
     const broken = setup();
     mocks.read.mockResolvedValue({ ...month, net: [] });
     expect(await broken("receipt_spending", query)).toMatchObject({ status: "unavailable" });
+  });
+
+  it("lists what repeats as Receipts does, over the past year whatever range was asked, without what the owner took off", async () => {
+    const run = setup();
+    mocks.notes.mockResolvedValue({ hidden: ["pattern:notely|USD"], filed: [], categories: null });
+    const paid = (shop: string, amounts: string[]) => amounts.map((amount, index) => ({ ...row(`${shop}-${index}`, amount), shop, received_at: new Date(2026, 12 - amounts.length + index, 9, 12).toISOString() }));
+    const rows = [...paid("Streambox", ["15.99", "15.99", "15.99", "19.99"]), ...paid("Notely", ["9.99", "9.99", "9.99"]), ...paid("Hill Gym", ["30.00", "30.00", "30.00"]), ...paid("Cafe", ["4.00"])];
+    mocks.read.mockResolvedValue({ counted: rows.length, not_counted: 0, partial: false, rows, net: [{ currency: "USD", amount: "191.93" }] });
+    const recurring = { ...query, group_by: "recurring" as const, limit: 25 };
+    const result = await run("receipt_spending", recurring);
+    expect(result).toMatchObject({ status: "ok", group_by: "recurring", partial: false, still_reading: false, through: "2026-12-23", truncated: false });
+    expect((result as { results: unknown }).results).toEqual([
+      { merchant: "Streambox", every: "monthly", currency: "USD", amount: "19.99", last_date: "2026-12-09", next_date: "2027-01-09", previous_amount: "15.99", went_up: true, percent_above_usual: "25.0" },
+      { merchant: "Hill Gym", every: "monthly", currency: "USD", amount: "30.00", last_date: "2026-12-09", next_date: "2027-01-09", previous_amount: "30.00", went_up: false, percent_above_usual: null },
+    ]);
+    expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2026, 0, 1), expect.any(AbortSignal), undefined);
+    expect(await run("receipt_spending", { ...recurring, limit: 1 })).toMatchObject({ truncated: true, results: [{ merchant: "Streambox" }] });
+    for (const secret of ["secret@example.com", "private email body", "sealed-thread"]) expect(JSON.stringify(result)).not.toContain(secret);
   });
 
   it("does not release results after owner authority changes", async () => {

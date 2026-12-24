@@ -50,12 +50,15 @@ RECEIPT_UNAVAILABLE_LIMITATIONS: Final = {
 }
 
 
-def receipt_parameters(name: str, *, attention: bool = False) -> dict:
+def receipt_parameters(name: str, *, attention: bool = False, recurring: bool = False) -> dict:
     """The exact parameter schema the device declares for ``name``.
 
     Expand phase: the hub admits the ``attention`` list filter, but clients keep
     declaring the pre-attention schema until every hub and owner pod accepts it;
     an owner pod on older code refuses any schema it does not know.
+
+    ``recurring`` is offered only in private chat, where the agent itself declares
+    the tool. An app that does not know it answers unavailable.
     """
     grouped = name in _GROUPED
     properties: dict[str, Any] = {
@@ -65,7 +68,10 @@ def receipt_parameters(name: str, *, attention: bool = False) -> dict:
         "limit": {"type": "integer", "minimum": 1, "maximum": 25},
     }
     if grouped:
-        properties["group_by"] = {"type": "string", "enum": ["merchant", "category", "product"]}
+        groups = ["merchant", "category", "product"]
+        if recurring and name == "receipt_spending":
+            groups.append("recurring")
+        properties["group_by"] = {"type": "string", "enum": groups}
     if attention and name == "list_recent_receipts":
         properties["attention"] = {"type": "string", "enum": list(RECEIPT_ATTENTION)}
     return {

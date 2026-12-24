@@ -490,11 +490,11 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
   test(`Receipts says what this month adds up to at ${width}px in ${theme}`, async ({ page }, testInfo) => {
     test.slow();
     const cases = [
-      ["one", "", "December spending$412.60From 14 receipts. 3 unclear, not counted."],
-      ["all", 'data-boxes="2"', "December spending$432.60From 15 receipts, 2 mailboxes added together. 3 unclear, not counted."],
-      ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50From 187 receipts. 13 unclear, not counted. Some receipts weren’t read."],
+      ["one", "", "December spending$412.60"],
+      ["all", 'data-boxes="2"', "December spending$432.60"],
+      ["large", 'data-receipts="large"', "December spending$1,284,512.40, ₹9,48,210, −€120.50Some receipts weren’t read."],
       ["none", 'data-receipts="none"', "December spendingNothing yet"],
-      ["slow", 'data-receipts="slow"', "December spendingAdding up…Reading the month’s receipts."],
+      ["slow", 'data-receipts="slow"', "December spendingAdding up…"],
     ] as const;
     for (const [name, attributes, copy] of cases) {
       const tab = await page.context().newPage();
@@ -506,7 +506,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
       // In line with the list and above it, and as tall while it is still being added up.
       expect([box.x, box.width], name).toEqual([rows.x, rows.width]);
       expect(box.y + box.height, name).toBeLessThan(rows.y);
-      if (name !== "large" && name !== "all") expect(box.height, name).toBe(97);
+      if (name !== "large" && name !== "all") expect(box.height, name).toBe(111);
       expect(await total.evaluate((node) => [node, ...node.children].every((part) => part.scrollWidth <= part.clientWidth)), name).toBe(true);
       expect(await fits(tab), name).toBe(true);
       await tab.screenshot({ path: testInfo.outputPath(`receipts-${name}-${width}-${theme}.png`) });
@@ -516,6 +516,60 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [768, "light"], [12
   });
 }
 for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1280, "dark"]] as const) {
+  test(`Receipts opens what repeats, and keeps a category at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+    const errors = await open(page, width, theme, "", "receipts");
+    await expect(page.getByRole("list", { name: "Recurring payments" })).toHaveCount(0);
+    const view = page.getByRole("button", { name: "View recurring costs" });
+    expect((await view.boundingBox())!.y).toBeLessThan((await page.getByRole("button", { name: "See the math" }).boundingBox())!.y);
+    // The three lines of the card are evenly spaced.
+    const middle = (text: string) => page.getByText(text, { exact: true }).evaluate((node) => { const range = document.createRange(); range.selectNodeContents(node); const box = range.getBoundingClientRect(); return box.y + box.height / 2; });
+    const [month, recurring, math] = [await middle("December spending"), await middle("View recurring costs"), await middle("See the math")];
+    expect(Math.abs(recurring! - month! - (math! - recurring!))).toBeLessThanOrEqual(1);
+    await view.click();
+    const all = page.getByRole("dialog", { name: "Recurring costs" });
+    const list = all.getByRole("list", { name: "Recurring payments" });
+    // What went well over its usual amount is first.
+    await expect(list.getByRole("listitem")).toHaveCount(5);
+    await expect(list.getByRole("listitem").first()).toContainText("Streambox");
+    await expect(list.getByRole("listitem").first()).toContainText("Up $4");
+    await expect(list.getByRole("listitem").nth(1)).toContainText("Metro Power and Water of Northfold");
+    expect(await all.evaluate((node) => [node, ...node.querySelectorAll("ul, li")].every((part) => part.scrollWidth <= part.clientWidth + 1))).toBe(true);
+    for (const height of await all.getByRole("button").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height))) expect(height).toBeGreaterThanOrEqual(44);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: testInfo.outputPath(`recurring-${width}-${theme}.png`) });
+
+    await list.getByRole("button", { name: /^Streambox/ }).click();
+    const one = page.getByRole("dialog", { name: "Streambox" });
+    await expect(one).toContainText("Streambox is $19.99, up 25.0% from your usual $15.99.");
+    await expect(one.getByRole("list", { name: "Past payments" }).getByRole("listitem")).toHaveCount(4);
+    expect(await one.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`recurring-one-${width}-${theme}.png`) });
+    await one.getByRole("list", { name: "Past payments" }).getByRole("button").first().click();
+    await one.getByRole("button", { name: "Choose a category" }).click();
+    await page.getByRole("menuitem", { name: "Subscriptions" }).click();
+    await expect(one.getByRole("button", { name: "Category: Subscriptions. Change" })).toBeVisible();
+    await one.getByRole("button", { name: "File", exact: true }).click();
+    await expect(one.getByRole("button", { name: "Filed" })).toHaveAttribute("aria-pressed", "true");
+    // A category is for the shop, so its other receipts have it too. Filing is for the one receipt.
+    await one.getByRole("button", { name: "Back to Streambox" }).click();
+    await one.getByRole("list", { name: "Past payments" }).getByRole("button").nth(1).click();
+    await expect(one.getByRole("button", { name: "Category: Subscriptions. Change" })).toBeVisible();
+    await expect(one.getByRole("button", { name: "File", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await one.getByRole("button", { name: "Back to Streambox" }).click();
+    // Taken off, it stays in reach, so it can be put back at any time.
+    await one.getByRole("button", { name: "Not recurring" }).click();
+    await expect(list.getByRole("listitem")).toHaveCount(4);
+    await expect(all.getByRole("list", { name: "Not recurring" })).toContainText("Streambox");
+    await all.getByRole("button", { name: "Undo, Streambox" }).click();
+    await expect(list.getByRole("listitem")).toHaveCount(5);
+    // Going back finds the row that was pressed.
+    await list.getByRole("button", { name: /^Notely/ }).click();
+    await page.getByRole("button", { name: "Back to recurring costs" }).click();
+    await expect(list.getByRole("button", { name: /^Notely/ })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(all).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
   test(`Receipts shows the math behind the total at ${width}px in ${theme}`, async ({ page }, testInfo) => {
     for (const [name, attributes, copy] of [["one", 'data-delay="300"', "13 purchases$580.591 refund−$167.99Total$412.60"], ["large", 'data-receipts="large"', "1 purchase$1,284,512.40Total$1,284,512.401 purchase₹9,48,210Total₹9,48,2101 refund−€120.50Total−€120.50"]] as const) {
       const tab = await page.context().newPage();

@@ -291,20 +291,27 @@ describe("Places in Mail", () => {
   describe("the month's receipts", () => {
     const total = () => screen.queryByText(/ spending$/, { selector: "p" })?.parentElement;
     const month = new Date().toLocaleDateString(undefined, { month: "long" });
+    /** Which reads were of one month, and which were of the past year, for what repeats. */
+    const reads = () => {
+      const now = new Date(), year = new Date(now.getFullYear(), now.getMonth() - 11, 1).getTime();
+      const years = mail.receiptsSince.mock.calls.filter(([, since, , before]) => !before && since.getTime() === year).length;
+      return { months: mail.receiptsSince.mock.calls.length - years, years };
+    };
 
     it("adds up this month once, when Receipts is opened, and says what it left out", async () => {
       render(<Sections />);
       await screen.findByText("work subject 1");
       expect(mail.receiptsSince).not.toHaveBeenCalled();
       goToMail("Receipts");
-      await waitFor(() => expect(total()).toHaveTextContent(`${month} spending$412.60From 14 receipts. 3 unclear, not counted.`));
+      await waitFor(() => expect(total()).toHaveTextContent(`${month} spending$412.60`));
       const [box, since] = mail.receiptsSince.mock.calls[0]!;
       expect([box, since.getDate(), since.getHours()]).toEqual([work, 1, 0]);
       goToMail("Inbox");
       expect(total()).toBeUndefined();
       goToMail("Receipts");
       expect(total()).toHaveTextContent("$412.60");
-      expect(mail.receiptsSince).toHaveBeenCalledTimes(1);
+      // The year is read after the month, and also once.
+      expect(reads()).toEqual({ months: 1, years: 1 });
     });
 
     it("goes back a month at a time for a year, asks for each once, and has no month after this one", async () => {
@@ -323,7 +330,7 @@ describe("Places in Mail", () => {
       expect(go("Previous month")).toBeDisabled();
       for (let back = 0; back < 11; back++) fireEvent.click(go("Next month"));
       expect(total()).toHaveTextContent(`${month} spending$412.60`);
-      expect(mail.receiptsSince).toHaveBeenCalledTimes(12);
+      expect(reads()).toEqual({ months: 12, years: 1 });
     });
 
     it("adds mailboxes together by currency, and a refund is taken off", async () => {
@@ -331,7 +338,7 @@ describe("Places in Mail", () => {
         ? { net: [{ currency: "USD", amount: "10.10" }, { currency: "EUR", amount: "-3.50" }], counted: 2, not_counted: 0, partial: true, rows: [] }
         : { net: [{ currency: "$", amount: "0.20" }], counted: 1, not_counted: 0, partial: false, rows: [] });
       render(<Sections boxes={[work, home]} start="receipts" />);
-      await waitFor(() => expect(total()).toHaveTextContent("$10.30, −€3.50From 3 receipts, 2 mailboxes added together. Some receipts weren’t read."));
+      await waitFor(() => expect(total()).toHaveTextContent("$10.30, −€3.50Some receipts weren’t read."));
     });
 
     it("shows the math, sorts the emails, and opens an email inside the window", async () => {
@@ -374,7 +381,7 @@ describe("Places in Mail", () => {
         { ...row("Cafe", "10.00"), currency: "$", not_counted: null }, row("Cloud", "11.50"), row("Studio", null), row("Hotel", "80.00")] });
       const answers = { read: vi.fn(async () => ({ "Hotel-source-reference": { paid: false, money: null, at: new Date().toISOString() } })), save: vi.fn(async () => undefined) };
       render(<Sections start="receipts" answers={answers} />);
-      await waitFor(() => expect(total()).toHaveTextContent("$10From 1 receipt. 2 unclear, not counted."));
+      await waitFor(() => expect(total()).toHaveTextContent("$10"));
       fireEvent.click(screen.getByRole("button", { name: "See the math" }));
       const math = await screen.findByRole("dialog");
       const ask = (shop: string) => within(within(math).getByRole("group", { name: `${shop}, Mail from ${shop}` }));

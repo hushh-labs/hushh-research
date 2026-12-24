@@ -106,6 +106,17 @@ const MONTH = [["Fernbank Books", "42.50", 2], ["Oak Lane Home and Garden Suppli
   ["Green Basket", "61.12"], ["Red Leaf", "20.00"], ["Pine Street Cinema", "31.00"], ["Lake Pharmacy", "12.75"], ["Streambox", "15.99"], ["City Parking", "6.00"], ["Hill Bakery", "8.25"],
   ["Oak Lane Home and Garden Supplies of Northfold", "-167.99"], ["Lee Studio", null, 1, "amount"], ["Fernbank Books", "42.50", 1, "repeat"], ["Harbor Inn", "80.00", 1, "cancelled"]] as const;
 
+/** What repeats over the past year: [shop, day of the month, amounts up to now]. */
+const REPEATING = [["Streambox", 12, ["15.99", "15.99", "15.99", "19.99"]], ["Metro Power and Water of Northfold", 6, ["84.10", "91.25", "76.30", "79.05"]], ["Notely", 18, ["9.99", "9.99", "9.99"]], ["Cloudbase", 2, ["10.00", "10.00", "10.00"]], ["Hill Gym", 27, ["30.00", "30.00", "30.00"]]] as const;
+function repeating(box: FollowupMailbox): ReceiptMonth["rows"] {
+  const now = new Date();
+  return REPEATING.flatMap(([shop, day, amounts]) => amounts.map((amount, index) => {
+    // The newest one is this month's, unless its day is still to come.
+    const at = new Date(now.getFullYear(), now.getMonth() - (amounts.length - 1 - index) - (day > now.getDate() ? 1 : 0), day, 9);
+    return { ...bought(box, "USD", [[shop, amount]])[0]!, source: `${box.account}-repeating-${shop}-${index}`, thread_ref: `${box.account}-repeating-${shop}-${index}`, received_at: at.toISOString() };
+  }));
+}
+
 /** The agent's sealed records, kept in the page. */
 const records = new Map<string, { revision: number; value: unknown }>();
 export const PrivateMailStateService = {
@@ -123,13 +134,17 @@ const RECEIPT_HTML = `<table width="600" align="center" cellpadding="0" cellspac
   <p><a href="https://example.com/order" style="display:inline-block;background:#23483b;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none">See your order</a></p></td></tr></table>`;
 
 export const MailInboxService = {
-  async receiptsSince(box: FollowupMailbox): Promise<ReceiptMonth> {
+  async receiptsSince(box: FollowupMailbox, since: Date): Promise<ReceiptMonth> {
     if (options.receipts === "slow") await wait(600_000);
     if (options.inbox === "older") throw new MailInboxNotAvailableError();
     await wait(20);
     if (options.receipts === "failed") throw new Error("synthetic");
     if (options.receipts === "none") return { net: [], counted: 0, not_counted: 0, partial: false, rows: [] };
     if (options.receipts === "large") return { net: [["USD", "1284512.40"], ["INR", "948210.00"], ["EUR", "-120.50"]].map(([currency, amount]) => ({ currency: currency!, amount: amount! })), counted: 187, not_counted: 13, partial: true, rows: [...bought(box, "USD", [["Oak Lane", "1284512.40"]]), ...bought({ ...box, account: "inr" }, "INR", [["Fernbank Books", "948210.00"]]), ...bought({ ...box, account: "eur" }, "EUR", [["Red Leaf", "-120.50"]])] };
+    if (Date.now() - since.getTime() > 100 * 86_400_000) {
+      const rows = box.account === "home" ? [] : repeating(box);
+      return { net: rows.length ? [{ currency: "USD", amount: rows.reduce((sum, row) => sum + Number(row.amount), 0).toFixed(2) }] : [], counted: rows.length, not_counted: 0, partial: false, rows };
+    }
     return box.account === "home" ? { net: [{ currency: "$", amount: "20.00" }], counted: 1, not_counted: 0, partial: false, rows: bought(box, "$", [["Corner Shop", "20.00"]]) }
       : { net: [{ currency: "USD", amount: "412.60" }], counted: 14, not_counted: 3, partial: false, rows: bought(box, "USD", MONTH) };
   },
