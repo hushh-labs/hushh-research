@@ -176,3 +176,77 @@ test("sign-in Terms and Privacy open their full pages, not a popup", async ({ pa
   await expect(page.getByTestId("legal-privacy-page")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 360, height: 740 },
+  { width: 1440, height: 900 },
+]) {
+  test(`welcome keyboard hit targets stay clipped to their caps ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/?invite=one");
+    const intro = page.locator("[data-agent-one-intro='true']");
+    await expect(intro).toBeVisible({ timeout: 30000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    const failures = await page.evaluate(() => {
+      const main = document.querySelector<HTMLButtonElement>('button[aria-label="Create your One"]');
+      if (!main) return ["missing Create your One button"];
+      const mainRect = main.getBoundingClientRect();
+      const out: string[] = [];
+      for (const name of ["Research", "Blog", "Developers"]) {
+        const link = [...document.querySelectorAll<HTMLAnchorElement>("[data-agent-one-intro] nav a")]
+          .find((el) => el.textContent?.trim() === name);
+        const face = link?.querySelector<SVGPathElement>("path[class*='face']");
+        if (!link || !face) {
+          out.push(`missing ${name} cap path`);
+          continue;
+        }
+        const rect = face.getBoundingClientRect();
+        const ix0 = Math.max(mainRect.left, rect.left);
+        const ix1 = Math.min(mainRect.right, rect.right);
+        const iy0 = Math.max(mainRect.top, rect.top);
+        const iy1 = Math.min(mainRect.bottom, rect.bottom);
+        if (ix1 > ix0 && iy1 > iy0) {
+          const midY = (iy0 + iy1) / 2;
+          const svg = face.ownerSVGElement;
+          const ctm = svg?.getScreenCTM()?.inverse();
+          const candidates: Array<[number, number]> = [
+            [ix0 + 2, midY],
+            [ix1 - 2, midY],
+            [(ix0 + ix1) / 2, iy0 + 2],
+            [(ix0 + ix1) / 2, iy1 - 2],
+          ];
+          for (const [x, y] of candidates) {
+            const hit = document.elementFromPoint(x, y)?.closest("button, a");
+            const hitName = hit?.getAttribute("aria-label") || hit?.textContent?.trim() || null;
+            let inFace = false;
+            if (svg && ctm) {
+              const pt = svg.createSVGPoint();
+              pt.x = x;
+              pt.y = y;
+              inFace = face.isPointInFill(pt.matrixTransform(ctm));
+            }
+            if (inFace && hitName !== name) {
+              out.push(`${name} cap edge at (${Math.round(x)},${Math.round(y)}) hit ${hitName}`);
+            } else if (!inFace && hitName === "Create your One") {
+              out.push(`${name} non-cap overlap at (${Math.round(x)},${Math.round(y)}) hit Create your One`);
+            }
+          }
+        }
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const centerHit = document.elementFromPoint(cx, cy)?.closest("button, a");
+        if (centerHit !== link) out.push(`${name} center missed link`);
+      }
+      const mainFace = main.querySelector<SVGPathElement>("path[class*='face']")?.getBoundingClientRect();
+      if (mainFace) {
+        const centerHit = document.elementFromPoint(mainFace.left + mainFace.width / 2, mainFace.top + mainFace.height / 2)?.closest("button, a");
+        if (centerHit !== main) out.push("Create your One center missed button");
+      }
+      return out;
+    });
+    expect(failures).toEqual([]);
+  });
+}

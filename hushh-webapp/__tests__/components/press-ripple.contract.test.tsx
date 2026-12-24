@@ -346,7 +346,8 @@ describe("named buttons from the founder report", () => {
   it("renders the welcome and final sign-in controls through the primitive, flat and rippled", () => {
     render(<IntroStep onLogin={vi.fn()} />);
     const welcome = screen.getByRole("button", { name: "Create your One", exact: true });
-    // Step 0 uses the bespoke 3D curved SVG keycap from agent-one-intro (flat translate press, no scale/bounce).
+    // Explicit handoff exception: Step 0 renders the bespoke 3D curved SVG keycap from
+    // agent-one-intro (flat translate press, no scale/bounce, no rectangular Material ripple).
     expect(welcome.className).not.toMatch(/press-scale|scale-/);
     fireEvent.click(welcome);
     expect(rippleHosts(screen.getByRole("button", { name: "Skip", exact: true }))).toHaveLength(1);
