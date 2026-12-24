@@ -4,9 +4,15 @@ import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import {
   ACTION_REMINDERS_TITLE,
+  LifecycleEmailPreferencePanel,
   NUDGES_AND_GUIDES_TITLE,
 } from "@/components/account/lifecycle-email-preference-panel";
-import { PRODUCT_UPDATES_TITLE } from "@/components/account/marketing-preference-panel";
+import {
+  MarketingPreferencePanel,
+  PRODUCT_UPDATES_TITLE,
+} from "@/components/account/marketing-preference-panel";
+import { useLifecycleEmailPreference } from "@/components/account/use-lifecycle-email-preference";
+import { useMarketingPreference } from "@/components/account/use-marketing-preference";
 import { saveLiveShareEntries } from "@/lib/one-location/live-share-session";
 
 const mocks = vi.hoisted(() => ({
@@ -191,6 +197,7 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
   });
 
   it.each([
+    "/one/consents",
     "/one/pkm",
     "/one/files",
     "/one/feed",
@@ -251,5 +258,75 @@ describe("EmailOptInBanner (strict opt-in cookie-style prompt)", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("one-email-optin-banner")).toBeInTheDocument();
     expect(window.localStorage.getItem("one.email_optin_banner.dismissed.v1:owner-banner-1")).toBeNull();
+  });
+
+  it("hides immediately when reminder preferences are saved from the Your account sheet", async () => {
+    function DashboardWithAccountSheet() {
+      const lifecycle = useLifecycleEmailPreference("owner-banner-1");
+      return (
+        <>
+          <EmailOptInBanner />
+          <div data-testid="account-sheet">
+            <LifecycleEmailPreferencePanel model={lifecycle} />
+          </div>
+        </>
+      );
+    }
+
+    render(<DashboardWithAccountSheet />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    const accountSheet = screen.getByTestId("account-sheet");
+    const switches = accountSheet.querySelectorAll('[role="switch"]');
+    fireEvent.click(switches[0]!);
+
+    mocks.fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...defaultLifecycle,
+        enabled: true,
+        actionRemindersEnabled: true,
+        revision: 1,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save reminder preferences" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
+  });
+
+  it("hides immediately when product updates are saved from the Your account sheet", async () => {
+    function DashboardWithMarketingSheet() {
+      const marketing = useMarketingPreference("owner-banner-1", "account");
+      return (
+        <>
+          <EmailOptInBanner />
+          <div data-testid="account-sheet">
+            <MarketingPreferencePanel model={marketing} title={PRODUCT_UPDATES_TITLE} />
+          </div>
+        </>
+      );
+    }
+
+    render(<DashboardWithMarketingSheet />);
+    expect(await screen.findByTestId("one-email-optin-banner")).toBeInTheDocument();
+
+    const accountSheet = screen.getByTestId("account-sheet");
+    const switches = accountSheet.querySelectorAll('[role="switch"]');
+    fireEvent.click(switches[0]!);
+
+    mocks.fetch.mockResolvedValueOnce(
+      jsonResponse({
+        ...defaultMarketing,
+        enabled: true,
+        frequency: "weekly",
+        revision: 1,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save email preference" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("one-email-optin-banner")).toBeNull();
+    });
   });
 });

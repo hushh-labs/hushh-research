@@ -385,6 +385,8 @@ def _forget_volatile_mail(monkeypatch):
     # unless a test asks for `shipped_default`. The default window itself is covered in the section
     # on the window below.
     monkeypatch.setattr(state, "DEFAULT_WINDOW_DAYS", 21)
+    # The older way, which asks while mail is listed. The default is in test_private_mail_sections.
+    monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "false")
     batches.forget_assessments()
     yield
     batches.forget_assessments()

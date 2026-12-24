@@ -1377,26 +1377,8 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
             </RenderPerfProfiler>
           </Suspense>
         </AuthProvider>
-        <ResponsiveToaster />
+        <Toaster visibleToasts={2} closeButton />
       </StepProgressProvider>
     </>
-  );
-}
-
-/**
- * Every notice drops in at the top centre of the screen, over the header, on a phone and on a
- * desktop alike. Only the device safe area sits above it.
- */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + 12px)";
-
-function ResponsiveToaster() {
-  return (
-    <Toaster
-      position="top-center"
-      visibleToasts={2}
-      closeButton
-      offset={{ top: TOAST_TOP_OFFSET }}
-      mobileOffset={{ top: TOAST_TOP_OFFSET, left: "1rem", right: "1rem" }}
-    />
   );
 }

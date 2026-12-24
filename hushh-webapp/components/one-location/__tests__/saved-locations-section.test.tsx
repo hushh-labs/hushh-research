@@ -815,6 +815,15 @@ describe("SavedLocationsSection", () => {
     });
   });
 
+  it.each([["Home", true], ["Hom", false]])("deletes %j from chat without asking only on its exact name", async (name, runs) => {
+    render(<SavedLocationsSection initialDeletePlaceLabel={name} deleteWithoutAsking />);
+    if (runs) await waitFor(() => expect(mocks.removeSavedLocation).toHaveBeenCalledOnce());
+    else {
+      expect(await screen.findByRole("button", { name: "Delete" })).toBeTruthy();
+      expect(mocks.removeSavedLocation).not.toHaveBeenCalled();
+    }
+  });
+
   it("removes the encrypted place from Settings", async () => {
     render(<SavedLocationsSection />);
     await screen.findByText("Kasturba Road, Bengaluru");

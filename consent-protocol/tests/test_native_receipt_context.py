@@ -217,6 +217,25 @@ async def test_one_result_is_accepted_only_for_the_waiting_turn(reads):
     assert resolve_request_secret(reference) == ""
 
 
+async def test_inbox_result_uses_same_private_one_use_handoff(reads):
+    from tests.test_inbox_receipt_result import REQUEST, RESULT
+
+    (offer,) = _offers(reads.offer(_event(_call("inbox", REQUEST, "receipt_spending"))))
+    assert offer["inboxReceipts"] is True
+    assert _resolve(offer["requestId"], RESULT, owner="other-owner") is False
+    assert _resolve(offer["requestId"], RESULT) is True
+    assert _resolve(offer["requestId"], RESULT) is False
+    context = _tool_context("inbox")
+    assert await reads.read("receipt_spending", REQUEST, context) == {
+        "status": "read_complete",
+        "content_redacted": True,
+    }
+    ref = context.state[STATE_RECEIPT_RESULT]
+    assert "105.00" in resolve_request_secret(ref)
+    reads.finish()
+    assert resolve_request_secret(ref) == ""
+
+
 async def test_a_bad_or_missing_device_answer_is_said_plainly(reads, monkeypatch):
     monkeypatch.setattr(native_receipt_context, "RECEIPT_READ_TIMEOUT", 0.01)
     bad, silent = _offers(reads.offer(_event(_call("bad", QUERY), _call("silent", LATER))))

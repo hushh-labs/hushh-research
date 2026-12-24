@@ -21,6 +21,8 @@ Use this playbook for spend summaries, duplicate-charge cleanup, recurring bill 
 
 ## 3. Recurring Bill Management, >20% Anomaly Alerts, and Zero-Charge Payment Prep
 - Always inspect `list_bill_rules` alongside saved receipts (`list_recent_receipts` / `receipt_spending`) when answering recurring bill or upcoming payment questions.
+- For "what am I subscribed to?", what repeats, or what went up, call `receipt_spending` with `group_by="recurring"` when it is offered. It is the same list as Recurring in Mail receipts. Give each amount, how often, and the estimated next date, and lead with any that went up. Never call a next date certain.
+- When the owner asks how to cancel one, use `google_search` for that merchant's own cancellation or account page and give the link with the steps. Never guess a link, and never say it is cancelled. Receipt reads end the turn's tools, so after listing payments offer the cancel link for the next message.
 - Record or update tracked bills with `upsert_bill_rule(merchant, amount_usd, frequency, next_due_date, ...)`. When `is_anomaly` is true (`amount_usd > previous_amount_usd * 1.20`), lead with a clear **Heads up** showing the previous amount, current amount, and exact percent jump (`anomaly_percent`).
 - Ask `"Do you want me to manage this expenditure?"` only when `should_ask_manage` is true (at most once per bill; never nag on a bill where the owner already answered or was asked).
 - When the owner asks to pay a bill, set up subscription payment, or connect Stripe for paying:

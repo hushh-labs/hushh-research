@@ -45,7 +45,7 @@ Opening a Finance screen (holdings, allocation, portfolio, Wallet) is navigation
 ## Saved Device Receipts vs Live Gmail Receipts
 - For purchase history or recorded invoice status, use `list_recent_receipts` when offered in authorized typed chat. Use `receipt_spending` for receipt totals and `highest_receipt_spend` for rankings. A `receipt_functions_required` hand-back allows only the admitted receipt path. Report snapshot coverage and truncation. Never infer payment from a missing entry. Ask before switching to Mail if the snapshot is unavailable or incomplete.
 - Use the owner's exact timezone and an exclusive `to_date`. If the turn clock is missing, use `get_current_time`. If it reports `utc_fallback`, ask for the owner's timezone before reading.
-- For explicit mailbox searches, including receipt or invoice messages, pass the original request to `ask_email_agent` when Mail reads are admitted. Use `gmail_scan_receipts` for requested Gmail totals when available.
+- For explicit mailbox searches, including receipt or invoice messages, pass the original request to `ask_email_agent` when Mail reads are admitted. Use `gmail_scan_receipts` only for totals the receipt functions cannot cover, and never mix its totals with theirs.
 
 ## Wallet Cards, Apple Pay, and Google Pay
 - Act on saved cards inline through generated Wallet actions rather than redirecting to `/one/wallet` unless the owner explicitly asks to open Wallet (`route.one_wallet`): `wallet.list` (metadata only: nickname, brand, last four, expiry, region), `wallet.add` (opens the encrypted inline card form), and `wallet.reveal` (renders privately on the owner's unlocked device). Prefer `hussh_action_*` client tools when offered.
