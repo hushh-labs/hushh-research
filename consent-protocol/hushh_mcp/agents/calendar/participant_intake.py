@@ -75,6 +75,16 @@ class Removed(BaseModel):
     names: list[str]
 
 
+class Restored(BaseModel):
+    """The owner's words that take a removal back, and who left out earlier they mean."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phrase: str
+    message_index: int
+    names: list[str]
+
+
 class Chosen(BaseModel):
     """The owner's words that take one offered choice, such as "2" or "the work one"."""
 
@@ -103,6 +113,7 @@ class ParticipantIntake(BaseModel):
     operation: Literal["add", "replace", "correct", "none"]
     participants: list[Participant]
     removed: list[Removed]
+    restored: list[Restored]
     chosen: list[Chosen]
     not_guests: list[NotGuest]
     other_words: list[str]
@@ -115,6 +126,7 @@ def nobody_said() -> ParticipantIntake:
         operation="none",
         participants=[],
         removed=[],
+        restored=[],
         chosen=[],
         not_guests=[],
         other_words=[],
@@ -157,8 +169,8 @@ def _words(text: str) -> list[str]:
     return [word for word in kept.split() if any(c.isalpha() for c in word)]
 
 
-def _quotes(intake: ParticipantIntake) -> list[Participant | Removed | Chosen]:
-    return [*intake.participants, *intake.removed, *intake.chosen]
+def _quotes(intake: ParticipantIntake) -> list[Participant | Removed | Restored | Chosen]:
+    return [*intake.participants, *intake.removed, *intake.restored, *intake.chosen]
 
 
 def _known_words(messages: list[str], known: list[str], on_list: list[str]) -> list[str]:
@@ -291,11 +303,19 @@ def left_unsure(
 
 
 def _problem(
-    intake: ParticipantIntake, messages: list[str], on_list: list[str], known_words: list[str]
+    intake: ParticipantIntake,
+    messages: list[str],
+    on_list: list[str],
+    known_words: list[str],
+    left_out: list[str] | None = None,
 ) -> str:
     """Why this reading can't be used, in words the retry can act on, or nothing."""
     quotes = _quotes(intake)
-    if max(len(intake.participants), len(intake.removed), len(intake.chosen)) > _MAX_ENTRIES:
+    if (
+        max(len(one) for one in (intake.participants, intake.removed, intake.restored))
+        > _MAX_ENTRIES
+        or len(intake.chosen) > _MAX_ENTRIES
+    ):
         return "Too many entries."
     if any(
         not 0 <= one.message_index < len(messages)
@@ -312,6 +332,11 @@ def _problem(
         normalize_spoken_name(name) not in known for one in intake.removed for name in one.names
     ):
         return "removed.names may only hold names from already_on_list."
+    earlier = {normalize_spoken_name(name) for name in left_out or ()}
+    if any(
+        normalize_spoken_name(name) not in earlier for one in intake.restored for name in one.names
+    ):
+        return "restored.names may only hold names from left_out_earlier."
     if (intake.attendance == "named") != bool(intake.participants):
         return "attendance must be named exactly when participants lists someone."
     if not all(_in_context(one, messages) for one in intake.not_guests):
@@ -336,6 +361,7 @@ async def _first_good_reading(
     messages: list[str],
     names: list[str],
     known_words: list[str],
+    left_out: list[str],
 ) -> ParticipantIntake | None:
     ends = time.monotonic() + _TOTAL_SECONDS
     running: set[asyncio.Task[ParticipantIntake]] = set()
@@ -353,7 +379,7 @@ async def _first_good_reading(
                 if (error := task.exception()) is not None:
                     outcome = type(error).__name__
                     request["fix"] = "The answer did not match the schema."
-                elif problem := _problem(task.result(), messages, names, known_words):
+                elif problem := _problem(task.result(), messages, names, known_words, left_out):
                     outcome, request["fix"] = "rejected", problem
                 else:
                     return task.result()
@@ -372,13 +398,16 @@ async def read_participants(
     messages: list[str],
     on_list: list[dict[str, Any]],
     known: list[str] | None = None,
+    left_out: list[str] | None = None,
 ) -> ParticipantIntake | None:
     """The people these messages ask for, or None when they could not be read.
 
     ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``, and
     ``known`` the names of people the owner knows. Only the owner's own words that match
-    one are passed on, so no name from a contact list reaches the reading. A failure is final for the turn, so a slow model costs the owner one bounded wait and
-    never one wait for each call One makes.
+    one are passed on, so no name from a contact list reaches the reading. ``left_out`` holds
+    who the owner took off this list earlier, so the owner can take that back. A failure is
+    final for the turn, so a slow model costs the owner one bounded wait and never one wait
+    for each call One makes.
     """
     turn = str(getattr(context, "invocation_id", "") or "")
     if turn and context.state.get(STATE_UNREAD) == turn:
@@ -388,11 +417,18 @@ async def read_participants(
         "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
         "already_on_list": on_list,
     }
+    if left_out:
+        request["left_out_earlier"] = left_out
     names = [str(one["name"]) for one in on_list]
-    known_words = _known_words(messages, known or [], names)
+    known_words = _known_words(messages, known or [], [*names, *(left_out or ())])
     if known_words:
         request["maybe_people"] = known_words
-    intake = await _first_good_reading(context, request, messages, names, known_words)
+    from hushh_mcp.one_adk.agui_turn_timing import turn_stage
+
+    with turn_stage("people_reading"):
+        intake = await _first_good_reading(
+            context, request, messages, names, known_words, left_out or []
+        )
     if intake is None:
         context.state[STATE_UNREAD] = turn
         logger.info("calendar.participant_intake outcome=unread")
@@ -407,6 +443,7 @@ __all__ = [
     "Participant",
     "ParticipantIntake",
     "Removed",
+    "Restored",
     "left_unsure",
     "nobody_said",
     "read_participants",
