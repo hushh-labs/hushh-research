@@ -22,6 +22,7 @@ import {
   isLocationProposalDismissed,
   markLocationProposalDismissed,
   markLocationProposalSettled,
+  readLocationProposalSettlement,
 } from "@/lib/agent/location-chat-cache-store";
 import {
   formatPersonDisplayCase,
@@ -275,6 +276,7 @@ type PanelProps = {
   isFreshProposal?: boolean;
   onConversationReply?: (proposalId: string, handler: LocationConversationReply | null) => void;
   onConversationText?: (proposalId: string, text: string) => void;
+  persistedSettlement?: { title?: string; status: string } | null;
 };
 
 export function LocationChatActionPanel(props: PanelProps) {
@@ -411,6 +413,24 @@ export function LocationChatActionPanel(props: PanelProps) {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activated, props.allowReview, props.paused, proposal.id]);
+  const restoredCheckInSettlement =
+    !props.allowReview &&
+    ["nearby_check_in", "check_in", "checkout_nearby"].includes(action)
+      ? (readLocationProposalSettlement(ownerId, proposal.id) ?? props.persistedSettlement ?? null)
+      : null;
+  if (restoredCheckInSettlement) {
+    return (
+      <div ref={node} hidden={props.paused}>
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: restoredCheckInSettlement.title ?? titles[action],
+            status: restoredCheckInSettlement.status,
+          }}
+        />
+      </div>
+    );
+  }
   if (firstUse && props.token && setupRequiredProposalId === proposal.id) {
     if (dismissedSetupProposalId === proposal.id) return <div ref={node} hidden={props.paused} />;
     const canInlineEnableShare = [

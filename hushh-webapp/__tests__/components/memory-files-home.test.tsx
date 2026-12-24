@@ -118,12 +118,17 @@ describe("memoryFileEntries", () => {
 describe("MemoryFilesHome", () => {
   it("opens on Files and switches to one Vault & Secrets list without a second tab strip", () => {
     renderHome();
-    expect(screen.getByRole("radio", { name: "Files" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("memory-files-tab")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Vault & Secrets" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     expect(screen.getByTestId("mock-secrets-list")).toBeTruthy();
     expect(secretsProps.singleList).toBe(true);
     expect(screen.queryByTestId("memory-files-tab")).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Vault & Secrets" })).toContainElement(
+      screen.getByTestId("mock-secrets-list"),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(screen.queryByTestId("mock-secrets-list")).toBeNull();
   });
 
   it("walks into a folder and steps back with the app's back button", () => {

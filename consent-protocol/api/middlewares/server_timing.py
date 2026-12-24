@@ -30,8 +30,12 @@ _DISPLAY_READ_PATHS = frozenset(
         "/api/one/calendar/invitations/day-view",
         "/api/one/calendar/insights",
         "/api/one/pod/calendar/schedule/today",
+        "/api/one/pod/calendar/schedule/event",
         "/api/one/pod/calendar/invitations",
+        "/api/one/pod/calendar/invitations/decision",
         "/api/one/pod/calendar/invitations/day-view",
+        "/api/one/pod/calendar/invitations/reply",
+        "/api/one/pod/calendar/invitations/offer",
         "/api/one/pod/calendar/insights",
     }
 )

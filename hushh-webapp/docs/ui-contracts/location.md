@@ -2487,7 +2487,7 @@ These are mounted Location/contact or shared Consent container literals absent f
 | Showing saved consent information | [L3802](../../components/consent/consent-center-page.tsx#L3807) |
 | The latest refresh failed. You can keep reviewing cached information or refresh from the page header. | [L3803](../../components/consent/consent-center-page.tsx#L3808) |
 | Consent service is unavailable | [L3811](../../components/consent/consent-center-page.tsx#L3816) |
-| Request direction | [L3852](../../components/consent/consent-center-page.tsx#L3857) |
+| Request direction | [L4411](../../components/consent/consent-center-page.tsx#L4411) |
 | Request status | [L4116](../../components/consent/consent-center-page.tsx#L4121) |
 | We’re loading the consent request from this link. | [L4117](../../components/consent/consent-center-page.tsx#L4122) |
 | Loading request | [L4121](../../components/consent/consent-center-page.tsx#L4126) |
