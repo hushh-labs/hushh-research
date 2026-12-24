@@ -9,14 +9,14 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { inboxMenu, mailTab, mailTabs, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { ROUTES } from "@/lib/navigation/routes";
 import brief from "./mail-brief.module.css";
-import { MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
+import { MailAddress, MenuSwitch, useMailboxMenu, type MailboxUnread } from "./mail-header";
 import { useMailBanner } from "./mail-hero";
 import styles from "./mail-sections.module.css";
 import { NativeMailReactOnly } from "./native-mail-workspace";
 import workspace from "./mail-workspace.module.css";
 
 const ICONS = { inbox: Inbox, receipts: Receipt, sent: Send, drafts: FileText } satisfies Record<MailSection, typeof Inbox>;
-const ROW = `${brief.accountRow} min-h-12 rounded-[var(--mail-radius-inner)] px-3.5 text-sm`;
+const ROW = `${brief.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`;
 /** What a number beside a name counts, for someone who only hears it. */
 const COUNTED: Partial<Record<MailSection, string>> = { inbox: " unread" };
 const TABS = mailTabs.map((tab) => ({ ...tab, href: ROUTES.GMAIL }));
@@ -58,10 +58,10 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
   const label = inboxMenu.find((list) => list.value === value)?.label ?? "Results";
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <DropdownMenu onOpenChange={mailboxes?.onOpenChange}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button ref={trigger} type="button" className={styles.menu} data-on={only ? "" : undefined} title={only ? `${label}, ${only}` : label}
-          aria-label={`${only ? `${label}, ${only}` : label}. Choose a list`}><Open aria-hidden="true" />{only ? <span>{only}</span> : null}<ChevronDown aria-hidden="true" /></button>
+          aria-label={`${only ? `${label}, ${only}` : label}. Choose a list`}><Open aria-hidden="true" />{only ? <MailAddress email={only} /> : null}<ChevronDown aria-hidden="true" /></button>
       </DropdownMenuTrigger>
       <DropdownMenuContent data-one-type-scale="16-14-12" align="start" sideOffset={6} collisionPadding={16}
         // The button is at the top of the page, so focusing it must not scroll the list away from where it was left.
@@ -73,7 +73,7 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
             const count = counts[name];
             return (
               <DropdownMenuRadioItem key={name} value={name} aria-label={count ? `${text}, ${count.toLocaleString()}${COUNTED[name] ?? ""}` : text}
-                className={`${ROW} pl-3.5 [&>span:first-child]:hidden`}>
+                className={`${ROW} pl-3 [&>span:first-child]:hidden`}>
                 <Icon aria-hidden="true" className="size-[18px]" />
                 <span className={`${brief.accountEmail} flex-1`}>{text}</span>
                 <span className={brief.accountMeta}>
@@ -103,7 +103,7 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
           </DropdownMenuItem>
         ) : null}
         {compact ? (
-          <DropdownMenuCheckboxItem checked={compact.on} onCheckedChange={compact.onChange} className={`${ROW} pl-3.5 [&>span:first-child]:hidden`}>
+          <DropdownMenuCheckboxItem checked={compact.on} onCheckedChange={compact.onChange} className={`${ROW} pl-3 [&>span:first-child]:hidden`}>
             <ArrowsInLineVertical aria-hidden="true" className="size-[18px]" />
             <span className={`${brief.accountEmail} flex-1`}>Compact view</span>
             <MenuSwitch on={compact.on} />

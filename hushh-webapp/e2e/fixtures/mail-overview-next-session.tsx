@@ -158,7 +158,7 @@ const MAILBOXES = [
   { accountId: "synthetic-account", credentialId: "synthetic-grant", email: "neha@hushh.ai" },
   { accountId: "personal-account", credentialId: "personal-grant", email: "neha.personal@example.com" },
   { accountId: "old-account", credentialId: "old-grant", email: "neha@old-company.example" },
-];
+].map((row) => ({ ...row, status: "connected", capabilities: { read: true } }));
 function prefixed(brief: MailBrief, prefix: string): MailBrief {
   const source = (value: string) => `ms1.${prefix}_${value.slice(4)}`;
   const proof = (row: BriefEvidence) => ({ ...row, sourceId: source(row.sourceId) });

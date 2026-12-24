@@ -79,12 +79,12 @@ describe("Compose from the Inbox", () => {
 });
 
 describe("the mailboxes in the menu of lists", () => {
-  function Mixed() {
-    const [shown, setShown] = useState<readonly string[]>([work.account, home.account]);
+  function Mixed({ start = [work.account, home.account], draftsChanged }: { start?: readonly string[]; draftsChanged?: number }) {
+    const [shown, setShown] = useState(start);
     const [section, setSection] = useState<MailPlace>("inbox");
     return (
       <MailboxProvider value={{ accounts: [work, home].map((box) => ({ id: box.account, email: box.address })), shown, counts: { [work.account]: 5, [home.account]: 4 }, onShow: setShown }}>
-        <MailInbox boxes={[work, home].filter((box) => shown.includes(box.account))} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />
+        <MailInbox boxes={[work, home].filter((box) => shown.includes(box.account))} connected={[work, home]} draftsChanged={draftsChanged} section={section} onSection={setSection} onReply={onReply} onCompose={onCompose} onAllowChanges={onAllowChanges} />
       </MailboxProvider>
     );
   }
@@ -96,22 +96,62 @@ describe("the mailboxes in the menu of lists", () => {
     return { items: rowsOf(name, 3, box === work ? 0 : 30), next_cursor: null, total: 3, unread: folder === "inbox" ? (box === work ? 7 : 2) : null };
   }));
 
-  it("shows one mailbox once the menu closes, says so on the button, and keeps the unread counts it already read", async () => {
+  it("changes the list at each switch with the menu open, and asks Gmail for nothing it already read", async () => {
     render(<Mixed />);
     expect(await screen.findByText("home subject 1")).toBeVisible();
     expect(mailMenu()).toHaveAccessibleName("Main. Choose a list");
     // Beside the unread mail of a list, the numbers are unread mail too.
     expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test7 unread", "home@example.test2 unread"]);
+    mail.page.mockClear();
     flip(/^work/);
-    expect(subjects()).toContain("work subject 1");
+    // At once, not after a read.
+    expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]);
+    await act(async () => undefined);
+    flip(/^work/);
+    expect(subjects()).toHaveLength(6);
+    await act(async () => undefined);
+    flip(/^work/);
+    await act(async () => undefined);
+    expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]);
+    expect(mail.page).not.toHaveBeenCalled();
     close();
-    await waitFor(() => expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]));
     expect(mailMenu()).toHaveAccessibleName("Main, home@example.test. Choose a list");
     expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test7 unread", "home@example.test2 unread"]);
     // Another list has no count of its own, so it shows none rather than the Inbox's.
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Sent" }));
     expect(mailMenu()).toHaveAccessibleName("Sent, home@example.test. Choose a list");
     expect(boxesIn().map((option) => option.textContent)).toEqual(["work@example.test", "home@example.test"]);
+  });
+
+  it("keeps what is on screen while a mailbox switched on is read for the first time", async () => {
+    const all = mail.page.getMockImplementation()!;
+    let arrive!: () => void;
+    mail.page.mockImplementation(async (box, ...rest) => { if (box === work) await new Promise<void>((resolve) => { arrive = resolve; }); return all(box, ...rest); });
+    render(<Mixed start={[home.account]} />);
+    await screen.findByText("home subject 1");
+    boxesIn();
+    flip(/^work/);
+    await act(async () => undefined);
+    expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]);
+    expect(screen.getByRole("menuitemcheckbox", { name: /^work/ })).toHaveAttribute("aria-checked", "true");
+    await act(async () => arrive());
+    await waitFor(() => expect(subjects()).toHaveLength(6));
+  });
+
+  it("reads Drafts again after one was saved, even when the mailboxes changed in between", async () => {
+    const view = render(<Mixed />);
+    await screen.findByText("home subject 1");
+    goToMail("Drafts");
+    await waitFor(() => expect(subjects()).toHaveLength(6));
+    goToMail("Inbox");
+    boxesIn();
+    flip(/^work/);
+    close();
+    view.rerender(<Mixed draftsChanged={1} />);
+    await act(async () => undefined);
+    mail.page.mockClear();
+    goToMail("Drafts");
+    await waitFor(() => expect(mail.page).toHaveBeenCalledWith(home, expect.objectContaining({ filters: expect.anything(), folder: "all" }), expect.anything()));
   });
 
   it("takes a mailbox and a list in one go, and leaves a search behind", async () => {
@@ -123,11 +163,11 @@ describe("the mailboxes in the menu of lists", () => {
     boxesIn();
     flip(/^work/);
     mail.page.mockClear();
-    // Closed on its own, the search stays and now reads one mailbox.
+    // The search stays, over the one mailbox left, and is not asked again.
     close();
-    await waitFor(() => expect(mail.page).toHaveBeenCalledWith(home, expect.objectContaining({ folder: "all", query: "plan" }), expect.anything()));
     expect(screen.getByRole("region", { name: "Results" })).toBeVisible();
-    expect(mail.page.mock.calls.some(([box]) => box === work)).toBe(false);
+    await waitFor(() => expect(subjects()).toEqual(["home subject 1", "home subject 2", "home subject 3"]));
+    expect(mail.page).not.toHaveBeenCalled();
     boxesIn();
     flip(/^work/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Main/ }));

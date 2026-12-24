@@ -21,7 +21,7 @@
 .menu svg, .control svg { flex: none; width: 20px; height: 20px; }
 .menu svg:last-child { width: 14px; height: 14px; color: var(--app-secondary-label); }
 /* Blue once a mailbox is left out. A wide screen has room to say whose mail is left. */
-.menu span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 550; }
+.menu > span { max-width: 220px; font: inherit; font-size: 14px; font-weight: 550; }
 .menu[data-on] { background: var(--app-accent-tint); }
 .menu[data-on], .menu[data-on] svg:last-child { color: var(--app-accent-deep); }
 :global(.dark) .menu[data-on], :global(.dark) .menu[data-on] svg:last-child { color: var(--app-accent-bright); }
@@ -30,12 +30,11 @@
 :is(.menu, .control):focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .search { flex: 1 1 0; min-width: 0; }
 .compose { flex: none; }
-.choices[data-slot="dropdown-menu-content"] { width: min(320px, calc(100vw - 32px)); }
 .choices b { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
 
 @media (width < 768px) {
   .menu { padding-inline: 12px 8px; }
-  .menu span { display: none; }
+  .menu > span { display: none; }
   .compose { display: contents; }
   .compose > button {
     position: fixed;

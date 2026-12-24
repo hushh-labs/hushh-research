@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { applyAnswers, type ReceiptAnswer, type ReceiptAnswers, type ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
-import { addMailboxes, monthStart, type MonthReceipt, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
+import { addMailboxes, monthStart, type MonthReceipt, type ReceiptMonth, type ReceiptMonthTotal } from "@/lib/mail/mail-receipt-month";
 import { MailInboxNotAvailableError, MailInboxService } from "@/lib/services/mail-inbox-service";
 
 export type ReceiptMonthState =
@@ -23,8 +23,8 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
   const [unsaved, setUnsaved] = useState(false);
   /** How many months before this one is shown. */
   const [back, setBack] = useState(0);
-  /** Months already added up, so going back to one is instant. */
-  const done = useRef(new Map<number, ReceiptMonthState>());
+  /** Months already read in each mailbox, so going back to one, or switching a mailbox, is instant. */
+  const done = useRef(new Map<string, ReceiptMonth>());
   const reading = useRef<AbortController | null>(null);
   /** What the store is known to hold, and the last answer given for each email. */
   const saved = useRef<ReceiptAnswers>({});
@@ -35,39 +35,46 @@ export function useReceiptMonth(boxes: readonly FollowupMailbox[], open: boolean
     const start = monthStart(new Date(), -back);
     setBack(back);
     setUnsaved(false);
-    const known = done.current.get(start.getTime());
-    if (known) return setState(known);
     setState({ status: "loading", start });
     // A total without one of the mailboxes, or without the owner's answers, would look like the whole of it,
     // so one failure is a failure.
     let next: ReceiptMonthState;
-    let said: ReceiptAnswers = {};
     try {
       const months: Parameters<typeof addMailboxes>[0][number][] = [];
       // One at a time: the agent reads one mailbox at once.
       for (const box of boxes) {
-        const [month, answered] = await Promise.all([MailInboxService.receiptsSince(box, start, signal, back ? monthStart(start, 1) : undefined), store?.read(box, signal)]);
+        const key = `${box.account} ${start.getTime()}`;
+        let month = done.current.get(key);
+        if (!month) {
+          const [read, answered] = await Promise.all([MailInboxService.receiptsSince(box, start, signal, back ? monthStart(start, 1) : undefined), store?.read(box, signal)]);
+          if (signal.aborted) return;
+          done.current.set(key, month = read);
+          saved.current = { ...saved.current, ...answered };
+          setAnswers((now) => ({ ...now, ...answered }));
+        }
         months.push({ box, month });
-        said = { ...said, ...answered };
       }
       next = { status: "ready", start, month: addMailboxes(months) };
     } catch (error) {
       next = { status: error instanceof MailInboxNotAvailableError ? "outdated" : "failed", start };
     }
     if (signal.aborted) return;
-    if (next.status === "ready") done.current.set(start.getTime(), next);
-    saved.current = said;
-    setAnswers(said);
     setState(next);
   }, [boxes, store]);
   const read = useCallback(() => {
     done.current.clear();
+    saved.current = {};
+    setAnswers({});
     return show(back);
   }, [show, back]);
+  /** The mailboxes the total on screen is for. */
+  const added = useRef<readonly FollowupMailbox[] | null>(null);
   useEffect(() => {
-    if (open && !reading.current) void read();
-  }, [open, read]);
-  useEffect(() => () => { reading.current?.abort(); reading.current = null; }, []);
+    if (!open || added.current === boxes) return;
+    added.current = boxes;
+    void show(back);
+  }, [open, boxes, show, back]);
+  useEffect(() => () => { reading.current?.abort(); added.current = null; }, []);
 
   /** Shown at once, and taken back if it could not be saved. Null undoes an answer. */
   const answer = useCallback((row: MonthReceipt, value: ReceiptAnswer | null) => {
