@@ -118,9 +118,16 @@ def validate_goal_stages(value: object) -> list[GoalPlanStage] | None:
                         step[optional_key] = raw_val.strip()  # type: ignore[literal-required]
             due_date = raw_step.get("due_date")
             if due_date is not None and due_date != "":
-                if not isinstance(due_date, str) or not _STAGE_DATE_RE.fullmatch(due_date.strip()):
+                if not isinstance(due_date, str):
                     return None
-                step["due_date"] = due_date.strip()
+                clean_due = due_date.strip()
+                if not _STAGE_DATE_RE.fullmatch(clean_due):
+                    return None
+                try:
+                    date.fromisoformat(clean_due)
+                except ValueError:
+                    return None
+                step["due_date"] = clean_due
             parsed_steps.append(step)
             total_steps += 1
             if total_steps > MAX_TOTAL_STAGE_STEPS:
@@ -158,7 +165,10 @@ def _goal_conversation_flag_enabled() -> bool:
     override = os.getenv("ONE_GOAL_CONVERSATION_ENABLED", "").strip().lower()
     if override in ("0", "false", "no", "off"):
         return False
-    return True
+    if override in ("1", "true", "yes", "on"):
+        return True
+    deploy_env = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower()
+    return deploy_env not in ("production", "prod")
 
 
 def goal_conversation_enabled(state_get: Callable[..., object]) -> bool:

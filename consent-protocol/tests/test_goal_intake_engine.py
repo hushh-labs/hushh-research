@@ -40,17 +40,25 @@ def test_goal_zone_ids_has_ten_canonical_zones():
     )
 
 
-def test_goal_conversation_enabled_across_dev_uat_and_production(monkeypatch):
+def test_goal_conversation_enabled_in_dev_uat_and_gated_off_in_production(monkeypatch):
     typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
     voice = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
 
-    for env in ("dev", "uat", "stage_dark", "production"):
+    for env in ("dev", "uat", "stage_dark"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
         monkeypatch.delenv("ONE_GOAL_CONVERSATION_ENABLED", raising=False)
         assert goal_conversation_enabled(typed.state.get) is True
         assert goal_conversation_enabled(voice.state.get) is False
         assert "3 to 5 clear stages" in goal_conversation_instruction(typed.state.get)
 
+    for prod_env in ("production", "prod"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", prod_env)
+        monkeypatch.delenv("ONE_GOAL_CONVERSATION_ENABLED", raising=False)
+        assert goal_conversation_enabled(typed.state.get) is False
+        monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "true")
+        assert goal_conversation_enabled(typed.state.get) is True
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("ONE_GOAL_CONVERSATION_ENABLED", "false")
     assert goal_conversation_enabled(typed.state.get) is False
 
@@ -114,6 +122,18 @@ def test_propose_goal_plan_supports_stages_and_rejects_invalid_inputs(monkeypatc
     )
     assert validate_goal_stages([]) is None
     assert validate_goal_stages(stages) is not None
+    assert (
+        validate_goal_stages(
+            [
+                {
+                    "name": "Bad date",
+                    "timing": "",
+                    "steps": [{"title": "Step", "owner": "user", "due_date": "2027-02-29"}],
+                }
+            ]
+        )
+        is None
+    )
 
 
 def test_propose_goal_plan_preserves_legacy_shape_when_extensions_omitted():
@@ -174,6 +194,47 @@ def test_pod_goals_projection_validates_zone_rejects_secrets_and_formats_groundi
                         "id": "goal-2",
                         "title": "Leak check",
                         "stages_summary": ["Use key sk-12345678901234567890123456"],
+                    }
+                ]
+            }
+        )
+
+
+def test_pod_goals_projection_validates_calendar_dates_normalizes_newlines_and_omits_unset_v2():
+    from hushh_mcp.services.pod_goals_projection import dump_projected_goal
+
+    payload = validate_goals_plan_payload(
+        {
+            "goals": [
+                {
+                    "id": "goal-clean",
+                    "title": "Read daily",
+                    "stages_summary": ["Line one\nLine two\r\n  Line three"],
+                }
+            ],
+            "tasks": [],
+        }
+    )
+    assert payload.goals[0].stages_summary == ["Line one Line two Line three"]
+    dumped = dump_projected_goal(payload.goals[0])
+    assert "zone_id" not in dumped
+    assert "kind" not in dumped
+    assert "parent_goal_id" not in dumped
+    assert "mode" not in dumped
+    assert dumped["stages_summary"] == ["Line one Line two Line three"]
+
+    grounding = format_pod_goals_grounding(payload)
+    assert grounding is not None
+    assert "stages: Line one Line two Line three" in grounding
+
+    with pytest.raises(GoalsProjectionValidationError):
+        validate_goals_plan_payload(
+            {
+                "goals": [
+                    {
+                        "id": "goal-bad-date",
+                        "title": "Bad leap day",
+                        "target_date": "2027-02-29",
                     }
                 ]
             }
