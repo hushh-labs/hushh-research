@@ -190,7 +190,9 @@ These rules apply to parent sessions, subagents, verification workers and local 
    first. Record its canonical path, declared target base branch (`dev`, `uat`, or
    `main`), base/head revision, owning task/session, purpose, owned process IDs and
    ports, and completion or handoff condition. Avoid duplicating `node_modules` or
-   `.venv` trees when safe read-only symlinks suffice. A finished verification run
+   `.venv` trees when safe read-only symlinks suffice. Before creating one, run the
+   read-only [worktree check](../docs/development/worktree-and-dependency-hygiene.md);
+   low disk is advice and never stops work. A finished verification run
    is not a reason to retain a duplicate checkout.
 9. Synchronize with the declared base branch before clearing any temporary worktree.
    Verify final changes are merged into `origin/<base>` (or durably preserved on an
