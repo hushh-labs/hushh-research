@@ -65745,6 +65745,7 @@
   ],
   "semantic_diff": {
     "added": [
+      "actions:auth.sign_in_microsoft",
       "actions:chat.switch_model",
       "actions:chat.switch_to_one",
       "actions:chat.switch_to_puppy",
@@ -65752,11 +65753,16 @@
     ],
     "breaking": [],
     "changed": [
-      "screens:screen:/"
+      "screens:screen:/",
+      "screens:screen:/login",
+      "services:service.calendar",
+      "workflows:workflow.setup.calendar"
     ],
-    "compatible": [],
+    "compatible": [
+      "workflows:workflow.setup.calendar"
+    ],
     "deprecated": [],
-    "from_revision": "31ada74250efdb10",
+    "from_revision": "37708c4e8cf769f3",
     "migrated": [],
     "removed": []
   },
