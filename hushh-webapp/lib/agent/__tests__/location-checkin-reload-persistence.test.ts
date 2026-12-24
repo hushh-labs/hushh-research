@@ -361,4 +361,77 @@ describe("Location check-in reload persistence", () => {
       status: "Checked in at Venue B for 30 minutes.",
     });
   });
+
+  it("preserves prior origin locationConversationText content when merging a settlement-only update", async () => {
+    const proposal = {
+      id: PROPOSAL_ID,
+      action: "nearby_check_in" as const,
+      conversation: true as const,
+    };
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: [
+        {
+          id: "srv-asst-1",
+          conversation_id: CONV_ID,
+          role: "assistant",
+          status: "complete",
+          content: "Checked in at Venue B for 30 minutes.",
+          metadata: {
+            locationChatProposal: proposal,
+            locationConversationText: true,
+          },
+        },
+      ],
+    });
+    upsertAgentChatHistoryConversation({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultKey: VAULT_KEY,
+      messages: [
+        {
+          id: "srv-asst-1",
+          conversation_id: CONV_ID,
+          role: "assistant",
+          status: "complete",
+          content: "Original prose that must not overwrite local conversation text.",
+          metadata: {
+            locationChatProposal: proposal,
+            locationSettlement: {
+              title: "Checked in nearby",
+              status: "Checked in at Venue B for 30 minutes.",
+            },
+          },
+        },
+      ],
+    });
+
+    clearAgentChatHistoryCache(OWNER_ID, { includeDevice: false });
+    mockChatClient.getAgentChatHistory.mockResolvedValueOnce([
+      {
+        id: "srv-asst-1",
+        conversation_id: CONV_ID,
+        role: "assistant",
+        status: "complete",
+        content: "Original prose that must not overwrite local conversation text.",
+        metadata: { locationChatProposal: proposal },
+      },
+    ]);
+
+    const reloaded = await loadAgentChatConversationHistory({
+      userId: OWNER_ID,
+      conversationId: CONV_ID,
+      vaultOwnerToken: "token-1",
+      vaultKey: VAULT_KEY,
+      force: true,
+    });
+    expect(reloaded[0]?.content).toBe("Checked in at Venue B for 30 minutes.");
+    expect(reloaded[0]?.metadata?.locationConversationText).toBe(true);
+    expect(reloaded[0]?.metadata?.locationSettlement).toEqual({
+      title: "Checked in nearby",
+      status: "Checked in at Venue B for 30 minutes.",
+    });
+  });
 });

@@ -573,8 +573,15 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
         (!reply && !isLocalConversationText && !settlement)) continue;
     const key = origin ? `origin:${origin.id}` : row.id;
     const existing = retained.get(key);
+    const keepExistingContent = Boolean(
+      !isLocalConversationText && existing?.metadata?.locationConversationText,
+    );
     retained.set(key, {
-      id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
+      id: row.id,
+      conversation_id: conversationId,
+      role: row.role,
+      status: row.status,
+      content: keepExistingContent ? existing!.content : row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
       metadata: {
         ...(origin ? { locationChatProposal: origin } : {}),
