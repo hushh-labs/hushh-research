@@ -2,7 +2,6 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { KycPasteDetailsDialog } from "../../components/gmail/kyc-paste-details-dialog";
 import { KycProfileHero } from "../../components/gmail/kyc-profile-hero";
-import { GmailWorkspaceNavigation } from "../../components/gmail/gmail-workspace-navigation";
 import { AppPageShell, AppPageHeaderRegion, AppPageContentRegion } from "../../components/app-ui/app-page-shell";
 import { PageHeader } from "../../components/app-ui/page-sections";
 import { SurfaceStack } from "../../components/app-ui/surfaces";
@@ -16,7 +15,6 @@ function Fixture() {
     </AppPageHeaderRegion>
     <AppPageContentRegion className="mx-auto !mt-0 max-w-[820px]">
       <SurfaceStack compact>
-        <GmailWorkspaceNavigation value="kyc" onValueChange={() => {}} />
         <KycProfileHero onPasteDetails={() => setOpen(true)} />
       </SurfaceStack>
     </AppPageContentRegion>

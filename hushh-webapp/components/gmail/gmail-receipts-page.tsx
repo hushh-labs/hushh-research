@@ -2,12 +2,11 @@
 
 import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
-import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-screen";
 import { PrivateMailConnectRefusal, PrivateMailState } from "./private-mail-state";
 import { usePrivateMailboxConnect } from "./use-private-mailbox-connect";
 import { disconnectPrivateMailAccount } from "@/lib/services/private-google-connections";
 import { MailHero } from "./mail-hero";
-import { PrivateMailOverview, type PrivateDraftRequest } from "./private-mail-overview";
+import { PrivateMailOverview } from "./private-mail-overview";
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
@@ -17,7 +16,8 @@ import { Capacitor } from "@capacitor/core";
 import { usePathname } from "next/navigation";
 import { Loader2 } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
-import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
+import { ownerActs } from "@/lib/mail/mail-followup-model";
+import { foldAttentionRepeats } from "@/lib/mail/mail-repeats";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 
 import {
@@ -34,29 +34,30 @@ import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource
 import { receiptStoreVersion } from "@/lib/mail/receipt-store";
 import { GmailVerificationOnboarding } from "@/components/gmail/gmail-verification-onboarding";
 import {
-  GmailWorkspaceNavigation,
-  GmailWorkspacePanels,
+  MailPlaces,
   gmailWorkspaceTab,
+  gmailWorkspaceView,
   type GmailWorkspace,
 } from "@/components/gmail/gmail-workspace-navigation";
 import { MailConnectionStatus } from "@/components/gmail/mail-kyc-connect-entry";
 import { useMailSignInMeasurement } from "@/components/gmail/use-mail-sign-in-measurement";
 import { NativeMailRoute, NativeMailReactOnly, type MailNativeSection } from "@/components/gmail/native-mail-workspace";
-import { MailBriefSections } from "@/components/gmail/mail-brief";
+import { MailBriefPanel } from "@/components/gmail/mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "@/components/gmail/mail-brief-why";
 import type { DraftRequest } from "@/components/gmail/mail-brief";
-import { MailFollowupsEntry } from "@/components/gmail/mail-followups-entry";
-import { MailFollowups } from "@/components/gmail/mail-followups";
-import { MailHeader } from "@/components/gmail/mail-header";
+import { useMailWorkspacePlace } from "@/components/gmail/use-mail-workspace-place";
+import { MailFrame, MailInboxInGmail, MailInboxLoading } from "@/components/gmail/mail-inbox-frame";
+import { openGmailInbox } from "@/components/gmail/mail-inbox-gmail";
+import { MailInboxPanel } from "@/components/gmail/mail-inbox-panel";
+import { mailSections, placeLabel } from "@/lib/mail/mail-inbox-sections";
+import { MailboxProvider, MailboxSwitch, type MailHeaderProps } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
-import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
 import { prepareMessageAhead } from "@/lib/mail/prepared-message";
 import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
-import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SurfaceStack } from "@/components/app-ui/surfaces";
 import {
   AlertDialog,
@@ -79,7 +80,7 @@ import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resour
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
 import type { MailReplySource } from "@/lib/mail/mail-overview-client";
 import { clearMailOverviewMemory } from "@/lib/mail/use-mail-overview";
-import { ROUTES } from "@/lib/navigation/routes";
+import { ROUTES, type GmailDeepLinkWorkspace } from "@/lib/navigation/routes";
 import {
   resolveGmailStatusSummary,
   sanitizeGmailUserMessage,
@@ -150,7 +151,7 @@ export type GmailReceiptsPageProps = {
   /** The normal Gmail route owns lightweight local workspace selection. */
   initialWorkspace?: GmailWorkspace;
   /** Explicit Feed navigation takes precedence over the last session tab. */
-  forceWorkspace?: GmailWorkspace;
+  forceWorkspace?: GmailDeepLinkWorkspace;
   /**
    * `kyc` is the KYC request-and-review screen. It reuses this page's Mail
    * connection, vault and send-permission handling, but it is not a Mail tab and
@@ -213,17 +214,17 @@ function MailPageContent({
     vaultKeyRef.current = vaultKey;
   }, [userId, isVaultUnlocked, vaultKey]);
   useEffect(() => { setGmailActionBusy(null); }, [userId]);
-  // Mail has two tabs; a stale or forwarded `kyc` never selects one of them.
+  // Mail has its own views; a stale or forwarded `kyc` never selects one of them.
   const resolvedInitialWorkspace: GmailWorkspace = standaloneKyc
     ? "kyc"
     : journeyVariant === "onboarding"
       ? "overview"
-      : gmailWorkspaceTab(forceWorkspace ?? getGmailWorkspaceSession(userId, pathname, initialWorkspace));
+      : gmailWorkspaceView(forceWorkspace ?? getGmailWorkspaceSession(userId, pathname, initialWorkspace));
   const [workspace, setWorkspaceState] = useState<GmailWorkspace>(
     resolvedInitialWorkspace,
   );
 
-  const setWorkspace = useCallback(
+  const saveWorkspace = useCallback(
     (nextWorkspace: GmailWorkspace) => {
       setWorkspaceState(nextWorkspace);
       if (journeyVariant !== "onboarding") {
@@ -232,14 +233,19 @@ function MailPageContent({
     },
     [journeyVariant, pathname, userId],
   );
+  const { select: setWorkspace } = useMailWorkspacePlace(
+    workspace, saveWorkspace, journeyVariant === "workspace" && !standaloneKyc,
+  );
 
   useEffect(() => {
+    // The Overview has no name in the address, so the link is gone once it opened. What it opened stays.
+    if (forceWorkspace && !standaloneKyc && gmailWorkspaceView(forceWorkspace) === "overview") setGmailWorkspaceSession(userId, pathname, "overview");
     setWorkspaceState(
       standaloneKyc
         ? "kyc"
         : journeyVariant === "onboarding"
           ? "overview"
-          : gmailWorkspaceTab(
+          : gmailWorkspaceView(
               forceWorkspace ??
                 getGmailWorkspaceSession(userId, pathname, initialWorkspace),
             ),
@@ -307,14 +313,19 @@ function MailPageContent({
     connected: Boolean(isConnected && journeyVariant === "workspace"),
     active: !privateMail && !mailSession?.resolving && journeyVariant === "workspace" && Boolean(isConnected) && (workspace === "overview" || workspace === "followups"),
   });
+  // The number on this screen's header, and the one the Dashboard shows for a shared mailbox.
+  const sharedNeedsOwner = useMemo(
+    () => mailBrief.brief.data ? foldAttentionRepeats(mailBrief.brief.data.attention).filter(ownerActs).length : null,
+    [mailBrief.brief.data],
+  );
   useEffect(() => {
-    if (!userId || privateMail || !mailBrief.brief.data) return;
+    if (!userId || privateMail || sharedNeedsOwner === null) return;
     CacheService.getInstance().set(
       `mail_attention_count_${userId}`,
-      mailBrief.brief.data.attention.length,
+      sharedNeedsOwner,
       10 * 60_000,
     );
-  }, [userId, privateMail, mailBrief.brief.data]);
+  }, [userId, privateMail, sharedNeedsOwner, mailBrief.brief.data]);
   const mailboxPortrait = useMailboxPortrait({
     userId,
     account: briefExpectedAccount,
@@ -873,30 +884,6 @@ function MailPageContent({
   const reconnectPrivateMailbox = useCallback((box: { accountId: string; credentialId: string } | null | undefined) => {
     if (box) void connectPrivateMailbox({ mode: "reconnect", accountId: box.accountId, credentialId: box.credentialId });
   }, [connectPrivateMailbox]);
-  // Scope the review dialog to the owner, vault session and selected Gmail grant.
-  const [draftRequest, setDraftRequest] = useState<(MailDraftRequest & { scope: string })>();
-  const [draftSaving, setDraftSaving] = useState(false);
-  const requestPrivateDraft = useCallback((request: PrivateDraftRequest) => {
-    if (!privateMailbox || !userId || !vaultKey || !vaultOwnerToken) {
-      setShowVaultUnlock(true);
-      return;
-    }
-    // In All Mail a draft belongs to the mailbox its message is in. The screen moves to that mailbox
-    // first, and the screen for that mailbox, and no other, opens the draft.
-    if (request.account && request.account !== privateMailbox.accountId && mailSession) {
-      mailSession.handoff.put(request.account, request);
-      mailSession.focusMailbox(request.account);
-      return;
-    }
-    setDraftRequest({ ...request, id: crypto.randomUUID(), scope: JSON.stringify([userId, privateMailbox.credentialId, snapshotVaultSessionEpoch()]) });
-  }, [mailSession, privateMailbox, userId, vaultKey, vaultOwnerToken]);
-  // A different mailbox never inherits the previous one's draft.
-  useEffect(() => { setDraftRequest(undefined); }, [privateMailbox?.credentialId, userId]);
-  // The draft that was asked for while All Mail was working in another mailbox opens here, in its own.
-  useEffect(() => {
-    const held = privateMailbox ? mailSession?.handoff.take(privateMailbox.accountId) : null;
-    if (held) requestPrivateDraft(held as PrivateDraftRequest);
-  }, [privateMailbox, mailSession, requestPrivateDraft]);
 
   // Compose and Reply enter One's existing reviewed draft card with the intent
   // and the mailbox this screen is showing. Neither can send.
@@ -1108,15 +1095,17 @@ function MailPageContent({
             },
           ]
         : [];
-      const title = workspace === "kyc" ? "KYC" : workspace === "followups" ? "Follow-ups" : "Mail overview";
+      const title = workspace === "kyc" ? "KYC" : placeLabel(workspace);
       const purpose =
         workspace === "kyc"
           ? isConnected
             ? "This workspace helps you import KYC details, monitor new requests, and review every reply before sending."
             : "Connect Gmail here to find KYC requests and manage the identity details used in replies."
-          : workspace === "followups"
-            ? "This workspace lists everything that needs your reply or a follow-up, each with the email behind it and a draft you review before sending."
-            : "This workspace shows what needs your attention, what changed and what you have sent, and lets you search mail, write, or reply with One.";
+          : gmailWorkspaceTab(workspace) === "inbox"
+            ? `This workspace lists ${workspace === "inbox" ? "the inbox" : title} by conversation, 50 at a time, and lets you search all mail, write, and open, reply to or star each email.`
+            : workspace === "followups"
+              ? "This workspace shows what you are waiting on someone else for, each with the email behind it, and what is done."
+            : "This workspace shows what needs your attention, reminders and what changed, each with the email behind it, and lets you reply with a draft you review before sending.";
       const activeControl =
         controls.find((control) => control.id === activeVoiceControlId) ||
         controls.find((control) => control.id === lastVoiceControlId) ||
@@ -1320,7 +1309,20 @@ function MailPageContent({
   );
 
   // What a tab shows when no private mailbox can be read: each cause has its own words and next step.
+  const mailboxChoice: MailHeaderProps | null = privateMail && mailSession ? {
+    busy: gmailActionBusy !== null,
+    // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
+    accounts: mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read })),
+    shown: mailSession.shown,
+    onShow: mailSession.choose,
+    onAddAccount: addPrivateMailbox,
+    onReconnectAccount: (id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id)),
+    maxAccounts: MAX_MAIL_ACCOUNTS,
+    counts: mailSession.attentionCounts,
+  } : null;
   const privateMailState = privateMail && mailSession ? (
+    <>
+    <MailboxSwitch />
     <PrivateMailState
       cause={mailSession.custodyUpgradeRequired ? "upgrade"
         : mailSession.inventoryFailed ? "failed"
@@ -1337,6 +1339,7 @@ function MailPageContent({
       onAdd={addPrivateMailbox}
       onRetry={mailSession.refresh}
     />
+    </>
   ) : null;
   const nativeRoot: MailNativeSection[] = [];
   if (!isConnected || journeyVariant === "onboarding") {
@@ -1348,28 +1351,40 @@ function MailPageContent({
       ...(gmail.statusError ? [{ key: "retry-status", label: "Try again", enabled: !loadingStatus, run: () => refreshGmailStatus({ force: true, reconcile: false }) }] : []),
     ] });
   }
-  if (isConnected && (workspace === "overview" || workspace === "followups")) {
-    const items = mailBrief.brief.data?.attention ?? [];
-    nativeRoot.push({ key: "account", rows: [
-      { key: "connected", label: "Gmail connected", symbol: "checkmark.circle" },
-      { key: "reconnect", label: "Reconnect", enabled: gmailActionBusy === null && !loadingStatus, web: true, run: () => handleConnectGmail() },
-      { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null && !loadingStatus, run: () => setShowDisconnectConfirm(true) },
-    ] }, { key: "attention", title: workspace === "followups" ? "Follow-ups" : "Needs your attention", rows: [
+  const attentionSections = (): MailNativeSection[] => {
+    const items = foldAttentionRepeats(mailBrief.brief.data?.attention ?? []);
+    const waiting = items.filter((item) => !ownerActs(item));
+    const row = (item: (typeof items)[number]) => ({
+      key: `attention-${item.id}`, label: item.title, detail: item.person,
+      enabled: draftBusy === null, run: () => void startDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft }),
+    });
+    const followups = workspace === "followups";
+    const shown = followups ? waiting : items.filter(ownerActs);
+    return [{ key: followups ? "followups" : "attention", title: followups ? "Follow-ups" : "Needs your attention", rows: [
       ...(mailBrief.brief.status === "loading" && !mailBrief.brief.data ? [{ key: "attention-loading", label: "Checking your recent mail…", pending: true }] : []),
       ...(mailBrief.brief.error && !mailBrief.brief.data ? [{ key: "attention-retry", label: "Couldn’t check your mail. Try again.", run: mailBrief.refresh }] : []),
-      ...(mailBrief.brief.data && items.length === 0 ? [{ key: "attention-none", label: "Nothing needs you right now." }] : []),
-      ...items.slice(0, workspace === "followups" ? items.length : 3).map((item) => ({
-        key: `attention-${item.id}`, label: item.title, detail: item.person,
-        enabled: draftBusy === null, run: () => void startDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft }),
-      })),
-    ] }, { key: "tools", rows: [
-      { key: "compose", label: "Write with One", run: handleComposeMail },
-    ] });
-  }
+      ...(mailBrief.brief.data && !(followups ? waiting.length : sharedNeedsOwner)
+        ? [{ key: "attention-none", label: followups ? "Nothing is waiting on someone else." : "Nothing needs you right now." }] : []),
+      ...shown.map(row),
+    ] }];
+  };
+  if (isConnected && workspace === "overview") nativeRoot.push({ key: "account", rows: [
+    { key: "connected", label: "Gmail connected", symbol: "checkmark.circle" },
+    { key: "reconnect", label: "Reconnect", enabled: gmailActionBusy === null && !loadingStatus, web: true, run: () => handleConnectGmail() },
+    { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null && !loadingStatus, run: () => setShowDisconnectConfirm(true) },
+  ] });
+  if (isConnected && (workspace === "overview" || workspace === "followups")) nativeRoot.push(...attentionSections());
+  if (isConnected && gmailWorkspaceTab(workspace) === "inbox") nativeRoot.push(
+    { key: "inbox", title: "Inbox", rows: mailSections.map(({ value, label, gmail: place }) => (
+      { key: `inbox-${value}`, label, detail: "Opens in Gmail", enabled: Boolean(mailboxAddress), run: () => openGmailInbox(mailboxAddress, place) })) },
+    { key: "tools", rows: [{ key: "compose", label: "Write with One", run: handleComposeMail }] },
+  );
   if (journeyVariant === "onboarding" && onFinishSetup && onSkipSetup) nativeRoot.push({ key: "setup", rows: [{
     key: "setup", label: isConnected ? "Finish Mail setup" : "Skip Mail setup", enabled: gmailActionBusy === null && !finishingSetup && !skippingSetup,
     run: isConnected ? onFinishSetup : onSkipSetup,
   }] });
+  // The Overview and Follow-ups are parts of one check, so they are one mounted panel. Null while a list of mail is open.
+  const view = workspace === "overview" || workspace === "followups" ? workspace : null;
   const briefProps = {
     brief: mailBrief.brief,
     stage: mailBrief.stage,
@@ -1381,11 +1396,12 @@ function MailPageContent({
     onDraft: (request: DraftRequest) => void startDraft(request),
     onDraftIntent: prepareDraftAhead,
     onOpenIntent: prepareOpenAhead,
-    onOpenFollowups: () => setWorkspace("followups"),
+    view,
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
   };
+  const mailPlace = gmailWorkspaceView(workspace);
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
   const kycPanel = (
@@ -1456,7 +1472,7 @@ function MailPageContent({
               leading={
                 <AgentHeaderIcon
                   icon={KycAgentIcon}
-                  className="rounded-[10px] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
+                  className="rounded-[var(--mail-radius-button)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
                 />
               }
             />
@@ -1466,7 +1482,7 @@ function MailPageContent({
           title="Mail"
           titleVisuallyHidden={journeyVariant === "workspace"}
           titleRole={journeyVariant === "workspace" ? "agent" : "page"}
-          // The workspace names the mailbox in its top bar and manages connections through Manage mailboxes.
+          // The workspace switches mailboxes in its top bar and manages connections through Manage mailboxes.
           description={privateMail || (journeyVariant === "workspace" && isConnected) ? undefined : pageTitle}
           actions={
             !privateMail && isConnected && journeyVariant === "onboarding" ? (
@@ -1496,50 +1512,12 @@ function MailPageContent({
         }
       >
         <SurfaceStack compact>
-          {privateMail && mailSession ? (
-            <MailHeader
-              placement="top-bar"
-              email={mailSession.viewAll ? "All Mail" : privateMailbox?.email ?? null}
-              attentionCount={mailSession.viewAll
-                ? Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0)
-                : (privateMailbox ? mailSession.attentionCounts[privateMailbox.accountId] : undefined) ?? mailSession.brief?.attention.length ?? 0}
-              busy={gmailActionBusy !== null}
-              // Every mailbox counts toward the cap, readable or not; choosing one that cannot be read signs it in again.
-              accounts={mailSession.accounts.map(row => ({ id: row.accountId, email: row.email || "Connected mailbox", needsReconnect: !row.capabilities.read }))}
-              selectedId={mailSession.viewAll ? "all" : privateMailbox?.accountId ?? null}
-              allMail={mailSession.accounts.filter(row => row.status === "connected" && row.capabilities.read).length > 1
-                ? { count: Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0) }
-                : undefined}
-              onChoose={mailSession.choose}
-              onAddAccount={addPrivateMailbox}
-              onReconnectAccount={(id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id))}
-              maxAccounts={MAX_MAIL_ACCOUNTS}
-              counts={mailSession.attentionCounts}
-            />
-          ) : null}
           {privateMail && mailSession && privateMailboxConnect.refusal ? (
             <PrivateMailConnectRefusal
               message={privateMailboxConnect.refusal}
               busy={gmailActionBusy !== null}
               onRetry={privateMailboxConnect.retry}
             />
-          ) : null}
-          {journeyVariant === "workspace" && !standaloneKyc && !privateMail && isConnected ? (
-            <MailHeader
-              placement="top-bar"
-              email={gmail.status?.google_email ?? null}
-              attentionCount={mailBrief.brief.data?.attention.length ?? 0}
-              busy={gmailActionBusy !== null || loadingStatus}
-            />
-          ) : null}
-
-          {journeyVariant === "workspace" && !standaloneKyc ? (
-            <NativeMailReactOnly>
-              <GmailWorkspaceNavigation
-                value={workspace}
-                onValueChange={setWorkspace}
-              />
-            </NativeMailReactOnly>
           ) : null}
 
           {journeyVariant === "onboarding" ? mailStatusPanel : null}
@@ -1570,99 +1548,32 @@ function MailPageContent({
           ) : null}
 
           {standaloneKyc ? kycPanel : journeyVariant === "workspace" ? (
-            <GmailWorkspacePanels
+            <MailboxProvider value={mailboxChoice}>
+            <MailPlaces
               value={workspace}
-              onValueChange={setWorkspace}
-              panels={{
-                overview: mailSession?.resolving ? <MailHero variant="overview"><h2>Your mail</h2></MailHero> : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
-                    onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")}
-                    onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
-                  <>
-                    {!isConnected ? mailStatusPanel : null}
-                    {isConnected ? (
-                      <>
-                        <MailBriefSections {...briefProps} banner={{name:user?.displayName, changeHistory:mailBrief.changeHistory}} onCompose={handleComposeMail}/>
-                      </>
-                    ) : null}
-                  </>
-                ),
-                followups: mailSession?.resolving ? <MailHero variant="followups"><h2>Follow-ups</h2></MailHero> : privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
-                  <MailFollowupsScreen
-                    key={JSON.stringify([privateMailbox.credentialId, mailSession?.viewAll])}
-                    savedTasks={mailSession?.viewAll ? mailSession.allMailTasks : mailSession?.savedTasks}
-                    allMailAccounts={mailSession?.viewAll ? mailSession.accounts.map(row => ({
-                      ...row, ownerName: ownerSignatureName(user, row.email),
-                    })) : undefined}
-                    account={privateMailbox.accountId}
-                    connection={privateMailbox.credentialId}
-                    verifiedAddress={privateMailbox.email ?? undefined}
-                    ownerName={ownerSignatureName(user, privateMailbox.email)}
-                    overviewAttentionCount={mailSession?.viewAll
-                      ? Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0)
-                      : mailSession?.attentionCounts[privateMailbox.accountId] ?? 0}
-                    onOpenOverview={() => setWorkspace("overview")}
-                    session={{ userId, vaultKey, vaultOwnerToken }} /> :
-                  privateMailbox ? <PrivateMailState cause="checking" onReconnect={() => {}} onAdd={addPrivateMailbox} onRetry={() => mailSession?.refresh()} /> : privateMailState) : (
-                  <>
-                    {!isConnected ? mailStatusPanel : null}
-                    {isConnected ? (
-                      userId && isVaultUnlocked && vaultKey && vaultOwnerToken ?
-                        <MailFollowupsEntry key={JSON.stringify([userId,receiptAccountKey,snapshotVaultSessionEpoch()])}
-                          session={{userId,vaultKey,vaultOwnerToken}}
-                          fallback={<MailFollowups
-                        brief={mailBrief.brief}
-                        mailboxAddress={mailboxAddress}
-                        mailboxPortrait={mailboxPortrait}
-                        draftBusy={draftBusy}
-                        draftFailure={draftFailure}
-                        onWhy={setWhyTarget}
-                        onDraft={briefProps.onDraft}
-                        onDraftIntent={briefProps.onDraftIntent}
-                        onOpenIntent={briefProps.onOpenIntent}
-                        stage={briefProps.stage}
-                        onRetry={mailBrief.refresh}
-                        onReconnect={() => void handleConnectGmail()}
-                        onUnlock={() => setShowVaultUnlock(true)}
-                      />} /> :
-                        <MailFollowups
-                        brief={mailBrief.brief}
-                        mailboxAddress={mailboxAddress}
-                        mailboxPortrait={mailboxPortrait}
-                        draftBusy={draftBusy}
-                        draftFailure={draftFailure}
-                        onWhy={setWhyTarget}
-                        onDraft={briefProps.onDraft}
-                        onDraftIntent={briefProps.onDraftIntent}
-                        onOpenIntent={briefProps.onOpenIntent}
-                        stage={briefProps.stage}
-                        onRetry={mailBrief.refresh}
-                        onReconnect={() => void handleConnectGmail()}
-                        onUnlock={() => setShowVaultUnlock(true)}
-                      />
-                    ) : null}
-                  </>
-                ),
-              }}
-            />
+              mail={mailSession?.resolving ? <MailInboxLoading place={mailPlace} onPlace={setWorkspace} />
+                : privateMail && privateMailbox ? (
+                  <MailInboxPanel section={mailPlace} onSection={setWorkspace} mailbox={privateMailbox}
+                    onAllowChanges={(box) => void connectPrivateMailbox({ mode: "reconnect", accountId: box.account, credentialId: box.connection })
+                      .then(() => { if (mailSession?.viewAll) mailSession.choose(mailSession.shown); })} />
+                ) : isConnected && !privateMail ? <MailInboxInGmail address={mailboxAddress} place={mailPlace} onPlace={setWorkspace} onCompose={handleComposeMail} />
+                : <MailFrame place={mailPlace} onPlace={setWorkspace}>{privateMail ? privateMailState : mailStatusPanel}</MailFrame>}
+            >
+              {mailSession?.resolving ? <MailHero variant="overview"><h2>Your mail</h2></MailHero>
+                : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} view={view}
+                    onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState)
+                : isConnected ? <MailBriefPanel {...briefProps} banner={{name:user?.displayName, changeHistory:mailBrief.changeHistory}} onCompose={handleComposeMail}/>
+                : mailStatusPanel}
+            </MailPlaces>
+            </MailboxProvider>
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && manageableMailboxes.length > 0 ? (
-            <MailManageMailboxes mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox} />
+            <MailManageMailboxes mailboxes={manageableMailboxes} busy={gmailActionBusy !== null} onDisconnect={disconnectMailbox}
+              onAdd={privateMail && manageableMailboxes.length < MAX_MAIL_ACCOUNTS ? addPrivateMailbox : undefined} />
           ) : null}
         </SurfaceStack>
       </AppPageContentRegion>
 
-      {draftRequest && privateMailbox && userId && vaultKey && vaultOwnerToken &&
-        draftRequest.scope === JSON.stringify([userId, privateMailbox.credentialId, snapshotVaultSessionEpoch()]) && (
-          <AdaptiveDetailSurface open title="Review draft" eyebrow={draftRequest.title} headerTextOverflow="wrap"
-            surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${briefStyles.composerSurface}`} desktopMaxWidthClassName="sm:!max-w-[600px]"
-            mobilePresentation="sheet" showCloseButton={!draftSaving} onOpenChange={open => { if (!open && !draftSaving) setDraftRequest(undefined); }}>
-            <MailFollowupsScreen key={draftRequest.id} account={privateMailbox.accountId} connection={privateMailbox.credentialId}
-              verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)} savedTasks={mailSession?.savedTasks}
-              session={{ userId, vaultKey, vaultOwnerToken }} draftRequest={draftRequest}
-              onDraftSavingChange={setDraftSaving}
-              onDraftSaved={(message) => { setDraftRequest(undefined); toast.success(message, { position: "top-center" }); }} />
-          </AdaptiveDetailSurface>
-        )}
       <MailWhySheet
         target={whyTarget}
         vaultOwnerToken={vaultOwnerToken ?? null}
@@ -1722,7 +1633,7 @@ function MailPageContent({
   );
   // The KYC screen has no native presentation of its own: with no owner the native layer stays off and the web screen shows.
   return <NativeMailRoute frame={nativeFrame} model={{ owner: standaloneKyc || privateMail ? null : userId, onboarding: journeyVariant === "onboarding", view: workspace,
-    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || workspace === "kyc" && !isConnected, webChild: showVaultUnlock, root: nativeRoot,
+    selectView: setWorkspace, connected: isConnected, rootOnly: showDisconnectConfirm || workspace === "overview" || workspace === "followups" || gmailWorkspaceTab(workspace) === "inbox" || workspace === "kyc" && !isConnected, webChild: showVaultUnlock, root: nativeRoot,
     confirmation: showDisconnectConfirm ? { title: "Disconnect Gmail?", description: "Stops Mail access, and deletes saved receipts and summaries from Hussh. Information saved to private memory stays.",
       confirm: { key: "disconnect-confirm", label: "Disconnect", destructive: true, enabled: gmailActionBusy !== "disconnect", pending: gmailActionBusy === "disconnect", run: async () => { await handleDisconnectGmail(); } },
       cancelLabel: "Keep connected", cancel: () => setShowDisconnectConfirm(false) } : undefined }}>{content}</NativeMailRoute>;

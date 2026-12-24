@@ -1,13 +1,16 @@
 import type { AttentionItem } from "./mail-brief-client";
 
 /**
- * The plain lines "Why this?" opens with, written here from what the product proved about the card,
- * not by the model. They answer three things in order: who asked whom, what is owed, and why that date.
+ * What "Why this?" opens with, written here from what the product proved about the card, not by the
+ * model: a line on who asked whom, then one labelled row each for what is owed and why that date.
  *
  * The date line is computed when the sheet is opened, never read from the brief. A brief is saved and
  * shown days after it was written, so a sentence that said "today" when it was made would be wrong by
  * then; this one is always counted from the real day.
  */
+
+/** One row of "Why this?": a short label beside its answer. */
+export type WhyLine = { label: string; text: string };
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -40,15 +43,14 @@ export function askedLine(item: Pick<AttentionItem, "kind" | "person" | "askedRo
 }
 
 export function whyLines(
-  item: Pick<AttentionItem, "kind" | "person" | "askedRole" | "title" | "due">,
+  item: Pick<AttentionItem, "title" | "due">,
   now: Date,
-): string[] {
-  const lines = [askedLine(item), `Owed: ${item.title.replace(/[.!?]+$/, "")}.`];
-  if (item.due) {
-    const days = daysUntil(item.due.date, now);
-    lines.push(days === null ? `${item.due.label}.` : `${item.due.label}. ${relativeDay(days)}`);
-  } else {
-    lines.push("The email states no date.");
-  }
-  return lines;
+): WhyLine[] {
+  const days = item.due ? daysUntil(item.due.date, now) : null;
+  // The row is already called "Due", so "Due 15 December" keeps only its date.
+  const due = item.due ? `${item.due.label.replace(/^Due /, "")}.` : "The email states no date.";
+  return [
+    { label: "Owed", text: item.title.replace(/[.!?]+$/, "") },
+    { label: "Due", text: days === null ? due : `${due} ${relativeDay(days)}` },
+  ];
 }

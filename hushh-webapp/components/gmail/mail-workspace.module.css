@@ -4,6 +4,11 @@
   --one-type-body-size: var(--one-type-caption-size);
   --one-type-body-line: var(--one-type-caption-line);
   --mail-input-size: var(--one-type-caption-size);
+  /* The corners the rest of the app uses most: boxes, a box inside a box, and buttons, chips and search.
+     A segmented control keeps the shared 10px and 8px of the top tabs. */
+  --mail-radius: var(--app-card-radius-compact, 16px);
+  --mail-radius-inner: 12px;
+  --mail-radius-button: var(--app-radius-pill, 9999px);
   --type-helper-text-size: 12px;
   --type-helper-text-line: 18px;
   --type-page-subtitle-size: 12px;
@@ -116,7 +121,7 @@
   height: 44px;
   padding-inline: 15px;
   border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-surface-default-solid));
-  border-radius: var(--app-radius-pill, 9999px);
+  border-radius: var(--mail-radius-button);
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }
@@ -158,7 +163,7 @@
 .utilityAction:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--mail-radius-button);
 }
 .utilityAction:disabled { opacity: 0.5; }
 .action[aria-busy="true"] .pill { background: var(--app-accent-tint); }
@@ -224,33 +229,35 @@
 
 
 @media (width < 768px) {
-  /* Keep the panel content inset while letting the attention rail reach the screen edge. */
-  .workspacePanels {
+  /* Compose floats over the end of a list, so there is room to scroll past it. */
+  .places { padding-bottom: 64px; }
+  /* Keep what is in a place inset while letting the attention rail reach the screen edge. */
+  .place {
     inline-size: calc(100% + var(--page-inline-gutter-standard));
     margin-inline-end: calc(-1 * var(--page-inline-gutter-standard));
+    padding-inline-end: var(--page-inline-gutter-standard);
   }
-  .workspacePanel { padding-inline-end: var(--page-inline-gutter-standard); }
 
   /* The scroll root reserves the measured chrome. Leave a reading gap after the final Mail row. */
   .workspaceClearance:global(.app-page-shell) {
     padding-bottom: max(24px, var(--app-safe-area-bottom-effective, 0px));
   }
 }
+.places { display: grid; grid-template-columns: minmax(0, 1fr); }
+.place { min-width: 0; overflow-x: clip; }
+.place[hidden] { display: none; }
+
 .navigation {
   --type-agent-tab-label-size: 14px;
   --type-agent-tab-label-weight: 600;
   --one-type-heading-size: 14px;
 }
-.navigation [role="tab"] { min-height:44px; }
+.navigation [role="tab"] { min-height: 44px; }
+.navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #205bb8; }
+:global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] { color: #8cbaff; }
 
-/* Mail starts 12px below its tab strip. Keep the shared shell and its sticky controls intact. */
+/* Mail starts 12px below its tabs. Keep the shared shell and its sticky controls intact. */
 :global([data-app-scroll-root="true"]) .workspaceClearance:global(.app-page-shell) {
   --page-header-section-gap: 0px;
   margin-block-start: calc(4px - var(--top-fade-active, 22px));
-}
-.navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
-  color: #205bb8;
-}
-:global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
-  color: #8cbaff;
 }
