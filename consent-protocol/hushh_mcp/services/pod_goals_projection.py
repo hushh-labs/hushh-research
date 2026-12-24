@@ -542,7 +542,11 @@ async def save_goals_snapshot(
                     "owner_user_id": owner_user_id,
                     "version": POD_GOALS_PROJECTION_VERSION,
                     "cleared": payload is None,
-                    "plan": plan.model_dump(),
+                    "plan": {
+                        "goals": [dump_projected_goal(goal) for goal in plan.goals],
+                        "tasks": [task.model_dump() for task in plan.tasks],
+                        "source_updated_at": plan.source_updated_at,
+                    },
                     "recorded_at_ms": now_ms if now_ms is not None else _now_ms(),
                 },
                 expected_seq=current.head_seq,

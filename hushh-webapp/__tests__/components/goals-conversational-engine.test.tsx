@@ -200,7 +200,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(screen.getByText(/Stage 1 - Pick the right model/i)).toBeInTheDocument();
     expect(screen.getByText(/Tap Done on a step, or tell me in chat/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Compare prices now" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Watch for deals" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Watch for deals" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
     expect(screen.getByRole("button", { name: "Budget" })).toBeInTheDocument();

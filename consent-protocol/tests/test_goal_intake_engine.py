@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Unit tests for UAT/Prod conversational goal proposals, stage validation, and pod grounding."""
+"""Unit tests for dev-only conversational goal proposals, stage validation, and pod grounding."""
 
 from __future__ import annotations
 

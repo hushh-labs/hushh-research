@@ -29,6 +29,8 @@ export function GoalsIntakeSheet({
   saving,
   error,
   readbackPending = false,
+  saveUncertain = false,
+  onVerifyDraftStatus,
   onRetryReadback,
   onCloseReadback,
   onSave,
@@ -39,6 +41,8 @@ export function GoalsIntakeSheet({
   saving: boolean;
   error?: string | null;
   readbackPending?: boolean;
+  saveUncertain?: boolean;
+  onVerifyDraftStatus?: () => void;
   onRetryReadback?: () => void;
   onCloseReadback?: () => void;
   onSave: (plan: GoalPlanInput) => void;
@@ -362,9 +366,9 @@ export function GoalsIntakeSheet({
                   <HelperText as="p" role="alert" className="text-destructive">
                     {error}
                   </HelperText>
-                  {readbackPending ? (
+                  {readbackPending || saveUncertain ? (
                     <div className="flex flex-wrap justify-end gap-2">
-                      {onCloseReadback ? (
+                      {onCloseReadback && readbackPending ? (
                         <ActionButton
                           type="button"
                           variant="secondary"
@@ -375,7 +379,7 @@ export function GoalsIntakeSheet({
                           Close
                         </ActionButton>
                       ) : null}
-                      {onRetryReadback ? (
+                      {readbackPending && onRetryReadback ? (
                         <ActionButton
                           type="button"
                           size="compact"
@@ -383,6 +387,15 @@ export function GoalsIntakeSheet({
                           onClick={onRetryReadback}
                         >
                           Retry refresh
+                        </ActionButton>
+                      ) : saveUncertain && onVerifyDraftStatus ? (
+                        <ActionButton
+                          type="button"
+                          size="compact"
+                          disabled={saving}
+                          onClick={onVerifyDraftStatus}
+                        >
+                          Check save status
                         </ActionButton>
                       ) : null}
                     </div>
@@ -394,7 +407,7 @@ export function GoalsIntakeSheet({
                   type="button"
                   variant="secondary"
                   size="action"
-                  disabled={saving || readbackPending}
+                  disabled={saving || readbackPending || saveUncertain}
                   onClick={() => setPhase("start")}
                 >
                   Edit
