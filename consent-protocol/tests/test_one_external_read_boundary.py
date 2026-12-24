@@ -369,6 +369,82 @@ def test_a_drive_call_without_its_request_records_no_outcome_so_the_retry_counts
     assert context.state[boundary.STATE_DRIVE_READ_OUTCOME]["outcome"] == "ok"
 
 
+@pytest.mark.parametrize(
+    ("statuses", "still_set"),
+    [
+        (["no_match"], False),
+        (["no_match", "no_match"], False),
+        (["ok", "no_match"], True),
+        (["no_match", "ok", "no_match"], True),
+    ],
+)
+@pytest.mark.parametrize("together", [False, True])
+def test_only_a_turn_whose_reads_were_all_empty_drops_the_barrier(statuses, still_set, together):
+    from hushh_mcp.agents.email.chat_tools import gmail_search_mail
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+
+    search = FunctionTool(gmail_search_mail)
+    archive = FunctionTool(agent_tree.propose_gmail_mailbox_change)
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    if together:
+        for _ in statuses:
+            assert before_external_read_tool(search, {"intent": "x"}, context) is None
+    for status in statuses:
+        if not together:
+            assert before_external_read_tool(search, {"intent": "x"}, context) is None
+        boundary.after_external_read_tool(search, {"intent": "x"}, context, {"status": status})
+    assert boundary.untrusted_external_read_active(context) is still_set
+    assert bool(before_external_read_tool(archive, {}, context)) is still_set
+
+
+def test_an_empty_search_keeps_a_barrier_another_tool_set():
+    from hushh_mcp.agents.email.chat_tools import gmail_search_mail
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+
+    search = FunctionTool(gmail_search_mail)
+    context = SimpleNamespace(
+        invocation_id="turn",
+        state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_EXTERNAL_READ: "turn"},
+        user_id="owner",
+    )
+    assert before_external_read_tool(search, {"intent": "x"}, context) is None
+    boundary.after_external_read_tool(search, {"intent": "x"}, context, {"status": "no_match"})
+    assert boundary.untrusted_external_read_active(context)
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("list_recent_messages", {}),
+        ("read_message_thread", {"thread_id_or_person": "Sam"}),
+        ("list_circle_messages", {}),
+    ],
+)
+def test_reading_messages_sets_the_barrier_and_still_allows_a_reviewed_reply(name, args):
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk import messages_circle_tools as messages
+
+    read = FunctionTool(getattr(messages, name))
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    assert before_external_read_tool(read, args, context) is None
+    boundary.after_external_read_tool(read, args, context, {"status": "ok"})
+    assert boundary.untrusted_external_read_active(context)
+    context.state[STATE_EXTERNAL_READ_CONTINUATION] = "turn"
+    archive = FunctionTool(agent_tree.propose_gmail_mailbox_change)
+    assert before_external_read_tool(archive, {}, context)["status"] == "blocked"
+    # List first, then open one chat, then write a reply the owner taps to send.
+    thread = FunctionTool(messages.read_message_thread)
+    assert before_external_read_tool(thread, {"thread_id_or_person": "Sam"}, context) is None
+    reply = FunctionTool(messages.propose_send_message)
+    assert (
+        before_external_read_tool(reply, {"recipient_name": "Sam", "body": "Hi"}, context) is None
+    )
+
+
 def test_draft_cannot_run_in_parallel_with_read_or_by_name_spoofing():
     draft = FunctionTool(agent_tree.open_gmail_email_draft)
     context = SimpleNamespace(

@@ -172,6 +172,8 @@ describe("confirming", () => {
     todos.load.mockResolvedValue({ tasks: [] });
     await waitFor(() => expect(onTracked).toHaveBeenLastCalledWith({ tasks: [] }));
     expect(todos.remove).toHaveBeenCalledWith({ ...session, task: saved, isCurrent: expect.any(Function) });
+    // Its closing timer must run while the page still exists.
+    await waitFor(() => expect(screen.queryByText(/^Tracking “/)).toBeNull());
   });
 
   it("asks what the owner is waiting for only when the email alone is not enough, and keeps it for a retry", async () => {

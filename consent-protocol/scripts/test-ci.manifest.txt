@@ -1986,3 +1986,4 @@ tests/test_pod_mail_saved_drafts.py
 tests/test_pod_mail_send_later.py
 tests/test_private_mail_group.py
 tests/test_private_mail_one_request.py
+tests/test_private_mail_sections.py
