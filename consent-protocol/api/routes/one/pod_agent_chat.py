@@ -47,9 +47,11 @@ from hushh_mcp.one_adk.connector_continuation import (
 )
 from hushh_mcp.one_adk.conversation_identity import (
     REQUEST_MAIN_CHAT,
+    canonical_main_chat_id,
     chat_counts,
     main_chat_role,
     recent_chats,
+    resolved_main_chat_role,
 )
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
@@ -878,12 +880,18 @@ async def conversations(
 ):
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
-    response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
+    try:
+        response = await owner.sessions.list_sessions(
+            app_name=ONE_APP_NAME, user_id=owner.owner, limit=limit
+        )
+    except TypeError:
+        response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
     owner.prepare_first_reply()
     sessions = recent_chats(response.sessions, limit)
-    # Old clients could stamp multiple rows as Main. Keep all readable,
-    # without choosing one by recency or changing any sealed record.
-    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
+    # Old clients could stamp multiple rows as Main. Deterministically expose the
+    # newest Main as canonical and keep older conflicting legacy Mains readable as
+    # secondary chats so Main always resolves and zero history is lost.
+    canonical_main_id = canonical_main_chat_id(response.sessions)
     return {
         "user_id": owner.owner,
         **chat_counts(response),
@@ -892,7 +900,7 @@ async def conversations(
                 "id": session.id,
                 "title": _session_title(session),
                 "title_revision": title_revision(session),
-                "is_main_chat": None if conflict and role else role,
+                "is_main_chat": resolved_main_chat_role(session, canonical_main_id),
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -903,7 +911,6 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
-            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
