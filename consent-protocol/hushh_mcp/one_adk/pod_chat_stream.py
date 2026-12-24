@@ -15,7 +15,7 @@ from hushh_mcp.one_adk.run_errors import SERVER_RESTARTING_RUN_ERROR
 
 
 async def pod_chat_events(
-    agent: PodTimedADKAgent, admitted: RunAgentInput, *, owner_id: str
+    agent: PodTimedADKAgent, admitted: RunAgentInput, *, owner_id: str, subject_id: str = ""
 ) -> AsyncGenerator[bytes, None]:
     encoder = EventEncoder(accept="text/event-stream")
 
@@ -51,6 +51,7 @@ async def pod_chat_events(
             transport="ag-ui",
             restart_frame=lambda: encode(SERVER_RESTARTING_RUN_ERROR),
             stop_frame=stopped,
+            subject_id=subject_id,
         )
     ) as stream:
         async for frame in stream:

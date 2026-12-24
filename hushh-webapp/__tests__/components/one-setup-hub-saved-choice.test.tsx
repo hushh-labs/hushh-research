@@ -6,6 +6,7 @@ import { OneSetupHub } from "@/components/onboarding/setup/one-setup-hub";
 import {
   clearPostSetupStarterPrompts,
   clearValueFirstOnboardingDraft,
+  ONBOARDING_RESUME_STORAGE_KEY,
   readPostSetupStarterPrompts,
 } from "@/lib/onboarding/value-first-onboarding-state";
 
@@ -110,7 +111,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog">Set a lock</div> : null,
+    open ? <div role="dialog">Create your vault</div> : null,
 }));
 vi.mock("@/lib/services/cache-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/cache-service")>()),
@@ -386,6 +387,24 @@ describe("Value-first conversational A2UI onboarding", () => {
     );
   });
 
+  it("opens on the step the person left when sign-in reloaded the page", async () => {
+    window.sessionStorage.setItem(
+      ONBOARDING_RESUME_STORAGE_KEY,
+      JSON.stringify({
+        ownerId: "owner",
+        agentName: "Jarvis",
+        step: "connectors",
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    render(<OneSetupHub />);
+
+    // No wait: the first frame is already the right step.
+    expect(screen.getByText("What I can help with")).toBeInTheDocument();
+    expect(screen.getByText(/You can call me Jarvis/i)).toBeInTheDocument();
+    expect(screen.queryByText("Name your agent")).toBeNull();
+  });
+
   it("persists custom agent name, custom style note, curated starter prompts, and marks chat onboarding complete", async () => {
     state.saved = true;
     state.unlocked = true;
@@ -449,6 +468,9 @@ describe("Value-first conversational A2UI onboarding", () => {
       "What's on my calendar this week?",
       "Which emails need a reply?",
     ]);
+    expect(
+      window.sessionStorage.getItem(ONBOARDING_RESUME_STORAGE_KEY),
+    ).toBeNull();
     // Contacts still has its own welcome to show after setup.
     expect(state.replace).toHaveBeenCalledWith("/one/welcome?return_to=%2F");
   });

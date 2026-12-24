@@ -737,6 +737,43 @@ for (const width of [393, 1440]) {
   }
 }
 
+for (const width of [390, 1280]) {
+  for (const dark of [false, true]) {
+    test(`Connect header offset at ${width}px ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await open(page, width, dark, undefined, () => {
+        document.documentElement.dataset.realCircles = "1";
+        document.documentElement.dataset.initialQuery = "?tab=circles";
+      });
+      const circles = page.getByRole("tab", { name: "Circles", exact: true });
+      await expect(circles).toHaveAttribute("aria-selected", "true");
+      const search = page.getByPlaceholder("Circle name");
+      await expect(search).toBeVisible();
+      const header = page.getByTestId("connect-sticky-header");
+      const checkOffset = async () => {
+        await expect.poll(async () => {
+          const height = await header.evaluate(node => node.getBoundingClientRect().height);
+          const top = await search.evaluate(node => getComputedStyle(node.closest("label")!).top);
+          return height > 0 && top === `${Math.ceil(height)}px`;
+        }).toBe(true);
+      };
+      await checkOffset();
+      // Capture the deep link independently of the JS swipe animation.
+      await expect(search).toBeInViewport();
+      await page.screenshot({ path: testInfo.outputPath("connect-header.png"), animations: "disabled" });
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
+      await expect(circles).toHaveAttribute("aria-selected", "false");
+      await header.evaluate(node => { node.style.minHeight = "150.5px"; });
+      await circles.click();
+      await expect(circles).toHaveAttribute("aria-selected", "true");
+      await expect(search).toBeInViewport();
+      await checkOffset();
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
 // ---- Profile type roles (profile-ui skill) ------------------------------------
 for (const width of [320, 393, 1440]) {
   test(`Circle type hierarchy preserves owned and joined circles at ${width}px`, async ({ page }) => {

@@ -321,8 +321,12 @@ The One root resolves completion from one durable authority plus local mirrors:
 4. **Legacy Preferences + localStorage** (`PreVaultOnboardingService`) —
    compatibility-read and post-encrypted-receipt cleanup only; fresh setup
    values are never written there.
-5. **Session hint** (`sessionStorage`) — per-tab fast-path cache only; never
-   authoritative or sensitive.
+5. **Session hint** (`sessionStorage`): per-tab fast-path cache only; never
+   authoritative or sensitive. On the web, the setup resume record
+   (`hushh_setup_resume_v1`) keeps the chosen agent name and current step for
+   30 minutes so a full-page sign-in redirect returns to the same step. It is
+   bound to the signed-in owner and removed when setup finishes or on sign-out.
+   Style notes, connected apps, tokens and keys are never written to it.
 
 The encrypted Kai profile describes Finance preferences. It does not resolve root
 setup and does not prove Finance reached its portfolio-source and terminal finish.

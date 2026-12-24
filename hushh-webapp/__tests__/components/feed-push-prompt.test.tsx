@@ -157,6 +157,35 @@ describe("FeedPushPrompt", () => {
     await waitFor(() => expect(state.openSettings).toHaveBeenCalledOnce());
   });
 
+  it("keeps notification settings available after a native bridge failure", async () => {
+    state.native = true;
+    state.deliveryMode = "push_blocked";
+    state.openSettings.mockRejectedValueOnce(new Error("bridge detail"))
+      .mockResolvedValueOnce({ opened: false }).mockResolvedValueOnce({ opened: true });
+    render(<FeedPushPrompt />);
+    const open = () => screen.getByRole("button", { name: "Open settings" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fireEvent.click(open());
+      expect(await screen.findByText("Couldn’t open notification settings. Try again.")).toBeVisible();
+      expect(open()).toBeEnabled();
+    }
+    fireEvent.click(open());
+    expect(await screen.findByText("Notifications are off in device settings.")).toBeVisible();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the alarm prompt available when the device request rejects", async () => {
+    state.native = true;
+    state.deliveryMode = "push_active";
+    state.deliveryDetail = "native_emergency_alarm_not_authorized";
+    state.requestAlarm.mockRejectedValueOnce(new Error("bridge detail"));
+    render(<FeedPushPrompt />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow alarms" }));
+    expect(await screen.findByText("Couldn’t request alarm permission. Try again.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Allow alarms" })).toBeEnabled();
+    expect(state.retry).not.toHaveBeenCalled();
+  });
+
   it("does not hide quiet OS settings behind a successfully registered token", async () => {
     state.native = true;
     state.deliveryMode = "push_active";

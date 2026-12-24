@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
@@ -56,6 +57,16 @@ class WorkerJobDispatcherPort(Protocol):
     ) -> NormalizedWorkerJobRunResult: ...
 
 
+async def _run_stoppable(run: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict:
+    """Cancelling the wait stops the cloud job too, from the thread that is watching it."""
+    stop = threading.Event()
+    try:
+        return await asyncio.to_thread(run, *args, stop=stop, **kwargs)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+
+
 class GcpCloudRunJobDispatcher:
     """Upserts and executes a Cloud Run Admin v2 `Job` for an Option A CLI run."""
 
@@ -91,7 +102,7 @@ class GcpCloudRunJobDispatcher:
             self._ensured = True
 
         overrides_body = render_gcp_cloud_run_job_overrides(override)
-        settled = await asyncio.to_thread(
+        settled = await _run_stoppable(
             self._client.run_job_execution,
             self._job_id,
             overrides_body,
@@ -129,7 +140,7 @@ class AzureContainerAppsJobDispatcher:
             self._ensured = True
 
         start_body = render_azure_container_app_job_start_body(self._spec, override)
-        settled = await asyncio.to_thread(
+        settled = await _run_stoppable(
             run_workspace_job_execution,
             self._arm,
             self._job_path,

@@ -3,12 +3,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { webcrypto } from "node:crypto";
-import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource-service";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply, mailHandoffCard } from "@/lib/chat/email-draft-review";
 import { EmailDeliveryService } from "@/lib/services/email-delivery-service";
-import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import * as productActivity from "@/lib/observability/product-activity-client";
 
@@ -544,16 +542,11 @@ vi.mock("@/lib/profile/gmail-receipt-memory-pkm", () => ({
 import ProfileReceiptsPage from "@/components/gmail/gmail-receipts-page";
 import {
   clearCachedGmailReceipts,
-  getCachedGmailReceipts,
-  primeCachedGmailReceipts,
 } from "@/lib/profile/gmail-receipts-cache";
 import {
-  GmailReceiptRequestError,
   GmailReceiptsService,
 } from "@/lib/services/gmail-receipts-service";
 import { GmailReceiptMemoryService } from "@/lib/services/gmail-receipt-memory-service";
-import { loadReceiptSnapshot, writeReceiptSnapshot, receiptStoreVersion } from "@/lib/mail/receipt-store";
-import { mergeReceiptSnapshot } from "@/lib/mail/receipt-continuity";
 import { assignWindowLocation } from "@/lib/utils/browser-navigation";
 import { readGmailConnectReturn, rememberGmailConnectReturn } from "@/lib/profile/gmail-connect-return";
 
@@ -681,28 +674,6 @@ function buildGmailView() {
   };
 }
 
-const testStoreSession = { userId: "user-123", vaultKey: "12".repeat(32), vaultOwnerToken: "vault-owner-token-123" };
-
-async function seedSavedReceipts(items: ReturnType<typeof makeReceipt>[], account = "akshat@example.com", freshness?: string) {
-  const result = { items, page: 1, per_page: 6, total: items.length, has_more: false, coverage: makeLiveCoverage(1) };
-  const snapshot = await mergeReceiptSnapshot(null, items, account, result, [], true);
-  if (freshness) snapshot.freshness = freshness;
-  await writeReceiptSnapshot({ userId: "user-123", vaultKey: "12".repeat(32), vaultOwnerToken: "vault-owner-token-123" }, snapshot, await receiptStoreVersion("user-123", account));
-}
-
-// Entry is automatic; another stale visit catches up without a sync control.
-let receiptEntries = 0;
-async function startReceiptSync() {
-  if (receiptEntries++ === 0) { await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalled()); return; }
-  const retry = screen.queryByRole("button", { name: "Try again" });
-  if (retry) fireEvent.click(retry);
-  else {
-    const next = Date.now() + 6 * 60_000;
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(next);
-    fireEvent(document, new Event("visibilitychange"));
-  }
-}
-
 const originalIndexedDB = Object.getOwnPropertyDescriptor(window, "indexedDB");
 const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
 
@@ -714,8 +685,7 @@ async function openDisconnectConfirmation() {
 }
 
 describe("ProfileReceiptsPage", () => {
-  beforeEach(() => {
-    receiptEntries = 0; vi.useRealTimers();
+  beforeEach(() => { vi.useRealTimers();
     vi.clearAllMocks();
     mocks.mailBrief.mockReturnValue(briefState());
     activityAttempts = [];
@@ -837,984 +807,43 @@ describe("ProfileReceiptsPage", () => {
     configure({ asyncUtilTimeout: 1000 });
   });
 
-  it("starts supported sync without replacing the receipts landing view", async () => {
-    window.localStorage.setItem(
-      "hushh.gmail.receipts.onboarding.v1:user-123",
-      "complete",
-    );
-    const rendered = render(
-      <ProfileReceiptsPage initialWorkspace="receipts" />,
-    );
-
-    expect(screen.queryByRole("button", { name: /Start sync|Refresh/ })).toBeNull();
-
-    await waitFor(() => {
-      expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1);
-    });
-
-    await waitFor(() => expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "false"));
-    expect(mocks.toast.success).not.toHaveBeenCalled();
-    expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
-    expect(activityAttempts).toEqual([]);
-    expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
-    expect(screen.getByTestId("recent-receipts")).toBeVisible();
-    expect(
-      await screen.findByText(/No saved receipts yet/i),
-    ).toBeVisible();
-    expect(screen.queryByText(/Shopping summary/i)).toBeNull();
-    expect(screen.queryByText(/Latest scan/i)).toBeNull();
-
-    rendered.unmount();
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(await screen.findByTestId("receipt-sync-toolbar")).toBeVisible();
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not claim progress when a supported sync request is rejected", async () => {
-    const consoleError = vi.spyOn(console, "error");
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockRejectedValueOnce(
-        new Error("Receipt sync is not available while storage is read-only."),
-      );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText(
-        "Couldn’t finish scanning your receipts.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
-    expect(screen.queryByText(/Receipts updated/i)).toBeNull();
-    expect(mocks.toast.success).not.toHaveBeenCalled();
-    expect(consoleError).not.toHaveBeenCalled();
-    consoleError.mockRestore();
-  });
-
-  it("reports a concurrent backend scan without fake success", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockRejectedValueOnce(new Error("Receipt sync is already in progress."));
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText("Couldn’t finish scanning your receipts."),
-    ).toBeVisible();
-  });
-
-  it("waits briefly for a genuine active receipt scan and retries in place", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockRejectedValueOnce(
-        Object.assign(
-          new Error("A receipt scan is already running for this account."),
-          { code: "GMAIL_RECEIPT_SCAN_IN_PROGRESS", status: 409 },
-        ),
-      )
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 1,
-        per_page: 6,
-        total: 1,
-        has_more: false,
-        coverage: makeLiveCoverage(1),
-      });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText("Checking Mail for receipts…"),
-    ).toBeVisible();
-    expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByTestId("receipt-sync-toolbar")).not.toHaveTextContent(/page \d|\d of \d/);
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(2);
-    expect(mocks.toast.error).not.toHaveBeenCalled();
-  });
-
-  it("keeps known rows visible while one manual sync refreshes them in place", async () => {
-    await seedSavedReceipts([makeReceipt(1, "Myntra")]);
-    let resolveScan: ((value: unknown) => void) | null = null;
-    vi.mocked(GmailReceiptsService.scanReceipts).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveScan = resolve;
-      }) as never,
-    );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-    // A stale return updates the saved collection automatically.
-    receiptEntries = 1; await startReceiptSync();
-    await waitFor(() => expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "true"));
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-    expect(screen.queryByLabelText("Loading receipts")).toBeNull();
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1));
-
-    resolveScan?.({
-      items: [makeReceipt(2, "Amazon")],
-      page: 1,
-      per_page: 6,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    // Absence from a delta is not deletion authority.
-    await waitFor(() => expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "false"));
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-reads a page once after the Gmail connection row changes mid-scan", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockResolvedValueOnce({
-        items: [makeReceipt(1, "Myntra")],
-        page: 1,
-        per_page: 6,
-        total: 1,
-        has_more: true,
-        next_cursor: "synthetic-page-two",
-        coverage: makeLiveCoverage(1),
-      })
-      .mockRejectedValueOnce(
-        new GmailReceiptRequestError(
-          "The Gmail connection changed. Retry the receipt request.",
-          409,
-          "GMAIL_CONNECTION_CHANGED",
-        ),
-      )
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 2,
-        per_page: 6,
-        total: 1,
-        has_more: false,
-        coverage: makeLiveCoverage(2),
-      });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-    // The same page is read again in place; earlier pages are not repeated.
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(3);
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({ page: 2 }),
-    );
-    expect(
-      screen.queryByText("Couldn’t finish scanning your receipts."),
-    ).toBeNull();
-  });
-
-  it("opens a scanned receipt from its validated scan data without a Gmail read", async () => {
-    const scanned = {
-      ...makeReceipt(1, "Myntra"),
-      source_evidence: [{ kind: "amount" as const, text: "Order total USD 19.99" }],
-    };
-    const unscanned = makeReceipt(2, "Amazon");
-    vi.mocked(GmailReceiptsService.scanReceipts).mockResolvedValue({
-      items: [scanned, unscanned],
-      page: 1,
-      per_page: 6,
-      total: 2,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-    vi.mocked(GmailReceiptsService.getReceiptDetail).mockResolvedValue({
-      item: { ...unscanned, source_id: unscanned.durable_source_ref },
-      email_excerpt: null,
-      source_evidence: [],
-    } as never);
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-    const rowFor = async (merchant: string) =>
-      (await screen.findAllByTestId("receipt-row")).find((row) =>
-        row.textContent?.includes(merchant),
-      ) as HTMLElement;
-
-    fireEvent.click(await rowFor("Myntra"));
-    const detail = await screen.findByTestId("receipt-detail");
-    expect(within(detail).getByText(/Order total USD 19.99/)).toBeTruthy();
-    expect(GmailReceiptsService.getReceiptDetail).not.toHaveBeenCalled();
-
-    // A row without validated scan evidence still reads its exact source.
-    fireEvent.click(await rowFor("Amazon"));
-    await waitFor(() =>
-      expect(GmailReceiptsService.getReceiptDetail).toHaveBeenCalledWith(
-        expect.objectContaining({ sourceId: unscanned.durable_source_ref }),
-      ),
-    );
-  });
-
-  it("opens receipts automatically and keeps Disconnect available during the scan", async () => {
-    let finish!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(screen.queryByRole("button", { name: /Start sync|Refresh|Sync receipts|Syncing receipts|Sync unavailable/i })).toBeNull();
-    expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
-    expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
-    const confirmation = await openDisconnectConfirmation();
-    expect(within(confirmation).getByRole("button", { name: "Disconnect" })).toBeEnabled();
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Keep connected" }));
-    expect(gmailView.disconnectGmail).not.toHaveBeenCalled();
-
-    await act(async () => finish({ items: [], page: 1, per_page: 6, total: 0, has_more: false, coverage: makeLiveCoverage(1) }));
-  });
-
-  it("restores a mailbox before its delayed scan and ignores its response after another switch", async () => {
-    const a = "a@example.com", b = "b@example.com", c = "c@example.com";
-    await seedSavedReceipts([makeReceipt(1, "Merchant A")], a);
-    await seedSavedReceipts([makeReceipt(2, "Merchant B")], b, new Date(Date.now() - 600_000).toISOString());
-    await seedSavedReceipts([makeReceipt(3, "Merchant C")], c);
-    let finish!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    gmailView.status.google_email = a;
-    const page = render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(await screen.findByText("Merchant A")).toBeVisible();
-    gmailView.status.google_email = b;
-    page.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(screen.queryByText("Merchant A")).toBeNull();
-    expect(await screen.findByText("Merchant B")).toBeVisible();
-    await waitFor(() => expect(finish).toBeTypeOf("function"));
-    gmailView.status.google_email = c;
-    page.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(screen.queryByText("Merchant B")).toBeNull();
-    expect(await screen.findByText("Merchant C")).toBeVisible();
-    await act(async () => finish({ items: [makeReceipt(4, "Late B")], page: 1, per_page: 6, total: 1, has_more: false, coverage: makeLiveCoverage(1) }));
-    expect(screen.queryByText("Late B")).toBeNull();
-    expect(screen.getByText("Merchant C")).toBeVisible();
-  });
-
-  it.each(["akshat@example.com", ""])("keeps saved receipts readable when receipt sync is unavailable (%s)", async email => {
-    await seedSavedReceipts([makeReceipt(1, "Saved merchant")]);
-    gmailView.status.receipt_sync_available = false;
-    gmailView.status.google_email = email;
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(await screen.findByText("Saved merchant")).toBeVisible();
-    fireEvent(document, new Event("visibilitychange"));
-    fireEvent(window, new Event("online"));
-    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
-    expect(mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: /Start sync|Try again|Refresh/ })).toBeNull();
-  });
-
-  it("keeps live automatic sync available when only legacy storage writes are retired", async () => {
-    await seedSavedReceipts([makeReceipt(1, "Earlier purchase")]);
-    const now = Date.now(); vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60_000);
-    vi.mocked(GmailReceiptsService.scanReceipts).mockResolvedValue({ items: [makeReceipt(2, "New purchase")], page: 1, per_page: 20, total: 1, has_more: false, coverage: makeLiveCoverage(1) });
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(await screen.findByText("Earlier purchase")).toBeVisible();
-    expect(await screen.findByText("New purchase")).toBeVisible();
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "View details" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Start sync/ })).toBeNull();
-  });
-
-  it("explains unavailable empty receipts with useful migration actions and Back/focus recovery", async () => {
-    gmailView.status.receipt_sync_available = false;
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(await screen.findByText("New receipt updates aren’t available with this setup yet.")).toBeVisible();
-    expect(await screen.findByText("No current-account receipts are saved on this device yet.")).toBeVisible();
-    expect(screen.queryByText("Receipts update automatically.")).toBeNull();
-    const trigger = screen.getByRole("button", { name: "View details" }); trigger.focus(); fireEvent.click(trigger);
-    const details = await screen.findByRole("dialog", { name: "Receipt updates" });
-    expect(within(details).getByRole("link", { name: "Manage Mail" })).toHaveAttribute("href", expect.stringContaining("gmail"));
-    act(() => { expect(unwindBackLayer("/one/profile/receipts")).toBe(true); });
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Receipt updates" })).toBeNull());
-    await waitFor(() => expect(trigger).toHaveFocus());
-    fireEvent.click(trigger); fireEvent.click(await screen.findByRole("button", { name: "Got it" }));
-    await waitFor(() => expect(trigger).toHaveFocus());
-    fireEvent(document, new Event("visibilitychange")); fireEvent(window, new Event("online"));
-    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
-    expect(GmailReceiptsService.getSavedHistory).not.toHaveBeenCalled();
-  });
-
-  it("retries failed local restoration without enabling an unavailable provider scan", async () => {
-    await seedSavedReceipts([makeReceipt(1, "Recovered purchase")]);
-    gmailView.status.receipt_sync_available = false;
-    vi.spyOn(MailReceiptResourceService, "hydrate").mockRejectedValueOnce(new Error("synthetic local read failure"));
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Recovered purchase")).toBeVisible();
-    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByText("Opening saved receipts…")).toBeNull());
-  });
-
-  it("shows compact recent receipts below the returning toolbar", async () => {
-    window.localStorage.removeItem(
-      "hushh.gmail.receipts.onboarding.v1:user-123",
-    );
-    vi.mocked(GmailReceiptsService.listReceipts).mockResolvedValue({
-      items: [
-        { ...makeReceipt(1, "Myntra"), order_id: "MYNTRA-1" },
-        { ...makeReceipt(2, "Myntra"), order_id: "MYNTRA-2" },
-        {
-          ...makeReceipt(3, "Myntra"),
-          order_id: "MYNTRA-3",
-          amount: null,
-        },
-      ],
-      page: 1,
-      per_page: 20,
-      total: 3,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    const hero = await screen.findByTestId("receipt-sync-toolbar");
-    expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
-    const recent = await screen.findByTestId("recent-receipts");
-    expect(
-      hero.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    // The page header names the list; the list has no heading of its own.
-    const labelId = recent.getAttribute("aria-labelledby");
-    expect(labelId).toBeTruthy();
-    const title = document.getElementById(labelId as string);
-    expect(title).toHaveTextContent("Receipts");
-    expect(title?.tagName).toBe("H2");
-    expect(
-      title && recent.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_PRECEDING,
-    ).toBeTruthy();
-    expect(await within(recent).findAllByText("Myntra")).toHaveLength(3);
-    expect(within(recent).getByText("—")).toBeVisible();
-    expect(recent.querySelectorAll('[data-logo-kind="fallback"]')).toHaveLength(
-      3,
-    );
-    expect(within(recent).queryByText(/MYNTRA-/)).toBeNull();
-  });
-
   it("removes the redundant Gmail eyebrow", () => {
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
     expect(screen.queryByText(/one \/ mail/i)).toBeNull();
   });
 
-  it("keeps legacy summary cards and previews off the landing and saves finished sync trends once", async () => {
-    vi.mocked(GmailReceiptsService.listReceipts).mockResolvedValue({
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/shopping summary/i)).toBeNull();
-    expect(screen.queryByText(/receipt sync is moving/i)).toBeNull();
-    expect(GmailReceiptMemoryService.preview).not.toHaveBeenCalled();
-    // The owner started this sync, so its finished list is saved once to private
-    // memory (default on) through the save routine, and the page writes nothing itself.
-    await waitFor(() => {
-      expect(
-        mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory,
-      ).toHaveBeenCalledOnce();
-    });
-    const saved =
-      mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory.mock.calls[0][0];
-    expect(saved.userId).toBe("user-123");
-    expect(saved.receipts).toHaveLength(0);
-    expect(saved).toMatchObject({ ownerGeneration: 0, snapshotRevision: 1 });
-    expect(mocks.pkmWriteCoordinator.savePreparedDomain).not.toHaveBeenCalled();
-    // The owner is never asked to save: there is no control for it.
-    expect(screen.queryByRole("button", { name: /private memory/i })).toBeNull();
-  });
-
-  it("holds sealed receipts behind vault unlock when the vault is locked", async () => {
-    primeCachedGmailReceipts({
-      userId: "user-123",
-      accountKey: "akshat@example.com",
-      response: {
-        items: [makeReceipt(1, "Myntra")],
-        page: 1,
-        per_page: 20,
-        total: 1,
-        has_more: false,
+  it("keeps background sync out of the Overview", async () => {
+  mocks.useGmailConnectorStatus.mockReturnValue(
+    makeGmailView({
+      syncRun: {
+        run_id: "background-scan",
+        user_id: "user-123",
+        trigger_source: "manual",
+        status: "running",
+        listed_count: 10,
+        filtered_count: 5,
+        synced_count: 3,
+        extracted_count: 1,
+        duplicates_dropped: 0,
+        extraction_success_rate: 1,
       },
-    });
-    mocks.useVault.mockReturnValue({
-      vaultKey: null,
-      vaultOwnerToken: null,
-      isVaultUnlocked: false,
-    });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    expect(
-      await screen.findByText(
-        "Set up or open your private vault to view synced receipts.",
-      ),
-    ).toBeTruthy();
-    expect(vi.mocked(GmailReceiptsService.listReceipts)).not.toHaveBeenCalled();
-    expect(vi.mocked(GmailReceiptMemoryService.preview)).not.toHaveBeenCalled();
-    expect(screen.queryByText("Myntra")).toBeNull();
-  });
-
-  it("continues after a matched page and keeps older receipts appended", async () => {
-    vi.mocked(GmailReceiptsService.listReceipts).mockImplementation(
-      async ({ page }) => {
-        if (page === 1) {
-          return {
-            items: [makeReceipt(1, "Myntra")],
-            page: 1,
-            per_page: 20,
-            total: 2,
-            has_more: true,
-            next_cursor: "synthetic-page-two",
-            coverage: makeLiveCoverage(1),
-          };
-        }
-
-        return {
-          items: [makeReceipt(2, "Amazon")],
-          page: 2,
-          per_page: 20,
-          total: 2,
-          has_more: false,
-          coverage: makeLiveCoverage(2),
-        };
+      presentation: {
+        ...buildGmailView().presentation,
+        state: "syncing",
+        badgeLabel: "Syncing",
+        description: "Fetching recent purchases.",
       },
-    );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-    expect(
-      vi.mocked(GmailReceiptsService.listReceipts),
-    ).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        idToken: "token-abc",
-        vaultOwnerToken: "vault-owner-token-123",
-      }),
-    );
-
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-
-    await waitFor(() => {
-      expect(
-        vi.mocked(GmailReceiptsService.listReceipts),
-      ).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  it("continues a bounded scan when the first candidate page has no receipts", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockResolvedValueOnce({
-        items: [],
-        page: 1,
-        per_page: 6,
-        total: 0,
-        has_more: true,
-        next_cursor: "synthetic-page-two",
-        coverage: makeLiveCoverage(1),
-      })
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 2,
-        per_page: 6,
-        total: 1,
-        has_more: false,
-        coverage: makeLiveCoverage(2),
-      });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    await waitFor(() => {
-      expect(GmailReceiptsService.scanReceipts).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({ page: 2, cursor: "synthetic-page-two" }),
-      );
-    });
-    expect(
-      screen.queryByRole("button", { name: "Check older Mail" }),
-    ).toBeNull();
-  });
-
-  it("retries the exact failed page after earlier pages matched nothing", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockResolvedValueOnce({
-        items: [],
-        page: 1,
-        per_page: 6,
-        total: 0,
-        has_more: true,
-        next_cursor: "synthetic-page-two",
-        coverage: makeLiveCoverage(1),
-      })
-      .mockRejectedValueOnce(new Error("older receipt page unavailable"))
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 2,
-        per_page: 6,
-        total: 1,
-        has_more: false,
-        coverage: makeLiveCoverage(2),
-      });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText("Mail couldn’t update. Saved receipts were kept."),
-    ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({ page: 2 }),
-    );
-  });
-
-  it("asks to reconnect Mail instead of offering Try again when Mail rejected the saved login", async () => {
-    // UAT 2026-10-09: Google answered invalid_grant, so every later scan was
-    // refused. "Try again" could never succeed and was offered forever.
-    const view = makeGmailView();
-    view.refreshStatus.mockResolvedValue(view.status);
-    mocks.useGmailConnectorStatus.mockReturnValue(view);
-    vi.mocked(GmailReceiptsService.scanReceipts).mockRejectedValue(
-      new GmailReceiptRequestError(
-        "Reconnect Gmail before loading receipts.",
-        401,
-        "GMAIL_REAUTH_REQUIRED",
-      ),
-    );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText(
-        "Mail needs to be reconnected before it can sync your receipts.",
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(screen.queryByText("Couldn’t finish scanning your receipts.")).toBeNull();
-    // Read once, never retried; the real connection state is re-read.
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1);
-    expect(view.refreshStatus).toHaveBeenCalledWith({ force: true });
-  });
-
-  it("recovers one rejected continuation with saved rows still visible", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockResolvedValueOnce({ items: [makeReceipt(1, "Myntra")], page: 1, per_page: 6,
-        total: 1, has_more: true, next_cursor: "rejected-cursor", coverage: makeLiveCoverage(1) })
-      .mockRejectedValueOnce(new GmailReceiptRequestError("Receipt continuation expired. Start a new scan.",
-        409, "GMAIL_RECEIPT_CURSOR_EXPIRED", false))
-      .mockResolvedValueOnce({ items: [makeReceipt(1, "Myntra")], page: 1, per_page: 6,
-        total: 1, has_more: false, coverage: makeLiveCoverage(1) });
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(3));
-    expect(vi.mocked(GmailReceiptsService.scanReceipts).mock.calls[2][0]).toMatchObject({ page: 1 });
-    expect(vi.mocked(GmailReceiptsService.scanReceipts).mock.calls[2][0].cursor).toBeNull();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Scanning" })).toBeNull());
-  });
-
-  it("stops an empty scan at the fifty-page receipt bound", async () => {
-    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementation(
-      async ({ page }) => ({
-        items: [],
-        page: page ?? 1,
-        per_page: 6,
-        total: 0,
-        has_more: (page ?? 1) < 50,
-        next_cursor: (page ?? 1) < 50 ? `synthetic-page-${(page ?? 1) + 1}` : null,
-        coverage: makeLiveCoverage(page ?? 1, {
-          max_pages: 50,
-          reached_limit: (page ?? 1) === 50,
-        }),
-      }),
-    );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText(
-        /Some Mail remains unchecked/i,
-      ),
-    ).toBeVisible();
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(50);
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 50 }),
-    );
-    expect(
-      screen.queryByRole("button", { name: "Check older Mail" }),
-    ).toBeNull();
-  });
-
-  it("keeps visible rows and retries the failed pagination page", async () => {
-    vi.mocked(GmailReceiptsService.listReceipts)
-      .mockResolvedValueOnce({
-        items: [makeReceipt(1, "Myntra")],
-        page: 1,
-        per_page: 20,
-        total: 2,
-        has_more: true,
-        next_cursor: "synthetic-page-two",
-        coverage: makeLiveCoverage(1),
-      })
-      .mockRejectedValueOnce(new Error("older page unavailable"))
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 2,
-        per_page: 20,
-        total: 2,
-        has_more: false,
-        coverage: makeLiveCoverage(2),
-      });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-
-    expect(
-      await screen.findByText("Mail couldn’t update. Saved receipts were kept."),
-    ).toBeVisible();
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-
-    expect(screen.queryByText("older page unavailable")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(
-      vi.mocked(GmailReceiptsService.listReceipts),
-    ).toHaveBeenNthCalledWith(3, expect.objectContaining({ page: 2 }));
-  });
-
-  it("renders synced receipts on tab revisits and remounts without rescanning", async () => {
-    vi.mocked(GmailReceiptsService.listReceipts).mockResolvedValue({
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-
-    const firstRender = render(
-      <ProfileReceiptsPage initialWorkspace="receipts" />,
-    );
-    await startReceiptSync();
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-
-    await waitFor(() => expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "false"));
-    for (let visit = 0; visit < 2; visit += 1) {
-      fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-      fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
-      expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-    }
-
-    firstRender.unmount();
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    expect(screen.getAllByText("Myntra").length).toBeGreaterThan(0);
-    expect(screen.queryByLabelText("Loading receipts")).toBeNull();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(
-      vi.mocked(GmailReceiptsService.listReceipts),
-    ).toHaveBeenCalledTimes(1);
-  });
-
-  it("renders a cached list without scanning, legacy previews or another memory save", async () => {
-    const cachedResponse = {
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    };
-    await seedSavedReceipts(cachedResponse.items);
-    vi.mocked(GmailReceiptsService.listReceipts).mockResolvedValue(
-      cachedResponse,
-    );
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-    expect(GmailReceiptMemoryService.preview).not.toHaveBeenCalled();
-    expect(mocks.receiptMemorySave.saveReceiptCanonicalIndexToMemory).not.toHaveBeenCalled();
-    expect(GmailReceiptsService.listReceipts).not.toHaveBeenCalled();
-  });
-
-  it("shows a cached empty result without rescanning", async () => {
-    await seedSavedReceipts([]);
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    await screen.findByText(/No saved receipts yet/i);
-    expect(GmailReceiptsService.listReceipts).not.toHaveBeenCalled();
-  });
-
-  it("never renders retired device or legacy rows from the cache", async () => {
-    primeCachedGmailReceipts({
-      userId: "user-123",
-      accountKey: "akshat@example.com",
-      fetchedAt: 1,
-      response: {
-        items: [
-          {
-            ...makeReceipt(1, "Myntra"),
-            source_kind: "gmail_device",
-          },
-          {
-            ...makeReceipt(2, "Amazon"),
-            source_kind: "legacy_read_only",
-          },
-        ],
-        page: 1,
-        per_page: 20,
-        total: 2,
-        has_more: false,
-      },
-    });
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    await startReceiptSync();
-    expect(screen.queryByText("Myntra")).toBeNull();
-    expect(screen.queryByText("Amazon")).toBeNull();
-    expect(GmailReceiptsService.listReceipts).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not publish an in-flight receipt response after the vault locks", async () => {
-    let resolveReceipts:
-      | ((value: {
-          items: ReturnType<typeof makeReceipt>[];
-          page: number;
-          per_page: number;
-          total: number;
-          has_more: boolean;
-        }) => void)
-      | null = null;
-    vi.mocked(GmailReceiptsService.listReceipts).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveReceipts = resolve;
-      }),
-    );
-
-    const rendered = render(
-      <ProfileReceiptsPage initialWorkspace="receipts" />,
-    );
-    await startReceiptSync();
-    await waitFor(() =>
-      expect(GmailReceiptsService.listReceipts).toHaveBeenCalledTimes(1),
-    );
-
-    mocks.useVault.mockReturnValue({
-      vaultKey: null,
-      vaultOwnerToken: null,
-      isVaultUnlocked: false,
-    });
-    rendered.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    resolveReceipts?.({
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-
-    await screen.findByText(
-      /Set up or open your private vault to view synced receipts/i,
-    );
-    await waitFor(() => expect(screen.queryByText("Myntra")).toBeNull());
-  });
-
-  it("retires the scan lease when vault authority rotates without locking", async () => {
-    let finishOld!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    let finishCurrent!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    const pendingOld = new Promise<Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>>((resolve) => { finishOld = resolve; });
-    const pendingCurrent = new Promise<Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>>((resolve) => { finishCurrent = resolve; });
-    vi.mocked(GmailReceiptsService.scanReceipts)
-      .mockImplementationOnce(() => pendingOld)
-      .mockImplementationOnce(() => pendingCurrent);
-    const rendered = render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(1));
-    const oldSignal = vi.mocked(GmailReceiptsService.scanReceipts).mock.calls[0][0].signal;
-    mocks.useVault.mockReturnValue({ vaultKey: "12".repeat(32), vaultOwnerToken: "rotated-owner-token", isVaultUnlocked: true });
-    rendered.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    expect(oldSignal?.aborted).toBe(true);
-    await startReceiptSync();
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(2));
-    expect(GmailReceiptsService.scanReceipts).toHaveBeenLastCalledWith(expect.objectContaining({ vaultOwnerToken: "rotated-owner-token" }));
-    await act(async () => {
-      finishOld({ items: [makeReceipt(1, "Retired Shop")], page: 1, per_page: 6,
-        total: 1, has_more: false, coverage: makeLiveCoverage(1) });
-      await pendingOld;
-    });
-    expect(screen.queryByText("Retired Shop")).toBeNull();
-    expect(getCachedGmailReceipts("user-123", "akshat@example.com")).toBeNull();
-    expect(screen.queryByText("Receipts updated.")).toBeNull();
-    expect(mocks.toast.success).not.toHaveBeenCalled();
-    expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "true");
-    await act(async () => {
-      finishCurrent({ items: [makeReceipt(2, "Current Shop")], page: 1, per_page: 6,
-        total: 1, has_more: false, coverage: makeLiveCoverage(1) });
-      await pendingCurrent;
-    });
-    expect((await screen.findAllByText("Current Shop")).length).toBeGreaterThan(0);
-    await waitFor(async () => expect((await loadReceiptSnapshot(testStoreSession, "akshat@example.com"))?.value.rows[0]?.merchant).toBe("Current Shop"));
-  });
-
-  it("does not publish an in-flight response under a replacement Mail account", async () => {
-    let resolveOldAccount:
-      | ((value: {
-          items: ReturnType<typeof makeReceipt>[];
-          page: number;
-          per_page: number;
-          total: number;
-          has_more: boolean;
-        }) => void)
-      | null = null;
-    vi.mocked(GmailReceiptsService.listReceipts)
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveOldAccount = resolve;
-        }),
-      )
-      .mockResolvedValueOnce({
-        items: [makeReceipt(2, "Amazon")],
-        page: 1,
-        per_page: 20,
-        total: 1,
-        has_more: false,
-        coverage: makeLiveCoverage(1),
-      });
-
-    const rendered = render(
-      <ProfileReceiptsPage initialWorkspace="receipts" />,
-    );
-    await startReceiptSync();
-    await waitFor(() =>
-      expect(GmailReceiptsService.listReceipts).toHaveBeenCalledTimes(1),
-    );
-
-    gmailView = makeGmailView({
-      status: {
-        ...buildGmailView().status,
-        google_email: "replacement@example.com",
-      },
-    });
-    mocks.useGmailConnectorStatus.mockReturnValue(gmailView);
-    rendered.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-
-    resolveOldAccount?.({
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "false"),
-    );
-    expect(screen.queryByText("Myntra")).toBeNull();
-    // The replacement account is read only when its owner starts a sync.
-    expect(GmailReceiptsService.listReceipts).toHaveBeenCalledTimes(1);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Amazon")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("Myntra")).toBeNull();
-  });
-
-  it("keeps a failed request distinct from a confirmed empty list", async () => {
-    vi.mocked(GmailReceiptsService.listReceipts).mockRejectedValue(
-      new Error("Receipt service unavailable"),
-    );
-
-    const { container } = render(
-      <ProfileReceiptsPage initialWorkspace="receipts" />,
-    );
-    await startReceiptSync();
-
-    expect(
-      await screen.findByText("Couldn’t finish scanning your receipts."),
-    ).toBeVisible();
-    expect(
-      screen.queryByText(/No receipts are available for this account/i),
-    ).toBeNull();
-    expect(
-      container.querySelector('[data-native-data-state="error"]'),
-    ).not.toBeNull();
-    expect(
-      container.querySelector(
-        '[data-native-error-code="gmail_receipts_load_failed"]',
-      ),
-    ).not.toBeNull();
-  });
-
-  it.each(["overview", "receipts"] as const)(
-    "keeps background sync informational in %s",
-    async (workspace) => {
-      mocks.useGmailConnectorStatus.mockReturnValue(
-        makeGmailView({
-          syncRun: {
-            run_id: "background-scan",
-            user_id: "user-123",
-            trigger_source: "manual",
-            status: "running",
-            listed_count: 10,
-            filtered_count: 5,
-            synced_count: 3,
-            extracted_count: 1,
-            duplicates_dropped: 0,
-            extraction_success_rate: 1,
-          },
-          presentation: {
-            ...buildGmailView().presentation,
-            state: "syncing",
-            badgeLabel: "Syncing",
-            description: "Fetching recent purchases.",
-          },
-        }),
-      );
-      render(<ProfileReceiptsPage initialWorkspace={workspace} />);
-      if (workspace === "overview") {
-        expect(screen.queryByRole("status", { name: "Fetching receipts" })).not.toBeInTheDocument();
-        expect(
-          within(
-            screen.getByRole("tabpanel", { name: "Overview" }),
-          ).queryByRole("progressbar", { hidden: true }),
-        ).not.toBeInTheDocument();
-        expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
-      } else {
-        expect(
-          screen.queryByRole("progressbar", { name: "Receipt sync progress" }),
-        ).not.toBeInTheDocument();
-        await waitFor(() =>
-          expect(screen.getByTestId("receipt-sync-toolbar")).toHaveAttribute("aria-busy", "false"),
-        );
-        expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
-      }
-      expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
-    },
+    }),
   );
+  render(<ProfileReceiptsPage />);
+    expect(screen.queryByRole("status", { name: "Fetching receipts" })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("tabpanel", { name: "Overview" })).queryByRole("progressbar", { hidden: true }),
+    ).not.toBeInTheDocument();
+    expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
+    expect(GmailReceiptsService.scanReceipts).not.toHaveBeenCalled();
+  });
 
   it("keeps the Mail overview usable after a connected sync failure", async () => {
     const connected = buildGmailView();
@@ -1839,61 +868,6 @@ describe("ProfileReceiptsPage", () => {
     expect(mocks.gmailReceiptsService.syncNow).not.toHaveBeenCalled();
   });
 
-  it("does not treat retired device-run metrics as live scan progress", async () => {
-    mocks.useGmailConnectorStatus.mockReturnValue(
-      makeGmailView({
-        syncRun: {
-          run_id: "device-mail-active",
-          user_id: "user-123",
-          trigger_source: "device_mail",
-          status: "running",
-          listed_count: 10,
-          filtered_count: 5,
-          synced_count: 3,
-          extracted_count: 1,
-          duplicates_dropped: 0,
-          extraction_success_rate: 1,
-        },
-        presentation: {
-          state: "connected_backfill_running",
-          badgeLabel: "Syncing",
-          description: "We’re fetching your recent purchases.",
-          latestSyncText: "Sync in progress.",
-          latestSyncBadge: null,
-          isConnected: true,
-        },
-        status: {
-          ...buildGmailView().status,
-          last_sync_status: "running",
-        },
-      }),
-    );
-    vi.mocked(GmailReceiptsService.listReceipts).mockResolvedValue({
-      items: [makeReceipt(1, "Myntra")],
-      page: 1,
-      per_page: 20,
-      total: 1,
-      has_more: false,
-      coverage: makeLiveCoverage(1),
-    });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Myntra")).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/10 mail messages checked/i)).toBeNull();
-    expect(await screen.findByTestId("receipt-sync-toolbar")).toBeVisible();
-    expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
-    expect(screen.getByTestId("recent-receipts")).toBeVisible();
-
-    await waitFor(() => {
-      expect(
-        vi.mocked(GmailReceiptsService.listReceipts),
-      ).toHaveBeenCalledTimes(1);
-    });
-    expect(vi.mocked(GmailReceiptMemoryService.preview)).not.toHaveBeenCalled();
-  });
-
   it("shows the loading summary while Gmail status is still loading", async () => {
     mocks.useGmailConnectorStatus.mockReturnValue({
       ...buildGmailView(),
@@ -1911,7 +885,7 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
 
-    for (const name of ["Receipts", "Follow-ups", "Overview"]) {
+    for (const name of ["Follow-ups", "Overview"]) {
       const tab = screen.getByRole("tab", { name, exact: true });
       expect(tab).toBeEnabled();
       fireEvent.click(tab);
@@ -2003,8 +977,8 @@ describe("ProfileReceiptsPage", () => {
       screen.getByRole("heading", { name: /gmail not connected/i }),
     ).toBeTruthy();
     expect(
-      within(screen.getByRole("tabpanel", { name: "Receipts" })).getByText(
-        /syncs receipts into a private shopping summary/i,
+      within(screen.getByRole("tabpanel", { name: "Overview" })).getByText(
+        /shows what needs you/i,
       ),
     ).toBeTruthy();
     expect(screen.queryByText("0 receipts")).toBeNull();
@@ -2230,12 +1204,11 @@ describe("ProfileReceiptsPage", () => {
 
     render(<ProfileReceiptsPage />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
     expect(
       await screen.findByRole("button", { name: /connect gmail/i }),
     ).toBeVisible();
 
-    // Follow-ups uses the same connection recovery as the other Mail tabs.
+    // Follow-ups uses the same connection recovery as the Overview.
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
     expect(
       screen.getByRole("button", { name: /^connect gmail$/i }),
@@ -2394,8 +1367,9 @@ describe("ProfileReceiptsPage", () => {
     );
     firstMount.unmount();
 
+    // An old link to Receipts opens the Overview.
     const feedMount = render(<ProfileReceiptsPage forceWorkspace="receipts" />);
-    expect(screen.getByRole("tab", { name: "Receipts" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -2750,7 +1724,6 @@ describe("ProfileReceiptsPage", () => {
     expect(
       screen.queryByRole("button", { name: /skip mail setup/i }),
     ).toBeNull();
-    expect(screen.getByTestId("recent-receipts")).toBeVisible();
   });
 
   it("hands One an explicit Compose intent for the reviewed draft card, not a prompt", () => {
@@ -2920,102 +1893,5 @@ describe("ProfileReceiptsPage", () => {
     await act(async () => reject(Object.assign(new Error("controlled disconnect error"), { name: result === "timeout" ? "TimeoutError" : "Error" })));
     if (result === "failed") expect(attempt.settled).toHaveBeenCalledExactlyOnceWith("failed");
     else expect(attempt.settled).not.toHaveBeenCalled();
-  });
-
-  it.each(["returned", "failed", "timeout", "partial", "retired-owner"])("PLG records only an explicit receipt retry and its actual result: %s", async (result) => {
-    vi.mocked(GmailReceiptsService.scanReceipts).mockRejectedValueOnce(new Error("controlled initial scan failure"));
-    const rendered = render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    const retry = await screen.findByRole("button", { name: "Try again" });
-    expect(activityAttempts).toEqual([]);
-    let finish!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    let fail!: (error: Error) => void;
-    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
-    fireEvent.click(retry);
-    fireEvent.click(retry);
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(2));
-    expect(activityAttempts).toHaveLength(1);
-    const attempt = activityAttempts[0];
-    expect(attempt).toMatchObject({ actionId: "profile.gmail.sync_now", ownerId: "user-123" });
-    expect(attempt.started).toHaveBeenCalledOnce();
-    expect(attempt.settled).not.toHaveBeenCalled();
-    if (result === "retired-owner") {
-      mocks.useAuth.mockReturnValue({ user: null, userId: null, loading: false });
-      publishValidatedAuthSessionOwner(null);
-      rendered.rerender(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    }
-    await act(async () => {
-      if (["returned", "partial", "retired-owner"].includes(result)) finish({ items: [], page: 1, per_page: 20, total: 0, has_more: false, coverage: { ...makeLiveCoverage(1), reached_limit: result === "partial" } });
-      else fail(Object.assign(new Error("controlled retry failure"), { name: result === "timeout" ? "TimeoutError" : "Error" }));
-    });
-    await waitFor(() => expect(MailReceiptResourceService.peek("user-123", "akshat@example.com").refreshing).toBe(false));
-    if (result === "returned" || result === "failed") await waitFor(() => expect(attempt.settled).toHaveBeenCalledExactlyOnceWith(result));
-    else expect(attempt.settled).not.toHaveBeenCalled();
-  });
-
-  it("keeps receipt fetching behind the receipt tab without an overview sync card", async () => {
-    render(<ProfileReceiptsPage />);
-    expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
-    expect(GmailReceiptsService.listReceipts).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
-    await startReceiptSync();
-    expect(GmailReceiptsService.listReceipts).toHaveBeenCalledTimes(1);
-    await screen.findByText(/No saved receipts yet/i);
-    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-    expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
-  });
-
-  it("deletes the Gmail receipt cache when disconnecting", async () => {
-    let finishOlder!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
-    const pendingOlder = new Promise<Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>>((resolve) => { finishOlder = resolve; });
-    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(async () => ({
-      items: [makeReceipt(1, "Stored Shop")], page: 1, per_page: 6, total: 2, has_more: true,
-      next_cursor: "page-two", coverage: makeLiveCoverage(1),
-    })).mockImplementationOnce(() => pendingOlder);
-    gmailView.disconnectGmail.mockImplementation(async () => {
-      clearCachedGmailReceipts("user-123");
-      return {
-      configured: true,
-      connected: false,
-      status: "disconnected",
-      scope_csv: "gmail.readonly",
-      last_sync_status: "completed",
-      auto_sync_enabled: false,
-      revoked: true,
-      latest_run: null,
-      google_email: "akshat@example.com",
-      };
-    });
-
-    render(<ProfileReceiptsPage initialWorkspace="receipts" />);
-    await startReceiptSync();
-
-    expect((await screen.findAllByText("Stored Shop")).length).toBeGreaterThan(
-      0,
-    );
-    await waitFor(() => expect(GmailReceiptsService.scanReceipts).toHaveBeenCalledTimes(2));
-    expect((await loadReceiptSnapshot(testStoreSession, "akshat@example.com"))?.value.rows).toHaveLength(1);
-    // Disconnect is available through Manage mailboxes, which names the mailbox before anything is deleted.
-    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-    expect(within(await openDisconnectConfirmation()).getByText(/^Disconnect \S+@\S+\?$/)).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId("mail-disconnect-confirm-action"));
-
-    await waitFor(() => {
-      expect(gmailView.disconnectGmail).toHaveBeenCalledTimes(1);
-    });
-    expect(mocks.toast.promise).toHaveBeenCalledWith(expect.any(Promise), expect.objectContaining({ loading: "Disconnecting Gmail..." }));
-    // Whether saved receipts remain is read after the disconnect stopped every receipt sync.
-    const [disconnected, toastOptions] = mocks.toast.promise.mock.calls.at(-1)!;
-    expect(toastOptions.success(await disconnected)).toBe("Gmail disconnected. Saved receipts stay; reconnect to open the originals.");
-    await waitFor(() => {
-      expect(screen.queryByText("Stored Shop")).toBeNull();
-    });
-    await act(async () => { finishOlder({ items: [makeReceipt(2, "Late Shop")], page: 2, per_page: 6, total: 2, has_more: false, coverage: makeLiveCoverage(2) }); await pendingOlder; });
-    expect(getCachedGmailReceipts("user-123", "akshat@example.com")).toBeNull();
-    expect(screen.queryByText("Late Shop")).toBeNull();
-    expect(activityAttempts).toHaveLength(1);
-    expect(activityAttempts[0]).toMatchObject({ actionId: "profile.gmail.disconnect", ownerId: "user-123" });
-    expect(activityAttempts[0].started).toHaveBeenCalledOnce();
-    expect(activityAttempts[0].settled).toHaveBeenCalledExactlyOnceWith("returned");
   });
 });

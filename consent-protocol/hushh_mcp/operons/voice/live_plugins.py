@@ -17,7 +17,16 @@ from typing import Any
 
 from google.adk.plugins.base_plugin import BasePlugin
 
-from hushh_mcp.one_adk.external_read_boundary import _OWNER_AVAILABILITY_READ_TOOLS, READ_TOOLS
+from hushh_mcp.one_adk.external_read_boundary import (
+    _OWNER_AVAILABILITY_READ_TOOLS,
+    _SAFE_ACTION_READ_TOOL_NAMES,
+    _SAFE_FINANCE_CARD_VIEW_TOOLS,
+    _SAFE_FINANCE_MARKET_READ_TOOLS,
+    _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS,
+    READ_TOOLS,
+)
+from hushh_mcp.one_adk.pod_chat_transport import step_finished, step_started
+from hushh_mcp.one_adk.tool_retry_plugin import _SAFE_READ_ONLY_RETRY_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +76,42 @@ _SAFE_POST_READ_TOOLS = frozenset(
 )
 
 
+_CHANGES_NOTHING = (
+    frozenset(READ_TOOLS)
+    | _SAFE_POST_READ_TOOLS
+    | _SAFE_READ_ONLY_RETRY_TOOLS
+    | _SAFE_ACTION_READ_TOOL_NAMES
+    | _SAFE_FINANCE_CARD_VIEW_TOOLS
+    | _SAFE_FINANCE_MARKET_READ_TOOLS
+    | _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS
+    | {
+        "load_memory",
+        "load_skill_resource",
+        "suggest_follow_ups",
+        "react_to_message",
+        "finance",
+        "investor",
+        "get_my_location",
+        "load_tools",
+    }
+) - {"wait_for_browser_task"}  # The browser keeps acting while One waits.
+
+
 def _tool_name(tool: Any) -> str:
     return str(getattr(tool, "name", "") or "").strip()
 
 
+def _can_change_something(tool: Any) -> bool:
+    """True unless the tool is known to only read. A delegate can do either."""
+    name = _tool_name(tool)
+    return name not in _CHANGES_NOTHING or name.startswith("ask_")
+
+
 class LiveConsentBoundaryPlugin(BasePlugin):
-    """Recheck owner consent and pod binding before every tool call in a private pod."""
+    """Recheck owner consent and pod binding before each tool of this runner and its AgentTools.
+
+    A helper with its own runner is covered by ``RevokedDevicePlugin`` instead.
+    """
 
     def __init__(self, require_access: Callable[[], Awaitable[None]]) -> None:
         super().__init__(name="private_live_access")
@@ -81,12 +120,26 @@ class LiveConsentBoundaryPlugin(BasePlugin):
     async def before_tool_callback(
         self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any
     ) -> dict[str, str] | None:
-        del tool, tool_args, tool_context
+        del tool_args
         try:
             await self._require_access()
         except Exception:  # noqa: BLE001 - fail closed without exposing credentials
             return {"error": "private_voice_access_unavailable"}
+        if _can_change_something(tool):
+            step_started(str(getattr(tool_context, "function_call_id", "")))
         return None
+
+    async def after_tool_callback(
+        self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any, result: dict[str, Any]
+    ) -> None:
+        del tool, tool_args, result
+        step_finished(str(getattr(tool_context, "function_call_id", "")))
+
+    async def on_tool_error_callback(
+        self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any, error: Exception
+    ) -> None:
+        del tool, tool_args, error
+        step_finished(str(getattr(tool_context, "function_call_id", "")))
 
 
 class LiveCaMeLTaintPlugin(BasePlugin):

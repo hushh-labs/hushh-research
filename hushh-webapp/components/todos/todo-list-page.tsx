@@ -72,15 +72,9 @@ import { TodoScheduledRunDetail, TodoTaskDetail } from "./todo-task-detail";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
-import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import {
-  getCachedGmailReceipts,
-  cachedGmailReceiptDisplayItems,
-} from "@/lib/profile/gmail-receipts-cache";
 
 import {
   TodoRows,
-  extractDueReceipts,
   localDateKey,
   taskSort,
 } from "./todo-list-presentation";
@@ -88,13 +82,9 @@ import {
 export {
   TodoRow,
   TodoRows,
-  DueReceiptRow,
-  DueReceiptsSection,
-  extractDueReceipts,
   groupByDate,
   taskSort,
 } from "./todo-list-presentation";
-export type { DueReceiptItem } from "./todo-list-presentation";
 
 function AddItemButton({
   disabled,
@@ -333,20 +323,6 @@ function OwnerTodoListPage({
     userId, vaultOwnerToken, idTokenProvider: user ? idTokenProvider : null, enabled: writeReady && choicesLoaded && !goalScoped, tasks, selectedCapabilities: selected,
   });
   const { pending, agentFeed, retryKyc, calendar, upcoming, agentLoadError, agentLoading, calendarReadLoading, calendarReadError, emailReadError, emailReadLoading } = liveTasks;
-  const gmail = useGmailConnectorStatus({
-    userId: writeReady && !goalScoped && selected.includes("gmail") ? userId : null,
-    idTokenProvider: user && selected.includes("gmail") ? idTokenProvider : null,
-  });
-  const receiptAccountKey =
-    gmail.status?.google_sub || gmail.status?.google_email || null;
-  const cachedReceipts = useMemo(() => {
-    if (!writeReady || !selected.includes("gmail") || !receiptAccountKey) return null;
-    return getCachedGmailReceipts(userId, receiptAccountKey);
-  }, [receiptAccountKey, userId, writeReady, selected]);
-  const dueReceipts = useMemo(() => {
-    if (goalScoped || query.trim() || !cachedReceipts) return [];
-    return extractDueReceipts(cachedGmailReceiptDisplayItems(cachedReceipts));
-  }, [cachedReceipts, goalScoped, query]);
   const loadItems = useCallback(async () => {
     const revision = ++itemsLoadRevision.current;
     if (!userId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
@@ -652,7 +628,7 @@ function OwnerTodoListPage({
           : writeReady || coldProjectedActive || (schedulesEnabled && hasScheduledRuns)
             ? displayPending.length > 0 ||
               completed.length > 0 ||
-              dueReceipts.length > 0 || hasScheduledRuns
+              hasScheduledRuns
               ? "loaded"
               : "empty-valid"
             : "unavailable-valid",
@@ -791,11 +767,10 @@ function OwnerTodoListPage({
             />
             <HelperText data-profile-role="description">Loading your list…</HelperText>
           </div>
-        ) : displayPending.length > 0 || dueReceipts.length > 0 ? (
+        ) : displayPending.length > 0 ? (
           <TodoRows
             workspaceGroups
             tasks={displayPending}
-            dueReceipts={dueReceipts}
             savingTaskIds={savingTaskIds}
             readOnly={!writeReady}
             onToggle={toggleTask}
@@ -959,7 +934,7 @@ function OwnerTodoListPage({
     loading: writeReady ? (!itemsLoaded || itemsLoading || ((agentLoading || calendarReadLoading || emailReadLoading || liveTasks.sourceLoading) && displayPending.length === 0)) : false,
     title: goalScoped ? activeGoal?.title ?? "Goal tasks" : "Your tasks",
     search: { query, change: setQuery },
-    pending: displayPending, completed, receipts: dueReceipts, busy: creatingTask, savingTaskIds, doneToday, totalToday,
+    pending: displayPending, completed, busy: creatingTask, savingTaskIds, doneToday, totalToday,
     webChildOpen: !!webChild || sourcesOpen || (schedulesEnabled && schedules.open),
     openSchedules: schedulesEnabled ? () => schedules.changeOpen(true) : undefined,
     calendarIncomplete: !goalScoped && upcoming.incomplete,

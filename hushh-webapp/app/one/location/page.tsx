@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
@@ -3592,7 +3593,7 @@ export function OneLocationAgentPageContent({
     );
   }, [mapPreferences]);
   const setMapPresence = useCallback(async (next: boolean) => {
-    if (!vaultOwnerToken) throw new Error("Unlock One to change map visibility.");
+    if (!vaultOwnerToken) throw new Error(vaultUnlockPrompt("to change map visibility."));
     const desired = next ? "foreground_private" : "ghost";
     const preferences = await OneLocationService.updateMapPreferences({ vaultOwnerToken, presenceMode: desired });
     commitMapPreferences(preferences);
@@ -4622,7 +4623,7 @@ export function OneLocationAgentPageContent({
       options: { requireEncryptionKey: boolean },
     ): Promise<OneLocationRecipient[]> => {
       if (!vaultOwnerToken || !auth.userId) {
-        throw new Error("Unlock One and review the audience again.");
+        throw new Error(vaultUnlockPrompt("and review the audience again."));
       }
       const pool = await readAllCommandPeople((page) =>
         OneLocationService.listRecipientsPage({
@@ -5458,7 +5459,7 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         return {
           status: "blocked",
-          summary: "Unlock One before sharing your location.",
+          summary: vaultUnlockPrompt("before sharing your location."),
         };
       }
       if (shareDeliveryAttemptRef.current) {
@@ -7974,7 +7975,7 @@ export function OneLocationAgentPageContent({
     // grant the server still holds (armed by voice on another route, or by
     // another device). Mirrors the Save My Soul screen's own stop.
     const grantIds = mergeSosGrantIds(recorded, activeSosGrantsRef.current.map((grant) => grant.id));
-    if (!vaultOwnerToken || !grantIds.length) throw new Error("Unlock One and review the active SMS first.");
+    if (!vaultOwnerToken || !grantIds.length) throw new Error(vaultUnlockPrompt("and review the active SMS first."));
     if (!owner) throw new Error("Sign in to review the active SMS.");
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
@@ -8851,7 +8852,7 @@ export function OneLocationAgentPageContent({
   );
 
   const handleCreatePublicInvite = useCallback(async (context?: LocalOnboardingActionContext): Promise<LocalOnboardingActionResult> => {
-    if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:"Unlock One to create a public link."};
+    if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:vaultUnlockPrompt("to create a public link.")};
     const owner=auth.userId;
     const current=()=>shareAudienceOwnerUserIdRef.current===owner && !context?.signal?.aborted;
     const binding=context?.preparedBinding as PublicLinkBinding | undefined;
@@ -9313,7 +9314,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircle = useCallback(
     async (circleId: string): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       try {
         return await OneLocationService.getCircle({
           vaultOwnerToken,
@@ -9331,7 +9332,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircleOverview = useCallback(
     async (circleId: string): Promise<OneLocationCircleOverview> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       try {
         return await OneLocationService.getCircleOverview({
           vaultOwnerToken,
@@ -9352,7 +9353,7 @@ export function OneLocationAgentPageContent({
       options: { page: number; limit: number; query?: string },
     ): Promise<OneLocationCircleMemberPage> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before opening a Circle.");
+        throw new Error(vaultUnlockPrompt("before opening a Circle."));
       return OneLocationService.listCircleMembersPage({
         vaultOwnerToken,
         circleId,
@@ -9499,7 +9500,7 @@ export function OneLocationAgentPageContent({
       existingCircleId?: string,
     ): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before creating a Circle.");
+        throw new Error(vaultUnlockPrompt("before creating a Circle."));
       setBusy("namedCircle");
       try {
         const circle = existingCircleId ? await OneLocationService.updateNamedCircle({
@@ -9540,7 +9541,7 @@ export function OneLocationAgentPageContent({
   const handleResolveNamedCircleCode = useCallback(
     async (code: string): Promise<OneLocationCircleInvitePreview> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       setBusy("namedCircle");
       try {
         return await OneLocationService.resolveNamedCircleCode({
@@ -9567,7 +9568,7 @@ export function OneLocationAgentPageContent({
       name: string,
     ): Promise<OneLocationCircleDetail> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle."));
       }
       setBusy("namedCircle");
       try {
@@ -9598,7 +9599,7 @@ export function OneLocationAgentPageContent({
       code: string,
     ): Promise<{ circle: OneLocationCircleDetail; joined: boolean }> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       setBusy("namedCircle");
       try {
         const result = await OneLocationService.joinNamedCircle({
@@ -9634,7 +9635,7 @@ export function OneLocationAgentPageContent({
       rotate = false,
     ): Promise<OneLocationCircleInviteCode> => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       setBusy("namedCircle");
       try {
         const inviteCode = await OneLocationService.createNamedCircleInviteCode(
@@ -9932,7 +9933,7 @@ export function OneLocationAgentPageContent({
   const handleRemoveNamedCircleMember = useCallback(
     async (circleId: string, memberUserId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before changing a Circle.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.removeNamedCircleMember({
@@ -9963,7 +9964,7 @@ export function OneLocationAgentPageContent({
   const handleLoadNamedCircleEligibleConnections = useCallback(
     async (circleId: string): Promise<OneLocationCircleEligibleConnections> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
       try {
         return await OneLocationService.listNamedCircleEligibleConnections({
@@ -9988,7 +9989,7 @@ export function OneLocationAgentPageContent({
       options: { page: number; limit: number; query?: string },
     ): Promise<OneLocationCircleEligibleConnectionsPage> => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
       try {
         return await OneLocationService.listNamedCircleEligibleConnectionsPage({
@@ -10011,7 +10012,7 @@ export function OneLocationAgentPageContent({
   const handleInviteNamedCircleConnections = useCallback(
     async (circleId: string, inviteeUserIds: string[]) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before inviting people.");
+        throw new Error(vaultUnlockPrompt("before inviting people."));
       }
       if (!inviteeUserIds.length) return [];
       setBusy("circleMemberInvite");
@@ -10046,7 +10047,7 @@ export function OneLocationAgentPageContent({
   const handleAcceptNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before joining a Circle.");
+        throw new Error(vaultUnlockPrompt("before joining a Circle."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -10088,7 +10089,7 @@ export function OneLocationAgentPageContent({
   const handleDeclineNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle invitation.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle invitation."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -10128,7 +10129,7 @@ export function OneLocationAgentPageContent({
   const handleCancelNamedCircleMemberInvite = useCallback(
     async (inviteId: string) => {
       if (!vaultOwnerToken) {
-        throw new Error("Unlock One before changing a Circle invitation.");
+        throw new Error(vaultUnlockPrompt("before changing a Circle invitation."));
       }
       setBusy("circleMemberInvite");
       try {
@@ -10158,7 +10159,7 @@ export function OneLocationAgentPageContent({
   const handleLeaveNamedCircle = useCallback(
     async (circleId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before leaving a Circle.");
+        throw new Error(vaultUnlockPrompt("before leaving a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.leaveNamedCircle({
@@ -10186,7 +10187,7 @@ export function OneLocationAgentPageContent({
   const handleDeleteNamedCircle = useCallback(
     async (circleId: string) => {
       if (!vaultOwnerToken)
-        throw new Error("Unlock One before deleting a Circle.");
+        throw new Error(vaultUnlockPrompt("before deleting a Circle."));
       setBusy("namedCircle");
       try {
         await OneLocationService.deleteNamedCircle({
@@ -10276,7 +10277,7 @@ export function OneLocationAgentPageContent({
 
   const handleRevokePublicInvite = useCallback(
     async (invite: OneLocationPublicInvite, context?: LocalOnboardingActionContext): Promise<LocalOnboardingActionResult> => {
-      if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:"Unlock One to revoke the public link."};
+      if (!vaultOwnerToken || !auth.userId) return {status:"blocked",summary:vaultUnlockPrompt("to revoke the public link.")};
       const owner=auth.userId;
       const current=()=>shareAudienceOwnerUserIdRef.current===owner && !context?.signal?.aborted;
       if (!current()) return {status:"blocked",summary:"The command was canceled."};
@@ -11911,7 +11912,7 @@ export function OneLocationAgentPageContent({
       // outright left the person MORE exposed than telling them both halves does.
       if (nearbyCheckInAvailable && !vaultOwnerToken) {
         const message =
-          "Location updates are paused on this device, but I could not check you out of nearby presence -- unlock One and pause again to finish that.";
+          "Location updates are paused on this device, but I could not check you out of nearby presence. Unlock your vault and pause again to finish that.";
         toast.error(message);
         return {
           status: "blocked",
@@ -12004,7 +12005,7 @@ export function OneLocationAgentPageContent({
     await setMapPresence(!enabled);
     return { status: "succeeded", summary: enabled ? "Ghost Mode is on. Existing private shares remain active." : "Ghost Mode is off. Your existing private shares can show you on the map." };
   }, { prepare: async (slots) => {
-    if (!vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to change Ghost Mode." };
+    if (!vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to change Ghost Mode.") };
     if (slots.enabled !== "on" && slots.enabled !== "off") return { status: "blocked", gate: "input", summary: "Should Ghost Mode be on or off?" };
     const current = await OneLocationService.getMapPreferences(vaultOwnerToken);
     return { status: "ready", binding: { owner: auth.userId, enabled: slots.enabled === "on", current: current.presenceMode },
@@ -12040,7 +12041,7 @@ export function OneLocationAgentPageContent({
   );
 
   const prepareCommandAudience = async (kind: "share" | "ask", slots: Record<string, unknown>, choice?: string, selecting = false, resources?: LocalActionResources, continuation?: LocalActionContinuation): Promise<LocalActionPreparation> => {
-    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to choose the audience." };
+    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to choose the audience.") };
     const [pool, freshState] = await Promise.all([
       readAllCommandPeople((page) => OneLocationService.listRecipientsPage({ vaultOwnerToken, page, limit: 100 })),
       kind === "share" && !selecting ? OneLocationService.getState(vaultOwnerToken) : Promise.resolve(null),
@@ -12155,7 +12156,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see who you are connected to while the vault is locked, so I cannot tell whether they are there.",
+            vaultUnlockPrompt("to check whether your connections are there."),
         };
       }
       // A navigation journey can arrive before the full Location workspace
@@ -12587,7 +12588,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before stopping a share.",
+        summary: vaultUnlockPrompt("before stopping a share."),
       };
     }
     const boundGrantId = context?.preparedBinding?.id;
@@ -12646,7 +12647,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before approving a request.",
+        summary: vaultUnlockPrompt("before approving a request."),
       };
     }
     const boundId = context?.preparedBinding?.id;
@@ -12700,7 +12701,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before declining a request.",
+        summary: vaultUnlockPrompt("before declining a request."),
       };
     }
     const boundId = context?.preparedBinding?.id;
@@ -12751,7 +12752,7 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         return {
           status: "blocked" as const,
-          summary: "Unlock One before changing a share's time.",
+          summary: vaultUnlockPrompt("before changing a share's time."),
         };
       }
       const requested = String(slots?.duration_hours ?? "").trim();
@@ -12871,7 +12872,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see who you are connected to while the vault is locked, so I cannot tell whether they are there.",
+            vaultUnlockPrompt("to check whether your connections are there."),
         };
       }
       const stillMissing = unresolved.filter(
@@ -13073,7 +13074,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before sending a request.",
+        summary: vaultUnlockPrompt("before sending a request."),
       };
     }
     // Ask for the length, never assume it -- the same rule
@@ -13177,7 +13178,7 @@ export function OneLocationAgentPageContent({
     if (!vaultOwnerToken) {
       return {
         status: "blocked" as const,
-        summary: "Unlock One before sending an SMS alert.",
+        summary: vaultUnlockPrompt("before sending an SMS alert."),
       };
     }
     // Never invented: an unreadable preference falls back to "open", the
@@ -13202,7 +13203,7 @@ export function OneLocationAgentPageContent({
   });
 
   const prepareEmergencyContact = async (adding: boolean, slots: Record<string, unknown>, choice?: string, resources?: LocalActionResources): Promise<LocalActionPreparation> => {
-    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: "Unlock One to review emergency contacts." };
+    if (!auth.userId || !vaultOwnerToken) return { status: "blocked", gate: "input", summary: vaultUnlockPrompt("to review emergency contacts.") };
     const [members, recipients] = await Promise.all([
       OneLocationService.getSmsContacts(vaultOwnerToken),
       readAllCommandPeople((page) => OneLocationService.listRecipientsPage({ vaultOwnerToken, page, limit: 100 })),
@@ -13353,7 +13354,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot create a circle while the vault is locked.",
+          vaultUnlockPrompt("to create a circle."),
       };
     }
     const spokenKind = String(slots?.kind ?? "")
@@ -13482,7 +13483,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circles while the vault is locked.",
+            vaultUnlockPrompt("to see your circles."),
         };
       }
       const resolvedCircle = resolveVoiceCircle(
@@ -13606,7 +13607,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolvedCircleId = String(slots?.resolvedCircleId ?? "").trim();
@@ -13666,7 +13667,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolved = resolveVoiceCircle(String(slots?.circle ?? "").trim());
@@ -13719,7 +13720,7 @@ export function OneLocationAgentPageContent({
       return {
         status: "blocked" as const,
         summary:
-          "Unlock One first -- I cannot see your circles while the vault is locked.",
+          vaultUnlockPrompt("to see your circles."),
       };
     }
     const resolved = resolveVoiceCircle(String(slots?.circle ?? "").trim());
@@ -13775,7 +13776,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circle invitations while the vault is locked.",
+            vaultUnlockPrompt("to see your circle invitations."),
         };
       }
       const resolved = resolveVoiceCircleInvite(
@@ -13808,7 +13809,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your circle invitations while the vault is locked.",
+            vaultUnlockPrompt("to see your circle invitations."),
         };
       }
       const resolved = resolveVoiceCircleInvite(
@@ -13851,7 +13852,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot save a place while the vault is locked.",
+            vaultUnlockPrompt("to save a place."),
         };
       }
       const normalized = normalizeSpokenName(spokenLabel);
@@ -13915,7 +13916,7 @@ export function OneLocationAgentPageContent({
         return {
           status: "blocked" as const,
           summary:
-            "Unlock One first -- I cannot see your saved places while the vault is locked.",
+            vaultUnlockPrompt("to see your saved places."),
         };
       }
       let saved: SavedLocation[];

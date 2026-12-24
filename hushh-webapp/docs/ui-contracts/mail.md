@@ -32,17 +32,22 @@ scale.
   evidence, moving and dismissal available. In an unlocked foreground session,
   automatic tracking can run without opening Overview. All Mail uses readable
   accounts only. The shared suggestions view never writes Tasks.
-- Receipts shows verified net amounts per currency, a monthly breakdown and
-  evidence-backed insights. All receipts, Recurring and History share a mailbox
-  boundary. An owner can open a supported invoice PDF from its matched receipt.
-  A failed read cannot establish zero spending. An invoice amount alone cannot
-  establish payment.
-- Overview can use the sealed pod summary. Task and receipt values come from
+- Mail has two tabs, Overview and Follow-ups. See [Receipts are shelved](#receipts-are-shelved).
+- Overview can use the sealed pod summary. Task values come from
   their existing owner-scoped snapshots. Empty banner shells preserve layout
   during a cold read. Never infer a completed check from an empty snapshot.
 
-The Chromium layout specs for mail-overview, mail-overview-next, mail-followups,
-mail-review and receipts-workspace exercise this contract with synthetic mail.
+The Chromium layout specs for mail-overview, mail-overview-next, mail-followups
+and mail-review exercise this contract with synthetic mail.
+
+## Receipts are shelved
+
+Mail has no Receipts tab, and opening Mail reads no receipts, because scanning
+them was most of what Mail spent on AI. Unlocking the vault and connecting Gmail
+start no receipt sync either. An old `?workspace=receipts` link opens the
+Overview, and Overview and To-Do show no receipt cards. The receipt screens, the
+server routes and receipts already saved on a device are kept. Every Receipts
+line in this file describes that retained source, not a mounted screen.
 
 ## Visual Context
 
@@ -137,7 +142,7 @@ destination mounts and performs its own read.
 | Disconnected setup | Status card gives source-owned title/detail/helper and **Connect Gmail** or **Reconnect Gmail**; optional **Retry Mail status** rechecks status. Footer **Skip Mail setup** and its explanatory copy are separate from a verified connection. | Status GET/reconcile as selected by caller; Connect starts consent, Retry only rechecks, Skip settles setup without claiming a grant. |
 | Connected setup | Status/header **Sync receipts**, **Syncing receipts…** or **Sync unavailable**, shared **Disconnect** confirmation, footer **Finish Mail setup**. Busy/disabled states retain caller guards. | Existing receipt resource and connector service; Finish verifies readiness then writes setup completion, Disconnect alone calls connector disconnect. |
 | Google popup/native/callback | Waiting, cancellation, blocked popup, timeout, verified/unverified success and failed return keep their exact [OAuth outcome table](#oauth-each-affirmative-negative-and-uncertain-outcome). The return route owns its genuine full-page title and loader; provider/OS captions belong to Google/OS. | Attempt/source/origin/owner correlation, native server code and status verification. Opening a provider window is not completion. |
-| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and **Overview / Follow-ups / Receipts**. A hidden H1 preserves document semantics. Tabs retain swipe/keyboard/inactive-pane behavior. | Shell/tab selection local; connection status comes from shared connector store. |
+| Connected workspace shell | Shared Back + **Mail** breadcrumb/avatar; connected account/email, **Manage**, and **Overview / Follow-ups**. A hidden H1 preserves document semantics. Tabs retain swipe/keyboard/inactive-pane behavior. | Shell/tab selection local; connection status comes from shared connector store. |
 | Manage menu | **Reconnect** opens a deliberate new authorization. **Disconnect** opens **Disconnect Gmail?**; **Keep connected** cancels; confirm disconnect closes reads, aborts scan and calls the service. Escape/outside restores Manage focus; nested confirmation takes focus when selected. | Reconnect OAuth or connector disconnect only after the explicit action. Existing success/failure copy and retained encrypted snapshot distinctions are in [Overview](#overview-and-connection-management). |
 | Overview | **Needs your attention**, **Reminders** and **Recent updates**, in that order, and on a shared connection one **Compose** action. The **Recent mail** list, the **Search mail** field with **Search**, **View more**, and the **Updated {time}** and **Refresh** line were removed from the Overview on purpose (see [Overview simplification](#overview-simplification)). See [Overview and connection management](#overview-and-connection-management). | The brief and its saved findings. Compose/Reply open One's reviewed draft card. Nothing is sent or changed by reading or opening. |
 | KYC intake check/vault | **KYC requests / Getting your KYC workspace ready.** skeleton; locked state **Set up KYC**, vault explanation and **Open private vault**. | Existing intake display read and vault unlock; no disclosed profile in skeleton. |
@@ -229,7 +234,7 @@ are not finite app-owned English copy.
 | Product boundary | Current truth |
 | --- | --- |
 | Mail capability | `gmail`, title **Mail**, specialist `agent_email`, description **Receipt sync and purchase-memory review.**, preview **Receipt & purchase memory**. It requires the private vault. |
-| Three workspace tabs | **Overview**, **Follow-ups**, **Receipts**; values `overview`, `followups`, `receipts`. KYC is not a tab: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
+| Two workspace tabs | **Overview** and **Follow-ups**; values `overview`, `followups`. The old value `receipts` opens the Overview. KYC is not a tab: it is its own screen at `/one/kyc`. There is no current Chat or Nudges tab. |
 | Personal Gmail | Current connection and provider approval are owned by `GmailReceiptsService`; the stored connection is `kai_gmail_connections`. Personal Gmail KYC requests use the person's inbox. |
 | One | The private agent owns conversation. Overview **Compose** and **Reply** hand an explicit Mail intent to One and open its existing reviewed draft card directly. Entering it starts no model turn and sends nothing. |
 | KYC screen | `/one/kyc` (`ROUTES.ONE_KYC`) is the KYC request-and-review screen: the setup tile, the Feed, To-dos, Memory and chat open it. It runs on the one Mail connection and shows the same connect, reconnect and vault states, but none of Mail's tabs, brief or receipts. It has no native presentation of its own; the web screen shows. |
@@ -251,7 +256,7 @@ Sources: [capability registry](../../lib/onboarding/one-capabilities.ts),
 | `/one/setup/gmail` | Setup-scoped introduction and the same connector workspace; finish/skip return through setup authority. This route has no tab rail. |
 | `?workspace=kyc` / `?workspace=followups` / `?workspace=receipts` | Explicit deep link takes precedence over remembered view. Only the tab value belongs in the URL. Sensitive prefills travel in memory. `kyc` is not a Mail tab: the Mail page forwards it, replacing its own history entry, to the KYC screen (`/one/kyc`), so every existing link still lands on the KYC requests and Back does not return to the forwarding link. Memory's older offer link uses it. |
 | Default/invalid query | `gmailDeepLinkWorkspace` accepts only `kyc`, `followups` or `receipts`; otherwise the page uses remembered owner/path workspace, then `overview`. A literal `workspace=overview` is not an explicit force override. |
-| Tab tap/swipe | Shared `SegmentedTabs`/`SwipeViews`, tab-set `gmail-workspace`, accessible name **Gmail workspace**, three tabs in this order: **Overview**, **Follow-ups**, **Receipts**. Changes local selection and owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. No tab-selection API or history entry. |
+| Tab tap/swipe | Shared `SegmentedTabs`/`SwipeViews`, tab-set `gmail-workspace`, accessible name **Gmail workspace**, two tabs in this order: **Overview**, **Follow-ups**. Changes local selection and owner/path-scoped session key `hushh.gmail.workspace.v1:{userId}:{pathname}`. No tab-selection API or history entry. |
 | Inactive pane | Retained pager pane is inert and `aria-hidden`; it cannot publish active voice controls. The KYC requests are not part of any Mail pane; their owner mounts only on the KYC screen. |
 | `/one/email` | **Mail Agent**; skeleton while connection resolves; disconnected **Connect Gmail** routes to `/one/gmail`; connected **Ask One about Mail** opens One. |
 | Compatibility redirects | `/gmail`, `/one/profile/gmail`, `/one/profile/gmail/connection`, `/one/profile/gmail/actions`, and old receipt entries resolve through existing route owners to canonical Mail. Profile connector details remain the connection/recovery owner described in [Connectors](./profile-connectors.md). |
@@ -278,8 +283,8 @@ connected badge, Firebase session or provider scope is not vault authority.
 | --- | --- |
 | Authentication unresolved | **Redirecting to sign in…**; missing user replaces with `/login?redirect={encoded routeKey}`. No protected workspace mounts. |
 | Presence checking | Safe workspace skeleton or **Preparing Mail…**. Existing in-memory owner token immediately admits content; otherwise `VaultService.checkVault(userId)` determines create/unlock. |
-| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Set a lock** / **Unlock One**, description **Continue Mail setup once you're unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
-| Check failed → **Try again** | **We couldn't confirm your lock yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
+| No vault / existing locked vault | Automatically opens shared `VaultUnlockDialog` once with title **Create your vault** / **Unlock your vault**, description **Continue Mail setup once your vault is unlocked.** The dialog owns passphrase/generated-lock/biometric recovery; Mail does not reimplement these credential controls. |
+| Check failed → **Try again** | **We couldn't confirm your vault yet.** Resets automatic-presentation guard and repeats presence check. No Gmail or receipt read. |
 | Shared dialog closes | No Mail write or connection. Underlying capability remains inert until owner authority arrives; the wrapper does not itself grant authority on close. |
 | Successful lock setup/unlock | **Opening Mail…** until memory-only token publication settles. Success callback alone does not mount protected content before that authority exists. |
 | Workspace **Set up vault** | Opens dialog **Set up your private vault** / **Set up your private vault to view synced receipt records.** Info toast **Set up or open your private vault to view synced receipts.** Success **Private vault is ready.** |
@@ -426,7 +431,6 @@ Sources: [Follow-ups](../../components/gmail/mail-followups.tsx),
 [Why this? sheet](../../components/gmail/mail-brief-why.tsx),
 [email links](../../components/gmail/mail-linked-text.tsx),
 [link labels](../../lib/mail/email-links.ts),
-[brief and Receipts panel](../../components/gmail/mail-brief-panel.tsx),
 [header](../../components/gmail/mail-header.tsx),
 [brief client](../../lib/mail/mail-brief-client.ts),
 [brief state](../../lib/mail/use-mail-brief.ts),
@@ -1040,7 +1044,7 @@ not caller-supplied Gmail message IDs.
 
 | Open failure | Exact safe copy |
 | --- | --- |
-| Missing auth | `Unlock Hushh to open your mail.` (copy-sensitive runtime string) |
+| Missing auth | `Unlock your vault to open your mail.` (copy-sensitive runtime string) |
 | Disabled | **Opening mail isn't available right now.** |
 | Unauthorized | **Mail didn't allow that.** |
 | Superseded | **This list has been replaced. Ask again to see the current one.** |
@@ -1366,7 +1370,7 @@ root and each actual portal; it does not opt the whole app into this scale.
 | Meaning/placement | Source-derived size / line height / weight and use |
 | --- | --- |
 | Shared top bar | Visible Mail breadcrumb 17 / 22 / 600; the accessible workspace PageHeader H1 remains visually hidden. Back/avatar keep the shared shell owner. |
-| Agent-top tabs | Overview/Follow-ups/Receipts 15 / 20 / 550. |
+| Agent-top tabs | Overview/Follow-ups 15 / 20 / 550. |
 | Full flow title | Setup/callback genuine full-page title 28 / 36 / 600 where the owning route uses that role; no giant Overview hero. |
 | In-page section | Recent mail, KYC profile/requests, Receipts/Overview/Categories/history/recent headings 14 / 22 / 600. Semantic heading variables win the base-layer locks. |
 | Source group | Gmail/status eyebrow and receipt month/evidence labels 12 / 18 / 600 with normal tracking; month `h3` has a narrowly scoped global base rule. |

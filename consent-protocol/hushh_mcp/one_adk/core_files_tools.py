@@ -513,7 +513,7 @@ def _default_core_file_markdown(
     if doc_id == "style.md":
         note_line = (
             standing_note
-            or "Lead with clear conclusions and prioritized action items, use scannable structure, and avoid filler."
+            or "Start multi-part briefs with a > [!NOTE] executive synthesis, anchor answers in governing principles, use scannable tables with bold lead-ins and labeled links, and close with prioritized next steps."
         )
         return (
             "# Style\n\n"
@@ -523,7 +523,10 @@ def _default_core_file_markdown(
             f"- Language: {lang_label}\n\n"
             "## Formatting & Punctuation\n"
             f"- Avoid em dashes: {avoid_em_dashes}\n"
-            f"- Standing note: {note_line}\n"
+            f"- Standing note: {note_line}\n\n"
+            "## Styling Core\n"
+            "- Default base: answer-first synthesis, governing principles before granular detail, separate-line headings, aligned scannable tables with bold lead-ins and labeled links, and prioritized next steps.\n"
+            "- Personalization wins: owner tone, length, language, punctuation, and edits here or in Settings always override this base.\n"
         )
     extra_note = f"\n- Standing note: {standing_note}" if standing_note else ""
     return (
@@ -532,8 +535,10 @@ def _default_core_file_markdown(
         f"You are {agent_name}, a discreet, loyal personal agent working exclusively for the person whose life you touch.\n"
         f"- Agent name: {agent_name}\n\n"
         "## Craft & Helpfulness\n"
-        "- Lead with clear conclusions, prioritized action items, and scannable structure.\n"
-        "- Avoid repeating details already visible on companion cards or adding robotic disclaimers.\n\n"
+        "- Lead immediately with clear conclusions, an answer-first > [!NOTE] executive synthesis on multi-part briefs, and prioritized next steps.\n"
+        "- Ground complex briefings and reports in governing principles, then organize detail into separate-line headings, scannable tables with bold lead-ins, and direct labeled links.\n"
+        "- Avoid repeating details already visible on companion cards or adding filler or robotic disclaimers.\n"
+        "- Styling core is a strong default base: owner tone, length, language, and standing preferences in Settings or soul.md always override it.\n\n"
         "## Voice & Style\n"
         f"- Tone: {tone_label}\n"
         f"- Response length: {length_label}\n"

@@ -186,7 +186,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     publishValidatedAuthSessionOwner(null);
   });
 
-  it("walks Steps 1 -> 2 -> 3 (interactive PCHP Live Knock) -> 4 (inline Vault lock) and finalizes to Chat", async () => {
+  it("walks Steps 1 -> 2 -> 3 (sample request) -> 4 (inline Vault lock) and finalizes to Chat", async () => {
     const vaultState = {
       vaultKey: null as string | null,
       vaultOwnerToken: null as string | null,
@@ -250,7 +250,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     fireEvent.click(screen.getByRole("button", { name: "Confirm Built-in AI" }));
     fireEvent.click(screen.getByTestId("first-run-step-2-continue"));
 
-    // STEP 3: Interactive Mini PCHP "Live Knock" Preview
+    // STEP 3: sample request
     expect(
       await screen.findByText("Your information, your call"),
     ).toBeVisible();
@@ -263,14 +263,14 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     expect(knockCard).toHaveTextContent("Room preference");
     expect(knockCard).toHaveTextContent("Dietary allergies");
 
-    // 0ms Approve -> Signed Receipt -> Revoke -> Reset -> Decline
+    // Approve -> Stop sharing -> Start over -> Decline
     fireEvent.click(screen.getByTestId("pchp-preview-approve"));
     expect(screen.getByTestId("pchp-preview-receipt")).toHaveTextContent(
-      "Approved with your key. Tap to revoke.",
+      "The hotel can see both details.",
     );
     fireEvent.click(screen.getByTestId("pchp-preview-receipt"));
     expect(screen.getByTestId("pchp-preview-revoked")).toHaveTextContent(
-      "Access removed immediately",
+      "Sharing stopped right away.",
     );
     fireEvent.click(screen.getByTestId("pchp-preview-reset"));
     fireEvent.click(screen.getByTestId("pchp-preview-decline"));
@@ -280,7 +280,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
 
     fireEvent.click(screen.getByTestId("first-run-step-3-create-vault"));
 
-    // STEP 4: Inline Set a lock (VaultFlow) -> finalization
+    // STEP 4: Inline Create your vault (VaultFlow) -> finalization
     expect(screen.getByTestId("first-run-setup-step-label")).toHaveTextContent(
       "Step 4 of 4",
     );
@@ -371,6 +371,9 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     ).toBeVisible();
     expect(screen.getByTestId("pchp-live-knock-card")).toHaveTextContent("Example request");
     expectPlain("step 3");
+    fireEvent.click(screen.getByTestId("pchp-preview-approve"));
+    expect(screen.getByTestId("pchp-preview-receipt")).toHaveTextContent("Stop sharing");
+    expect(document.body.textContent).not.toMatch(/revoke|world model/i);
     expectPinned("first-run-step-3-create-vault");
   });
 

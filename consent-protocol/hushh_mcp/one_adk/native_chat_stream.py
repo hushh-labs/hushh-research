@@ -190,6 +190,7 @@ async def native_chat_frames(
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
     plaid_offer: Callable[[Event], bytes | None] | None = None,
     receipt_offer: Callable[[Event], bytes | None] | None = None,
+    subject_id: str = "",
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
@@ -414,6 +415,7 @@ async def native_chat_frames(
             transport=NATIVE_CHAT_TRANSPORT,
             restart_frame=lambda: SERVER_RESTARTING_NATIVE_FRAME,
             stop_frame=lambda: _FINISHED,
+            subject_id=subject_id,
         )
     ) as stream:
         async for frame in stream:

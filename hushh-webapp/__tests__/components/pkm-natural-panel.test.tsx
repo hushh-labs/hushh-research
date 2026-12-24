@@ -46,6 +46,12 @@ vi.mock("@/components/profile/memory-knowledge-hub", () => ({
   MemoryKnowledgeHub: () => <div>Memory knowledge hub</div>,
 }));
 vi.mock("@/components/profile/use-soul-memory-model", () => ({ useSoulMemoryModel: () => ({}) }));
+// The Files / Vault & Secrets home has its own suite; these tests cover the
+// Memory content it shows under More, so render that content directly.
+vi.mock("@/components/profile/memory-files-home", () => ({
+  MemoryFilesHome: ({ more }: { more: import("react").ReactNode }) => <>{more}</>,
+  rememberMemoryMoreView: () => undefined,
+}));
 
 const push = vi.fn();
 const replace = vi.fn();

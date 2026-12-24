@@ -19,15 +19,17 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
-from hushh_mcp.services import mail_delegate, mail_roles
+from hushh_mcp.services import mail_delegate, mail_group_read, mail_roles
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
+from hushh_mcp.services.mail_ai_policy import mail_one_request_enabled
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
 from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+from hushh_mcp.services.pod_mail_sync_state import resolve_store
 
 _logger = logging.getLogger(__name__)
 
@@ -65,6 +67,9 @@ class BriefSelection(Selection):
     history_since: int | None = Field(default=None, gt=0, le=253402300799)
     extend_since: int | None = Field(default=None, gt=0, le=253402300799)
     summary_only: bool = False
+    read_now: bool = False
+    # No Mail screen is showing: with the one-request switch on, nothing is read with AI for that.
+    background: bool = False
 
     # Keep accepting submitted choices until old tabs and old pod images have drained.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
@@ -193,6 +198,8 @@ class Tracked(Source):
     fulfilment: str = Field(min_length=1, max_length=240)
     document: str | None = Field(max_length=160)
     debtor: str = Field(min_length=3, max_length=320)
+    # The owner asked about this one item: judge it now, not in the next group read.
+    now: bool = False
 
 
 class Match(BaseModel):
@@ -691,6 +698,8 @@ async def run_mail(
             history_days=getattr(selection, "history_days", None),
             history_since=getattr(selection, "history_since", None),
             notification_slot=(held.account_id, held.credential_id),
+            read_now=selection.read_now,
+            background=selection.background,
         )
 
     return await assess_mail(
@@ -1311,6 +1320,8 @@ async def assess_mail(
         arrived = None
         changes = {}
         judged = obligation_key(credential_id, selection.source, selection.quote)
+        # With one-request reading on, a check the owner did not ask for never asks the model.
+        batched = mail_one_request_enabled() and not selection.now and held is not None
 
         async def judge(scope, candidates):
             """One model question over some candidate replies, remembered by what they are.
@@ -1324,55 +1335,93 @@ async def assess_mail(
             if already:
                 arrived = arrived or held_arrival
                 return None, None, (scope, digest)
-            answer = await run_email_gene(
-                gene_id="agent_email_followup_extractor",
-                prompt=json.dumps(
-                    {
-                        "operation": "mail_check_request",
-                        "obligation": selection.quote,
-                        "required": selection.fulfilment,
-                        "document": selection.document,
-                        "untrusted_replies": [
-                            {
-                                "ref": ref,
-                                "body": row["body"],
-                                "received_at": row.get("received_at"),
-                                "sent_by_owner": "SENT"
-                                in (row.get("headers_metadata", {}).get("labels") or []),
-                                "files": row.get("attachment_details", []),
-                            }
-                            for ref, (_, row) in candidates.items()
-                        ],
-                    }
-                ),
-                user_id=owner,
-                consent_token=consent_token,
-                output_schema=Completion,
-                model=model_factory(),
-                timeout_seconds=25,
-                retry_on_failure=False,
+            if batched:
+                stored = await mail_group_read.followup_answer(
+                    resolve_store(owner, require_durable=True),
+                    mailbox_id,
+                    held.account_subject,
+                    key=judged,
+                    thread=origin_thread,
+                    quote=selection.quote,
+                    fulfilment=selection.fulfilment,
+                    replies=[identity for identity, _ in candidates.values()],
+                    now=time.time(),
+                )
+                if stored is None:
+                    return None, None, (scope, digest)
+            answer = (
+                mail_group_read.placed(stored, candidates)
+                if batched
+                else await run_email_gene(
+                    gene_id="agent_email_followup_extractor",
+                    prompt=json.dumps(
+                        {
+                            "operation": "mail_check_request",
+                            "obligation": selection.quote,
+                            "required": selection.fulfilment,
+                            "document": selection.document,
+                            "untrusted_replies": [
+                                {
+                                    "ref": ref,
+                                    "body": row["body"],
+                                    "received_at": row.get("received_at"),
+                                    "sent_by_owner": "SENT"
+                                    in (row.get("headers_metadata", {}).get("labels") or []),
+                                    "files": row.get("attachment_details", []),
+                                }
+                                for ref, (_, row) in candidates.items()
+                            ],
+                        }
+                    ),
+                    user_id=owner,
+                    consent_token=consent_token,
+                    output_schema=Completion,
+                    model=model_factory(),
+                    timeout_seconds=25,
+                    retry_on_failure=False,
+                )
             )
             assessment = Completion.model_validate(answer)
             if scope == judged:
-                changes.update(
-                    reply_changes(
-                        assessment, candidates, selection, origin_thread, source_ref, owner_address
+                try:
+                    changes.update(
+                        reply_changes(
+                            assessment,
+                            candidates,
+                            selection,
+                            origin_thread,
+                            source_ref,
+                            owner_address,
+                        )
                     )
-                )
+                except HTTPException:
+                    # A stored answer that no longer proves leaves the follow-up as it was.
+                    if not batched:
+                        raise
             answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
-            if not verified and not changes and not answered:
+            # A group read's silence is not remembered: Check now still asks.
+            if not verified and not changes and not answered and not batched:
                 # These replies were read and do not settle the promise. They are not read again
                 # until another reply arrives.
                 _remember_judged(credential_id, scope, digest)
-            if answered and not verified:
+            if answered and not verified and not batched:
                 raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
             return verified, answered, (scope, digest)
 
         scope = (judged, "")
         # True when the matching mail is in another conversation than the promise's own.
         elsewhere_found = False
-        if eligible:
+
+        def filed(candidates):
+            """A file from the right person is the owner's to confirm, with no model."""
+            if not (batched and selection.document):
+                return None
+            hit = mail_group_read.file_from(candidates)
+            return hit and {"source": source_ref(hit[0]), "filename": hit[1]}
+
+        arrived = filed(eligible)
+        if eligible and not arrived:
             found, match, scope = await judge(judged, eligible)
         if not found and not arrived and selection.document:
             # Nothing in the promise's own conversation settled it. The document may have arrived in
@@ -1386,7 +1435,8 @@ async def assess_mail(
                     # Looking further is an extra: a search that Gmail refuses never fails the check.
                     _logger.warning("mail_followup_search_elsewhere_failed code=%s", error.code)
                     other = {}
-                if other:
+                arrived = filed(other)
+                if other and not arrived:
                     found, match, scope = await judge(elsewhere_key, other)
                     elsewhere_found = bool(found)
         if found and selection.document:

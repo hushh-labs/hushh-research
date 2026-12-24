@@ -49,11 +49,17 @@ erasure closes its slot like the other projections. A disconnect removes only th
    then reads from the later of the saved position minus one day and the start of the mailbox's
    current recovery window. Any skipped interval is reported in `coverage.uncovered_gaps` with
    `from` and `to` in UTC epoch seconds. A finished recovery can still have partial coverage.
-6. **Model use.** Conversations are packed into calls of at most 12 messages (the first message and
+6. **Rules first.** Automated mail that plain rules fully understand is settled without the model
+   (`mail_rules.py`). Everything else goes to the model. The first scan never lists promotions, social
+   and forums mail. Later changes can bring it in, and then it goes to the model only when it holds a
+   word that may need the owner, a day still to come, or a language the rules cannot read.
+7. **Model use.** Conversations are packed into calls of at most 16 messages (the first message and
    the newest seven of a long conversation). The model decides relevance, urgency, commitments and
    whether a request was really answered. Code verifies every quote against the message it names,
    builds the opaque source ids and decides what is saved. A finding that cannot be verified is
-   assessed again after six hours, not on every check.
+   assessed again after six hours, three times at most, until its conversation changes.
+8. **Closing Mail.** Answers that already came back are saved when the screen closes, within ten
+   seconds.
 
 ## Background updates and older history
 

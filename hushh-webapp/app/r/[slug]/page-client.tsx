@@ -7,6 +7,11 @@ import { GuestPreview } from "@/components/onboarding/guest-preview";
 import { useAuth } from "@/hooks/use-auth";
 import { withQuery } from "@/lib/navigation/route-query";
 import { ROUTES } from "@/lib/navigation/routes";
+import { getFirstTouchCampaignParams } from "@/lib/observability/growth";
+import {
+  buildLoginHrefWithAttribution,
+  extractInboundAttribution,
+} from "@/lib/referral/attribution-handoff";
 import {
   clearPendingAttribution,
   rememberPendingAttribution,
@@ -26,7 +31,18 @@ export default function ReferralLandingPageClient({ slug }: { slug: string }) {
     // while the same server request is in flight.
     if (!request.current) {
       clearPendingAttribution();
-      request.current = ReferralService.resolve(slug, path)
+      const inbound = extractInboundAttribution(
+        typeof window !== "undefined" ? window.location.search : "",
+      );
+      const campaign = getFirstTouchCampaignParams();
+      const source = inbound.utmSource ?? campaign?.utmSource ?? campaign?.referrerHost;
+      const campaignName = inbound.utmCampaign ?? campaign?.utmCampaign;
+      const hasCampaignMeta = Boolean(source || campaignName);
+      request.current = (
+        hasCampaignMeta
+          ? ReferralService.resolve(slug, path, { source, campaign: campaignName })
+          : ReferralService.resolve(slug, path)
+      )
         .then(result => result.status === "created" ? result.attribution_id?.trim() || null : null)
         .catch(() => null);
     }
@@ -41,7 +57,11 @@ export default function ReferralLandingPageClient({ slug }: { slug: string }) {
     if (loading || attribution === undefined || (!user && !signingIn)) return;
     // Only the server handle crosses sign-in. Public slugs disclose no owner.
     if (attribution) rememberPendingAttribution(attribution);
-    router.replace(user ? ROUTES.ONE_HOME : withQuery(ROUTES.LOGIN, { redirect: ROUTES.ONE_HOME }));
+    const loginHref = buildLoginHrefWithAttribution(
+      withQuery(ROUTES.LOGIN, { redirect: ROUTES.ONE_HOME }),
+      { attributionId: attribution, allowRefFallback: false },
+    );
+    router.replace(user ? ROUTES.ONE_HOME : loginHref);
   }, [attribution, loading, router, signingIn, user]);
 
   return (
