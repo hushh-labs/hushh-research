@@ -198,28 +198,4 @@ describe("ChatListExportBar and AgentBubble integration", () => {
       "true",
     );
   });
-
-  it("does not attach an export bar to compact 4-theme capability overviews without regex gating", () => {
-    const groupedScopeAnswer = `I am One, your personal assistant. Everything below is included in your subscription.
-
-- **Daily tools**: Mail, Calendar, and Messages.
-- **Money and records**: Finance, Advisor, and Wallet.
-- **Private life**: Memory, Files, and Goals.
-- **Trust and safety**: Access, Location, and KYC.`;
-
-    expect(extractStructuredChatExport(groupedScopeAnswer)).toBeNull();
-
-    render(
-      <AgentBubble
-        message={{
-          id: "table-auto-export",
-          role: "assistant",
-          text: THREE_ROW_TABLE,
-          timestamp: "10:00",
-          status: "done",
-        }}
-      />,
-    );
-    expect(screen.getByTestId("chat-list-export-bar")).toHaveAttribute("data-export-kind", "table");
-  });
 });

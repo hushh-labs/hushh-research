@@ -510,12 +510,6 @@ import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-pl
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
-import {
-  aliasPersistedChatGoalCardServerId,
-  findLatestPreparedChatGoalCardAsync,
-  persistChatGoalCard,
-  updatePersistedChatGoalCardState,
-} from "@/lib/goals/chat-goal-card-persistence";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
@@ -2935,14 +2929,7 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal | PodScheduleReview; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalChatProposal;
-    receiptGoalId?: string;
-    draftId?: string;
-    conversationId?: string | null;
-    restored?: boolean;
-    assistantId: string;
-    ownerId: string;
-    epoch: number;
+    proposal: GoalChatProposal; receiptGoalId?: string; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -9879,14 +9866,6 @@ export function AgentChatWorkspace({
     let latestServerMessageId: string | null = null;
     let nativeHasSurfaces = false;
     let admittedGoal: GoalChatProposal | undefined;
-    let pendingGoalCardDraft: {
-      ownerId: string;
-      assistantId: string;
-      draftId: string;
-      proposal: GoalChatProposal;
-      persistedConversationId: string | null;
-      persistedAssistantId: string;
-    } | null = null;
     let hasPodScheduleReview = false;
     let calendarConfirmationFallbackText: string | null = null;
     const patchTurnSessionState = (patch: {
@@ -12480,43 +12459,8 @@ export function AgentChatWorkspace({
             // A live save request settles exactly once after the stream completes.
             // Rendering a card, restoring history or replaying a partial never writes.
             if ("directDraftId" in proposal) return;
-            const draftId = crypto.randomUUID();
-            const resolvedConvId =
-              conversationIdRef.current ||
-              activeSessionBinding?.conversationId ||
-              turnConversationId ||
-              conversationId ||
-              null;
-            pendingGoalCardDraft = {
-              ownerId: applicationOwnerId,
-              assistantId: latestServerMessageId || assistantMessageId,
-              draftId,
-              proposal,
-              persistedConversationId: resolvedConvId,
-              persistedAssistantId: latestServerMessageId || assistantMessageId,
-            };
-            if (resolvedConvId) {
-              persistChatGoalCard(
-                {
-                  ownerId: applicationOwnerId,
-                  conversationId: resolvedConvId,
-                  assistantId: latestServerMessageId || assistantMessageId,
-                  draftId,
-                  proposal,
-                  state: "prepared",
-                },
-                { vaultKey },
-              );
-            }
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
-              {
-                proposal,
-                draftId,
-                conversationId: resolvedConvId,
-                assistantId: assistantMessageId,
-                ownerId: applicationOwnerId,
-                epoch: vaultSessionEpoch,
-              });
+              { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
             if (!("workspace" in proposal)) {
               updateMessage(assistantMessageId, message => ({
                 ...message,
@@ -12844,31 +12788,6 @@ export function AgentChatWorkspace({
             if (nextConversationId) {
               updateTurnConversationId(nextConversationId);
             }
-            if (
-              pendingGoalCardDraft &&
-              finalConversationId &&
-              !pendingGoalCardDraft.persistedConversationId
-            ) {
-              const targetAssistantId = latestServerMessageId || pendingGoalCardDraft.persistedAssistantId;
-              persistChatGoalCard(
-                {
-                  ownerId: pendingGoalCardDraft.ownerId,
-                  conversationId: finalConversationId,
-                  assistantId: targetAssistantId,
-                  draftId: pendingGoalCardDraft.draftId,
-                  proposal: pendingGoalCardDraft.proposal,
-                  state: "prepared",
-                },
-                { vaultKey },
-              );
-              pendingGoalCardDraft.persistedConversationId = finalConversationId;
-              pendingGoalCardDraft.persistedAssistantId = targetAssistantId;
-              setGoalPlanReview(current =>
-                current && current.assistantId === assistantMessageId && !current.conversationId
-                  ? { ...current, conversationId: finalConversationId }
-                  : current,
-              );
-            }
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               status: "done",
@@ -12890,40 +12809,14 @@ export function AgentChatWorkspace({
           },
           onServerMessageId: (serverMessageId) => {
             latestServerMessageId = serverMessageId;
-            const resolvedConvId =
-              conversationIdRef.current ||
-              activeSessionBinding?.conversationId ||
-              turnConversationId;
             aliasAgentThoughtSummaryServerId({
-              conversationId: resolvedConvId,
+              conversationId:
+                conversationIdRef.current ||
+                activeSessionBinding?.conversationId ||
+                turnConversationId,
               messageId: assistantMessageId,
               serverMessageId,
             });
-            if (pendingGoalCardDraft && resolvedConvId) {
-              if (pendingGoalCardDraft.persistedConversationId) {
-                aliasPersistedChatGoalCardServerId({
-                  ownerId: pendingGoalCardDraft.ownerId,
-                  conversationId: pendingGoalCardDraft.persistedConversationId,
-                  assistantId: pendingGoalCardDraft.persistedAssistantId,
-                  serverMessageId,
-                  vaultKey,
-                });
-              } else {
-                persistChatGoalCard(
-                  {
-                    ownerId: pendingGoalCardDraft.ownerId,
-                    conversationId: resolvedConvId,
-                    assistantId: serverMessageId,
-                    draftId: pendingGoalCardDraft.draftId,
-                    proposal: pendingGoalCardDraft.proposal,
-                    state: "prepared",
-                  },
-                  { vaultKey },
-                );
-                pendingGoalCardDraft.persistedConversationId = resolvedConvId;
-              }
-              pendingGoalCardDraft.persistedAssistantId = serverMessageId;
-            }
             if (!streamAbortController.signal.aborted) {
               setPendingSpecialistDirective(current =>
                 current?.sourceAssistantMessageId === assistantMessageId &&
@@ -12948,31 +12841,6 @@ export function AgentChatWorkspace({
               nextConversationId || activeSessionBinding?.conversationId || turnConversationId;
             if (nextConversationId) {
               updateTurnConversationId(nextConversationId);
-            }
-            if (
-              pendingGoalCardDraft &&
-              finalConversationId &&
-              !pendingGoalCardDraft.persistedConversationId
-            ) {
-              const targetAssistantId = latestServerMessageId || pendingGoalCardDraft.persistedAssistantId;
-              persistChatGoalCard(
-                {
-                  ownerId: pendingGoalCardDraft.ownerId,
-                  conversationId: finalConversationId,
-                  assistantId: targetAssistantId,
-                  draftId: pendingGoalCardDraft.draftId,
-                  proposal: pendingGoalCardDraft.proposal,
-                  state: "prepared",
-                },
-                { vaultKey },
-              );
-              pendingGoalCardDraft.persistedConversationId = finalConversationId;
-              pendingGoalCardDraft.persistedAssistantId = targetAssistantId;
-              setGoalPlanReview(current =>
-                current && current.assistantId === assistantMessageId && !current.conversationId
-                  ? { ...current, conversationId: finalConversationId }
-                  : current,
-              );
             }
             flushThinkingDelta(false);
             flushAssistantDelta();
@@ -15919,106 +15787,14 @@ export function AgentChatWorkspace({
     [latestVisibleMessage],
   );
   const goalsInChat = isCanonicalChatRoute && !isPuppySurface;
-  useEffect(() => {
-    if (!goalPlanReview) return;
-    if (!isVaultUnlocked || !vaultKey || goalPlanReview.epoch !== vaultSessionEpoch) {
-      setGoalPlanReview(null);
-      return;
-    }
-    if (
-      goalPlanReview.conversationId &&
-      (!conversationId || goalPlanReview.conversationId !== conversationId)
-    ) {
-      setGoalPlanReview(null);
-    }
-  }, [conversationId, goalPlanReview, isVaultUnlocked, vaultKey, vaultSessionEpoch]);
-  useEffect(() => {
-    if (
-      !goalsInChat ||
-      !isVaultUnlocked ||
-      !vaultKey ||
-      !applicationOwnerId ||
-      !conversationId ||
-      !visibleMessages.length
-    ) {
-      return;
-    }
-    if (
-      goalPlanReview &&
-      goalPlanReview.ownerId === applicationOwnerId &&
-      goalPlanReview.epoch === vaultSessionEpoch &&
-      (!goalPlanReview.conversationId || goalPlanReview.conversationId === conversationId)
-    ) {
-      return;
-    }
-    const validIds = new Set<string>();
-    for (const message of visibleMessages) {
-      if (
-        message.role === "assistant" &&
-        !message.receiptRedacted &&
-        !message.consentAccessEnded
-      ) {
-        validIds.add(message.id);
-        if (message.serverMessageId) validIds.add(message.serverMessageId);
-      }
-    }
-    if (validIds.size === 0) return;
-    let cancelled = false;
-    void findLatestPreparedChatGoalCardAsync(
-      applicationOwnerId,
-      conversationId,
-      vaultKey,
-      validIds,
-    ).then((restored) => {
-      if (cancelled || !restored) return;
-      const matchedMessage = visibleMessages.find(
-        (message) =>
-          message.id === restored.assistantId ||
-          message.serverMessageId === restored.assistantId,
-      );
-      setGoalPlanReview({
-        proposal: restored.proposal,
-        draftId: restored.draftId,
-        receiptGoalId: restored.receiptGoalId,
-        conversationId,
-        restored: true,
-        assistantId: matchedMessage?.id ?? restored.assistantId,
-        ownerId: applicationOwnerId,
-        epoch: vaultSessionEpoch,
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    applicationOwnerId,
-    conversationId,
-    goalPlanReview,
-    goalsInChat,
-    isVaultUnlocked,
-    vaultKey,
-    vaultSessionEpoch,
-    visibleMessages,
-  ]);
   const visibleGoalTurn = (message: AgentMessage) => message.role === "assistant" &&
     !message.receiptRedacted && !message.consentAccessEnded &&
-    message.status === "done" &&
-    (!message.restoredFromHistory || Boolean(goalPlanReview?.restored && goalPlanReview.assistantId === message.id)) &&
-    !redactedAnswerIds.has(message.id);
+    message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id);
   const showGoalReview = goalsInChat && goalPlanReview && planningCredentials &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
     visibleMessages.some(message =>
       message.id === goalPlanReview.assistantId && visibleGoalTurn(message));
-  // Keep an unsettled goal card interactive when opened or on the latest turn,
-  // without allowing an earlier unacted goal card to deadlock later turns.
-  const goalDraftOnLatestTurn = Boolean(
-    showGoalReview &&
-      goalPlanReview &&
-      latestVisibleMessage?.id === goalPlanReview.assistantId,
-  );
-  const activeGoalDraft = Boolean(
-    showGoalReview && (goalEditorOpen || goalDraftOnLatestTurn),
-  );
+  const activeGoalDraft = showGoalReview && latestVisibleMessage?.id === goalPlanReview.assistantId;
   const showScheduleReview = scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
@@ -18516,8 +18292,8 @@ export function AgentChatWorkspace({
       goalPlanReview &&
       visibleMessageIdSet.has(goalPlanReview.assistantId),
   );
-  const renderGoalPlanCardItem = () => {
-    return canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
+  const renderGoalPlanCardItem = () =>
+    canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
       "workspace" in goalPlanReview.proposal ? (
         <ChatSavedGoalsCard
           key={goalPlanReview.assistantId}
@@ -18531,25 +18307,12 @@ export function AgentChatWorkspace({
       ) : <ChatGoalPlanCard
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
-        initialDraftId={goalPlanReview.draftId}
-        hidden={Boolean(pendingReview && pendingReview !== "goal")}
+        hidden={pendingReview !== "goal"}
         earlierTurn={!activeGoalDraft}
         conversational
         actionsDisabled={suggestionsDisabled}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
         onSettled={outcome => {
-          const targetConversationId = goalPlanReview.conversationId ?? conversationId;
-          if (applicationOwnerId && targetConversationId) {
-            updatePersistedChatGoalCardState({
-              ownerId: applicationOwnerId,
-              conversationId: targetConversationId,
-              assistantId: goalPlanReview.assistantId,
-              draftId: goalPlanReview.draftId,
-              state: "state" in outcome && outcome.state === "dismissed" ? "dismissed" : "confirmed",
-              receiptGoalId: "goalId" in outcome ? outcome.goalId : undefined,
-              vaultKey,
-            });
-          }
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
         }}
@@ -18557,7 +18320,6 @@ export function AgentChatWorkspace({
         credentials={planningCredentials}
       />
     ) : null;
-  };
 
   const canRenderScheduleReview = Boolean(
     showScheduleReview && scheduleReview && planningCredentials,

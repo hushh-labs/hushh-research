@@ -45,10 +45,6 @@ import {
 } from "@/lib/one-location/one-location-state-events";
 import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
 import { advanceGoogleConnectionEpoch } from "@/lib/cache/google-connection-epoch";
-import {
-  clearAllPersistedChatGoalCards,
-  clearPersistedChatGoalCardsForOwner,
-} from "@/lib/goals/chat-goal-card-persistence";
 
 type DomainSummaryPatch = Record<string, unknown>;
 
@@ -1043,7 +1039,6 @@ export class CacheSyncService {
       OneLocationMapPreferencesResource.discard(userId);
       clearLocationWorkspaceMemory(userId);
       clearOneLocationControlRuntime(userId);
-      clearPersistedChatGoalCardsForOwner(userId);
       cache.invalidateUser(userId);
       void import("@/lib/services/connected-systems-resource-service")
         .then(({ ConnectedSystemsResourceService }) =>
@@ -1072,7 +1067,6 @@ export class CacheSyncService {
     clearAllLocationWorkspaceMemory();
     discardAllLocationChatDirectories();
     clearAllOneLocationControlRuntime();
-    clearAllPersistedChatGoalCards();
     cache.clear();
     void import("@/lib/agent/agent-chat-history-cache")
       .then(({ clearAgentChatHistoryCache }) =>

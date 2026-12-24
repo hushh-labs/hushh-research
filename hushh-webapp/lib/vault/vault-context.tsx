@@ -54,10 +54,6 @@ import {
   warmAgentChatHistoryCache,
 } from "@/lib/agent/agent-chat-history-cache";
 import { clearGeminiRuntimeConnectionCache } from "@/lib/connections/gemini-runtime-configuration";
-import {
-  clearAllPersistedChatGoalCards,
-  clearPersistedChatGoalCardsForOwner,
-} from "@/lib/goals/chat-goal-card-persistence";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { PreVaultSensitiveDraftService } from "@/lib/services/pre-vault-sensitive-draft-service";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
@@ -302,7 +298,6 @@ export function VaultProvider({ children }: VaultProviderProps) {
     clearAgentActionLog();
     if (!lockedUserId) {
       clearActiveAgentTurnSession();
-      clearAllPersistedChatGoalCards();
     }
     if (lockedUserId) {
       // The Agent's decrypted working set is strictly session-memory-only.
@@ -316,7 +311,6 @@ export function VaultProvider({ children }: VaultProviderProps) {
       clearAgentPkmContext(lockedUserId);
       clearAgentChatHistoryCache(lockedUserId, { includeDevice: false });
       clearGeminiRuntimeConnectionCache(lockedUserId);
-      clearPersistedChatGoalCardsForOwner(lockedUserId);
       PreVaultSensitiveDraftService.clearForUser(lockedUserId);
       CacheService.getInstance().invalidate(
         CACHE_KEYS.PKM_DECRYPTED_BLOB(lockedUserId),
