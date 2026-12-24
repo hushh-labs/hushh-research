@@ -199,6 +199,10 @@ def _dispatch_one() -> bool:
 
 
 def dispatch_circle_chat_pushes() -> int:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     processed = 0
     for _ in range(20):
         if not _dispatch_one():
@@ -208,6 +212,11 @@ def dispatch_circle_chat_pushes() -> int:
 
 
 async def run_circle_chat_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("circle_chat.push_worker_disabled dark_stage_or_disabled=true")
+        return
     global _wakeup
     _wakeup = asyncio.Event()
     ready = False
