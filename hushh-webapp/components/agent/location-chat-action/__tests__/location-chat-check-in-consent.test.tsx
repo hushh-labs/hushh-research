@@ -652,4 +652,90 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     });
     expect(onBack).toHaveBeenCalledTimes(1);
   });
+
+  it("selects the ordinal place ('2') without auto-submitting when a duration is already chosen, keeps composer unlocked, and confirms only on explicit 'yes'", async () => {
+    const proposalId = "checkin-ordinal-confirm";
+    const pendingLockRef = { current: null as string | null };
+    let replyHandler: LocationConversationReply | null = null;
+
+    render(
+      <LocationChatCheckIn
+        proposal={{ id: proposalId, action: "nearby_check_in" }}
+        ownerId="owner-1"
+        token="tok-1"
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={() => {
+          if (pendingLockRef.current === proposalId) pendingLockRef.current = null;
+        }}
+        onConversationReply={(handler) => {
+          replyHandler = handler;
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("Venue B Bakery")).toBeTruthy();
+    expect(replyHandler).not.toBeNull();
+
+    // Replying "2" with default 1-hour duration already selected must NOT auto-submit (ambiguous with "2 hours").
+    let pickStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      pickStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "2",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(pickStep).toEqual({
+      status: "handled",
+      immediate: true,
+      assistantText: 'Selected Venue B Bakery for 1 hour. Reply "yes" or tap Check in here to confirm.',
+    });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // User can still change duration (e.g., clarifying "2 hours") without being locked or prematurely checked in.
+    let durationStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      durationStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "2 hours",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(durationStep).toEqual({
+      status: "handled",
+      immediate: true,
+      assistantText: 'Selected 2 hours at Venue B Bakery. Reply "yes" or tap Check in here to confirm.',
+    });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    // Explicit "yes" confirms and submits the exact reviewed Venue B + 2 hours (120 minutes).
+    let confirmStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
+    await act(async () => {
+      confirmStep = dispatchLocationComposerReply({
+        proposalId,
+        submittedText: "yes",
+        handle: replyHandler!,
+        pendingLockRef,
+      });
+    });
+    expect(confirmStep).toEqual({
+      status: "handled",
+      immediate: false,
+      assistantText: "Checking Location…",
+    });
+    await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
+    expect(checkInNearbyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        placeId: "place-venue-b",
+        durationMinutes: 120,
+        consentAccepted: true,
+      }),
+    );
+    await waitFor(() => expect(pendingLockRef.current).toBeNull());
+  });
 });

@@ -286,7 +286,7 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
     await waitFor(() => expect(latestReplyHandler).toBeNull());
   });
 
-  it("supports ordinal selection ('2') via conversational reply", async () => {
+  it("selects the ordinal place ('2') and asks for confirmation before checking in", async () => {
     nearbyPlacesMock.mockResolvedValue([
       {
         placeId: "place-first",
@@ -324,7 +324,16 @@ describe("Wave 5 Report 12 + GPS-grounded Check-In intelligence", () => {
 
     expect(await screen.findByText("City Central Library")).toBeTruthy();
     await act(async () => {
-      expect(latestReplyHandler!("2")).toBe(true);
+      expect(latestReplyHandler!("2")).toEqual({
+        handled: true,
+        immediateReplyText:
+          'Selected City Central Library for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      });
+    });
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      expect(latestReplyHandler!("yes")).toBe(true);
     });
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(

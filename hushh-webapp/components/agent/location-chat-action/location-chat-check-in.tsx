@@ -1104,6 +1104,7 @@ function NearbyReview({
         const picked = places[pickedIndex];
         if (picked) {
           const pickedId = String(pickedIndex);
+          const pickedLabel = picked.name || picked.text;
           selectedChoiceIdRef.current = pickedId;
           setSelectedChoiceId(pickedId);
           const activeDuration = selectedDurationMinutesRef.current;
@@ -1112,11 +1113,14 @@ function NearbyReview({
             setError(guidance);
             return {
               handled: true,
-              immediateReplyText: `Selected ${picked.name || picked.text}. ${guidance}`,
+              immediateReplyText: `Selected ${pickedLabel}. ${guidance}`,
             };
           }
-          void submitVenueCheckIn(picked, activeDuration);
-          return true;
+          setError(undefined);
+          return {
+            handled: true,
+            immediateReplyText: `Selected ${pickedLabel} for ${formatNearbyDurationLabel(activeDuration)}. Reply "yes" or tap Check in here to confirm.`,
+          };
         }
       }
 
