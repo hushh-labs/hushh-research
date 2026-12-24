@@ -36,6 +36,8 @@ STATE_SELECTED_DRIVE_SHARE = "temp:one_selected_drive_share"
 STATE_RECEIPT_HANDBACK = "temp:one_receipt_handback_invocation"
 STATE_READ_CALL_REFUSED = "temp:one_read_call_refused_invocation"
 STATE_MAIL_EMPTY_RETRIES = "temp:one_mail_empty_retries"
+# Reads started in this invocation that have not come back empty.
+STATE_OPEN_READS = "temp:one_open_reads"
 STATE_MAIL_DRILLDOWN_USED = "temp:one_mail_drilldown_used"
 STATE_INVOCATION_TOOLS_EXECUTED = "temp:one_invocation_tools_executed"
 # Set when a connector read in this invocation returned ``status == "ok"``. It
@@ -199,6 +201,11 @@ READ_TOOLS = {
     # model turn may act on it; the tool also raises the barrier itself.
     "wait_for_browser_task": None,
 }
+# Text other people wrote inside One. It sets the same barrier as a connector read, but
+# keeps its own chat history rules, so it is not in READ_TOOLS.
+MESSAGE_READ_TOOLS = frozenset(
+    {"list_recent_messages", "read_message_thread", "list_circle_messages"}
+)
 
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
@@ -276,6 +283,20 @@ _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS = frozenset(
 def external_read_active(context: Any) -> bool:
     invocation = getattr(context, "invocation_id", None)
     return bool(invocation) and context.state.get(STATE_EXTERNAL_READ) == invocation
+
+
+def _open_reads(context: Any) -> int:
+    record = context.state.get(STATE_OPEN_READS)
+    if isinstance(record, Mapping) and record.get("invocation") == context.invocation_id:
+        return int(record["count"])
+    return 0
+
+
+def _count_read(context: Any) -> None:
+    """Count one more read. Call before dispatch, and before this read sets the barrier."""
+    # A barrier with no counted read was set by someone else, so it counts as one.
+    held = _open_reads(context) or int(external_read_active(context))
+    context.state[STATE_OPEN_READS] = {"invocation": context.invocation_id, "count": held + 1}
 
 
 def _read_results_returned(context: Any) -> bool:
@@ -448,6 +469,10 @@ def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None 
         from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
 
         return tool.func is propose_location_action
+    if name in {"propose_send_message", "propose_send_circle_message"}:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     if name == "propose_scheduled_checkpoint_note":
         from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_checkpoint_note
 
@@ -653,6 +678,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         return tool.func is search_my_contacts
+    if name in MESSAGE_READ_TOOLS:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     return False
 
 
@@ -859,6 +888,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             )
         ):
             return {"status": "blocked", "reason": "invocation_required"}
+        _count_read(tool_context)
         tool_context.state[STATE_EXTERNAL_READ] = invocation
         tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
         return None
@@ -876,6 +906,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "consumed": True,
             }
+            _count_read(tool_context)
             return None
         if (
             _mail_ordinal_drilldown_tool(tool, args, tool_context)
@@ -886,6 +917,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": _mail_drilldown_count(tool_context) + 1,
             }
+            _count_read(tool_context)
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
         surface_admitted = tool_context.state.get(
@@ -909,6 +941,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": count + 1,
             }
+            _count_read(tool_context)
             if getattr(tool, "name", "") in {"list_chats", "search_chats"}:
                 tool_context.state[STATE_CHAT_INSPECTION] = tool_context.invocation_id
                 tool_context.state[STATE_CHAT_TARGETS] = []
@@ -964,13 +997,13 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             ),
         }
     if (
-        getattr(tool, "name", "") in READ_TOOLS
+        (getattr(tool, "name", "") in READ_TOOLS or getattr(tool, "name", "") in MESSAGE_READ_TOOLS)
         and (
             tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
             or admitted_scheduled_surface(tool_context)
         )
         and (
-            READ_TOOLS[tool.name] is None
+            READ_TOOLS.get(tool.name) is None
             or pod_mode_admits_read(tool_context)
             or connector_feature_enabled(READ_TOOLS[tool.name], str(tool_context.user_id or ""))
         )
@@ -995,6 +1028,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 if retried
                 else "Nothing was read. Call this tool again with the owner's request.",
             }
+        _count_read(tool_context)
         # Set before any await/dispatch so parallel tool calls cannot race the
         # receipt of retrieved text into a second action.
         tool_context.state[STATE_EXTERNAL_READ] = invocation
@@ -1058,10 +1092,14 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         and tool_response.get("status") == "no_match"
         and external_read_active(tool_context)
     ):
-        # Zero external content entered the model context, so the turn is still
-        # untainted: clear the read barrier up to _MAX_EMPTY_MAIL_RETRIES times
+        # This read returned nothing. Only when every read in this turn came back empty is the
+        # turn still untainted: then clear the read barrier up to _MAX_EMPTY_MAIL_RETRIES times
         # so One can broaden its Gmail query and retry automatically.
         invocation = getattr(tool_context, "invocation_id", None)
+        still_open = max(_open_reads(tool_context) - 1, 0)
+        tool_context.state[STATE_OPEN_READS] = {"invocation": invocation, "count": still_open}
+        if still_open:
+            return
         tracker = tool_context.state.get(STATE_MAIL_EMPTY_RETRIES)
         count = (
             int(tracker.get("count", 0))

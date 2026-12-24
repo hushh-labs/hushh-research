@@ -47,6 +47,7 @@ def _clean(monkeypatch):
 @pytest.fixture
 def switch(monkeypatch):
     monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "true")
+    monkeypatch.setenv("MAIL_OVERVIEW_AI_REQUESTS", "1")
 
 
 # -- the policy ----------------------------------------------------------------------------------
@@ -218,7 +219,8 @@ def look(box, store, at, **options):
 async def _ready(monkeypatch, count=1):
     group = Group(monkeypatch)
     box, (log, store) = Mailbox(), pod()
-    questions(box, count)
+    # Dated from NOON, not from today, or a later run puts them after the owner's reply.
+    questions(box, count, days=1 + (_NOW - NOON) / 86400)
     await look(box, store, NOON)
     group.requests.clear()
     group.model.prompts.clear()
@@ -404,6 +406,7 @@ async def test_several_follow_ups_cost_one_request(monkeypatch, switch):
 @joined
 @pytest.mark.asyncio
 async def test_with_the_switch_off_new_mail_is_read_at_once(monkeypatch):
+    monkeypatch.setenv("MAIL_ONE_REQUEST_ENABLED", "false")
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     questions(box, 1)

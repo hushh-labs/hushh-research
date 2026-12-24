@@ -25,7 +25,7 @@ from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_conversation_changes import ConversationAction
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
-from hushh_mcp.services.mail_ai_policy import mail_one_request_enabled
+from hushh_mcp.services.mail_ai_policy import followups_wait_for_group_read
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import (
     SOURCE_ID_PATTERN,
@@ -1496,8 +1496,8 @@ async def assess_mail(
         arrived = None
         changes = {}
         judged = obligation_key(credential_id, selection.source, selection.quote)
-        # With one-request reading on, a check the owner did not ask for never asks the model.
-        batched = mail_one_request_enabled() and not selection.now and held is not None
+        # With the single request chosen, a check the owner did not ask for never asks the model.
+        batched = followups_wait_for_group_read() and not selection.now and held is not None
 
         async def judge(scope, candidates):
             """One model question over some candidate replies, remembered by what they are.

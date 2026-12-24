@@ -39,6 +39,8 @@ model assessment is substituted.
 
 ### Declared: automated mail settled by rules in the Mail Overview
 
+This applies only with `MAIL_ONE_REQUEST_ENABLED=false`. By default every listed email goes to the model.
+
 `hushh_mcp/services/mail_rules.py` answers some automated mail without the Overview
 model. This is the "decides instead" shape below, so its limits are strict. A rule never
 answers for mail a person may have sent, a starred conversation, an invitation, or anyone
