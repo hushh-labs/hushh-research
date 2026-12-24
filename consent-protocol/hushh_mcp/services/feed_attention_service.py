@@ -155,7 +155,11 @@ class FeedAttentionService:
         is_favourite = bool(
             preferences
             and (
-                (single_person and single_person in preferences.favourite_people)
+                any(
+                    event.person_key in preferences.favourite_people
+                    for event in case.events
+                    if event.person_key
+                )
                 or any(event.object_id in preferences.favourite_circles for event in case.events)
             )
         )
@@ -374,8 +378,16 @@ class FeedAttentionService:
     @legacy_on_missing_schema
     def feedback(self, owner: str, case_id: str, version: str, operation: str) -> dict:
         now, events, _, _, _, _ = self._snapshot(owner)
+        include_workspace = operation in {"seen", "favourite_person", "unfavourite_person"}
         case = next(
-            (case for case in group_cases(events, now, self.config) if case.id == case_id), None
+            (
+                case
+                for case in group_cases(
+                    events, now, self.config, include_workspace=include_workspace
+                )
+                if case.id == case_id
+            ),
+            None,
         )
         if case is None or case.material_version != version:
             raise AttentionChanged("This case changed. Review its current state.")

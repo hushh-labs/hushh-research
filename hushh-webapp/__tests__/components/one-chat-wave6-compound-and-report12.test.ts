@@ -20,18 +20,19 @@ describe("Wave 6 One Chat Location & Thread Persistence regressions", () => {
     expect(usesLocationChildConversation("share_public")).toBe(true);
   });
 
-  it("persists selectedInAppChat in sessionStorage for reload navigation and clears cleanly", async () => {
+  it("keeps deliberate opens local to the active view and clears old reload pointers", async () => {
     rememberInAppChat("owner-1", "thread-abc");
     expect(selectedInAppChat("owner-1")).toBe("thread-abc");
-    expect(window.sessionStorage.getItem("hushh:one:active-chat:owner-1")).toBe("thread-abc");
+    expect(window.sessionStorage.getItem("hushh:one:active-chat:owner-1")).toBeNull();
 
-    // Simulate a browser F5 reload with a fresh module instance: restores from sessionStorage.
+    // An earlier client may have left this pointer behind before F5.
+    window.sessionStorage.setItem("hushh:one:active-chat:owner-1", "thread-abc");
     vi.spyOn(window.performance, "getEntriesByType").mockReturnValue([
       { type: "reload" } as PerformanceNavigationTiming,
     ]);
     vi.resetModules();
     const reloaded = await import("@/lib/agent/in-app-chat-selection");
-    expect(reloaded.selectedInAppChat("owner-1")).toBe("thread-abc");
+    expect(reloaded.selectedInAppChat("owner-1")).toBeNull();
 
     reloaded.clearInAppChatSelection("owner-1");
     expect(reloaded.selectedInAppChat("owner-1")).toBeNull();

@@ -44,6 +44,12 @@ STATE_INVOCATION_TOOLS_EXECUTED = "temp:one_invocation_tools_executed"
 # holds no provider text, only the invocation id, so a later refused read can
 # tell One truthfully that the turn already has results to answer from.
 STATE_READ_RESULTS_RETURNED = "temp:one_read_results_returned_invocation"
+# The read that raised the barrier. Set before it runs, so a call made beside it counts.
+STATE_FIRST_READ = "temp:one_first_read"
+# Set when the Email specialist is admitted, so one turn asks it at most once.
+STATE_MAIL_ASKED = "temp:one_mail_asked_invocation"
+# Set when the Email specialist's own words already answer the whole request.
+STATE_MAIL_ANSWER_FINAL = "temp:one_mail_answer_final_invocation"
 _MAX_EMPTY_MAIL_RETRIES = 2
 _DRIVE_READ_FAILED_ANSWER = (
     "I couldn’t complete a fresh Drive check. Earlier filenames and links in this chat "
@@ -547,6 +553,29 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
 
     if type(tool) is not FunctionTool:
         return False
+    if name == MAIL_TOOL:
+        # "When is my dentist appointment?" looks in Calendar first, and the answer is
+        # often in Mail. Its first ask reads no more than gmail_search_mail below may.
+        from hushh_mcp.one_adk.agent_tree import ask_email_agent
+        from hushh_mcp.one_adk.skill_toolset import ONE_SKILL_TOOL_NAMES
+        from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME
+
+        own = {f"OTHER:{n}" for n in (LOAD_TOOLS_TOOL_NAME, *ONE_SKILL_TOOL_NAMES)}
+        first = context.state.get(STATE_FIRST_READ)
+        done = context.state.get(STATE_INVOCATION_TOOLS_EXECUTED)
+        seen = (
+            set(done.get("domains") or ())
+            if isinstance(done, Mapping) and done.get("invocation") == invocation
+            else set()  # Asked beside the Calendar look, so nothing has come back yet.
+        )
+        return (
+            tool.func is ask_email_agent
+            and context.state.get(STATE_MAIL_ASKED) != invocation
+            and isinstance(first, Mapping)
+            and first.get("invocation") == invocation
+            and first.get("name") in _CALENDAR_READ_TOOLS
+            and seen - own <= {"CALENDAR"}
+        )
     if name in {
         "calendar_summary",
         "calendar_insights",
@@ -918,6 +947,8 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 tool_context.state[STATE_CHAT_TARGETS] = []
             if getattr(tool, "name", "") not in _OWNER_AVAILABILITY_READ_TOOLS:
                 tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
+            if tool.name == MAIL_TOOL:
+                tool_context.state[STATE_MAIL_ASKED] = tool_context.invocation_id
             return None
         if (
             (
@@ -1001,6 +1032,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         # Set before any await/dispatch so parallel tool calls cannot race the
         # receipt of retrieved text into a second action.
         tool_context.state[STATE_EXTERNAL_READ] = invocation
+        tool_context.state[STATE_FIRST_READ] = {"invocation": invocation, "name": tool.name}
+        if tool.name == MAIL_TOOL:
+            tool_context.state[STATE_MAIL_ASKED] = invocation
         if tool.name in _OWNER_AVAILABILITY_READ_TOOLS:
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = invocation
         else:
@@ -1259,10 +1293,37 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         }
 
 
+def _finished_mail_answer(llm_request: Any) -> str:
+    """The Email specialist's text, when its result is the last thing One was given."""
+    contents = getattr(llm_request, "contents", None) or []
+    replies = [
+        part.function_response
+        for part in (contents[-1].parts or [] if contents else [])
+        if part.function_response
+    ]
+    if len(replies) != 1 or replies[0].name != MAIL_TOOL:
+        return ""
+    return str((replies[0].response or {}).get("text") or "").strip()
+
+
 def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmResponse | None:
 
     invocation = getattr(callback_context, "invocation_id", None)
     state = getattr(callback_context, "state", {})
+    if invocation and state.get(STATE_MAIL_ANSWER_FINAL) == invocation:
+        from hushh_mcp.one_adk.queued_input import current_run, registry
+
+        answer = _finished_mail_answer(llm_request)
+        run = current_run()
+        # After a Stop the usual step runs instead, and says so.
+        if answer and not (
+            run and registry.stop_requested(run.owner_id, run.conversation_id, run.run_id)
+        ):
+            # Another model call would only add seconds and reword the evidence.
+            return LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                turn_complete=True,
+            )
     boundary_hits: list[tuple[str, str, dict[str, str], str]] = [
         (
             "Drive",

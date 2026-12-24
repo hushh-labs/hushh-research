@@ -445,7 +445,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _World:
     class _EmptySharingContributor:
         """No Drive or answer records exist in this information-only world."""
 
-        async def counts(self, user_id):
+        async def counts(self, user_id, **_):
             return {
                 **dict.fromkeys(consent_center_service.DRIVE_BUCKETS, 0),
                 "schema_available": True,
@@ -458,7 +458,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _World:
                 "schema_available": True,
             }
 
-        async def page(self, user_id, *, bucket, query, offset, limit):
+        async def page(self, user_id, **_):
             return {"items": [], "total": 0, "schema_available": True}
 
         async def collect(self, user_id):

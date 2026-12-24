@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
-from google.adk.runners import Runner
+from google.adk.runners import InMemoryRunner, Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool, ToolContext
 from google.genai import types
@@ -2216,3 +2216,156 @@ def test_repeat_read_without_returned_results_keeps_the_plain_refusal():
     assert "resultsReady" not in repeat
     assert "did not reach the provider" in repeat["message"]
     assert "error_code" not in (extract_safe_adk_trace("ask_email_agent", repeat) or {})
+
+
+@pytest.mark.parametrize(
+    ("earlier", "admitted"),
+    [("calendar_events", True), ("gmail_search_mail", False), ("ask_email_agent", False)],
+)
+@pytest.mark.parametrize("together", [False, True])
+def test_the_first_mail_question_may_follow_only_a_calendar_look(earlier, admitted, together):
+    """ "When is my dentist appointment?" with nothing in Calendar still has an answer in Mail."""
+    from hushh_mcp.agents.calendar.tools import calendar_events
+    from hushh_mcp.agents.email.chat_tools import gmail_search_mail
+    from hushh_mcp.one_adk.external_read_boundary import after_external_read_tool
+
+    tools = {
+        "calendar_events": (calendar_events, {}),
+        "gmail_search_mail": (gmail_search_mail, {"intent": "dentist"}),
+        "ask_email_agent": (agent_tree.ask_email_agent, {"request": "dentist"}),
+    }
+    first, first_args = FunctionTool(tools[earlier][0]), tools[earlier][1]
+    mail, args = FunctionTool(agent_tree.ask_email_agent), {"request": "dentist appointment"}
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    after_external_read_tool(SimpleNamespace(name="load_tools"), {}, context, {"status": "ok"})
+    assert before_external_read_tool(first, first_args, context) is None
+    if not together:  # Two calls in one step: Mail is asked before Calendar has answered.
+        after_external_read_tool(first, first_args, context, {"status": "ok", "events": []})
+    refused = before_external_read_tool(mail, args, context)
+    assert (refused is None) is admitted
+    if admitted:  # Once: neither a repeat nor a change to the mailbox gets through after it.
+        assert before_external_read_tool(mail, args, context)["status"] == "blocked"
+        change = FunctionTool(agent_tree.propose_gmail_mailbox_change)
+        assert before_external_read_tool(change, {}, context)["status"] == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("said", "reading_is_all", "stopped", "calls", "shown"),
+    [
+        ("Find my vet appointment email.", True, False, 1, "Thursday at 2:30 PM."),
+        ("Find my vet appointment email.", True, True, 1, "Stopped."),
+        # Mail knows there is more to do, then One kept back a part.
+        ("Find my vet appointment email.", False, False, 2, "Rewritten."),
+        ("Find my vet appointment email and text Ana", True, False, 2, "Rewritten."),
+    ],
+)
+async def test_a_finished_mail_answer_is_not_written_twice(
+    monkeypatch, said, reading_is_all, stopped, calls, shown
+):
+    from hushh_mcp.one_adk import queued_input
+
+    async def specialist(agent_id, request, tool_context):
+        if stopped:
+            assert queued_input.registry.request_stop("owner", "s")
+        payload = {"status": "ok", "is_complete": True, "text": "Thursday at 2:30 PM."}
+        return payload | ({"reading_is_all": True} if reading_is_all else {})
+
+    monkeypatch.setattr(agent_tree, "_specialist_turn", specialist)
+    args = {"request": "find my vet appointment email"}
+    ask = types.Part(function_call=types.FunctionCall(name="ask_email_agent", args=args))
+    model = _Model([[ask], [types.Part(text="Rewritten.")]])
+    root = agent_tree.build_one_text_agent(model=model)
+    root.tools = [agent_tree.ask_email_agent]
+    runner = InMemoryRunner(agent=root, app_name="one")
+    try:
+        await runner.session_service.create_session(app_name="one", user_id="owner", session_id="s")
+        async with queued_input.run_scope("owner", "s", "run", accepting=True) as run:
+            events = [
+                event
+                async for event in runner.run_async(
+                    user_id="owner",
+                    session_id="s",
+                    new_message=types.Content(role="user", parts=[types.Part(text=said)]),
+                    state_delta={STATE_EXECUTION_SURFACE: "typed_chat", STATE_USER_ID: "owner"},
+                )
+            ]
+            queued_input.settle(run)
+    finally:
+        await runner.close()
+    assert len(model._advertised) == calls
+    assert events[-1].content.parts[0].text == shown
+
+
+@pytest.mark.parametrize("read", ["ask_email_agent", "gmail_search_mail"])
+async def test_an_appointment_found_in_mail_can_be_prepared_for_the_calendar(monkeypatch, read):
+    """Finding it and adding it is one request: the review opens, nothing is booked."""
+    from hushh_mcp.agents.calendar import request_scope
+    from hushh_mcp.agents.calendar import tools as calendar_tools
+
+    asked = "Find my vet appointment email and add it to my calendar."
+    assess = AsyncMock(
+        return_value=request_scope.CalendarRequestScope(
+            read_only=False,
+            allowed_actions=["create"],
+            evidence=[{"message_index": 0, "quote": "add it to my calendar"}],
+        )
+    )
+    monkeypatch.setattr(request_scope, "assess_scope", assess)
+    plan = {
+        "title": "Vet visit",
+        "start_at": "2030-10-17T10:00:00Z",
+        "end_at": "2030-10-17T10:30:00Z",
+        "attendees": [],
+        "send_updates": True,
+        "conflicts": [],
+    }
+    service = SimpleNamespace(
+        propose=AsyncMock(
+            return_value={
+                "proposal_id": "review-only",
+                "expires_at": "2030-10-17T09:30:00Z",
+                "plan": plan,
+            }
+        ),
+        execute=AsyncMock(),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    async def mail(tool_context: ToolContext) -> dict:
+        return {"status": "ok", "text": "Vet visit, October 17, 2030, 10:00 AM."}
+
+    mail.__name__ = read
+    args = {key: plan[key] for key in ("title", "start_at", "end_at")}
+    event = types.FunctionCall(name="propose_calendar_event", args=args)
+    model = _Model(
+        [[_call(read)], [types.Part(function_call=event)], [types.Part(text="Review it.")]]
+    )
+    agent = agent_tree.build_one_text_agent(model=model)
+    agent.instruction = "Fixture root."
+    agent.tools = [mail, calendar_tools.propose_calendar_event]
+    sessions = InMemorySessionService()
+    await sessions.create_session(app_name="one", user_id="owner", session_id="found")
+    runner = Runner(agent=agent, app_name="one", session_service=sessions)
+    try:
+        answers = [
+            response
+            async for item in runner.run_async(
+                user_id="owner",
+                session_id="found",
+                new_message=types.Content(role="user", parts=[types.Part(text=asked)]),
+                state_delta={
+                    STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_USER_ID: "owner",
+                    "hussh:conversation_id": "found",
+                },
+            )
+            for response in item.get_function_responses()
+        ]
+    finally:
+        await runner.close()
+    assert [answer.name for answer in answers] == [read, "propose_calendar_event"]
+    assert answers[1].response["status"] == "confirmation_required", answers[1].response
+    assess.assert_awaited_once()
+    service.execute.assert_not_awaited()

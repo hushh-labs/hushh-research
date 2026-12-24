@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 
+import { ChatMessageList } from "../../components/one-location/redesign/location-chat-message-list";
+import { MarketplaceChatMessageList } from "../../components/one-marketplace/marketplace-chat-message-list";
 import { AgentMarkdown } from "../../components/agent/agent-markdown";
 import { AgentTurnStreamPanel } from "../../components/agent/agent-turn-stream-panel";
 import { AppStreamSection } from "../../components/app-ui/stream-progress-panel";
@@ -179,7 +181,7 @@ function Transcript() {
                   {isUser ? (
                     <span className="whitespace-pre-wrap break-words">{message.text}</span>
                   ) : (
-                    <AgentMarkdown text={message.text} />
+                    <AgentMarkdown text={message.text} isStreaming={message.id === "streaming"} />
                   )}
                 </div>
               </div>
@@ -413,7 +415,7 @@ function ShowcaseTranscript() {
                   {isUser ? (
                     <span className="whitespace-pre-wrap break-words">{message.text}</span>
                   ) : (
-                    <AgentMarkdown text={message.text} />
+                    <AgentMarkdown text={message.text} isStreaming={message.id.startsWith("showcase-streaming")} />
                   )}
                 </div>
               </div>
@@ -422,6 +424,16 @@ function ShowcaseTranscript() {
         })}
       </div>
     </div>
+  );
+}
+
+function SecondaryChats() {
+  const messages = AGENT_MARKDOWN_FIXTURE_MESSAGES.filter(({ id }) => id !== "streaming");
+  return (
+    <main className="p-4" data-testid="transcript">
+      <ChatMessageList messages={messages} busy={false} />
+      <MarketplaceChatMessageList messages={messages} busy={false} />
+    </main>
   );
 }
 
@@ -434,5 +446,5 @@ createRoot(document.getElementById("root")!).render(
         ? <PuppyTypography />
         : documentKind === "showcase"
           ? <ShowcaseTranscript />
-          : <Transcript />,
+          : documentKind === "secondary" ? <SecondaryChats /> : <Transcript />,
 );

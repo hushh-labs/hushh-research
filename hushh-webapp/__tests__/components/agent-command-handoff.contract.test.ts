@@ -9,18 +9,31 @@ const workspacePath = path.resolve(
 );
 
 describe("Agent command handoff contract", () => {
-  it("starts Ask One prompts in a new chat and prevents late history restoration", () => {
+  it("routes Ask One prompts into the rolling Main chat after history is ready and prevents late history restoration", () => {
     const source = fs.readFileSync(workspacePath, "utf8");
+    const handoffEffectStart = source.indexOf(
+      "if (!handoff || consumedHandoffIdRef.current === handoff.id) return;",
+    );
+    const handoffMainGate = source.slice(
+      handoffEffectStart,
+      source.indexOf("consumedHandoffIdRef.current = handoff.id", handoffEffectStart),
+    );
+    const userRequestedStart = source.indexOf(
+      'if (handoff.reason === "user_requested" && transcript)',
+    );
     const userRequestedBranch = source.slice(
-      source.indexOf('if (handoff.reason === "user_requested" && transcript)'),
-      source.indexOf("if (transcript)", source.indexOf('if (handoff.reason === "user_requested" && transcript)')),
+      userRequestedStart,
+      source.indexOf("if (transcript)", userRequestedStart),
     );
 
-    expect(userRequestedBranch).toContain(
-      "skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad",
-    );
-    expect(userRequestedBranch).toContain("handleCreateNewChat()");
+    expect(source).toContain('const mainHandoff = handoff?.reason === "user_requested"');
+    expect(handoffMainGate).toContain("if (mainHandoff && hasChatAccess)");
+    expect(handoffMainGate).toContain("if (!mainReady) return;");
+    expect(userRequestedBranch).toContain("historyRestoreEpochRef.current += 1;");
     expect(userRequestedBranch).toContain("setQueuedHandoffPrompt({ text: transcript })");
+    expect(userRequestedBranch).toContain("consumeHandoff(handoff.id);");
+    expect(userRequestedBranch).not.toContain("handleCreateNewChat(");
+    expect(userRequestedBranch).not.toContain("skipInitialHistoryLoadRef.current");
     expect(source).toContain("const restoreEpoch = historyRestoreEpochRef.current");
     // Restoration now shares a positive authority guard across both cached
     // publication and background refresh; handoff still invalidates its epoch.

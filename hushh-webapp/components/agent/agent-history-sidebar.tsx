@@ -463,7 +463,7 @@ export function AgentHistorySidebar({
             <span
               data-agent-history-row-action-pill
               className={cn(
-                "grid place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
+                "grid place-items-center rounded-[8px] transition-colors motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
                 mobileStyle ? "size-8" : "size-7",
               )}
             >
@@ -538,7 +538,7 @@ export function AgentHistorySidebar({
         data-state={active ? "active" : undefined}
         role="listitem"
         className={cn(
-          "group relative rounded-[12px] transition-colors motion-reduce:transition-none duration-150",
+          "group relative rounded-[12px] transition-colors motion-reduce:transition-none",
           isMobileMode
             ? active
               ? "text-foreground"
@@ -640,7 +640,7 @@ export function AgentHistorySidebar({
             <div
               className={cn(
                 isMobileMode
-                  ? "w-11 shrink-0 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  ? "w-11 shrink-0 transition-opacity motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
                   : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
@@ -676,7 +676,7 @@ export function AgentHistorySidebar({
                     <span
                       data-agent-history-row-action-pill
                       className={cn(
-                        "grid place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
+                        "grid place-items-center rounded-[8px] transition-colors motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
                         isMobileMode ? "size-8" : "size-7",
                       )}
                     >
@@ -823,7 +823,7 @@ export function AgentHistorySidebar({
                   data-agent-history-pinned-row
                   data-state={oneStreamActive ? "active" : undefined}
                   className={cn(
-                    "group/one relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                    "group/one relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border transition-[background-color,border-color,box-shadow] motion-reduce:transition-none",
                     oneStreamActive
                       ? "border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                       : "border-black/[0.05] bg-black/[0.025] hover:border-black/[0.09] hover:bg-black/[0.045] dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:border-white/[0.12] dark:hover:bg-white/[0.07]",
@@ -868,7 +868,7 @@ export function AgentHistorySidebar({
                 <div
                   data-agent-history-pinned-puppy-row
                   data-state="active"
-                  className="group/puppy relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
+                  className="group/puppy relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                 >
                   <button
                     type="button"
@@ -916,7 +916,7 @@ export function AgentHistorySidebar({
                 data-testid="agent-history-pinned-one"
                 data-state={oneStreamActive ? "active" : undefined}
                 className={cn(
-                  "relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-[12px] border transition-[background-color,border-color,box-shadow] duration-[180ms] motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
+                  "relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-[12px] border transition-[background-color,border-color,box-shadow] motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
                   oneStreamActive
                     ? "border-black/[0.08] bg-white text-[color:var(--app-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.06)] dark:border-white/[0.14] dark:bg-white/[0.12]"
                     : "border-black/[0.05] bg-black/[0.03] text-foreground/80 hover:bg-black/[0.06] hover:text-foreground dark:border-white/[0.08] dark:bg-white/[0.05]",
@@ -938,7 +938,7 @@ export function AgentHistorySidebar({
                 type="button"
                 data-testid="agent-history-pinned-puppy"
                 data-state="active"
-                className="relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-[12px] border border-black/[0.08] bg-white text-[color:var(--app-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition-[background-color,border-color,box-shadow] duration-[180ms] motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 dark:border-white/[0.14] dark:bg-white/[0.12]"
+                className="relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-[12px] border border-black/[0.08] bg-white text-[color:var(--app-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition-[background-color,border-color,box-shadow] motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 dark:border-white/[0.14] dark:bg-white/[0.12]"
                 onClick={handleSelectPinnedPuppy}
                 disabled={disabled}
                 aria-label="Puppy One (On-device)"
@@ -970,7 +970,7 @@ export function AgentHistorySidebar({
                   data-agent-history-pinned-row
                   data-state={oneStreamActive ? "active" : undefined}
                   className={cn(
-                    "group/one relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                    "group/one relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border transition-[background-color,border-color,box-shadow] motion-reduce:transition-none",
                     oneStreamActive
                       ? "border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                       : "border-black/[0.05] bg-black/[0.025] hover:border-black/[0.09] hover:bg-black/[0.045] dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:border-white/[0.12] dark:hover:bg-white/[0.07]",
@@ -1021,7 +1021,7 @@ export function AgentHistorySidebar({
                 <div
                   data-agent-history-pinned-puppy-row
                   data-state="active"
-                  className="group/puppy relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
+                  className="group/puppy relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                 >
                   <button
                     type="button"

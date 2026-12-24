@@ -9,7 +9,7 @@ export const PROFILE_LABELS = {
   security: "Security & privacy", referrals: "Invite friends",
   support: "Help & feedback", developerTools: "Developer tools",
   accountAccess: "Account access", setup: "Set up One",
-  consent: "Access",
+  consent: "Access", worldModel: "Personal research",
 } as const;
 
 /** One authored roster for React and the native presentation. Callbacks and
@@ -25,7 +25,7 @@ export const PROFILE_MENU_GROUPS = [
     { id: "hosting", label: "Hosting", icon: PROFILE_ICONS.hosting, symbol: "cloud" },
     { id: "security", label: PROFILE_LABELS.security, icon: PROFILE_ICONS.security, symbol: "checkmark.shield" },
     { id: "devices", label: "Trusted devices", icon: PROFILE_ICONS.devices, symbol: "laptopcomputer" },
-    { id: "world-model", label: "Personal World Model", icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens your Personal World Model." },
+    { id: "world-model", label: PROFILE_LABELS.worldModel, icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens personal research so you can review what public pages say about you." },
     { id: "payouts", label: "Payouts", icon: PROFILE_ICONS.payouts, nativeIcon: NativeStaticProfileAccountBankIcon, symbol: "building.columns", voiceControlId: "profile_payouts", voiceActionId: "route.profile_payouts", voicePurpose: "Opens bank setup and transaction history." },
     { id: "request-pricing", label: "Request pricing", icon: PROFILE_ICONS.pricing, symbol: "tag", voiceControlId: "profile_request_pricing", voiceActionId: "route.profile_request_pricing", voicePurpose: "Opens your default document request price." },
     { id: "invite", label: PROFILE_LABELS.referrals, icon: PROFILE_ICONS.invite, symbol: "person.2" },

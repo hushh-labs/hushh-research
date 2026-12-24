@@ -218,7 +218,9 @@ async def run_native_pod_chat(
                             and (current_pending_handle() != expected_handle)
                         ):
                             raise ActionDirectiveAuthorityError("Connector review changed.")
-                        with bind_mcp_turn(resources):
+                        from hushh_mcp.one_adk.finance_market_tools import turn_quote_snapshot_scope
+
+                        with bind_mcp_turn(resources), turn_quote_snapshot_scope():
                             async with aclosing(
                                 runner.run_async(
                                     user_id=owner.owner,
@@ -265,6 +267,7 @@ async def run_native_pod_chat(
             portfolio_offer=turn.portfolio_read.offer if turn.portfolio_read else None,
             plaid_offer=turn.plaid_read.offer if turn.plaid_read else None,
             receipt_offer=turn.receipt_read.offer if turn.receipt_read else None,
+            subject_id=owner.subject_id,
         )
     ) as frames:
         async for frame in frames:

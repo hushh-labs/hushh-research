@@ -30,6 +30,7 @@ import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surfac
 import { ArrowLeftIcon as ArrowLeft, XIcon as X } from "@/components/icons";
 import { usePathname, useSearchParams } from "next/navigation";
 
+import { PROFILE_LABELS } from "@/components/profile/profile-menu-model";
 import { ProfilePage } from "@/components/profile/profile-workspace-page";
 import { resolveProfilePaneHeaderIcon } from "@/components/profile/profile-pane-header-icon";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -568,7 +569,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       : location.panel === "my-data"
       ? "Memory"
       : location.panel === "world-model"
-        ? "Personal World Model"
+        ? PROFILE_LABELS.worldModel
       : location.panel === "payouts"
         ? "Payouts"
         : location.panel === "request-pricing"

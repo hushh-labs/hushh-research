@@ -38,6 +38,7 @@ type PuppySurfaceProps = {
   className?: string;
   conversations?: AgentChatConversation[];
   pickerHost?: HTMLDivElement | null;
+  onReturnToCloud?: () => void;
   history?: ReturnType<typeof usePuppyConversations>;
   activeConversationId?: string | null;
   onCreateConversation?: () => void;
@@ -195,7 +196,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
  * strip whether or not anything is open, see `PuppyMachineSheet`.
  */
 function PuppyChatSurface({
-  sandbox, pickerHost, history,
+  sandbox, pickerHost, onReturnToCloud, history,
   className,
   active = true,
   sharedDock = false,
@@ -260,7 +261,7 @@ function PuppyChatSurface({
         active={activePanel}
         sharedDock={sharedDock}
         className={panelClassName}
-        pickerHost={pickerHost}
+        pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
         accessory={sheet}
         composerDisabled={composerDisabled || !activePanel}
         referenceAttachments={readyReferenceAttachments}
@@ -337,7 +338,7 @@ function PuppyChatSurface({
               referenceAttachments={readyReferenceAttachments}
               onClearReferenceAttachments={onClearReferenceAttachments}
               leadingControls={wikiAttachControls}
-              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} className={cn(!selected && "hidden")} />;
+              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} onReturnToCloud={onReturnToCloud} className={cn(!selected && "hidden")} />;
           }) : conversations === undefined ? panel(active) : (
             <>
               {conversations.length === 0 ? (
@@ -359,7 +360,7 @@ function PuppyChatSurface({
                 />
               ) : (
                 <PrivatePuppyInferencePanel
-                  pickerHost={pickerHost}
+                  pickerHost={pickerHost} onReturnToCloud={onReturnToCloud}
                   key={conversation.id}
                   conversationId={conversation.id}
                   active={active && activeConversationId === conversation.id}

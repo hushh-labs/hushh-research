@@ -41835,6 +41835,616 @@
     },
     {
       "aliases": [
+        "Open Chat",
+        "open chat",
+        "go to chat",
+        "back to chat",
+        "open one chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.one_chat",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens the private chat with One. For messages with other people, open Messages instead.",
+      "execution": {
+        "binding_ref": "route:/",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/"
+        }
+      },
+      "goal_id": "goal.route.one_chat",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Chat",
+      "navigation": {
+        "fallback": "/",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "chat",
+        "one",
+        "conversation"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Switch to Puppy One",
+        "switch to puppy",
+        "switch to puppy one",
+        "use on-device chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_to_puppy",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens Puppy One in the current Chat, including device pairing when needed. Does not start pairing automatically.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_to_puppy",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_to_puppy"
+        }
+      },
+      "goal_id": "goal.chat.switch_to_puppy",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Switch to Puppy One",
+      "navigation": {
+        "fallback": "chat.switch_to_puppy",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "puppy",
+        "on-device"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Switch to One",
+        "switch to one",
+        "switch to cloud",
+        "return to cloud chat"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_to_one",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Returns to cloud chat with the current model preference.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_to_one",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_to_one"
+        }
+      },
+      "goal_id": "goal.chat.switch_to_one",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Switch to One",
+      "navigation": {
+        "fallback": "chat.switch_to_one",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "one",
+        "cloud"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Change cloud model",
+        "switch model",
+        "switch to Gemini Helium",
+        "switch to Gemini 4 Hydrogen"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "chat.switch_model",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Switches Chat to One and requests the cloud model named by the owner. Supply the full model label or exact ID in model.",
+      "execution": {
+        "binding_ref": "semantic_action:chat.switch_model",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "chat.switch_model"
+        }
+      },
+      "goal_id": "goal.chat.switch_model",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "Which cloud model should I use?",
+            "type": "string",
+            "x-hushh-resolver": "spoken_free_text"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "Which cloud model should I use?",
+            "type": "string",
+            "x-hushh-resolver": "spoken_free_text"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Change cloud model",
+      "navigation": {
+        "fallback": "chat.switch_model",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "app",
+          "chat"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.form",
+      "required_entities": [],
+      "search_keywords": [
+        "cloud",
+        "model",
+        "gemini"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Ask Email",
         "what needs a reply today",
         "what needs a reply",
@@ -48622,7 +49232,8 @@
         "Start Debate from Preview",
         "start debate",
         "confirm analysis preview",
-        "start analysis debate"
+        "start analysis debate",
+        "start full analysis"
       ],
       "authorization": {
         "guard_ids": [
@@ -59738,7 +60349,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "ab33aefd787a825c13758ef97511a76427ceda7a77f68f3ca87bcb74a3dd686e",
+      "projection_digest": "f9baec87dc6ae6b6007ad678c8b89310f3c6e119fd04a6f314d7fa2188b51a13",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59757,7 +60368,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dee5ef581e30d3ef",
+      "source_revision": "1542286309328991",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61275,7 +61886,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "dee5ef581e30d3ef",
+    "source_revision": "1542286309328991",
     "web": {
       "actions": [
         {
@@ -61318,7 +61929,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "d1c053a31c04a12bf55a0f95edd169d5516844df582e3e7150f53adde839197d",
+      "projection_digest": "e2d2e3ac2caea6121b24f5c371c586047551009d170f0d112f8213ca285edcc3",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61337,7 +61948,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
       },
-      "source_revision": "dee5ef581e30d3ef",
+      "source_revision": "1542286309328991",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62894,13 +63505,16 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "dee5ef581e30d3ef",
+  "revision": "1542286309328991",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
       "action_ids": [
         "analysis.confirm_preview",
         "calendar.invitation.review",
+        "chat.switch_model",
+        "chat.switch_to_one",
+        "chat.switch_to_puppy",
         "onboarding.claim_one",
         "wallet.add",
         "wallet.list",
@@ -65133,10 +65747,14 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [],
-    "compatible": [],
+    "changed": [
+      "actions:analysis.confirm_preview"
+    ],
+    "compatible": [
+      "actions:analysis.confirm_preview"
+    ],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "ef451047fe1e9dc5",
     "migrated": [],
     "removed": []
   },
@@ -67520,18 +68138,18 @@
     "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "d611c568a5d72ce53c5b8487895a194e8c296c409a5ad6591b62dc00551bb4eb",
+    "kai_action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
     "location_agent_manifest": "f6eb2ac4611dbf34c447d7b88b690900e2a254d152465a8bbc3a6cc4a8d9a1e0",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "91aafb558d869163b6a9cc9ff753158b2b92405aaee0106ba9ffa26321b5c09c",
-    "route_orchestration_index": "ff395b74a23c95ddd27065bdfb1fed03ad77444bb70035f40bdf74266e1b666c",
+    "product_agent_registry": "5e4cd2c2d45344d9f1b23bb2c09337c324a94c0150611f448c7a4c4b497176e6",
+    "route_orchestration_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
     "service_knowledge_packages": "b993e3075e6ab2d93994794b4f2028aef8ed2757774b8ae2363cf72f8c0c0f00"
   },
-  "source_revision": "dee5ef581e30d3ef",
+  "source_revision": "1542286309328991",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "dee5ef581e30d3ef",
+    "current_graph_revision": "1542286309328991",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67656,6 +68274,7 @@
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -67747,6 +68366,7 @@
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -67826,6 +68446,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -67877,8 +68498,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -68034,6 +68657,7 @@
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -68101,6 +68725,7 @@
           "be22fe6e0fa3f322",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
@@ -68207,6 +68832,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -68259,6 +68885,8 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -68283,6 +68911,7 @@
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -68399,6 +69028,7 @@
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -68470,6 +69100,7 @@
           "4930bd2c22870488",
           "49f1882f17ca746a",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
           "4bf68648a90a733e",
@@ -68527,6 +69158,7 @@
           "657c474596de4d84",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a5e47527ae2308f",
           "6b2c4a08e232396b",
@@ -68556,8 +69188,10 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -68654,6 +69288,7 @@
           "a6a56849b0a87960",
           "a6a99d8a8ceae915",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a8505f34df1fde72",
           "a86ad32deded024d",
@@ -68701,6 +69336,7 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "c19f96c7fd08b9c1",
@@ -68769,6 +69405,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
@@ -68803,6 +69440,8 @@
           "ebddcf5afa07b6bb",
           "ed663d3d6a6d82c5",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -68818,6 +69457,7 @@
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f80bff3eac63a357",
@@ -68903,6 +69543,7 @@
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "3224efe806ab1cf0",
           "327879a42511d659",
@@ -68952,6 +69593,7 @@
           "48f1e57d268b5c33",
           "4930bd2c22870488",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4bf68648a90a733e",
           "4c21974288ffb637",
@@ -68990,6 +69632,7 @@
           "63d103b4ab44f723",
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
@@ -69011,7 +69654,9 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -69076,6 +69721,7 @@
           "a50de53e048551a0",
           "a5eedaff2a0c0722",
           "a6a56849b0a87960",
+          "a6f03b9951aca785",
           "a8505f34df1fde72",
           "a86ad32deded024d",
           "a8a79111f768f1c0",
@@ -69112,6 +69758,7 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
@@ -69161,6 +69808,7 @@
           "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
+          "dee5ef581e30d3ef",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
           "dff456f3e42fe611",
@@ -69180,6 +69828,8 @@
           "e96f2692148658c9",
           "e9c6dab34863c985",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -69193,6 +69843,7 @@
           "f495a76e76d62e38",
           "f512a7fd07b2938a",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f80bff3eac63a357",
           "f85fb4034950f39f",
@@ -69694,6 +70345,7 @@
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -69781,6 +70433,7 @@
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -69851,6 +70504,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a5e47527ae2308f",
@@ -69897,8 +70551,10 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -70036,6 +70692,7 @@
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -70098,6 +70755,7 @@
           "bde013a82ef17e29",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "c19f96c7fd08b9c1",
@@ -70189,6 +70847,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -70237,6 +70896,8 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -70257,6 +70918,7 @@
           "f5ab7ee0b4be478b",
           "f5e5938138c09753",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -70414,6 +71076,7 @@
           "2f9a5e01d9f2ee5b",
           "2fb844f62d89a835",
           "30eb302d10003cd4",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "3224efe806ab1cf0",
           "327879a42511d659",
@@ -70465,6 +71128,7 @@
           "48eaf9b57e6dab4f",
           "48f1e57d268b5c33",
           "4930bd2c22870488",
+          "4a6fe58a933a01b7",
           "4bc46cba7482adb6",
           "4bf68648a90a733e",
           "4c21974288ffb637",
@@ -70500,6 +71164,7 @@
           "63d103b4ab44f723",
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
@@ -70518,7 +71183,9 @@
           "76530a3b0879313f",
           "76f6e343ee7c02b3",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "79a173b700e92914",
@@ -70577,6 +71244,7 @@
           "a50de53e048551a0",
           "a5eedaff2a0c0722",
           "a6a56849b0a87960",
+          "a6f03b9951aca785",
           "a8505f34df1fde72",
           "a86ad32deded024d",
           "a8a79111f768f1c0",
@@ -70611,6 +71279,7 @@
           "bc9932bddce45e6c",
           "bd1c53cb4aea9d77",
           "bde013a82ef17e29",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "c1f36f4bfe842dd0",
           "c324f9d6bea53406",
@@ -70655,6 +71324,7 @@
           "dd556e3f5c52fad9",
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
+          "dee5ef581e30d3ef",
           "df8b1ca05d72e39b",
           "dfc231f8c73ffba5",
           "dff456f3e42fe611",
@@ -70676,6 +71346,8 @@
           "e9c6dab34863c985",
           "eb1373a534d44b22",
           "ee75680a7f6a514d",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "efcc81d3b962e90c",
           "eff6903ac7dc58a6",
@@ -70688,6 +71360,7 @@
           "f47683175a075cb4",
           "f512a7fd07b2938a",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f80bff3eac63a357",
@@ -71261,6 +71934,7 @@
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -71352,6 +72026,7 @@
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -71431,6 +72106,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -71482,8 +72158,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -71639,6 +72317,7 @@
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -71706,6 +72385,7 @@
           "be22fe6e0fa3f322",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
@@ -71812,6 +72492,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -71864,6 +72545,8 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -71888,6 +72571,7 @@
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -72042,6 +72726,7 @@
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -72133,6 +72818,7 @@
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -72212,6 +72898,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -72263,8 +72950,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -72420,6 +73109,7 @@
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -72486,6 +73176,7 @@
           "be22fe6e0fa3f322",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
@@ -72591,6 +73282,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -72643,6 +73335,8 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -72667,6 +73361,7 @@
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
@@ -72821,6 +73516,7 @@
           "306cedaea444603c",
           "30eb302d10003cd4",
           "3186f9f8f525e755",
+          "31ada74250efdb10",
           "31f05ca4c2226160",
           "31f94a0eab00184e",
           "3224efe806ab1cf0",
@@ -72912,6 +73608,7 @@
           "49f1882f17ca746a",
           "4a1ab2ed7ba2fdf1",
           "4a43af7c168529de",
+          "4a6fe58a933a01b7",
           "4b63581cd41944f9",
           "4bc46cba7482adb6",
           "4be733c76f5be2bb",
@@ -72991,6 +73688,7 @@
           "67d1bf3603c35644",
           "685be55b649cd9fc",
           "6889f5062bd36428",
+          "68a6af23aef10239",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
@@ -73042,8 +73740,10 @@
           "76f6e343ee7c02b3",
           "771cbd282b3b3c1a",
           "775c9fab0b9bed32",
+          "7785969bf7b611a0",
           "77a090b2f496b7ec",
           "77a51f213fb0e5e7",
+          "786101e064c7c606",
           "78753b750b4bc978",
           "78c9076f56f80061",
           "78cb31ddc8e95ba8",
@@ -73199,6 +73899,7 @@
           "a6b414c81c0d0c88",
           "a6bf0b459c104e2c",
           "a6f024675114ad63",
+          "a6f03b9951aca785",
           "a70ab77c9974866f",
           "a7f9652ad6898a0c",
           "a7faf3fd04605e90",
@@ -73266,6 +73967,7 @@
           "be22fe6e0fa3f322",
           "be499da2762f573e",
           "bec5fd5f0ffddc6c",
+          "bee066ea21a175d1",
           "bf1741f4deb334d2",
           "bf818f0b3141079a",
           "bfea0bb3d07eca1f",
@@ -73372,6 +74074,7 @@
           "dd70b446d1bf8768",
           "dd70dadd9f8465da",
           "de6d576a06f1dde6",
+          "dee5ef581e30d3ef",
           "df37a235665ef89d",
           "df4366957bbf9e17",
           "df8b1ca05d72e39b",
@@ -73424,6 +74127,8 @@
           "edf0ef85a69b4938",
           "ee75680a7f6a514d",
           "eea61b54dab81d44",
+          "ef1ff22b441e02b3",
+          "ef451047fe1e9dc5",
           "ef50cb84163cd0ea",
           "ef88720ce177a379",
           "efcc81d3b962e90c",
@@ -73448,6 +74153,7 @@
           "f5e5938138c09753",
           "f6044f1a0bbd43dd",
           "f65876f01e06b943",
+          "f6675dc5cd437bad",
           "f69c1d7e837bced7",
           "f6d226a2c5ca0b34",
           "f7445aa56d82a9cf",
