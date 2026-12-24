@@ -102,16 +102,7 @@ export class PhoneAuthProvider {
   async verifyPhoneNumber(phone: string, _verifier?: unknown) { return (await sdk("send", { phone })).verificationId; }
   static credential(verificationId: string, verificationCode: string) { return { verificationId, verificationCode }; }
 }
-export class PhoneAuthCredential {
-  static fromJSON(value: unknown): { temporaryProof: string; phoneNumber: string } | null {
-    if (!value || typeof value !== "object") return null;
-    const record = value as Record<string, unknown>;
-    if (typeof record.temporaryProof !== "string" || !record.temporaryProof ||
-        typeof record.phoneNumber !== "string" || !record.phoneNumber) return null;
-    return { temporaryProof: record.temporaryProof, phoneNumber: record.phoneNumber };
-  }
-}
-export async function signInWithCredential(auth: Auth, credential: { verificationId: string; verificationCode: string } | { temporaryProof: string; phoneNumber: string } | { toJSON: () => object }) {
+export async function signInWithCredential(auth: Auth, credential: { verificationId: string; verificationCode: string } | { toJSON: () => object }) {
   const result = await sdk("verify", "toJSON" in credential ? credential.toJSON() : credential);
   const value = { ...user(result.user), getIdToken: async () => result.token };
   publish(auth, value); return { user: value };
