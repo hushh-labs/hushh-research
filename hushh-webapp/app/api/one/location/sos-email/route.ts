@@ -152,7 +152,7 @@ export function renderSosEmail(input: {
     ? input.expiresAtLabel
       ? `Live location stays shared until ${input.expiresAtLabel}.`
       : "Live location is shared with you now."
-    : "Location was unavailable when this SOS alert was sent.";
+    : "Location was unavailable when this SMS (Save My Soul) alert was sent.";
   const emergency = input.emergencyNumber
     ? `If this is an emergency where you are, call ${input.emergencyNumber}.`
     : "If this is an emergency, call your local emergency number.";
@@ -188,9 +188,9 @@ export function renderSosEmail(input: {
 
   const html = [
     `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#1d1d1f;">`,
-    `<p style="margin:0 0 4px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#ff3b30;">SOS Emergency Alert</p>`,
+    `<p style="margin:0 0 4px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#ff3b30;">SMS (Save My Soul) Alert</p>`,
     `<h1 style="margin:0 0 16px;font-size:24px;line-height:1.2;">${escapeHtml(owner)} needs help</h1>`,
-    `<p style="margin:0 0 20px;font-size:16px;line-height:1.5;">${escapeHtml(greeting.trim())} ${hasCoordinates ? "They triggered an emergency alert and shared live location with you." : "They triggered an emergency alert without a location fix."}</p>`,
+    `<p style="margin:0 0 20px;font-size:16px;line-height:1.5;">${escapeHtml(greeting)}${escapeHtml(owner)} ${hasCoordinates ? "triggered an SMS (Save My Soul) alert and shared their live location with you." : "triggered an SMS (Save My Soul) alert without a location fix."}</p>`,
     noteHtml,
     locationHtml,
     mapHtml,

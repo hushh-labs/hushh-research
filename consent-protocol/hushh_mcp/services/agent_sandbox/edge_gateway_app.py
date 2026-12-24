@@ -122,7 +122,7 @@ BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
     BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
     BackgroundRoute(
         "GET",
-        re.compile(r"api/one/pod/connectors/(?:gmail|calendar|drive|contacts)(?:/accounts)?"),
+        re.compile(r"api/one/pod/connectors/(?:gmail|drive|contacts)(?:/accounts)?"),
         BACKGROUND_READ_TIMEOUT_S,
     ),
     BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
