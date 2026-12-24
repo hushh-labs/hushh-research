@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type {
   LocalActionPreparation,
   LocalActionResources,
@@ -77,7 +78,7 @@ export async function prepareCircleMembership(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to read your circles.",
+      summary: vaultUnlockPrompt("to read your circles."),
     };
   if (input.continuation) {
     const original = input.continuation

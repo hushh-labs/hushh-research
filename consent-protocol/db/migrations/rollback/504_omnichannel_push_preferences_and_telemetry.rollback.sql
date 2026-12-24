@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
--- Rollback for migration 503: Omnichannel Push Notification Preferences & Telemetry.
+-- Rollback for migration 504: Omnichannel Push Notification Preferences & Telemetry.
 
 DROP TRIGGER IF EXISTS one_push_notification_preference_fence ON one_push_notification_preferences;
 DROP FUNCTION IF EXISTS public.fence_one_push_notification_preference();

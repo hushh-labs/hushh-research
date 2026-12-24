@@ -429,7 +429,8 @@
     "500_one_signup_campaign_attributions.sql",
     "501_one_signup_campaign_attributions_erasure_safe.sql",
     "502_consent_history_cleared_at.sql",
-    "503_omnichannel_push_preferences_and_telemetry.sql"
+    "503_gmail_request_monitor_expand.sql",
+    "504_omnichannel_push_preferences_and_telemetry.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -618,7 +619,7 @@
       "498_calendar_followup_same_subject_mail.sql",
       "500_one_signup_campaign_attributions.sql",
       "501_one_signup_campaign_attributions_erasure_safe.sql",
-      "503_omnichannel_push_preferences_and_telemetry.sql"
+      "504_omnichannel_push_preferences_and_telemetry.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -928,6 +929,7 @@
     "500_one_signup_campaign_attributions.sql": "rollback/500_one_signup_campaign_attributions.rollback.sql",
     "501_one_signup_campaign_attributions_erasure_safe.sql": "rollback/501_one_signup_campaign_attributions_erasure_safe.rollback.sql",
     "502_consent_history_cleared_at.sql": "rollback/502_consent_history_cleared_at.rollback.sql",
-    "503_omnichannel_push_preferences_and_telemetry.sql": "rollback/503_omnichannel_push_preferences_and_telemetry.rollback.sql"
+    "503_gmail_request_monitor_expand.sql": "rollback/503_gmail_request_monitor_expand.rollback.sql",
+    "504_omnichannel_push_preferences_and_telemetry.sql": "rollback/504_omnichannel_push_preferences_and_telemetry.rollback.sql"
   }
 }

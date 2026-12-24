@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
 --
--- Migration 503: Omnichannel Push Notification Preferences, Multi-Timezone
+-- Migration 504: Omnichannel Push Notification Preferences, Multi-Timezone
 -- Engagement State, Proactive 6-Slot Daypart/Win-Back Outbox & Zero-PII
 -- Attribution Ledger.
 --
