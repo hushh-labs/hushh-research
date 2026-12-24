@@ -78,10 +78,12 @@ describe("reviewed chat navigation", () => {
 
 describe("owner-requested chat changes", () => {
   const restricted = [
-    "chat.clear_main", "chat.delete_conversation", "chat.clear_conversation", "core_files.apply_edit",
+    "chat.clear_main", "chat.delete_conversation", "chat.clear_conversation",
     "messages.send_direct", "circle_chat.send", "advisor_reviews.create", "earnings.update_request_pricing",
-    "finance.commit_portfolio_artifact", "tasks.remove", "feed.dismiss_item",
+    "connect.send_request", "connect.accept_request", "location.approve_request", "location.create_public_link",
   ];
+  // Reversible or access-reducing, so asking for one is enough. The server still has to clear it.
+  const automatic = ["core_files.apply_edit", "finance.commit_portfolio_artifact", "tasks.remove", "feed.dismiss_item"];
   const parsers = [
     ["native", (payload: Record<string, unknown>) =>
       parseNativeClientDirectiveToToolEvent({ id: "d1", kind: "action", payload }, "old")],
@@ -103,6 +105,10 @@ describe("owner-requested chat changes", () => {
     for (const actionId of restricted) {
       const event = parse({ actionId, needsConfirmation: false, slots: { value: "x" } });
       expect(event?.requiresConfirmation, actionId).toBe(true);
+    }
+    for (const actionId of automatic) {
+      expect(parse({ actionId, needsConfirmation: false, slots: { value: "x" } })?.requiresConfirmation, actionId).toBe(false);
+      expect(parse({ actionId, slots: { value: "x" } })?.requiresConfirmation, actionId).toBe(true);
     }
   });
 

@@ -44,6 +44,19 @@ const VENUE_B = {
   distanceMeters: 90,
 };
 
+/** A check-in shows the owner to people nearby, so a typed yes only points at this button. */
+const TAP_NEEDED = { tap: "Check in here" };
+
+/** jsdom marks every click untrusted, and this card only accepts a real tap. */
+async function tapCheckInHere() {
+  const trust = (event: Event) => {
+    const impl = Object.getOwnPropertySymbols(event).find((key) => key.description === "impl")!;
+    (event as unknown as Record<symbol, { isTrusted: boolean }>)[impl]!.isTrusted = true;
+  };
+  window.addEventListener("click", trust, { capture: true, once: true });
+  await act(async () => { screen.getByRole("button", { name: "Check in here" }).click(); });
+}
+
 describe("LocationChatCheckIn real-card consent, duration, and confirmation binding", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -61,7 +74,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     checkoutNearbyMock.mockResolvedValue({ active: false });
   });
 
-  it("binds typed 'yes' confirmation to the exact reviewed venue (Venue B) and duration (120 minutes) selected on the real card", async () => {
+  it("binds the confirming tap to the exact reviewed venue (Venue B) and duration (120 minutes) selected on the real card", async () => {
     let replyHandler: LocationConversationReply | null = null;
     render(
       <LocationChatCheckIn
@@ -90,10 +103,10 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     // Confirm audience disclosure updates to reflect the chosen 2-hour duration.
     expect(screen.getByText(/People checked in nearby will see your name and photo for 2 hours\./i)).toBeTruthy();
 
-    // Typing "yes" must submit the exact reviewed Venue B + 120 minutes (never places[0] or default 60m).
-    await act(async () => {
-      expect(replyHandler!("yes")).toBe(true);
-    });
+    // The tap must submit the exact reviewed Venue B + 120 minutes (never places[0] or default 60m).
+    expect(replyHandler!("yes")).toEqual(TAP_NEEDED);
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
 
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
@@ -196,9 +209,9 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
       // Explicitly selecting a supported duration enables confirmation and submits that exact duration.
       fireEvent.click(screen.getByText(chosenPill));
       expect(submitBtn).not.toBeDisabled();
-      await act(async () => {
-        expect(replyHandler!("yes")).toBe(true);
-      });
+      expect(replyHandler!("yes")).toEqual(TAP_NEEDED);
+      expect(checkInNearbyMock).not.toHaveBeenCalled();
+      await tapCheckInHere();
       await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
       expect(checkInNearbyMock).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -253,12 +266,12 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(checkInNearbyMock).not.toHaveBeenCalled();
     expect(screen.getByText(/Choose a nearby place above before checking in\./i)).toBeTruthy();
 
-    // After selecting Venue B explicitly, typing "yes" submits Venue B.
+    // After selecting Venue B explicitly, the tap submits Venue B.
     fireEvent.click(screen.getByText("Venue B Bakery"));
     expect(submitBtn).not.toBeDisabled();
-    await act(async () => {
-      expect(replyHandler!("yes")).toBe(true);
-    });
+    expect(replyHandler!("yes")).toEqual(TAP_NEEDED);
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -269,7 +282,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     );
   });
 
-  it("keeps composer unlocked across '30 minutes' -> 'yes' and premature 'yes' -> select -> 'yes', while locking during real execution", async () => {
+  it("keeps the composer unlocked across '30 minutes' -> 'yes' and premature 'yes' -> select -> 'yes', and sends only on a tap", async () => {
     // 1. "30 minutes" -> "yes" through the real composer reply dispatcher (starting from unsupported 15m).
     const pendingLockRef = { current: null as string | null };
     let replyHandler: LocationConversationReply | null = null;
@@ -322,7 +335,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(checkInNearbyMock).not.toHaveBeenCalled();
     expect(openCheckInLink.getAttribute("href")).toBe("/one/location/check-in?durationMinutes=30");
 
-    // Step 1b: immediately typing "yes" is ACCEPTED (not refused) and holds the execution lock until settled.
+    // Step 1b: typing "yes" is not refused. It points at the button, and the tap sends.
     let step2: ReturnType<typeof dispatchLocationComposerReply> | undefined;
     await act(async () => {
       step2 = dispatchLocationComposerReply({
@@ -332,11 +345,10 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
         pendingLockRef,
       });
     });
-    expect(step2).toEqual({
-      status: "handled",
-      immediate: false,
-      assistantText: "Checking Location…",
-    });
+    expect(step2).toEqual({ status: "tap", button: "Check in here" });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -408,7 +420,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(mismatchLockRef.current).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    // Step 2b: user selects Venue B on the card, then immediately types "yes" -> accepted & submits Venue B.
+    // Step 2b: user selects Venue B on the card, then types "yes" -> pointed at the button, and the tap submits Venue B.
     fireEvent.click(screen.getByText("Venue B Bakery"));
     let confirmAfterSelect: ReturnType<typeof dispatchLocationComposerReply> | undefined;
     await act(async () => {
@@ -419,11 +431,10 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
         pendingLockRef: mismatchLockRef,
       });
     });
-    expect(confirmAfterSelect).toEqual({
-      status: "handled",
-      immediate: false,
-      assistantText: "Checking Location…",
-    });
+    expect(confirmAfterSelect).toEqual({ status: "tap", button: "Check in here" });
+    expect(mismatchLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -467,7 +478,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
 
     expect(await screen.findByText("Venue A Coffee")).toBeTruthy();
 
-    // (a) Failed composer-triggered check-in must emit error text and unlock the composer.
+    // (a) A failed check-in must emit error text and leave the composer unlocked.
     await act(async () => {
       expect(
         dispatchLocationComposerReply({
@@ -476,12 +487,13 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: replyHandler!,
           pendingLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "tap", button: "Check in here" });
     });
+    await tapCheckInHere();
     await waitFor(() => expect(published).toContain("Venue check-in failed"));
     expect(pendingLockRef.current).toBeNull();
 
-    // Follow-up composer "yes" must be accepted (not refused) and succeed.
+    // A follow-up "yes" must not be refused, and the next tap succeeds.
     await act(async () => {
       expect(
         dispatchLocationComposerReply({
@@ -490,8 +502,9 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: replyHandler!,
           pendingLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "tap", button: "Check in here" });
     });
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(pendingLockRef.current).toBeNull());
     expect(await screen.findByText("Checked in nearby")).toBeTruthy();
@@ -526,7 +539,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
   });
 
   it("releases the composer lock after composer 'retry' both when discovery resolves with places and when discovery rejects", async () => {
-    // Case 1: empty initial places -> "retry" resolves with places (no mismatch) -> follow-up "yes" succeeds.
+    // Case 1: empty initial places -> "retry" resolves with places (no mismatch) -> the follow-up is not refused.
     const okProposalId = "checkin-retry-success";
     const okLockRef = { current: null as string | null };
     let okHandler: LocationConversationReply | null = null;
@@ -569,7 +582,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     );
     expect(okLockRef.current).toBeNull();
 
-    // Immediate follow-up "yes" must be accepted and submit Venue A.
+    // Immediate follow-up "yes" must not be refused, and the tap submits Venue A.
     await act(async () => {
       expect(
         dispatchLocationComposerReply({
@@ -578,8 +591,9 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
           handle: okHandler!,
           pendingLockRef: okLockRef,
         }),
-      ).toEqual({ status: "handled", immediate: false, assistantText: "Checking Location…" });
+      ).toEqual({ status: "tap", button: "Check in here" });
     });
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({ placeId: "place-venue-a", durationMinutes: 60, consentAccepted: true }),
@@ -653,7 +667,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("selects the ordinal place ('2') without auto-submitting when a duration is already chosen, keeps composer unlocked, and confirms only on explicit 'yes'", async () => {
+  it("selects the ordinal place ('2') without auto-submitting when a duration is already chosen, keeps composer unlocked, and confirms only on a tap", async () => {
     const proposalId = "checkin-ordinal-confirm";
     const pendingLockRef = { current: null as string | null };
     let replyHandler: LocationConversationReply | null = null;
@@ -690,7 +704,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(pickStep).toEqual({
       status: "handled",
       immediate: true,
-      assistantText: 'Selected Venue B Bakery for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      assistantText: 'Selected Venue B Bakery for 1 hour. Tap Check in here to confirm.',
     });
     expect(pendingLockRef.current).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
@@ -708,12 +722,12 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(durationStep).toEqual({
       status: "handled",
       immediate: true,
-      assistantText: 'Selected 2 hours at Venue B Bakery. Reply "yes" or tap Check in here to confirm.',
+      assistantText: 'Selected 2 hours at Venue B Bakery. Tap Check in here to confirm.',
     });
     expect(pendingLockRef.current).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    // Explicit "yes" confirms and submits the exact reviewed Venue B + 2 hours (120 minutes).
+    // "yes" sends nothing. The tap submits the exact reviewed Venue B + 2 hours (120 minutes).
     let confirmStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
     await act(async () => {
       confirmStep = dispatchLocationComposerReply({
@@ -723,11 +737,10 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
         pendingLockRef,
       });
     });
-    expect(confirmStep).toEqual({
-      status: "handled",
-      immediate: false,
-      assistantText: "Checking Location…",
-    });
+    expect(confirmStep).toEqual({ status: "tap", button: "Check in here" });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -739,7 +752,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     await waitFor(() => expect(pendingLockRef.current).toBeNull());
   });
 
-  it("selects a typed venue name or question ('Venue B Bakery?') without auto-submitting, keeps composer unlocked, and confirms only on explicit 'yes'", async () => {
+  it("selects a typed venue name or question ('Venue B Bakery?') without auto-submitting, keeps composer unlocked, and confirms only on a tap", async () => {
     const proposalId = "checkin-typed-venue-confirm";
     const pendingLockRef = { current: null as string | null };
     let replyHandler: LocationConversationReply | null = null;
@@ -776,7 +789,7 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(questionStep).toEqual({
       status: "handled",
       immediate: true,
-      assistantText: 'Selected Venue B Bakery for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      assistantText: 'Selected Venue B Bakery for 1 hour. Tap Check in here to confirm.',
     });
     expect(pendingLockRef.current).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
@@ -794,12 +807,12 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
     expect(nameStep).toEqual({
       status: "handled",
       immediate: true,
-      assistantText: 'Selected Venue A Coffee for 1 hour. Reply "yes" or tap Check in here to confirm.',
+      assistantText: 'Selected Venue A Coffee for 1 hour. Tap Check in here to confirm.',
     });
     expect(pendingLockRef.current).toBeNull();
     expect(checkInNearbyMock).not.toHaveBeenCalled();
 
-    // Explicit "yes" confirms and submits the exact selected venue (Venue A).
+    // "yes" sends nothing. The tap submits the exact selected venue (Venue A).
     let confirmStep: ReturnType<typeof dispatchLocationComposerReply> | undefined;
     await act(async () => {
       confirmStep = dispatchLocationComposerReply({
@@ -809,11 +822,10 @@ describe("LocationChatCheckIn real-card consent, duration, and confirmation bind
         pendingLockRef,
       });
     });
-    expect(confirmStep).toEqual({
-      status: "handled",
-      immediate: false,
-      assistantText: "Checking Location…",
-    });
+    expect(confirmStep).toEqual({ status: "tap", button: "Check in here" });
+    expect(pendingLockRef.current).toBeNull();
+    expect(checkInNearbyMock).not.toHaveBeenCalled();
+    await tapCheckInHere();
     await waitFor(() => expect(checkInNearbyMock).toHaveBeenCalledTimes(1));
     expect(checkInNearbyMock).toHaveBeenCalledWith(
       expect.objectContaining({

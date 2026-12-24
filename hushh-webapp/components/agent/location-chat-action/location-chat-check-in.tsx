@@ -924,7 +924,7 @@ function NearbyReview({
           if (topPlaces.length > 0) {
             const firstLabel = topPlaces[0]!.name || topPlaces[0]!.text;
             onConversationTextRef.current?.(
-              `Found ${topPlaces.length} nearby ${topPlaces.length === 1 ? "place" : "places"} starting with ${firstLabel}. Reply "yes" or tap Check in here to confirm.`,
+              `Found ${topPlaces.length} nearby ${topPlaces.length === 1 ? "place" : "places"} starting with ${firstLabel}. Tap Check in here to confirm.`,
             );
           } else {
             onConversationTextRef.current?.(
@@ -1093,7 +1093,7 @@ function NearbyReview({
         return {
           handled: true,
           immediateReplyText: chosenLabel
-            ? `Selected ${formatNearbyDurationLabel(explicitDuration)} at ${chosenLabel}. Reply "yes" or tap Check in here to confirm.`
+            ? `Selected ${formatNearbyDurationLabel(explicitDuration)} at ${chosenLabel}. Tap Check in here to confirm.`
             : `Selected ${formatNearbyDurationLabel(explicitDuration)}. Choose a nearby place above before checking in.`,
         };
       }
@@ -1119,7 +1119,7 @@ function NearbyReview({
           setError(undefined);
           return {
             handled: true,
-            immediateReplyText: `Selected ${pickedLabel} for ${formatNearbyDurationLabel(activeDuration)}. Reply "yes" or tap Check in here to confirm.`,
+            immediateReplyText: `Selected ${pickedLabel} for ${formatNearbyDurationLabel(activeDuration)}. Tap Check in here to confirm.`,
           };
         }
       }
@@ -1142,8 +1142,8 @@ function NearbyReview({
           setError(guidance);
           return { handled: true, immediateReplyText: guidance };
         }
-        void submitVenueCheckIn(chosen, activeDuration);
-        return true;
+        // A check-in shows the owner to people nearby, so only a tap sends it.
+        return { tap: "Check in here" };
       }
 
       const matchingVenues = places
@@ -1167,7 +1167,7 @@ function NearbyReview({
         setError(undefined);
         return {
           handled: true,
-          immediateReplyText: `Selected ${matchedLabel} for ${formatNearbyDurationLabel(activeDuration)}. Reply "yes" or tap Check in here to confirm.`,
+          immediateReplyText: `Selected ${matchedLabel} for ${formatNearbyDurationLabel(activeDuration)}. Tap Check in here to confirm.`,
         };
       }
 
@@ -1186,7 +1186,6 @@ function NearbyReview({
     onConversationReply,
     places,
     restoredSettlement,
-    submitVenueCheckIn,
     submitting,
     switchingVenue,
   ]);

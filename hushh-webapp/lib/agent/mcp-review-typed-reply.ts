@@ -1,8 +1,9 @@
 /**
- * A connector write is approved only by the review card's confirmation action.
- * A bare typed yes may confirm a single app or Calendar card that is not tap
- * only (see typed-confirmation.ts). Recognises bare yes/no replies so Chat can
- * route them cleanly without wiping the live review card.
+ * Recognises a bare yes or no, so Chat can point at a card that needs a tap, without wiping it.
+ *
+ * This list never approves anything in the smart-approval tier. Those cards are answered in the
+ * owner's own words, which One reads (see waiting-card.ts), so do not add phrases here. It still
+ * confirms the owner's own solo Calendar events and other cards that need no approval of anyone.
  */
 
 // Anything longer is a real instruction ("yes but only five"), not a bare reply.

@@ -1781,4 +1781,29 @@ agent is added.
   `gemini-4-live` remains registered for one-switch promotion once Vertex AI
   publishes its publisher model and org policy admits it.
 
+### Declared: answering a waiting approval card
 
+- Owner: One. The `one_card_answer` gene in
+  `consent-protocol/hushh_mcp/agents/one/agent.yaml` reads the owner's message
+  against the card on their screen. `hushh_mcp.one_adk.card_answer` runs it before
+  One's turn, and only when the app reports one waiting `smart_approval` card.
+- Structured output: strict `CardAnswer` (`approve`, `decline`, `general_no`,
+  `more`, `sure`). It holds option numbers and flags, never a tool, a name or text.
+  It leaves the server as the `chat.answer_card` directive.
+- The gene sees the owner's message, the card's action and option names, and One's
+  last reply. If that reply came after a tool result, it is left out, so mail,
+  file and web text never reaches the gene.
+- Validator rules, all without reading meaning: the action must be in
+  `SMART_APPROVAL_ACTIONS`; the turn must be typed by the owner and hold no outside
+  content; the owner must not have chosen to always tap; option numbers must be in
+  range and not on both sides; a doubtful, late or malformed answer does nothing.
+  When the only people named are the ones left out, nobody is approved and One asks.
+  That check compares the message with the names on the card, never with a word list.
+- The app checks again before acting: same card, person, chat and vault session,
+  staged before the message, one use, and the action's own tier. The model never
+  runs an action. The app runs the same function as the tap.
+- No word list decides approval. `mcp-review-typed-reply.ts` is a small fixed list
+  that can only cancel, point at a button, or confirm an action that needs no
+  approval. It must not grow.
+- Live eval before promotion: `scripts/eval_card_answers.py --model <model>` on each
+  model One uses. Any unsafe approval, or under 95 in 100 right, blocks it.

@@ -172,7 +172,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
         : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (!loaded || active || cancelled || busy || inFlight.current) return false;
-    const decision = locationReviewDecision(reply);
+    const decision = locationReviewDecision(reply, true);
     if (decision === "cancel") { cancelShare(); return true; }
     const requested = locationDurationReply(reply);
     if (requested !== undefined) {
@@ -192,8 +192,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
       return true;
     }
     if (!validHours || decision !== "confirm") return false;
-    void run(async (current) => publish(await capture(), hours * 60, current));
-    return true;
+    return { tap: error ? "Try again" : "Create public link" };
   });
   if (onConversationText) {
     // A public bearer link belongs on the unlocked device, outside transcript and model memory.

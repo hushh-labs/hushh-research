@@ -31,6 +31,7 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.action_lifecycle import PAST_ACTIONS_RULE
 from hushh_mcp.one_adk.agent_memory_instruction import agent_memory_instruction
+from hushh_mcp.one_adk.card_answer import card_answer_instruction
 from hushh_mcp.one_adk.chat_task_state import chat_task_instruction
 from hushh_mcp.one_adk.consent_continuation import consent_continuation_instruction
 from hushh_mcp.one_adk.core_files_tools import core_files_tail_instruction
@@ -957,6 +958,7 @@ def build_one_instruction_blocks(
         + style_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + card_answer_instruction(state_getter)
         + chat_task_instruction(state_getter)
         + voice_off_note
     )

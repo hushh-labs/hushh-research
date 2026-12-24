@@ -40,6 +40,7 @@ from hushh_mcp.one_adk.advisor_tools import (
 from hushh_mcp.one_adk.advisor_tools import (
     search_verified_advisors as _search_verified_advisors,
 )
+from hushh_mcp.one_adk.approval_policy import runs_when_asked
 from hushh_mcp.one_adk.earnings_tools import get_my_earnings_summary
 from hushh_mcp.one_adk.finance_live_valuation import VALUATION_KEY, mark_mirror_live
 from hushh_mcp.one_adk.finance_market_tools import (
@@ -1843,20 +1844,26 @@ async def import_portfolio_artifact(
     changed_items = diff_preview.get("changed")
     added_count = len(added_items) if isinstance(added_items, list) else 0
     changed_count = len(changed_items) if isinstance(changed_items, list) else 0
-    confirmed, requested = _request_tool_confirmation(
-        tool_context,
-        hint=(
-            f"Confirm committing statement artifact '{clean_artifact}' "
-            f"({added_count} added, {changed_count} changed holdings) "
-            "to your encrypted portfolio vault."
-        ),
-        payload={
-            "action": "finance.commit_portfolio_artifact",
-            "artifact_id": clean_artifact,
-            "content_sha256": manifest.get("content_sha256"),
-            "currency": diff_preview["currency"],
-            "observation_date": diff_preview["observation_date"],
-        },
+    # The owner asked to save it in their own message, so there is no second question.
+    asked = runs_when_asked(tool_context, "finance.commit_portfolio_artifact")
+    confirmed, requested = (
+        (True, False)
+        if asked
+        else _request_tool_confirmation(
+            tool_context,
+            hint=(
+                f"Confirm committing statement artifact '{clean_artifact}' "
+                f"({added_count} added, {changed_count} changed holdings) "
+                "to your encrypted portfolio vault."
+            ),
+            payload={
+                "action": "finance.commit_portfolio_artifact",
+                "artifact_id": clean_artifact,
+                "content_sha256": manifest.get("content_sha256"),
+                "currency": diff_preview["currency"],
+                "observation_date": diff_preview["observation_date"],
+            },
+        )
     )
     if not confirmed:
         return {
@@ -1904,7 +1911,7 @@ async def import_portfolio_artifact(
                         "currency": diff_preview.get("currency"),
                         "observation_date": diff_preview.get("observation_date"),
                     },
-                    "needsConfirmation": True,
+                    "needsConfirmation": not asked,
                     "trustedActivationRequired": False,
                 },
             }
