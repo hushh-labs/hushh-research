@@ -292,7 +292,7 @@
     "workload_identity_provider": "projects/834516781809/locations/global/workloadIdentityPools/github-actions-ci-mirror/providers/hushh-research-ci",
     "logs_bucket": "hussh-ci-cloudbuild-logs-ci",
     "developer_group": "developers@hushh.ai",
-    "lane_image": "mirror.gcr.io/library/ubuntu:24.04",
+    "lane_image": "us-central1-docker.pkg.dev/hussh-ci-compute/ci/ci-base@sha256:1e32011c556582a20bd1a5b38c2325bf387f22409a0459f1f9cca7adaeae86fd",
     "lanes": [
       "web-core-check",
       "web-targeted-check",
