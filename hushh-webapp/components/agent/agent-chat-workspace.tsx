@@ -4,7 +4,8 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, dispatchLocationComposerReply, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { buildNearbyCheckInHref } from "@/lib/one-location/check-in-navigation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import {
   isLocationProposalDismissed,
@@ -939,11 +940,15 @@ function outgoingPromptMessage(prompt: QueuedAgentPrompt): AgentMessage {
   };
 }
 
-function normalizeConnectorCardProvider(raw: unknown): string | null {
+export function normalizeConnectorCardProvider(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return null;
-  return trimmed === "google_drive" ? "drive" : trimmed;
+  if (trimmed === "google_calendar") return "calendar";
+  if (trimmed === "google_mail") return "gmail";
+  if (trimmed === "google_drive") return "drive";
+  if (trimmed === "google_contacts") return "contacts";
+  return trimmed;
 }
 
 function connectorCardMetaFromSurface(
@@ -991,7 +996,7 @@ export function pruneSupersededConnectorSurfaces(
     surfaces: import("@/lib/a2ui/surface-store").A2uiSurfaces;
   } | null,
 ): AgentMessage[] {
-  if (visibleMessages.length <= 1) return [...visibleMessages];
+  if (visibleMessages.length === 0) return [];
   const result = new Array<AgentMessage>(visibleMessages.length);
   const newerConnectorProviders = new Set<string>();
 
@@ -1016,6 +1021,7 @@ export function pruneSupersededConnectorSurfaces(
         : message.nativeSurfaces;
 
     const providersInMessage = new Set<string>();
+    const nativeProvidersKept = new Set<string>();
     const shouldDrop = (meta: { provider: string; isSetupPrompt: boolean }): boolean =>
       newerConnectorProviders.has(meta.provider) ||
       (meta.isSetupPrompt && followedBySettledContinuation);
@@ -1023,20 +1029,27 @@ export function pruneSupersededConnectorSurfaces(
     let nativeChanged = false;
     let nextNativeSurfaces = message.nativeSurfaces;
     if (effectiveNativeSurfaces?.size) {
+      const seenNativeInTurn = new Set<string>();
       for (const [, surface] of effectiveNativeSurfaces.entries()) {
         const meta = connectorCardMetaFromSurface(surface);
-        if (meta) providersInMessage.add(meta.provider);
+        if (meta) {
+          providersInMessage.add(meta.provider);
+          if (!shouldDrop(meta)) nativeProvidersKept.add(meta.provider);
+        }
       }
       if (message.nativeSurfaces?.size && liveNativeVisual?.assistantMessageId !== message.id) {
         let kept: Map<string, import("@/lib/a2ui/surface-store").A2uiSurface> | null = null;
         for (const [surfaceId, surface] of message.nativeSurfaces.entries()) {
           const meta = connectorCardMetaFromSurface(surface);
-          if (meta && shouldDrop(meta)) {
+          const duplicateInSameTurn = Boolean(meta && seenNativeInTurn.has(meta.provider));
+          if (meta && (shouldDrop(meta) || duplicateInSameTurn)) {
             if (!kept) {
               kept = new Map(message.nativeSurfaces);
             }
             kept.delete(surfaceId);
             nativeChanged = true;
+          } else if (meta) {
+            seenNativeInTurn.add(meta.provider);
           }
         }
         if (nativeChanged) {
@@ -1048,14 +1061,31 @@ export function pruneSupersededConnectorSurfaces(
     let experiencesChanged = false;
     let nextExperiences = message.structuredExperiences;
     if (message.structuredExperiences?.length) {
+      const a2uiProvidersInExperiences = new Set<string>();
       for (const entry of message.structuredExperiences) {
         const meta = connectorCardMetaFromExperience(entry.experience);
-        if (meta) providersInMessage.add(meta.provider);
+        if (meta) {
+          providersInMessage.add(meta.provider);
+          if (entry.experience.type === "one.a2ui_surface.v1" && !shouldDrop(meta)) {
+            a2uiProvidersInExperiences.add(meta.provider);
+          }
+        }
       }
+      const seenExperienceProviders = new Set<string>();
       const filtered = message.structuredExperiences.filter((entry) => {
         const meta = connectorCardMetaFromExperience(entry.experience);
         if (!meta) return true;
-        return !shouldDrop(meta);
+        if (shouldDrop(meta)) return false;
+        // Deduplicate workspace_connector_setup against an A2UI connector_status card for the same provider.
+        if (
+          entry.experience.type === "one.workspace_connector_setup.v1" &&
+          a2uiProvidersInExperiences.has(meta.provider)
+        ) {
+          return false;
+        }
+        if (seenExperienceProviders.has(meta.provider)) return false;
+        seenExperienceProviders.add(meta.provider);
+        return true;
       });
       if (filtered.length !== message.structuredExperiences.length) {
         experiencesChanged = true;
@@ -5160,12 +5190,12 @@ export function AgentChatWorkspace({
   }, []);
   const receivedVoiceLocationProposals = useRef(new Set<string>());
   const openedNearbyCheckIns = useRef(new Set<string>());
-  const openLiveNearbyCheckIn = useCallback((proposal: { id: string; action: string }) => {
+  const openLiveNearbyCheckIn = useCallback((proposal: { id: string; action: string; durationHours?: number }) => {
     if (proposal.action !== "nearby_check_in" || !locationChatScreenActive.current || !isOneLocationNearbyCheckInAvailable() ||
         !isWorkspaceMountedRef.current || window.location.pathname !== ROUTES.HOME ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || openedNearbyCheckIns.current.has(proposal.id)) return;
     openedNearbyCheckIns.current.add(proposal.id);
-    router.push(ROUTES.ONE_LOCATION_CHECK_IN);
+    router.push(buildNearbyCheckInHref({ durationHours: proposal.durationHours }));
   }, [router, vaultSessionEpoch]);
   const locationChatContinuation = useRef<{ proposalId: string; context: MainLocationContinuation } | null>(null);
   const [locationSendHost, setLocationSendHost] = useState<HTMLDivElement | null>(null);
@@ -14943,9 +14973,15 @@ export function AgentChatWorkspace({
         (lastLocationAnswer.locationReplyFor ?? lastLocationAnswer.locationChatProposal?.id) === activeLocation.proposalId &&
         (lastLocationAnswer.locationChatText || lastLocationAnswer.locationReplyFor || lastLocationAnswer.locationChatProposal?.id === activeLocation.proposalId)) {
       const proposalId = activeLocation.proposalId;
-      if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
-      if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
-        handlingLocationReply.current = proposalId;
+      const dispatched = dispatchLocationComposerReply({
+        proposalId,
+        submittedText,
+        displayedQuestion: lastLocationAnswer.locationChatText,
+        handle: activeLocation.handle,
+        pendingLockRef: handlingLocationReply,
+      });
+      if (dispatched.status === "refused") { onRefused?.(); return false; }
+      if (dispatched.status === "handled") {
         const userReplyMessage: AgentMessage = {
           id: crypto.randomUUID(),
           role: "user",
@@ -14958,7 +14994,8 @@ export function AgentChatWorkspace({
           id: crypto.randomUUID(),
           role: "assistant",
           ...stampNow(),
-          text: "Checking Location…",
+          text: dispatched.assistantText,
+          ...(dispatched.immediate ? { locationChatText: dispatched.assistantText } : {}),
           locationReplyFor: proposalId,
           status: "done",
           renderAsPlainAssistantMessage: true,

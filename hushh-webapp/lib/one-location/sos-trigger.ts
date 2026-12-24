@@ -420,7 +420,7 @@ export async function runSosPanicWithoutLocation(params: {
 }): Promise<SosPanicResult> {
   const { vaultOwnerToken, recipients, note } = params;
   if (!recipients.length) {
-    throw new Error("Add at least one emergency contact before sending an SOS alert.");
+    throw new Error("Add at least one emergency contact before sending an SMS (Save My Soul) alert.");
   }
   const sendIntent = params.sendIntent ?? createSosSendIntent();
   const isEffectCurrent = () => !params.isStale?.() && sendIntent.isCurrent();
@@ -478,7 +478,7 @@ export async function runSosPanicWithoutLocation(params: {
 
   if (!grantIds.length || params.isStale?.()) {
     throw new SosPanicError(
-      firstError instanceof Error ? firstError.message : "Could not send SOS alert.",
+      firstError instanceof Error ? firstError.message : "Could not send SMS (Save My Soul) alert.",
       grantIds.length ? incidentSoFar() : null,
       delivery,
     );

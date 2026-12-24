@@ -579,9 +579,7 @@ export function SaveMySoul() {
         setIncident(null);
         setVoiceSos(null);
         setTapDelivery(null);
-        morphyToast.success(
-          "SMS alert stopped. Your live location is no longer shared.",
-        );
+        morphyToast.success("SMS alert stopped");
       } else {
         const remaining: SosIncident = {
           grantIds: outcome.unresolved,

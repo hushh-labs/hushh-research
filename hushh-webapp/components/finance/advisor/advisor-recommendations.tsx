@@ -11,6 +11,8 @@ import { BarChart3, Landmark, FileText, Map as MapPinIcon, ScrollText } from "@/
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/finance-profile-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
+import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
+import { getInvestingPersona } from "@/lib/finance/investing-persona";
 import { derivePortfolioRiskBucket, type RiskClassifiableHolding } from "@/lib/finance/portfolio-risk";
 import {
   marketFromHoldings,
@@ -219,10 +221,27 @@ function readCachedPortfolioSignals(userId: string): Omit<InvestorContextSignals
   const cached =
     cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+  const isDomainEnvelope = Boolean(
+    cached &&
+      typeof cached === "object" &&
+      ("sources" in cached ||
+        "financial_core_v7" in cached ||
+        "connections_v1" in cached ||
+        "documents" in cached),
+  );
+  const compatPortfolio =
+    cached && isDomainEnvelope
+      ? (() => {
+          const compat = getFinancialCompatibilityView(cached);
+          return compat.activePortfolio ?? compat.statementPortfolio ?? compat.plaidPortfolio;
+        })()
+      : null;
   const portfolioObj =
-    cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
-      ? (cached.portfolio as Record<string, unknown>)
-      : cached;
+    compatPortfolio && typeof compatPortfolio === "object"
+      ? (compatPortfolio as unknown as Record<string, unknown>)
+      : cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
   const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<
     Record<string, unknown>
   >;
@@ -523,7 +542,12 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
       const profile = await KaiProfileService.getProfile(context);
       requireFinanceSession(context);
       if (ticket !== sequence.current) return;
-      const rawRisk = String(profile.preferences.risk_profile || "balanced").trim().toLowerCase();
+      const stated = getInvestingPersona(profile.preferences);
+      const hasExplicitPersona =
+        stated.kind !== "exploring" || Boolean(profile.preferences.risk_profile_selected_at);
+      const rawRisk = hasExplicitPersona
+        ? String(profile.preferences.risk_profile || "balanced").trim().toLowerCase()
+        : "balanced";
       setPersonaRisk(
         rawRisk === "aggressive" || rawRisk === "conservative" ? rawRisk : "balanced",
       );

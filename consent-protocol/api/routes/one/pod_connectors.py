@@ -24,11 +24,13 @@ cleared here and the grant stays for the connectors still using it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import time
 from typing import Any, Awaitable, Callable, Optional
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -39,6 +41,28 @@ from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.pod_commit_log import PodLogConflict, PodLogFenced
 
 logger = logging.getLogger(__name__)
+
+_HEAL_RELOAD_COOLDOWN_S = 5.0
+_HEAL_RELOAD_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+_LAST_HEAL_RELOAD_AT = 0.0
+
+
+async def _heal_connector_credentials_once(store: Any, log: Any) -> None:
+    """Single-flight bounded heal reload so transient blips cannot cause a 2x reload storm."""
+    global _LAST_HEAL_RELOAD_AT
+    loop = asyncio.get_running_loop()
+    lock = _HEAL_RELOAD_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _HEAL_RELOAD_LOCKS[loop] = lock
+    async with lock:
+        now = time.monotonic()
+        if log is None and now - _LAST_HEAL_RELOAD_AT < _HEAL_RELOAD_COOLDOWN_S:
+            return
+        await store.load_connector_credentials(log)
+        if log is None:
+            _LAST_HEAL_RELOAD_AT = time.monotonic()
+
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
 router.include_router(mail_accounts_router)
@@ -302,6 +326,16 @@ async def run_connector_delete(
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(status_code=409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
     logger.info("pod_connectors.cleared connector=%s provider_revoked=%s", connector_id, revoked)
+    store.clear_hub_bridged_credential_cache(connector_id)
+    if connector_id == "calendar":
+        from hushh_mcp.services.calendar_read_runtime import (  # noqa: PLC0415
+            invalidate_calendar_reads,
+        )
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id  # noqa: PLC0415
+
+        owner_uid = pod_owner_user_id()
+        if owner_uid:
+            invalidate_calendar_reads(owner_uid)
     # Provider revocation yielded: a concurrently approved new login must remain
     # visible rather than reporting the old disconnected credential as current.
     held = await store.read_login(store.active_connector_credential, connector_id)
@@ -338,7 +372,7 @@ async def run_connector_get(
                 extras[0] if extras else None,
             )
     except store.ConnectorCredentialsUnavailable:
-        await store.load_connector_credentials(log)  # heal on read
+        await _heal_connector_credentials_once(store, log)  # single-flight heal on read
         try:
             held = await store.read_login(store.active_connector_credential, connector_id)
             if held is None and connector_id != "calendar":

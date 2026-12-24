@@ -7,8 +7,22 @@ import { shiftDate, weekDays } from "@/lib/calendar/calendar-schedule-model";
 import { ApiService } from "./api-service";
 import { boardBookingPayload } from "@/lib/calendar/calendar-board-booking";
 
-type ActivityMode = "activity" | "archive";
+type ActivityMode = "activity" | "archive" | "combined";
 type ActivityPage = { account_id: string; events: Omit<InsightEvent, "account_id">[]; complete: boolean; memory_complete: boolean; next_offset: number | null; schedule_only?: boolean };
+type CombinedActivityPayload = { account_id: string; activity: ActivityPage; archive: ActivityPage };
+
+function hydrateActivityPage(
+  value: ActivityPage,
+  accountId: string,
+  accountEmail: string | null,
+  offset: number,
+) {
+  if (value?.account_id !== accountId || !Array.isArray(value.events) || typeof value.complete !== "boolean" ||
+      !(value.next_offset === null || value.next_offset === offset + 1)) {
+    throw new Error("This calendar returned incomplete information.");
+  }
+  return { ...value, events: value.events.map(event => ({ ...event, account_id: accountId, account_email: accountEmail || undefined })) };
+}
 
 export async function readCalendarActivity({
   accountId, accountEmail, today, timeZone, getIdToken, mode, offset = 0, signal,
@@ -16,16 +30,32 @@ export async function readCalendarActivity({
   accountId: string; accountEmail: string | null; today: string; timeZone: string;
   getIdToken: () => Promise<string>; mode: "activity" | "history"; offset?: number; signal: AbortSignal;
 }) {
-  const wireMode: ActivityMode = mode === "history" ? "archive" : mode;
+  const wireMode: "activity" | "archive" = mode === "history" ? "archive" : mode;
   const params = { date: today, time_zone: timeZone, account_id: accountId, mode: wireMode, history_offset: offset };
   const value = await sessionUsesPrivateConnectorCustody()
     ? await privateCalendarActivity(params, signal)
     : await CalendarInsightsService.read<ActivityPage>("meetings", params, await getIdToken(), signal);
-  if (value?.account_id !== accountId || !Array.isArray(value.events) || typeof value.complete !== "boolean" ||
-      !(value.next_offset === null || value.next_offset === offset + 1)) {
+  return hydrateActivityPage(value, accountId, accountEmail, offset);
+}
+
+/** Read both activity and first archive page in a single backend request (falls back if unsupported). */
+export async function readCalendarActivityCombined({
+  accountId, accountEmail, today, timeZone, getIdToken, signal,
+}: {
+  accountId: string; accountEmail: string | null; today: string; timeZone: string;
+  getIdToken: () => Promise<string>; signal: AbortSignal;
+}) {
+  const params = { date: today, time_zone: timeZone, account_id: accountId, mode: "combined" as const, history_offset: 0 };
+  const raw = await sessionUsesPrivateConnectorCustody()
+    ? await privateScheduleRead<CombinedActivityPayload>("calendar/insights", params, { signal })
+    : await CalendarInsightsService.read<CombinedActivityPayload>("meetings", params, await getIdToken(), signal);
+  if (!raw || raw.account_id !== accountId || !raw.activity || !raw.archive) {
     throw new Error("This calendar returned incomplete information.");
   }
-  return { ...value, events: value.events.map(event => ({ ...event, account_id: accountId, account_email: accountEmail || undefined })) };
+  return {
+    activity: hydrateActivityPage(raw.activity, accountId, accountEmail, 0),
+    history: hydrateActivityPage(raw.archive, accountId, accountEmail, 0),
+  };
 }
 
 async function privateCalendarActivity(
