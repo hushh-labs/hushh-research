@@ -297,4 +297,20 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
       "Set a daily price alert to notify me if RELIANCE.NS drops to ₹1,300.50.",
     );
   });
+
+  it("Dev QA polish (BUG-01): infers conservative/Careful persona for 55%+ cash+bonds portfolio matching Portfolio UI", () => {
+    const cautiousPlaidContext = extractDebatePortfolioContext("owner-dev-careful", {
+      total_value: 24_076.81,
+      cash_balance: 12_345.68,
+      holdings: [
+        { symbol: "SBSI", name: "Southside Bancshares Inc.", market_value: 6_027.9, asset_type: "equity" },
+        { symbol: "AAPL", name: "Apple Inc.", market_value: 4_624.31, asset_type: "equity" },
+        { symbol: "TBILL", name: "U S Treasury Bill", market_value: 1_078.92, asset_type: "fixed_income" },
+        { symbol: "CASH", name: "U S Dollar", market_value: 12_345.68, asset_type: "cash", is_cash_equivalent: true },
+      ],
+    });
+    expect(cautiousPlaidContext).not.toBeNull();
+    // 44.2% equities + 55.8% cash & fixed income -> matches Portfolio UI's Careful (conservative) persona
+    expect(inferRiskProfileFromPortfolioContext(cautiousPlaidContext!)).toBe("conservative");
+  });
 });
