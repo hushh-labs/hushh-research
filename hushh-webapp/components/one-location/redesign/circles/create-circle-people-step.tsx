@@ -173,7 +173,7 @@ export function CreateCirclePeopleStep(props: CreateCirclePeopleProps) {
   );
 }
 export function CreateCirclePeopleBody({
-  circleName,
+  circleName: _circleName,
   onBack,
   onCommitDraft,
   model,
@@ -217,9 +217,6 @@ export function CreateCirclePeopleBody({
         >
           Add people
         </h2>
-        <p data-profile-role="description" className="text-[12px] text-muted-foreground">
-          Step 2 of 2 · Pick people for <strong className="font-semibold text-foreground">{circleName}</strong>, or add them later.
-        </p>
       </Header>
       <Toolbar className={inTaskSurface ? undefined : "contents"}>
       {inTaskSurface ? <SheetSearch value={query} onValueChange={changeQuery} placeholder="Search people" /> : (      <PersonSearchInput
@@ -230,7 +227,7 @@ export function CreateCirclePeopleBody({
       <p data-profile-role="description" role="status" className="shrink-0 text-[12px] text-muted-foreground">
         {selected.length} selected
         {limit > 0
-          ? ` · Choose up to ${limit} people`
+          ? ` · You can add up to ${limit} people at a time.`
           : !loading && !failed
             ? " · This Circle is full"
             : ""}

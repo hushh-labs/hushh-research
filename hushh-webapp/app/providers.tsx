@@ -423,13 +423,14 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     shellPathname === ROUTES.ONE_LOCATION &&
     (focusedLocationBottomTask ||
       locationAction === "sms-contacts" ||
-      locationAction === "create-circle" ||
-      locationAction === "circle-detail");
+      locationAction === "create-circle");
+  const connectCircleAction = searchParams?.get("action") ?? null;
   const focusedConnectCircleChromeFlow =
     shellPathname === ROUTES.CONNECT &&
+    connectCircleAction !== "circle-detail" &&
     isFocusedConnectCircleTask(
       searchParams?.get("tab") ?? null,
-      searchParams?.get("action") ?? null,
+      connectCircleAction,
       searchParams?.get("circleId") ?? null,
     );
   const productionVoiceRouteHidden = isProductionVoiceBarSuppressedRoute({

@@ -5,9 +5,14 @@ import { Key } from "@phosphor-icons/react";
 import type { CanonicalIconProps } from "../legacy-ui-icons";
 import { cn } from "@/lib/utils";
 
+type AccentedKeyIconProps = CanonicalIconProps & {
+  /** Use the enclosing control's foreground for the entire glyph. */
+  inheritColor?: boolean;
+};
+
 /** One outline key palette for password fields and every public key alias. */
-export const AccentedKeyIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(function AccentedKeyIcon(
-  { className, style, weight = "regular", strokeWidth: _strokeWidth, absoluteStrokeWidth: _absoluteStrokeWidth, ...props },
+export const AccentedKeyIcon = forwardRef<SVGSVGElement, AccentedKeyIconProps>(function AccentedKeyIcon(
+  { className, style, inheritColor = false, weight = "regular", strokeWidth: _strokeWidth, absoluteStrokeWidth: _absoluteStrokeWidth, ...props },
   ref,
 ) {
   const toneId = useId();
@@ -19,20 +24,26 @@ export const AccentedKeyIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(fun
       weight={weight === "duotone" ? "regular" : weight}
       data-canonical-icon="true"
       data-profile-motion="key"
-      className={cn("text-[color:var(--ios-account-label)]", className)}
-      style={{
-        ...style,
-        color: "var(--ios-account-label)",
-      }}
-      fill={`url(#${toneId})`}
+      className={cn(inheritColor ? undefined : "text-[color:var(--ios-account-label)]", className)}
+      style={
+        inheritColor
+          ? style
+          : {
+              ...style,
+              color: "var(--ios-account-label)",
+            }
+      }
+      fill={inheritColor ? "currentColor" : `url(#${toneId})`}
     >
-      <defs>
-        <pattern id={toneId} patternUnits="userSpaceOnUse" width="256" height="256">
-          <rect width="256" height="256" fill="currentColor" />
-          {/* This is the existing pinpoint in Phosphor's combined key path. */}
-          <circle cx="180" cy="76" r="12" fill="var(--app-key-accent)" />
-        </pattern>
-      </defs>
+      {inheritColor ? null : (
+        <defs>
+          <pattern id={toneId} patternUnits="userSpaceOnUse" width="256" height="256">
+            <rect width="256" height="256" fill="currentColor" />
+            {/* This is the existing pinpoint in Phosphor's combined key path. */}
+            <circle cx="180" cy="76" r="12" fill="var(--app-key-accent)" />
+          </pattern>
+        </defs>
+      )}
     </Key>
   );
 });
