@@ -43,6 +43,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_mail_brief_surface,
+    build_mail_fact_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
     build_payment_preparation_surface,
@@ -1555,14 +1556,27 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
 )
 
 
+def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
+    """The cards an ask_email_agent result carries: its brief, or the facts it found."""
+    brief = _mail_brief_surface(result)
+    if brief:
+        return [brief]
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        return []
+    try:
+        return [build_mail_fact_surface(card) for card in result.get("mail_cards") or ()]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
     """Return validated post-tool Morphy-One A2UI v1.0 surfaces for live SSE projection."""
     if not tool_name or tool_name == A2UI_TOOL_NAME:
         return []
     if tool_name == "ask_email_agent":
-        surface = _mail_brief_surface(raw_response)
-        if surface:
-            return [surface]
+        surfaces = _mail_surfaces(raw_response)
+        if surfaces:
+            return surfaces
     return _enriched_tool_a2ui_surfaces(tool_name, raw_response)
 
 
@@ -1866,13 +1880,13 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name == "ask_email_agent":
-            surface = _mail_brief_surface(response.response)
-            if surface:
+            surfaces = _mail_surfaces(response.response)
+            if surfaces:
                 parts.append(
                     {
                         "functionResponse": {
                             "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": [surface]},
+                            "response": {"validated_a2ui_json": surfaces},
                         }
                     }
                 )

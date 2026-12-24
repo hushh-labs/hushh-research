@@ -104,7 +104,12 @@ describe("AgentMarkdown", () => {
 
     const { container } = render(<AgentMarkdown text={md} />);
     for (let level = 1; level <= 6; level += 1) {
-      expect(container.querySelector(`[data-md-heading-level="${level}"]`)).not.toBeNull();
+      const heading = screen.getByRole("heading", {
+        name: `Heading ${level}`,
+        level: Math.min(level + 1, 6),
+      });
+      expect(heading).toHaveAttribute("data-md-heading-level", String(level));
+      expect(heading).toHaveAttribute("dir", "auto");
     }
     expect(container.querySelector("p br")).not.toBeNull();
     expect(container.querySelector("del")?.textContent).toBe("removed");

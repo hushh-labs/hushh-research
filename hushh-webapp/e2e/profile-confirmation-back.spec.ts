@@ -195,15 +195,36 @@ for (const action of ["Reset", "Delete"] as const) {
   });
 }
 
+for (const width of [1280, 390, 320]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`account display name actions at ${width}px in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+      await page.getByRole("button", { name: "Edit display name", exact: true }).click();
+      const editorActions = page.locator("[data-display-name-actions] > button");
+      const bounds = await editorActions.evaluateAll(buttons => buttons.map(button => {
+        const { height, width, left, right } = button.getBoundingClientRect();
+        return { height, width, left, right };
+      }));
+      const touch = width < 640 || await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+      expect(bounds).toHaveLength(2);
+      for (const action of bounds) {
+        expect(action.height).toBe(touch ? 44 : 36);
+        expect(action.width).toBeGreaterThanOrEqual(44);
+        expect(action.left).toBeGreaterThanOrEqual(0);
+        expect(action.right).toBeLessThanOrEqual(width);
+      }
+      expect((await page.getByLabel("Display name", { exact: true }).boundingBox())!.height).toBe(44);
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(page.getByTestId("mutation-count")).toHaveText("0");
+    });
+  }
+}
+
 for (const width of [1280, 320]) {
-  test(`account actions share a compact 36px height at ${width}px`, async ({ page }) => {
+  test(`account actions keep compact confirmation buttons at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.getByRole("button", { name: "Edit display name", exact: true }).click();
-    const editorActions = page.locator("[data-display-name-actions] > button");
-    const heights = await editorActions.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
-    expect(heights).toEqual([36, 36]);
-    expect((await page.getByLabel("Display name", { exact: true }).boundingBox())!.height).toBe(44);
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     for (const action of ["Reset", "Delete"]) {
       await page.getByRole("button", { name: `${action} confirmation`, exact: true }).click();
       const buttons = page.getByRole("alertdialog").locator("[data-slot=alert-dialog-footer] > button");

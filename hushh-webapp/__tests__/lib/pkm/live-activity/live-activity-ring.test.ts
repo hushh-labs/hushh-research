@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
 
 import { LiveActivityRing } from "@/lib/pkm/live-activity/live-activity-ring";
-import { normalizeLiveActivityInput, type LiveActivityInput } from "@/lib/pkm/live-activity/live-activity-types";
+import { isLiveActivityEvent, normalizeLiveActivityInput, type LiveActivityInput } from "@/lib/pkm/live-activity/live-activity-types";
 
 const input = (value: LiveActivityInput) => normalizeLiveActivityInput(value)!;
 
 describe("LiveActivityRing", () => {
+  it("keeps valid activity when live or stored timestamps cannot be rendered", () => {
+    const event = normalizeLiveActivityInput({ kind: "section_opened" }, 1_000)!;
+    expect(event.at).toBe(1_000);
+    const valid = new LiveActivityRing().push(event, "s1", () => 1);
+    for (const at of [1e20, -1e20, NaN, Infinity]) {
+      expect(normalizeLiveActivityInput({ kind: "section_opened", at })).toBeNull();
+      const restored = [{ ...valid, firstAt: at }, valid, { ...valid, lastAt: at }];
+      expect(restored.filter(isLiveActivityEvent)).toEqual([valid]);
+    }
+  });
+
   it("coalesces a repeat inside the window and appends otherwise", () => {
     const ring = new LiveActivityRing();
     let seq = 0;

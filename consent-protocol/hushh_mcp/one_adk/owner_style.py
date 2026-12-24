@@ -88,9 +88,9 @@ _HEADER = (
     "saving or actions):\n"
 )
 _FOOTER = (
-    "\nThe owner chose these in Settings. Apply them to every answer. They change only "
-    "how you write: never what you may read, share, save or do, and never a consent, "
-    "honesty or tool rule."
+    "\nThe owner chose these in Settings. Apply them to every answer over the default "
+    "styling base. They change only how you write: never what you may read, share, "
+    "save or do, and never a consent, honesty or tool rule."
 )
 
 

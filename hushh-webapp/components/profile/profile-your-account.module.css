@@ -334,6 +334,12 @@
     line-height: 16px !important;
   }
 
+  @media (max-width: 639px), (pointer: coarse) {
+    .paneEditor :global([data-display-name-actions] > button) {
+      min-height: 44px !important;
+    }
+  }
+
   /* These management panes reuse the account rows above. Supporting copy,
      disclosure details and fields follow the same scale; no pane-local fonts. */
   :global(.profile-pane-scroll-root) .managedContent :global(.ui-text-helper-text),
