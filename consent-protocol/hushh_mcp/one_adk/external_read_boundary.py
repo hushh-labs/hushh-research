@@ -195,6 +195,11 @@ READ_TOOLS = {
     # model turn may act on it; the tool also raises the barrier itself.
     "wait_for_browser_task": None,
 }
+# Text other people wrote inside One. It sets the same barrier as a connector read, but
+# keeps its own chat history rules, so it is not in READ_TOOLS.
+MESSAGE_READ_TOOLS = frozenset(
+    {"list_recent_messages", "read_message_thread", "list_circle_messages"}
+)
 
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
@@ -458,6 +463,10 @@ def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None 
         from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
 
         return tool.func is propose_location_action
+    if name in {"propose_send_message", "propose_send_circle_message"}:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     if name == "propose_scheduled_checkpoint_note":
         from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_checkpoint_note
 
@@ -640,6 +649,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         return tool.func is search_my_contacts
+    if name in MESSAGE_READ_TOOLS:
+        from hushh_mcp.one_adk import messages_circle_tools
+
+        return tool.func is getattr(messages_circle_tools, name)
     return False
 
 
@@ -953,13 +966,13 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             ),
         }
     if (
-        getattr(tool, "name", "") in READ_TOOLS
+        (getattr(tool, "name", "") in READ_TOOLS or getattr(tool, "name", "") in MESSAGE_READ_TOOLS)
         and (
             tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
             or admitted_scheduled_surface(tool_context)
         )
         and (
-            READ_TOOLS[tool.name] is None
+            READ_TOOLS.get(tool.name) is None
             or pod_mode_admits_read(tool_context)
             or connector_feature_enabled(READ_TOOLS[tool.name], str(tool_context.user_id or ""))
         )
