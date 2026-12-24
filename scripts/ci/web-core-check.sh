@@ -39,8 +39,40 @@ else
   validation_check "Input and runtime resources" node scripts/architecture/verify-render-performance.mjs --core
   validation_check "verify:ui-contracts" npm run verify:ui-contracts
 fi
-validation_check "typecheck" npm run typecheck
-validation_check "lint" npm run lint
 
+# Give each npm command its own process group so cancellation reaches its
+# compiler/linter too. These are the only background jobs in this runner.
+cancel_web_checks() {
+  local group
+  trap '' HUP INT TERM
+  for group in $(jobs -p); do
+    kill -TERM -- "-$group" 2>/dev/null || true
+  done
+  wait
+  exit "$1"
+}
+
+set -m
+trap 'cancel_web_checks 129' HUP
+trap 'cancel_web_checks 130' INT
+trap 'cancel_web_checks 143' TERM
+printf '\n== typecheck and lint ==\n'
+npm run typecheck &
+typecheck_pid=$!
+npm run lint &
+lint_pid=$!
+
+# Join both before validation_record can exit on an infrastructure failure.
+typecheck_result=0
+lint_result=0
+wait "$typecheck_pid" || typecheck_result=$?
+wait "$lint_pid" || lint_result=$?
+trap - HUP INT TERM
+set +m
+printf 'typecheck exit %s, lint exit %s\n' "$typecheck_result" "$lint_result"
+validation_record "typecheck" "$typecheck_result"
+validation_record "lint" "$lint_result"
+
+# Standalone tsc runs before Next generates the current build's route types.
 validation_check "Web build" bash -e -c 'source "$1"; web_ci_build' _ "$REPO_ROOT/scripts/ci/web-common.sh"
 validation_finish
