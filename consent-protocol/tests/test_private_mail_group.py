@@ -219,7 +219,8 @@ def look(box, store, at, **options):
 async def _ready(monkeypatch, count=1):
     group = Group(monkeypatch)
     box, (log, store) = Mailbox(), pod()
-    questions(box, count)
+    # Dated from NOON, not from today, or a later run puts them after the owner's reply.
+    questions(box, count, days=1 + (_NOW - NOON) / 86400)
     await look(box, store, NOON)
     group.requests.clear()
     group.model.prompts.clear()
