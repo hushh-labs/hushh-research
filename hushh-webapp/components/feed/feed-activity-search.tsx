@@ -380,8 +380,8 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     {failed ? <Button variant="ghost" className="min-h-11 px-3" onClick={submitCurrent}>Retry search</Button> : null}
     {busy ? <p role="status" className="text-xs text-muted-foreground">Searching…</p> : null}
     {suggestion ? <Button variant="ghost" className="min-h-11 px-3" onClick={() => changeQuery(suggestion)}>Search “{suggestion}”</Button> : null}
-    {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset>
-      {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}
+    {visibleHit ? <section aria-label="Top Hit"><p className="px-2 text-xs text-muted-foreground">Top Hit</p><SettingsGroup separatorInset shellClassName="overflow-hidden rounded-[var(--settings-group-radius)]">
+      {activityHit ? <FeedRow item={activityHit} unread={false} openable onOpen={openResult}/> : visibleHit.kind !== "activity" ? <Button variant="ghost" className="h-auto min-h-14 w-full justify-start rounded-[var(--settings-group-radius)] px-4 text-left" onClick={() => navigate(visibleHit.href)}>{visibleHit.label}</Button> : null}
     </SettingsGroup></section> : null}
     <div aria-label="Activity results">
       {pending.map(item => <FeedActionableRow key={item.id} onNavigate={armFeedSearchReturn} item={{ ...item, href: item.href ? feedResultHref(item.href) : item.href, sourceLabel: feedScopeLabel(item.scopeId || "one") }}/>)}

@@ -312,40 +312,6 @@ class GoogleCalendarService:
                 if permission_missing
                 else "calendar_not_connected",
             )
-        try:
-            with timed("token"):
-                list_token = getattr(self.connections, "calendar_list_access_token", None)
-                if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
-                    token = await list_token(user_id=user_id)
-                else:
-                    token = await self.connections.access_token(
-                        user_id=user_id, service="calendar", access_level=access
-                    )
-        except GoogleConnectionError as exc:
-            reason = {
-                "google_not_connected": "calendar_not_connected",
-                "google_permission_required": "calendar_permission_required",
-                "google_reauthorization_required": "calendar_reauthorization_required",
-            }.get(exc.reason_code or "")
-            if exc.status_code == 401:
-                reason = "calendar_reauthorization_required"
-            raise GoogleConnectionError(
-                str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
-            ) from exc
-        with timed("authority"):
-            current = (
-                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-                if access == "read" or expected_binding is not None
-                else None
-            )
-        if (access == "read" or expected_binding is not None) and (
-            current is None or current != before
-        ):
-            raise GoogleConnectionError(
-                "Google Calendar connection changed",
-                status_code=409,
-                reason_code="calendar_connection_changed",
-            )
         with timed("authority"):
             scope_allowed = not required_scope or await self.connections.has_service_scope(
                 user_id=user_id, service="calendar", scope=required_scope
@@ -356,46 +322,73 @@ class GoogleCalendarService:
                 status_code=403,
                 reason_code="calendar_list_permission_required",
             )
-        request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-        if headers:
-            request_headers.update(headers)
+
+        async def _mint_and_exchange() -> dict[str, Any]:
+            try:
+                with timed("token"):
+                    list_token = getattr(self.connections, "calendar_list_access_token", None)
+                    if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
+                        token = await list_token(user_id=user_id)
+                    else:
+                        token = await self.connections.access_token(
+                            user_id=user_id, service="calendar", access_level=access
+                        )
+            except GoogleConnectionError as exc:
+                reason = {
+                    "google_not_connected": "calendar_not_connected",
+                    "google_permission_required": "calendar_permission_required",
+                    "google_reauthorization_required": "calendar_reauthorization_required",
+                }.get(exc.reason_code or "")
+                if exc.status_code == 401:
+                    reason = "calendar_reauthorization_required"
+                raise GoogleConnectionError(
+                    str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
+                ) from exc
+            with timed("authority"):
+                current = (
+                    await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                    if access == "read" or expected_binding is not None
+                    else None
+                )
+            if (access == "read" or expected_binding is not None) and (
+                current is None or current != before
+            ):
+                raise GoogleConnectionError(
+                    "Google Calendar connection changed",
+                    status_code=409,
+                    reason_code="calendar_connection_changed",
+                )
+            request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            if headers:
+                request_headers.update(headers)
+            return await self._provider_exchange(
+                user_id=user_id,
+                method=method,
+                path=path,
+                access=access,
+                params=params,
+                payload=payload,
+                request_headers=request_headers,
+                current=current,
+                expected_binding=expected_binding,
+                before_write=before_write,
+            )
+
         flights = read_flights()
-        if access == "read" and before_write is None and current is not None:
-            # Identical display reads in flight share one Google call. The key carries the owner and the exact
-            # account grant, so one owner's or one account's answer is never served to another.
+        if access == "read" and before_write is None and before is not None:
+            # Identical display reads in flight or cached share one Google call without re-minting
+            # OAuth tokens on a cache hit. The key carries the owner and exact grant binding.
             return await flights.load(
                 flights.key(
                     user_id=user_id,
-                    binding=current,
+                    binding=before,
                     method=method,
                     path=path,
                     params={"query": params, "body": payload, "headers": headers},
                 ),
-                lambda: self._provider_exchange(
-                    user_id=user_id,
-                    method=method,
-                    path=path,
-                    access=access,
-                    params=params,
-                    payload=payload,
-                    request_headers=request_headers,
-                    current=current,
-                    expected_binding=expected_binding,
-                    before_write=before_write,
-                ),
+                _mint_and_exchange,
             )
-        return await self._provider_exchange(
-            user_id=user_id,
-            method=method,
-            path=path,
-            access=access,
-            params=params,
-            payload=payload,
-            request_headers=request_headers,
-            current=current,
-            expected_binding=expected_binding,
-            before_write=before_write,
-        )
+        return await _mint_and_exchange()
 
     async def _provider_exchange(
         self,

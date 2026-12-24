@@ -29,7 +29,7 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
-import type { A2uiJsonObject, A2uiSurface } from "./surface-store";
+import type { A2uiComponent, A2uiJsonObject, A2uiSurface } from "./surface-store";
 
 export const HYDRATED_FINANCE_SURFACE_KINDS = new Set([
   "finance_portfolio",
@@ -911,6 +911,55 @@ export function useA2uiVaultFinanceHydration(
           positionDelta,
         };
         mutated = true;
+
+        // Enrich bare-ticker subtitles (e.g. "SBSI · Buy") from the owner's vault
+        // holding name and ensure legacy stock_preview cards also bind positionDelta.
+        const holdingDisplayName =
+          holding &&
+          typeof holding.facts.name === "string" &&
+          holding.facts.name.trim().length > 0 &&
+          holding.facts.name.trim().toUpperCase() !== ticker &&
+          holding.facts.name.trim().toLowerCase() !== "holding"
+            ? holding.facts.name.trim()
+            : null;
+        if (holdingDisplayName || positionDelta) {
+          let nextComponents: Map<string, A2uiComponent> | null = null;
+          for (const [compId, comp] of surface.components.entries()) {
+            if (
+              holdingDisplayName &&
+              comp.component === "SurfaceCard" &&
+              typeof comp.subtitle === "string"
+            ) {
+              const trimmedSub = comp.subtitle.trim();
+              const updatedSub =
+                trimmedSub.toUpperCase() === ticker
+                  ? holdingDisplayName
+                  : trimmedSub.toUpperCase().startsWith(`${ticker} ·`)
+                    ? `${holdingDisplayName}${trimmedSub.slice(ticker.length)}`
+                    : null;
+              if (updatedSub && updatedSub !== comp.subtitle) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, subtitle: updatedSub });
+              }
+            } else if (positionDelta && comp.component === "MetricStrip") {
+              let stripChanged = false;
+              const updatedItems = comp.items.map((item) => {
+                if (item.label === "Your holding" && item.delta === undefined) {
+                  stripChanged = true;
+                  return { ...item, delta: { "@path": "/stock/positionDelta" } };
+                }
+                return item;
+              });
+              if (stripChanged) {
+                if (!nextComponents) nextComponents = new Map(surface.components);
+                nextComponents.set(compId, { ...comp, items: updatedItems });
+              }
+            }
+          }
+          if (nextComponents) {
+            return { ...surface, components: nextComponents, dataModel: nextDataModel };
+          }
+        }
       }
     }
 

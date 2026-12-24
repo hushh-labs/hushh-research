@@ -1,11 +1,69 @@
 import { ApiService } from './api-service';
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from '@/lib/auth/session-owner';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
+import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from '@/lib/vault/session-epoch';
 
 // A pod that is waking is usually ready within a second or two, so the first looks are quick and the
-// waits then lengthen. The whole budget is a little more than before (26.4 s against 25.2 s), so a slow
-// pod is waited for just as long and a fast one is found about a second sooner.
-const POD_CONNECTOR_WAKE_DELAYS_MS = [400, 800, 1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
+// waits then lengthen.
+const POD_CONNECTOR_WAKE_DELAYS_MS = [400, 800, 1_200, 2_000, 3_000, 4_000, 5_000] as const;
+const PRIVATE_GOOGLE_READ_TTL_MS = 15_000;
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+const statusCache = new Map<string, CacheEntry<PrivateGoogleStatus>>();
+const statusInFlight = new Map<string, Promise<PrivateGoogleStatus>>();
+const accountsCache = new Map<string, CacheEntry<PrivateGoogleAccount[]>>();
+const accountsInFlight = new Map<string, Promise<PrivateGoogleAccount[]>>();
+let cacheSubscribed = false;
+
+function ensureConnectionCacheSubscribed(): void {
+  if (cacheSubscribed || typeof window === 'undefined') return;
+  cacheSubscribed = true;
+  const clearAll = () => invalidatePrivateGoogleConnectionCache();
+  subscribeAuthSessionGeneration(clearAll);
+  subscribeVaultSessionEpoch(clearAll);
+}
+
+function connectionCacheScope(connector: GoogleConnector): string {
+  ensureConnectionCacheSubscribed();
+  return `${connector}:${getAuthSessionGeneration()}:${snapshotVaultSessionEpoch()}`;
+}
+
+export function invalidatePrivateGoogleConnectionCache(connector?: GoogleConnector): void {
+  if (!connector) {
+    statusCache.clear();
+    statusInFlight.clear();
+    accountsCache.clear();
+    accountsInFlight.clear();
+    return;
+  }
+  const prefix = `${connector}:`;
+  for (const key of Array.from(statusCache.keys())) if (key.startsWith(prefix)) statusCache.delete(key);
+  for (const key of Array.from(statusInFlight.keys())) if (key.startsWith(prefix)) statusInFlight.delete(key);
+  for (const key of Array.from(accountsCache.keys())) if (key.startsWith(prefix)) accountsCache.delete(key);
+  for (const key of Array.from(accountsInFlight.keys())) if (key.startsWith(prefix)) accountsInFlight.delete(key);
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function retryAfterMs(response: Response): number | null {
+  const raw = response.headers.get('retry-after')?.trim();
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1_000, 15_000);
+  return null;
+}
 
 function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -45,12 +103,13 @@ export async function readOwnerConnectorWithWake(read: () => Promise<Response>, 
       if (!waking && !(retryServiceUnavailable && [502, 503, 504].includes(response.status) && attempt < 2)) return response;
       const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
       if (delay === undefined) return response;
+      const waitMs = Math.max(delay, retryAfterMs(response) ?? 0);
       void response.body?.cancel().catch(() => undefined);
       if (waking && !wokeOnce && typeof ApiService.wakePod === 'function') {
         wokeOnce = true;
         void ApiService.wakePod().catch(() => undefined);
       }
-      await waitWithSignal(delay, signal);
+      await waitWithSignal(waitMs, signal);
     } catch (error) {
       if (signal?.aborted || !isFilesWakingError(error)) throw error;
       const delay = retryServiceUnavailable && attempt >= 2 ? undefined : POD_CONNECTOR_WAKE_DELAYS_MS[attempt];
@@ -75,6 +134,7 @@ export type PrivateGoogleConnectorChangedDetail = {
 
 /** Read failures ask for verification. Completed grant mutations invalidate immediately. */
 export function notifyMailGrantsChanged(reason: 'changed' | 'recheck' = 'changed') {
+  invalidatePrivateGoogleConnectionCache('gmail');
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PRIVATE_MAIL_GRANTS_CHANGED, { detail: reason }));
 }
 
@@ -83,6 +143,7 @@ export function notifyPrivateGoogleConnectorChanged(
   connector: GoogleConnector,
   reason: 'changed' | 'recheck' = 'changed',
 ) {
+  invalidatePrivateGoogleConnectionCache(connector);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent<PrivateGoogleConnectorChangedDetail>(PRIVATE_GOOGLE_CONNECTOR_CHANGED, {
@@ -155,43 +216,66 @@ const ACCOUNT_LIST_ABSENT = [404, 405, 501];
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
   signal?: AbortSignal,
+  options?: { force?: boolean; cacheTtlMs?: number },
 ): Promise<PrivateGoogleAccount[]> {
-  const response = await ownerPodConnectorGetWithWake(`connectors/${connector}/accounts`, signal);
-  if (ACCOUNT_LIST_ABSENT.includes(response.status)) throw new PrivateGoogleAccountListUnsupportedError(connector);
-  if (!response.ok) throw new Error(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
-  const value: unknown = await response.json();
-  const accounts = (value as { accounts?: unknown } | null)?.accounts;
-  if (!Array.isArray(accounts) || accounts.length > 20) throw new Error('Unsupported account list.');
-  const ids = new Set<string>();
-  return accounts.map((item: Omit<PrivateGoogleAccount, 'connectorId'>): PrivateGoogleAccount => {
-    if (!item || typeof item.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(item.accountId) || ids.has(item.accountId) ||
-        item.provider !== 'google' || !['connected', 'needs_reauth'].includes(item.status) ||
-        typeof item.isDefault !== 'boolean' || (item.email !== null && typeof item.email !== 'string'))
-      throw new Error('Unsupported account list.');
-    ids.add(item.accountId);
-    const connected = item.status === 'connected';
-    const id = item.credentialId;
-    const hosted = connector !== 'contacts' && accounts.length === 1 && item.isDefault && (
-      (item.custody === 'hub' && id === null) ||
-      (item.custody === undefined && typeof id === 'string' && legacyHubGrant(connector, id, connected))
-    );
-    const details: AccountDetails = {
-      accountId: item.accountId, isDefault: item.isDefault, email: item.email, provider: 'google',
-      status: item.status, connectorId: connector,
-      accessLevel: connected && (item.accessLevel === 'read' || item.accessLevel === 'manage') ? item.accessLevel : null,
-      capabilities: {
-        read: connected && item.capabilities?.read === true,
-        manage: connected && item.capabilities?.manage === true,
-        ...(connector === 'contacts' && { readOther: connected && item.capabilities?.readOther === true }),
-        ...(connector === 'calendar' && { calendarList: connected && item.capabilities?.calendarList === true }),
-      },
-    };
-    if (hosted) return { ...details, custody: 'hub', credentialId: null };
-    if ((item.custody !== undefined && item.custody !== 'pod') || typeof id !== 'string' || !POD_CREDENTIAL.test(id))
-      throw new Error('Unsupported account list.');
-    return { ...details, credentialId: id,
-      ...(connector === 'gmail' && { receiptSyncAvailable: connected && item.receiptSyncAvailable === true }) };
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  const key = connectionCacheScope(connector);
+  const now = Date.now();
+  const cacheTtlMs = options?.cacheTtlMs ?? 0;
+  if (!options?.force) {
+    if (cacheTtlMs > 0) {
+      const cached = accountsCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+    }
+    const inflight = accountsInFlight.get(key);
+    if (inflight) return raceAbort(inflight, signal);
+  }
+  const fetchPromise = (async (): Promise<PrivateGoogleAccount[]> => {
+    const response = await ownerPodConnectorGetWithWake(`connectors/${connector}/accounts`);
+    if (ACCOUNT_LIST_ABSENT.includes(response.status)) throw new PrivateGoogleAccountListUnsupportedError(connector);
+    if (!response.ok) throw new Error(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
+    const value: unknown = await response.json();
+    const accounts = (value as { accounts?: unknown } | null)?.accounts;
+    if (!Array.isArray(accounts) || accounts.length > 20) throw new Error('Unsupported account list.');
+    const ids = new Set<string>();
+    const parsed = accounts.map((item: Omit<PrivateGoogleAccount, 'connectorId'>): PrivateGoogleAccount => {
+      if (!item || typeof item.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(item.accountId) || ids.has(item.accountId) ||
+          item.provider !== 'google' || !['connected', 'needs_reauth'].includes(item.status) ||
+          typeof item.isDefault !== 'boolean' || (item.email !== null && typeof item.email !== 'string'))
+        throw new Error('Unsupported account list.');
+      ids.add(item.accountId);
+      const connected = item.status === 'connected';
+      const id = item.credentialId;
+      const hosted = connector !== 'contacts' && accounts.length === 1 && item.isDefault && (
+        (item.custody === 'hub' && id === null) ||
+        (item.custody === undefined && typeof id === 'string' && legacyHubGrant(connector, id, connected))
+      );
+      const details: AccountDetails = {
+        accountId: item.accountId, isDefault: item.isDefault, email: item.email, provider: 'google',
+        status: item.status, connectorId: connector,
+        accessLevel: connected && (item.accessLevel === 'read' || item.accessLevel === 'manage') ? item.accessLevel : null,
+        capabilities: {
+          read: connected && item.capabilities?.read === true,
+          manage: connected && item.capabilities?.manage === true,
+          ...(connector === 'contacts' && { readOther: connected && item.capabilities?.readOther === true }),
+          ...(connector === 'calendar' && { calendarList: connected && item.capabilities?.calendarList === true }),
+        },
+      };
+      if (hosted) return { ...details, custody: 'hub', credentialId: null };
+      if ((item.custody !== undefined && item.custody !== 'pod') || typeof id !== 'string' || !POD_CREDENTIAL.test(id))
+        throw new Error('Unsupported account list.');
+      return { ...details, credentialId: id,
+        ...(connector === 'gmail' && { receiptSyncAvailable: connected && item.receiptSyncAvailable === true }) };
+    });
+    if (connectionCacheScope(connector) === key) {
+      accountsCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
+    }
+    return parsed;
+  })().finally(() => {
+    if (accountsInFlight.get(key) === fetchPromise) accountsInFlight.delete(key);
   });
+  accountsInFlight.set(key, fetchPromise);
+  return raceAbort(fetchPromise, signal);
 }
 
 export class PrivateMailCustodyUpgradeRequiredError extends Error {
@@ -236,27 +320,53 @@ export async function disconnectPrivateMailAccount(accountId: string, credential
 }
 
 /** Display only grants confirmed by the owner-authenticated pod response. */
-export async function privateGoogleStatus(connector: GoogleConnector, signal?: AbortSignal): Promise<PrivateGoogleStatus> {
-  const response = await ownerPodConnectorGetWithWake(`connectors/${connector}`, signal);
-  if (!response.ok) throw new Error('Your private agent could not confirm this Google connection.');
-  const value = await response.json() as Partial<PrivateGoogleStatus>;
-  if (value.connectorId !== connector || !['connected', 'needs_reauth', 'absent'].includes(value.status ?? ''))
-    throw new Error('Your private agent returned an unsupported connection status.');
-  const connected = value.status === 'connected';
-  return {
-    connectorId: connector, status: value.status!,
-    ...(connector === 'calendar' && Number.isSafeInteger(value.unsupportedAccountCount) && value.unsupportedAccountCount! > 0
-      ? { unsupportedAccountCount: value.unsupportedAccountCount } : {}),
-    accessLevel: connected && (value.accessLevel === 'read' || value.accessLevel === 'manage') ? value.accessLevel : null,
-    capabilities: {
-      read: connected && value.capabilities?.read === true,
-      manage: connected && value.capabilities?.manage === true,
-      ...(connector === 'contacts' && { readOther: connected && value.capabilities?.readOther === true }),
-      ...(connector === 'calendar' && { calendarList: connected && value.capabilities?.calendarList === true }),
-    },
-    ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
-      ? { accountEmail: value.accountEmail } : {}),
-  };
+export async function privateGoogleStatus(
+  connector: GoogleConnector,
+  signal?: AbortSignal,
+  options?: { force?: boolean; cacheTtlMs?: number },
+): Promise<PrivateGoogleStatus> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  const key = connectionCacheScope(connector);
+  const now = Date.now();
+  const cacheTtlMs = options?.cacheTtlMs ?? 0;
+  if (!options?.force) {
+    if (cacheTtlMs > 0) {
+      const cached = statusCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+    }
+    const inflight = statusInFlight.get(key);
+    if (inflight) return raceAbort(inflight, signal);
+  }
+  const fetchPromise = (async (): Promise<PrivateGoogleStatus> => {
+    const response = await ownerPodConnectorGetWithWake(`connectors/${connector}`);
+    if (!response.ok) throw new Error('Your private agent could not confirm this Google connection.');
+    const value = await response.json() as Partial<PrivateGoogleStatus>;
+    if (value.connectorId !== connector || !['connected', 'needs_reauth', 'absent'].includes(value.status ?? ''))
+      throw new Error('Your private agent returned an unsupported connection status.');
+    const connected = value.status === 'connected';
+    const parsed: PrivateGoogleStatus = {
+      connectorId: connector, status: value.status!,
+      ...(connector === 'calendar' && Number.isSafeInteger(value.unsupportedAccountCount) && value.unsupportedAccountCount! > 0
+        ? { unsupportedAccountCount: value.unsupportedAccountCount } : {}),
+      accessLevel: connected && (value.accessLevel === 'read' || value.accessLevel === 'manage') ? value.accessLevel : null,
+      capabilities: {
+        read: connected && value.capabilities?.read === true,
+        manage: connected && value.capabilities?.manage === true,
+        ...(connector === 'contacts' && { readOther: connected && value.capabilities?.readOther === true }),
+        ...(connector === 'calendar' && { calendarList: connected && value.capabilities?.calendarList === true }),
+      },
+      ...(connector === 'calendar' && connected && typeof value.accountEmail === 'string' && /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(value.accountEmail)
+        ? { accountEmail: value.accountEmail } : {}),
+    };
+    if (connectionCacheScope(connector) === key) {
+      statusCache.set(key, { value: parsed, expiresAt: Date.now() + PRIVATE_GOOGLE_READ_TTL_MS });
+    }
+    return parsed;
+  })().finally(() => {
+    if (statusInFlight.get(key) === fetchPromise) statusInFlight.delete(key);
+  });
+  statusInFlight.set(key, fetchPromise);
+  return raceAbort(fetchPromise, signal);
 }
 
 export async function disconnectPrivateGoogle(connector: GoogleConnector): Promise<void> {

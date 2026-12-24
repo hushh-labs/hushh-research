@@ -787,7 +787,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     const next = input.files?.[0];
     if (!next) return;
     const selection = ++attachmentSelection.current;
-    if (!next.size || next.size > MAX_CHAT_IMAGE_BYTES) { setError("Choose a file up to 5 MB."); clearFileInputs(); return; }
+    if (next.size > MAX_CHAT_IMAGE_BYTES) { setError("File exceeds the 5 MB limit. Choose a smaller file."); clearFileInputs(); return; }
+    if (!next.size) { setError("This file is empty. Choose a file up to 5 MB."); clearFileInputs(); return; }
     setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
