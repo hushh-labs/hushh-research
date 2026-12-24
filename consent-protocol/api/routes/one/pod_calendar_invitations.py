@@ -36,6 +36,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
@@ -65,6 +66,8 @@ router = APIRouter(
 )
 
 _MAX_BODY = 4096
+# A person answering meetings, not a loop: enough for a full day of replies.
+_ACTION_LIMIT = "30/minute"
 _MAX_WINDOW = timedelta(days=93)
 _DEFAULT_WINDOW = timedelta(days=60)
 _MAX_CONFLICTS = 20
@@ -128,6 +131,18 @@ class InvitationReply(InvitationRef):
     reason: str = Field(default="", max_length=500)
     accept_conflicts: StrictBool = False
     expected_account_email: str | None = Field(default=None, max_length=512)
+
+
+class MeetingReply(BaseModel):
+    """The owner's answer on a meeting opened from the Schedule. It can be changed at any time."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
+    time_zone: str = Field(min_length=1, max_length=128)
+    event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    response_status: Literal["accepted", "declined", "tentative"]
 
 
 class _OfferedTime(BaseModel):
@@ -584,6 +599,47 @@ async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str,
         raise _failure(exc) from None
 
 
+async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
+    """Set the owner's answer on one meeting of their day. Calendar only; no email is sent."""
+    owner = await _admit_act(door)
+    calendar, schedule = _schedule(reply.account_id)
+    try:
+        held = await read_login(calendar.connections.require_current)
+        day = await schedule.today(user_id=owner, date=reply.date, time_zone=reply.time_zone)
+        item = next(
+            (
+                event
+                for event in day["events"]
+                if _event(event, owner, held.account_subject)["id"] == reply.event_ref
+            ),
+            None,
+        )
+        if not item:
+            raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
+        result = await schedule.respond_direct(
+            user_id=owner,
+            event_id=item["id"],
+            calendar_id=item["calendar_id"],
+            response_status=reply.response_status,
+            time_zone=reply.time_zone,
+            # The meeting is already on the owner's calendar; any clash is shown on their day.
+            accept_conflicts=True,
+            allow_change=True,
+        )
+        await _admit_act(door)
+        await read_login(calendar.connections.require_current)
+        return {
+            "calendar": result.get("calendar"),
+            "email": "not_sent",
+            "calendar_error": result.get("calendar_error"),
+            "email_error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
 _OFFER_HORIZON = timedelta(days=60)
 _OFFER_LENGTH = (timedelta(minutes=5), timedelta(hours=12))
 
@@ -857,7 +913,7 @@ def _act_route(path: str, model: type[BaseModel], run: Any) -> None:
         return JSONResponse(await run(body, **door), headers=_HEADERS)
 
     handler.__name__ = "pod_" + path.strip("/").replace("/", "_").replace("-", "_")
-    router.post(path)(handler)
+    router.post(path)(limiter.limit(_ACTION_LIMIT)(handler))
 
 
 _read_route("/calendar/invitations", InvitationWindow, run_invitations)
@@ -865,6 +921,7 @@ _read_route("/calendar/invitations/decision", InvitationDecision, run_invitation
 _read_route("/calendar/invitations/day-view", InvitationDayView, run_invitation_day_view)
 _read_route("/calendar/invitations/draft", InvitationDraft, run_invitation_draft)
 _act_route("/actions/calendar/invitation-response", InvitationReply, run_invitation_reply)
+_act_route("/actions/calendar/meeting-response", MeetingReply, run_meeting_reply)
 _act_route("/actions/calendar/invitation-offer", InvitationOffer, run_invitation_offer)
 _act_route("/actions/calendar/holds", HoldsRead, run_holds)
 _act_route("/actions/calendar/holds/release", HoldRelease, run_hold_release)

@@ -480,3 +480,88 @@ def test_a_chosen_days_openings_carry_the_accounts_and_never_a_provider_id():
         }
     ]
     assert "provider-secret" not in str(day)
+
+
+class _Day(_Schedule):
+    """The owner's day, as the Schedule lists it: one meeting they were invited to."""
+
+    def __init__(self):
+        super().__init__()
+        self.days = []
+
+    async def today(self, **kwargs):
+        self.days.append(kwargs)
+        return {"events": [_raw("meeting-1")]}
+
+
+@pytest.fixture
+def day_door(monkeypatch):
+    schedule = _Day()
+    calendar = SimpleNamespace(
+        connections=SimpleNamespace(
+            require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
+        )
+    )
+    monkeypatch.setattr(doors, "_schedule", lambda _account_id: (calendar, schedule))
+
+    async def admitted(_door):
+        return OWNER
+
+    monkeypatch.setattr(doors, "_admit_act", admitted)
+    return schedule
+
+
+def _meeting_ref(identity="meeting-1"):
+    # The name the day read gives a meeting: its calendar and provider id, keyed to the owner.
+    return _key(OWNER, ACCOUNT, f"primary:{identity}")
+
+
+@pytest.mark.parametrize("answer", ["accepted", "declined", "tentative"])
+async def test_the_answer_on_an_opened_meeting_can_be_changed_and_sends_no_email(day_door, answer):
+    result = await doors.run_meeting_reply(
+        doors.MeetingReply(
+            time_zone="UTC", event_ref=_meeting_ref(), date=DAY, response_status=answer
+        )
+    )
+
+    assert day_door.replies == [
+        {
+            "user_id": OWNER,
+            "event_id": "meeting-1",
+            "calendar_id": "primary",
+            "response_status": answer,
+            "time_zone": "UTC",
+            "accept_conflicts": True,
+            "allow_change": True,
+        }
+    ]
+    assert result["calendar"] == answer and result["email"] == "not_sent"
+
+
+async def test_a_meeting_that_is_not_on_that_day_is_never_answered(day_door):
+    with pytest.raises(HTTPException) as refused:
+        await doors.run_meeting_reply(
+            doors.MeetingReply(
+                time_zone="UTC", event_ref="f" * 64, date=DAY, response_status="accepted"
+            )
+        )
+
+    assert refused.value.status_code == 404 and day_door.replies == []
+
+
+def test_a_meeting_answer_names_only_the_meeting_and_the_answer():
+    for bad in (
+        {"response_status": "maybe"},
+        {"response_status": "accepted", "reason": "x"},
+        {"response_status": "accepted", "event_id": "provider-id"},
+    ):
+        with pytest.raises(ValidationError):
+            doors.MeetingReply(time_zone="UTC", event_ref=_meeting_ref(), date=DAY, **bad)
+
+
+def test_every_owner_action_door_is_rate_limited():
+    from api.middlewares.rate_limit import limiter
+
+    limited = set(limiter._route_limits)
+    for name in ("meeting_response", "invitation_response", "invitation_offer"):
+        assert f"api.routes.one.pod_calendar_invitations.pod_actions_calendar_{name}" in limited

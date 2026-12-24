@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import Request
 
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.google_calendar_booking import booking_event_id
@@ -458,11 +459,15 @@ async def test_routes_dispatch_review_and_execute_to_selected_account(monkeypatc
         lambda account_id: SimpleNamespace(calendar=Selected()) if account_id == target else None,
     )
     source = payload(Owner(3), target)
+    # The limiter reads the request; it is switched off under TESTING.
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": []})
     await route.proposal(
+        request,
         route.CalendarProposal(user_id="owner", action="create", **source),
         token={"user_id": "owner"},
     )
     await route.execute(
+        request,
         route.CalendarExecute(
             user_id="owner", proposal_id="gcal_selected_review", account_id=target
         ),

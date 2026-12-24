@@ -640,15 +640,11 @@ def validate_board_request(
     elif (
         action == "create"
         and not payload.get("named_conflicts")
-        and end_at - start_at
-        not in {
-            timedelta(minutes=15),
-            timedelta(minutes=30),
-            timedelta(minutes=45),
-            timedelta(minutes=60),
-        }
+        and not timedelta(minutes=5) <= end_at - start_at <= timedelta(hours=12)
     ):
-        raise GoogleConnectionError("Choose a 15, 30, 45 or 60 minute meeting", status_code=422)
+        raise GoogleConnectionError(
+            "Choose a meeting between 5 minutes and 12 hours", status_code=422
+        )
     try:
         zone = ZoneInfo(board_zone)
         selected_date = date.fromisoformat(str(payload.get("selected_date") or ""))

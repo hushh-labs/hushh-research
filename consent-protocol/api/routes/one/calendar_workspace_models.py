@@ -101,13 +101,13 @@ class CalendarMeetingStatusBatch(BaseModel):
 class CalendarOpeningWindow(CalendarDay):
     start_time: str = Field(default="09:00", max_length=5)
     end_time: str = Field(default="17:00", max_length=5)
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
 
 
 class CalendarAvailabilityWindow(CalendarDay):
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
     calendar_overrides: dict[str, StrictBool] | None = Field(default=None, max_length=100)
 
 
@@ -184,6 +184,8 @@ class CalendarRsvpReview(BaseModel):
     response_status: Literal["accepted", "declined", "tentative"]
     time_zone: str = Field(default="UTC", min_length=1, max_length=128)
     expected_account_email: str | None = Field(default=None, max_length=512)
+    # The owner changes an answer they already gave, from the meeting itself.
+    allow_change: StrictBool = False
 
 
 class CalendarRsvpConfirm(CalendarAttendanceConfirm):

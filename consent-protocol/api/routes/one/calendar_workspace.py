@@ -335,7 +335,9 @@ async def attendance_review(
 
 
 @router.post("/attendance/rsvp/review")
+@limiter.limit("30/minute")
 async def attendance_rsvp_review(
+    request: Request,
     payload: CalendarRsvpReview,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),
@@ -373,7 +375,9 @@ async def attendance_confirm(
 
 
 @router.post("/attendance/rsvp/confirm")
+@limiter.limit("30/minute")
 async def attendance_rsvp_confirm(
+    request: Request,
     payload: CalendarRsvpConfirm,
     response: Response,
     firebase_uid: str = Depends(hub_content_firebase),

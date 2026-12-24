@@ -100,7 +100,7 @@ class FreeTime(_Window):
     account_id: str = Field(default="default", pattern=_ACCOUNT)
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
-    duration_minutes: Literal[15, 30, 60] = 30
+    duration_minutes: int = Field(default=30, ge=15, le=180)
     calendar_overrides: dict[str, StrictBool] | None = Field(default=None, max_length=100)
     # The Schedule lists every opening, not only the first three.
     all_windows: StrictBool = False

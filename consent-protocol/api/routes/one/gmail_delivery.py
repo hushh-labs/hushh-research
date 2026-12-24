@@ -13,10 +13,11 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
+from api.middlewares.rate_limit import limiter
 from api.routes.one._connector_guards import require_one_mail_enabled
 from hushh_mcp.one_voice.config import voice_mail_reads_enabled, voice_mail_reply_enabled
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
@@ -351,7 +352,9 @@ async def gmail_email_draft(
 
 
 @router.post("/email/prepare")
+@limiter.limit("30/minute")
 async def gmail_email_prepare(
+    request: Request,
     payload: EmailPrepareRequest,
     firebase_uid: str = Depends(require_firebase_auth),
     token_data: dict[str, Any] = Depends(hub_content_owner),
@@ -669,7 +672,9 @@ async def gmail_mailbox_execute(
 
 
 @router.post("/email/send")
+@limiter.limit("30/minute")
 async def gmail_email_send(
+    request: Request,
     payload: EmailSendRequest,
     firebase_uid: str = Depends(require_firebase_auth),
     token_data: dict[str, Any] = Depends(hub_content_owner),
