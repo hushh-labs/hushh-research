@@ -142,6 +142,7 @@ from hushh_mcp.one_adk.agui_turn_timing import (
     timed_one_before_agent,
     timed_one_before_model,
 )
+from hushh_mcp.one_adk.card_answer import answer_waiting_card
 from hushh_mcp.one_adk.connector_continuation import record_hidden_continuation_turn
 from hushh_mcp.one_adk.consent_continuation import (
     block_tools_during_consent_answer,
@@ -3244,6 +3245,8 @@ def build_one_text_agent(
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # The owner's own words may answer the card on screen. Returns at once with no card.
+            answer_waiting_card,
             # Before the instruction is built: the prompt and the toolsets must
             # agree on which apps are connected (workspace_toolsets.py).
             settle_pod_workspace_providers,

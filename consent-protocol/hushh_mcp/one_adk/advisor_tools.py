@@ -1121,7 +1121,7 @@ async def propose_advisor_enquiry_or_booking(
         "directive": directive,
         "message": (
             f"Ready to submit your {action_kind.replace('_', ' ')} to {advisor_name} (CRD {resolved_crd}). "
-            "No data is shared and no fee is charged until you confirm."
+            "No data is shared and no fee is charged until you tap or say so."
         ),
     }
 

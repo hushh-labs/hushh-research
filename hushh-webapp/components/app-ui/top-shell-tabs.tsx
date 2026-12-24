@@ -321,7 +321,7 @@ function TopShellTabsBody({
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 tabSet.id === "connect-views" &&
                   "px-1 tracking-[-0.01em] [--type-agent-tab-label-size:0.75rem] sm:px-3 sm:tracking-normal sm:[--type-agent-tab-label-size:0.875rem]",
-                tabSet.id === "calendar" && "px-1 sm:px-3",
+                (tabSet.id === "calendar" || tabSet.id === "gmail-workspace") && "px-1 sm:px-3",
               )}
               onPointerDown={(event) => {
                 if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {

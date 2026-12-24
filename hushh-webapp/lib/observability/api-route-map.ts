@@ -118,6 +118,14 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
     template: "/api/one/messages/with/person/{person_ref}",
   },
   {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/safety(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/safety",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/safety(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/safety",
+  },
+  {
     regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+\/attachment(?:\?.*)?$/i,
     template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/attachment",
   },

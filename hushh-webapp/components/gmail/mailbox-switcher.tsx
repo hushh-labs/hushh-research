@@ -31,13 +31,13 @@ export function MailboxSwitcher({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <MailActionButton type="button" variant="ghost" aria-label="Choose mailbox" className="min-h-11 max-w-[min(42vw,18rem)] gap-1.5 px-2 text-sm">
-          <span className="truncate">{scope.selectedId === "all" ? "All Mail" : scope.selected?.email || "Mailbox"}</span>
+          <span className="truncate">{scope.selectedId === "all" ? "All mailboxes" : scope.selected?.email || "Mailbox"}</span>
           <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
         </MailActionButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-[min(86vw,25rem)]">
         <DropdownMenuRadioGroup value={scope.selectedId} onValueChange={scope.choose}>
-          <DropdownMenuRadioItem value="all" className="min-h-11">All Mail</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="all" className="min-h-11">All mailboxes</DropdownMenuRadioItem>
           {scope.accounts.filter((account) => account.capabilities.read).map((account) => (
             <DropdownMenuRadioItem key={account.accountId} value={account.accountId} className="min-h-11">
               <span className="truncate">{account.email || "Connected mailbox"}</span>

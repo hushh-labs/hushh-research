@@ -363,7 +363,7 @@
   flex: 1;
   flex-direction: column;
   font-family: var(--font-app-body), system-ui, sans-serif;
-  --type-input-value-size: var(--one-type-input-mobile-floor);
+  --type-input-value-size: max(16px, var(--one-type-input-mobile-floor));
 }
 .circleGroup {
   overflow: hidden;

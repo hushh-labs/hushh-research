@@ -252,6 +252,7 @@ export type ScheduledTasksStatus = {
   occurrence_options_available?: boolean;
   files_via_schedule?: boolean;
   goal_links_available?: boolean;
+  mail_send_later?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
 };
@@ -546,6 +547,7 @@ export class PodScheduledTasksClient {
         ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
       ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
+      ...(body.mail_send_later === true ? { mail_send_later: true } : {}),
       tasks: capability ? tasks.filter(task => task.capability === capability) : tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
@@ -640,6 +642,24 @@ export class PodScheduledTasksClient {
         first_run_at:due,repeat:"once",timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
         authorization_expires_at:due+300,confirmed:true})},signal));
     if (task.capability !== MAIL_FOLLOWUP_TEMPLATE) throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    return task;
+  }
+
+  /** Send one already approved email at `due`. Repeating the same request returns the same schedule. */
+  async sendMailLater(terms: { proposal: string; reviewHash?: string; title: string; due: number },
+    signal?: AbortSignal): Promise<ScheduledTask> {
+    const task = parseTask(await this.request("tasks", {
+      method: "POST", timeoutMs: scheduleWriteTimeoutMs(), headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        request_id: terms.proposal, title: terms.title, capability: MAIL_FOLLOWUP_TEMPLATE,
+        parameters: { proposal: terms.proposal, due: terms.due, ...(terms.reviewHash ? { review_hash: terms.reviewHash } : {}) },
+        first_run_at: terms.due, repeat: "once", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        // The agent may send up to an hour late if it was asleep, never later.
+        authorization_expires_at: terms.due + 3600, confirmed: true,
+      }),
+    }, signal));
+    if (task.capability !== MAIL_FOLLOWUP_TEMPLATE || task.next_run_at !== terms.due)
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;
   }
 

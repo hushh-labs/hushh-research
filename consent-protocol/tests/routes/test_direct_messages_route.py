@@ -481,3 +481,50 @@ def test_route_tokens_require_participation_on_mint_and_restore(monkeypatch):
             client.post("/api/one/messages/route-token", json={"token": "dm1.invalid"}).status_code
             == 400
         )
+
+
+def test_inbound_safety_requires_visible_message_and_confirmed_effect(monkeypatch):
+    from api.routes.one import messages
+    from hushh_mcp.services import message_safety
+
+    conversation = "11111111-1111-4111-8111-111111111111"
+    message_id = "22222222-2222-4222-8222-222222222222"
+    path = f"/api/one/messages/conversations/{conversation}/safety"
+    service = messages.DirectMessagesService(db=object())
+    monkeypatch.setattr(messages, "_service", lambda: service)
+    lookup = MagicMock(return_value=None)
+    monkeypatch.setattr(service, "_message_for_participant", lookup)
+    mail = MagicMock()
+    mail.send_message.return_value = {"accepted": True, "message_id": "receipt"}
+    monkeypatch.setattr(message_safety, "get_support_email_service", lambda: mail)
+    block = MagicMock(return_value={"blocked": True})
+    monkeypatch.setattr(service, "block_user", block)
+    client = _client()
+    payload = {"messageId": message_id, "action": "report", "reason": "harassment"}
+    assert client.post(path, json={**payload, "sender": "someone"}).status_code == 422
+    assert client.post(path, json={"messageId": message_id, "action": "report"}).status_code == 422
+    for row in (
+        None,
+        {"sender_user_id": "viewer-user"},
+        {"sender_user_id": "other", "deleted_for_everyone_at": "deleted"},
+    ):
+        lookup.return_value = row
+        assert client.post(path, json=payload).status_code == 404
+    mail.send_message.assert_not_called()
+    lookup.return_value = {
+        "sender_user_id": "other",
+        "deleted_for_everyone_at": None,
+        "content_ciphertext": "private-content",
+    }
+    response = client.post(path, json=payload)
+    assert response.json() == {"reported": True}
+    lookup.assert_called_with("viewer-user", conversation, message_id)
+    sent = mail.send_message.call_args.kwargs
+    assert sent["user_id"] == "viewer-user" and "other" in sent["message"]
+    assert "private-content" not in str(sent)
+    mail.send_message.return_value = {"accepted": True}
+    assert client.post(path, json=payload).status_code == 504
+    assert client.post(path, json={"messageId": message_id, "action": "block"}).json() == {
+        "blocked": True
+    }
+    block.assert_called_once_with("viewer-user", blocked_user_id="other")
