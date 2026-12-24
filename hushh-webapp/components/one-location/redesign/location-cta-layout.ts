@@ -5,9 +5,9 @@
  * measures the exact classes rendered by the product.
  */
 
-/** Keeps the public-link controls together and aligned to the card's content edge. */
+/** Keeps the public-link controls spanning cleanly across the card's content width. */
 export const PUBLIC_LINK_CONTROLS_CLASSNAME =
-  "w-full space-y-3 sm:max-w-[320px]";
+  "w-full border-t border-[color:var(--app-separator)]";
 
 /** Aligns the create-link form with the row's 16px gutter. */
 export const PUBLIC_LINK_CREATE_FORM_CLASSNAME =

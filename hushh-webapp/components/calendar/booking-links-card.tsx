@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Check, Link2, MoreHorizontal, Plus, Share2 } from "@/components/icons";
 import {
@@ -12,9 +13,39 @@ import {
   chosenDestination, copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress, linkIsShareable, linkSummary, statusAccounts,
   type LinkFields,
 } from "@/lib/calendar/calendar-booking-link-model";
+import { CacheService } from "@/lib/services/cache-service";
 import { ownerRequest, type Link, type Review, type Workspace } from "@/lib/services/calendar-booking-links";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { BookingLinkDialog } from "./booking-link-dialog";
+
+const BOOKING_WORKSPACE_CACHE_PREFIX = "calendar_booking_workspace_";
+const BOOKING_WORKSPACE_TTL_MS = 60_000;
+const bookingWorkspaceInFlight = new Map<string, Promise<Workspace>>();
+let bookingCacheSubscribed = false;
+
+function ensureBookingCacheSubscribed(): void {
+  if (bookingCacheSubscribed || typeof window === "undefined") return;
+  bookingCacheSubscribed = true;
+  const drop = () => {
+    bookingWorkspaceInFlight.clear();
+    CacheService.getInstance().invalidatePattern(BOOKING_WORKSPACE_CACHE_PREFIX);
+  };
+  subscribeAuthSessionGeneration(drop);
+  subscribeVaultSessionEpoch(drop);
+}
+
+export function invalidateBookingWorkspaceCache(): void {
+  bookingWorkspaceInFlight.clear();
+  CacheService.getInstance().invalidatePattern(BOOKING_WORKSPACE_CACHE_PREFIX);
+}
+
+function bookingWorkspaceCacheKey(selectedEmail: string | null | undefined): string | null {
+  ensureBookingCacheSubscribed();
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner?.userId) return null;
+  return `${BOOKING_WORKSPACE_CACHE_PREFIX}${owner.userId}:${owner.generation}:${snapshotVaultSessionEpoch()}:${(selectedEmail ?? "").toLowerCase()}`;
+}
 
 /** Same centered column as the three Calendar tabs. */
 export const BOOKING_CARD_CLASS = "mx-auto my-3 w-full min-w-0 max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-2xl p-0 text-sm [overflow-wrap:anywhere]";
@@ -57,18 +88,48 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const preference = preferredAccountId ?? (status?.private_agent_required ? "default" : undefined);
   const selected = calendarAccounts.find(account => account.id === preference);
   const selectedEmail = selected?.email;
+  const workspaceKey = bookingWorkspaceCacheKey(selectedEmail);
+  const lastRevisionRef = useRef(revision);
 
   useEffect(() => {
     let active = true;
-    void getToken.current()
-      .then(token => ownerRequest<Workspace>(token, {
-        action: "workspace",
-        ...(selectedEmail ? { expected_destination_email: selectedEmail } : {}),
-      }))
+    const force = revision !== lastRevisionRef.current;
+    lastRevisionRef.current = revision;
+    if (!force && workspaceKey) {
+      const cached = CacheService.getInstance().peek<Workspace>(workspaceKey);
+      if (cached?.isFresh) {
+        setWorkspace(cached.data);
+        setLoadError("");
+        return () => { active = false; };
+      }
+    }
+    const flightKey = workspaceKey ?? `anon:${(selectedEmail ?? "").toLowerCase()}`;
+    let inflight = !force ? bookingWorkspaceInFlight.get(flightKey) : undefined;
+    if (!inflight) {
+      const promise = getToken.current()
+        .then(token => ownerRequest<Workspace>(token, {
+          action: "workspace",
+          ...(selectedEmail ? { expected_destination_email: selectedEmail } : {}),
+        }))
+        .then(data => {
+          if (workspaceKey) {
+            CacheService.getInstance().set(workspaceKey, data, BOOKING_WORKSPACE_TTL_MS);
+          }
+          return data;
+        })
+        .finally(() => {
+          if (bookingWorkspaceInFlight.get(flightKey) === promise) {
+            bookingWorkspaceInFlight.delete(flightKey);
+          }
+        });
+      bookingWorkspaceInFlight.set(flightKey, promise);
+      inflight = promise;
+    }
+    void inflight
       .then(data => { if (active) { setWorkspace(data); setLoadError(""); } })
       .catch(failure => { if (active) setLoadError(message(failure)); });
     return () => { active = false; };
-  }, [revision, selectedEmail]);
+  }, [revision, selectedEmail, workspaceKey]);
 
   useEffect(() => {
     if (!copied) return;
@@ -104,10 +165,19 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     let saved: Link;
     try { saved = await ownerRequest<Link>(token, { action: "confirm", id: draft.id }); } catch (failure) { throw single ? new UncertainSave() : failure; }
     if (single && !isFreshOneUseLink(saved)) throw new UncertainSave();
+    invalidateBookingWorkspaceCache();
     return saved;
   }
-  const added = (link: Link) => setWorkspace(current => current && { ...current, links: [...current.links.filter(item => item.id !== link.id), link] });
-  const replaced = (link: Link) => setWorkspace(current => current && { ...current, links: current.links.map(item => item.id === link.id ? link : item) });
+  const added = (link: Link) => setWorkspace(current => {
+    const next = current && { ...current, links: [...current.links.filter(item => item.id !== link.id), link] };
+    if (next && workspaceKey) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
+    return next;
+  });
+  const replaced = (link: Link) => setWorkspace(current => {
+    const next = current && { ...current, links: current.links.map(item => item.id === link.id ? link : item) };
+    if (next && workspaceKey) CacheService.getInstance().set(workspaceKey, next, BOOKING_WORKSPACE_TTL_MS);
+    return next;
+  });
 
   /** Preserve the explicit Copy single-use link action. */
   async function copySingleUse(event: Record<string, unknown>) {
@@ -145,6 +215,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const singleUse = (link: Link) => perform(() => copySingleUse({ ...link.event, is_active: true, max_uses: 1 }));
   const answer = (id: string, action: "approve" | "decline") => perform(async () => {
     await ownerRequest(await getToken.current(), { action, id });
+    invalidateBookingWorkspaceCache();
     setRevision(value => value + 1);
   });
 
