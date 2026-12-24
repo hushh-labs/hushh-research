@@ -536,28 +536,6 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
         ]
         fresh_syms = [sym for sym in remaining if sym not in coalesce_syms]
 
-        async def _cached_verdict_quote(symbol: str) -> dict[str, Any] | None:
-            try:
-                bundle = await asyncio.wait_for(
-                    get_cached_stock_verdict(symbol),
-                    timeout=_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS,
-                )
-            except Exception:  # noqa: BLE001
-                return None
-            if not isinstance(bundle, dict) or bundle.get("status") != "ok":
-                return None
-            q = bundle.get("quote")
-            if not isinstance(q, dict):
-                return None
-            return _quote_row(
-                symbol,
-                {
-                    **q,
-                    "company_name": q.get("company_name") or bundle.get("company_name") or symbol,
-                    "is_stale": True,
-                },
-            )
-
         batch_futures: dict[str, asyncio.Future[dict[str, Any] | None]] = {}
 
         def _settle_batch_future(sym: str, row: dict[str, Any] | None) -> None:
@@ -611,19 +589,6 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
                         *(_fetch_quote_uncached(symbol) for symbol in still_missing)
                     )
                     for sym, row in zip(still_missing, fallback_rows, strict=True):
-                        if row is not None:
-                            fetched_by_sym[sym] = row
-                            remember_turn_quote_snapshot(sym, row)
-                            _settle_batch_future(sym, row)
-
-                # Closed-market / uncached US fallback: reuse any cached stock verdict quote
-                # (zero live HTTP) before settling the remaining in-flight futures.
-                verdict_missing = [sym for sym in fresh_syms if sym not in fetched_by_sym]
-                if verdict_missing:
-                    verdict_rows = await asyncio.gather(
-                        *(_cached_verdict_quote(symbol) for symbol in verdict_missing)
-                    )
-                    for sym, row in zip(verdict_missing, verdict_rows, strict=True):
                         if row is not None:
                             fetched_by_sym[sym] = row
                             remember_turn_quote_snapshot(sym, row)
