@@ -565,7 +565,7 @@ class PortfolioParser:
                 total_cost += cost_basis
 
             except Exception as e:
-                logger.warning(f"Error parsing row: {e}")
+                logger.warning("Error parsing row: %s", type(e).__name__)
                 continue
 
         total_gain_loss = total_value - total_cost
@@ -888,15 +888,13 @@ class PortfolioParser:
                                 portfolio.total_unrealized_gain_loss += gain_loss
 
                             except Exception as e:
-                                logger.warning(f"Error parsing holding row: {e}")
+                                logger.warning("Error parsing holding row: %s", type(e).__name__)
                                 continue
 
-                logger.info(
-                    f"Parsed Fidelity PDF: {len(portfolio.holdings)} holdings, ${portfolio.ending_value:,.2f} value"
-                )
+                logger.info("Parsed Fidelity PDF: %d holdings", len(portfolio.holdings))
 
         except Exception as e:
-            logger.error(f"Error parsing Fidelity PDF: {e}")
+            logger.error("Error parsing Fidelity PDF: %s", type(e).__name__)
 
         return portfolio
 
@@ -1180,15 +1178,15 @@ class PortfolioParser:
                                 portfolio.total_unrealized_gain_loss += gain_loss
 
                             except Exception as e:
-                                logger.warning(f"Error parsing JPM holding row: {e}")
+                                logger.warning(
+                                    "Error parsing JPM holding row: %s", type(e).__name__
+                                )
                                 continue
 
-                logger.info(
-                    f"Parsed JPMorgan PDF: {len(portfolio.holdings)} holdings, ${portfolio.ending_value:,.2f} value"
-                )
+                logger.info("Parsed JPMorgan PDF: %d holdings", len(portfolio.holdings))
 
         except Exception as e:
-            logger.error(f"Error parsing JPMorgan PDF: {e}")
+            logger.error("Error parsing JPMorgan PDF: %s", type(e).__name__)
 
         return portfolio
 
@@ -1276,7 +1274,7 @@ class PortfolioParser:
                 holdings.append(holding)
 
             except Exception as e:
-                logger.warning(f"Error parsing holding row: {e}")
+                logger.warning("Error parsing holding row: %s", type(e).__name__)
                 continue
 
         return holdings
@@ -1340,7 +1338,7 @@ class PortfolioParser:
                 holdings.append(holding)
 
             except Exception as e:
-                logger.warning(f"Error parsing JPM holding row: {e}")
+                logger.warning("Error parsing JPM holding row: %s", type(e).__name__)
                 continue
 
         return holdings
@@ -1469,12 +1467,10 @@ class RichPDFParser:
                     portfolio.total_unrealized_gain_loss += h.unrealized_gain_loss
                     portfolio.ending_value += h.market_value
 
-                logger.info(
-                    f"Rich PDF Parser: {len(holdings)} holdings, ${portfolio.ending_value:,.2f} value"
-                )
+                logger.info("Rich PDF Parser: %d holdings", len(holdings))
 
         except Exception as e:
-            logger.error(f"Error in RichPDFParser: {e}")
+            logger.error("Error in RichPDFParser: %s", type(e).__name__)
 
         return portfolio
 
@@ -1750,7 +1746,7 @@ class RichPDFParser:
             )
 
         except Exception as e:
-            logger.warning(f"Error parsing holding row: {e}")
+            logger.warning("Error parsing holding row: %s", type(e).__name__)
             return None
 
     def _parse_text_regex(self, text: str, brokerage: str) -> list:
@@ -1802,7 +1798,7 @@ class RichPDFParser:
                     )
                     holdings.append(holding)
             except Exception as e:
-                logger.warning(f"Regex parse error: {e}")
+                logger.warning("Regex parse error: %s", type(e).__name__)
                 continue
 
         # Also look for bond patterns with CUSIP
@@ -2100,17 +2096,16 @@ Statement text (first 12000 chars):
 
             if portfolio and portfolio.holdings:
                 logger.info(f"Gemini Vision extracted {len(portfolio.holdings)} holdings")
-                logger.info(f"Total value: ${portfolio.total_value:,.2f}")
                 portfolio.extraction_method = "gemini_vision"
                 return portfolio
             else:
                 logger.warning("Gemini Vision returned no holdings.")
 
         except Exception as e:
-            logger.error(f"Gemini Vision extraction failed: {e}")
+            logger.error("Gemini Vision extraction failed: %s", type(e).__name__)
             import traceback
 
-            logger.error(traceback.format_exc())
+            logger.error("".join(traceback.format_tb(e.__traceback__)))
 
         logger.error("LLM extraction failed; no fallback parser is enabled.")
         return portfolio
@@ -2523,11 +2518,6 @@ Extract data into the following nested objects:
             portfolio.cash_balance = portfolio.asset_allocation.cash_value
 
         logger.info(f"Parsed {len(portfolio.holdings)} holdings from Gemini response")
-        logger.info(
-            f"Account: {portfolio.account_info.holder_name if portfolio.account_info else 'Unknown'}"
-        )
-        logger.info(f"Total value: ${portfolio.total_value:,.2f}")
-        logger.info(f"Cash balance: ${portfolio.cash_balance:,.2f}")
 
         return portfolio
 
@@ -3457,10 +3447,10 @@ Content sample:
             )
 
         except Exception as e:
-            logger.error(f"Error importing portfolio: {e}")
+            logger.error("Error importing portfolio: %s", type(e).__name__)
             import traceback
 
-            logger.error(traceback.format_exc())
+            logger.error("".join(traceback.format_tb(e.__traceback__)))
             return ImportResult(
                 success=False,
                 error=f"Error processing file: {str(e)}",
