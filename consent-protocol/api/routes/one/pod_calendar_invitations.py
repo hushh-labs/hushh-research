@@ -605,21 +605,33 @@ async def run_meeting_reply(reply: MeetingReply, **door: Any) -> dict[str, Any]:
     calendar, schedule = _schedule(reply.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        day = await schedule.today(user_id=owner, date=reply.date, time_zone=reply.time_zone)
-        item = next(
-            (
-                event
-                for event in day["events"]
-                if _event(event, owner, held.account_subject)["id"] == reply.event_ref
-            ),
-            None,
-        )
-        if not item:
+        known = {
+            "user_id": owner,
+            "account_id": reply.account_id,
+            "subject": held.account_subject,
+            "digest": reply.event_ref,
+        }
+        # The Schedule read that showed this meeting already named it; read the day only if not.
+        ids = lookup_event_digest(**known)
+        if ids is None:
+            # A declined meeting stays answerable, so the day is read with hidden invitations.
+            day = await schedule.today(
+                user_id=owner,
+                date=reply.date,
+                time_zone=reply.time_zone,
+                include_hidden_invitations=True,
+            )
+            _remember_snapshot_digests(
+                day, owner=owner, account_id=reply.account_id, subject=held.account_subject
+            )
+            ids = lookup_event_digest(**known)
+        if ids is None:
             raise _refuse(404, "CALENDAR_EVENT_NOT_FOUND")
+        calendar_id, event_id = ids
         result = await schedule.respond_direct(
             user_id=owner,
-            event_id=item["id"],
-            calendar_id=item["calendar_id"],
+            event_id=event_id,
+            calendar_id=calendar_id,
             response_status=reply.response_status,
             time_zone=reply.time_zone,
             # The meeting is already on the owner's calendar; any clash is shown on their day.

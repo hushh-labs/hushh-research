@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from api.routes.one import pod_calendar_invitations as doors
 from api.routes.one.pod_todo_sources import _key
+from hushh_mcp.services.calendar_read_runtime import invalidate_event_digests
 from tests import pod_connector_harness as h
 from tests.test_pod_calendar_schedule import (
     DAY,
@@ -508,7 +509,9 @@ def day_door(monkeypatch):
         return OWNER
 
     monkeypatch.setattr(doors, "_admit_act", admitted)
-    return schedule
+    invalidate_event_digests(OWNER)
+    yield schedule
+    invalidate_event_digests(OWNER)
 
 
 def _meeting_ref(identity="meeting-1"):
@@ -536,6 +539,19 @@ async def test_the_answer_on_an_opened_meeting_can_be_changed_and_sends_no_email
         }
     ]
     assert result["calendar"] == answer and result["email"] == "not_sent"
+    assert day_door.days[-1]["include_hidden_invitations"] is True
+
+
+async def test_a_second_answer_uses_the_name_the_first_read_saved(day_door):
+    for answer in ("declined", "accepted"):
+        await doors.run_meeting_reply(
+            doors.MeetingReply(
+                time_zone="UTC", event_ref=_meeting_ref(), date=DAY, response_status=answer
+            )
+        )
+
+    assert len(day_door.days) == 1
+    assert [reply["event_id"] for reply in day_door.replies] == ["meeting-1", "meeting-1"]
 
 
 async def test_a_meeting_that_is_not_on_that_day_is_never_answered(day_door):
