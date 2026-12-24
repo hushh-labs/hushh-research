@@ -789,6 +789,13 @@ function consentRowMoment(
 
 /** What a past entry was about: "Food preferences", or "Food preferences and 2 more". */
 function historyInformationSummary(entry: ConsentCenterEntry): string | null {
+  // A receipt's words say what happened. Its scope is only an internal name.
+  if (isOwnerReceiptEntry(entry)) {
+    const more = (entry.trail_count || entry.consent_trails?.length || 1) - 1;
+    return more > 0
+      ? `${entry.scope_description} and ${more} more`
+      : entry.scope_description || null;
+  }
   const labels = [
     ...new Set(
       (entry.consent_trails || [])

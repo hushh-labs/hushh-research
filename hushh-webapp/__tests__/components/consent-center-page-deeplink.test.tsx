@@ -492,12 +492,14 @@ function groupedHistoryListResponse() {
 
 function ownerReceiptsListResponse() {
   const receipts = [
-    ["device_removed", "A device's access was removed"],
-    ["reply_stopped", "A reply was stopped, but a step may already have finished"],
-    ["memory_deleted", "Memory was deleted"],
-  ].map(([status, scope_description], index) => ({
+    ["device_removed", "A device's access was removed", "private_agent.device"],
+    ["reply_stopped", "A reply was stopped, but a step may already have finished", "private_agent.reply"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+    ["memory_deleted", "Memory was deleted", "private_agent.memory"],
+  ].map(([status, scope_description, scope], index) => ({
     id: `trail_${index}`,
     status,
+    scope,
     action: status!.toUpperCase(),
     scope_description,
     issued_at: `2026-06-1${8 - index}T17:30:00.000Z`,
@@ -1478,7 +1480,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     // The row: the newest receipt and how many more, and no count of events.
-    expect(await screen.findByText("A device's access was removed and 2 more")).toBeInTheDocument();
+    expect(await screen.findByText("A device's access was removed and 3 more")).toBeInTheDocument();
     expect(screen.queryByText(/events across/)).toBeNull();
     const sheet = within(await screen.findByRole("dialog"));
     for (const text of [
@@ -1490,7 +1492,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       "Removed",
       "Stopped",
       "Deleted",
-    ]) expect(await sheet.findByText(text)).toBeVisible();
+    ]) expect((await sheet.findAllByText(text))[0]).toBeVisible();
     // A record: nothing to answer, no routine check-in controls, nothing pops up.
     expect(sheet.queryByText(/check-in|Access 1|Access history/)).toBeNull();
     for (const name of ["Allow", "Decline", "Stop sharing"])
