@@ -468,7 +468,10 @@ if [[ -n "${commerce_preview_prefix}" ]]; then
   runtime_environment="uat"
 fi
 
+# The rollback reader always retains the public posture. Only the isolated
+# candidate below receives the mixed-writer restrictions.
 env_vars=(
+  "HUSHH_TRAFFIC_POSTURE=live"
   "DRIVE_REQUEST_SEMANTIC_SEARCH_ENABLED=${_DRIVE_REQUEST_SEMANTIC_SEARCH_ENABLED}"
   "DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER=${_DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER}"
   "DRIVE_REQUEST_ACTIVITY_UNION_ENABLED=${_DRIVE_REQUEST_ACTIVITY_UNION_ENABLED}"
@@ -1383,6 +1386,7 @@ if [[ -n "$_DARK_EDGE_ROUTE" ]]; then
   dark_vars=()
   for entry in "${env_vars[@]}"; do
     case "$entry" in
+      HUSHH_TRAFFIC_POSTURE=*) entry="HUSHH_TRAFFIC_POSTURE=stage_dark" ;;
       HUSSH_HUB_BASE_URL=*) entry="HUSSH_HUB_BASE_URL=$stage_hub_url" ;;
       HUSSH_HUB_STORAGE_PREFIX_BASE_URL=*) entry="HUSSH_HUB_STORAGE_PREFIX_BASE_URL=$stage_hub_storage_prefix_base_url" ;;
       HUSSH_SANDBOX_EDGE_PUBLIC_URL=*) entry="HUSSH_SANDBOX_EDGE_PUBLIC_URL=$dark_url" ;;

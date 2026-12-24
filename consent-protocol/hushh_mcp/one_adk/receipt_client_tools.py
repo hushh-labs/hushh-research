@@ -733,30 +733,44 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                         if isinstance(p, dict) and p.get("price_basis") == "live"
                     )
                     pricing_basis = "live" if live_priced_rows > 0 else "statement"
+                    single_stock_pct = float(opt_analytics.get("single_stock_pct") or 0.0)
+                    etf_pct = float(opt_analytics.get("etf_pct") or 0.0)
+                    bond_pct = float(opt_analytics.get("bond_pct") or 0.0)
+                    equity_pct = round(single_stock_pct + max(0.0, etf_pct - bond_pct), 2)
                     optimizer_digest = {
                         "observation_date": opt_payload.get("observation_date"),
                         "pricing_basis": pricing_basis,
                         "live_priced_holdings": live_priced_rows,
                         "currency": opt_payload.get("currency"),
+                        "risk_profile": opt_payload.get("risk_profile"),
                         "total_value": opt_payload.get("total_value"),
                         "cash_value": opt_payload.get("cash_value"),
                         "cash_pct": opt_payload.get("cash_pct"),
+                        "equity_pct": equity_pct,
+                        "single_stock_pct": single_stock_pct,
+                        "etf_pct": etf_pct,
+                        "bond_pct": bond_pct,
                         "position_count": opt_payload.get("position_count"),
                         "overall_score": opt_payload.get("overall_score"),
                         "top5_weight_pct": opt_analytics.get("top5_weight_pct"),
-                        "lookthrough_tech_pct": opt_analytics.get("lookthrough_tech_pct"),
+                        "total_tech_including_etfs_pct": opt_analytics.get("lookthrough_tech_pct"),
                         "direct_mega_cap_tech_pct": opt_analytics.get("direct_mega_cap_tech_pct"),
+                        "health_radar": opt_payload.get("health_radar"),
+                        "first_step": opt_payload.get("first_step"),
                         "losers": opt_losers,
                         "total_harvestable_losses": harvest_pool,
                     }
                     ephemeral_optimizer_note = (
                         "\nLive portfolio optimizer analytics (matches the inline Portfolio Health "
                         "& Optimizer card; answer directly from these exact figures without "
-                        "calling any additional tools. For losers and tax-loss harvesting, state "
-                        "explicitly whether figures use live prices or saved statement prices, "
-                        "never treat a holding with a live gain as a tax-loss candidate, and give "
-                        "a plain Sell / Hold / Watch action for each losing holding):\n"
-                        + json.dumps(optimizer_digest)
+                        "calling any additional tools. Lead portfolio risk answers with exact "
+                        "equity_pct vs cash_pct from optimizer_digest—never claim '100% stocks' "
+                        "when cash_pct > 0—keep prose aligned with health_radar scores, and use "
+                        "plain English without jargon like 'P/E', 'look-through', or 'Drawdown "
+                        "control'. For losers and tax-loss harvesting, state explicitly whether "
+                        "figures use live prices or saved statement prices, never treat a holding "
+                        "with a live gain as a tax-loss candidate, and give a plain Sell / Hold / "
+                        "Watch action for each losing holding):\n" + json.dumps(optimizer_digest)
                     )
             except Exception:  # noqa: BLE001 - optional enrichment never breaks receipt delivery
                 ephemeral_optimizer_note = ""

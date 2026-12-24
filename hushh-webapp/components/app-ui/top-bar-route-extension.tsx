@@ -27,7 +27,7 @@ export type TopShellFrameBreadcrumbWidth =
 
 const WIDTH_CLASS_BY_PRESET: Record<TopBarRouteExtensionWidth, string> = {
   default: "mx-auto w-full",
-  reading: "mx-auto w-full max-w-[54rem]",
+  reading: "mx-auto w-full max-w-[var(--app-shell-reading)]",
   agent: "mx-auto w-full max-w-[var(--app-shell-agent)]",
   connect: "mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]",
   wide: "mx-auto w-full",
@@ -48,19 +48,19 @@ export function resolveTopShellFrameMaxWidth(params: {
     return "var(--app-shell-agent)";
   }
   if (params.extensionWidth === "reading") {
-    return "54rem";
+    return "var(--app-shell-reading)";
   }
   if (params.breadcrumbWidth === "agent") {
     return "var(--app-shell-agent)";
   }
   if (params.breadcrumbWidth === "profile") {
-    return "54rem";
+    return "var(--app-shell-reading)";
   }
   if (params.breadcrumbWidth === "mutuals") {
     return "70rem";
   }
   if (params.pathname === "/one") {
-    return "54rem";
+    return "var(--app-shell-reading)";
   }
   return "80rem";
 }

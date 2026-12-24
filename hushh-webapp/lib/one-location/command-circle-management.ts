@@ -1,3 +1,4 @@
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type {
   LocalActionPreparation,
   LocalActionResources,
@@ -85,7 +86,7 @@ export async function prepareCircleManagement(input: {
     return {
       status: "blocked",
       gate: "input",
-      summary: "Unlock One to review your circles.",
+      summary: vaultUnlockPrompt("to review your circles."),
     };
   const choice = decoded(input.choice),
     requestedName = String(input.slots.circle || "").trim();

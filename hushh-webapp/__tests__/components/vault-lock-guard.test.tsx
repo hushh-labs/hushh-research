@@ -91,14 +91,17 @@ vi.mock("@/components/app-ui/hushh-loader", () => ({
 
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({
+    title,
     surfaceVariant,
     dismissible,
   }: {
+    title: string;
     surfaceVariant?: string;
     dismissible: boolean;
   }) => (
     <div
       data-testid="vault-unlock-dialog"
+      aria-label={title}
       data-dismissible={String(dismissible)}
       data-surface={surfaceVariant}
     />
@@ -350,6 +353,7 @@ describe("VaultLockGuard", () => {
     });
 
     const dialog = screen.getByTestId("vault-unlock-dialog");
+    expect(dialog).toHaveAttribute("aria-label", "Unlock your vault");
     expect(dialog.getAttribute("data-surface")).toBe("hard_gate");
     expect(dialog.getAttribute("data-dismissible")).toBe("false");
     expect(screen.queryByText("Protected route")).toBeNull();
