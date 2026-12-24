@@ -26,32 +26,30 @@ for (const dark of [false, true]) {
       await page.addStyleTag({ content: `:root { --app-safe-area-top-effective: ${viewport.top}px !important; --app-safe-area-bottom-effective: ${viewport.bottom}px !important; }` });
       await page.evaluate(() => document.fonts.ready);
       const storyTitles = [
-        "Big plans.Less busywork.",
-        "Find answers.Not more tabs.",
-        "Your people.Right here.",
-        "Your information.Your call.",
+        /One plans\s*your day\./,
+        /One finds\s*your files\./,
+        /One keeps\s*you in touch\./,
+        /One always\s*asks\s*you first\./,
       ];
       for (let step = 1; step <= 5; step++) {
         await expect(preview).toHaveAttribute("data-preview-step", String(step));
+        await expect(preview.locator("[data-agent-one-onboarding='true']")).toBeVisible();
         if (step === 1) {
-          const heading = preview.getByRole("heading", { name: "Your private AI agent for everyday life." });
-          await expect(heading).toBeVisible();
-          await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
-          await expect(heading).toHaveCSS("font-weight", "600");
+          const heading = preview.locator("h1");
+          await expect(heading).toHaveText(/Your\s*private\s*AI agent\s*for everyday life\./);
+          await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+          await expect(heading).toHaveCSS("font-weight", "700");
           if (viewport.width === 393 || viewport.width === 1440) {
             const size = await heading.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
-            expect(size).toBeCloseTo(viewport.width === 393 ? 30 : 48, 0);
+            expect(size).toBeCloseTo(viewport.width === 393 ? 26 : 36, 0);
           }
+        } else {
+          await expect(preview.locator("h1[data-intro-v2-active-heading='true']")).toHaveText(storyTitles[step - 2]);
         }
-        const story = preview.locator(".ao-slide");
-        const cta = step === 1
-          ? preview.getByRole("button", { name: "Create your One", exact: true })
-          : story.getByRole("button", { name: step === 5 ? "Get started" : "Next", exact: true });
-        if (step > 1) {
-          await expect(story.locator("[data-intro-v2-title]")).toHaveText(storyTitles[step - 2]);
-          await expect(story).toBeVisible();
-          await expect(preview.locator("[data-intro-v2-card]:visible")).toHaveCount(1);
-        }
+        const cta = preview.getByRole("button", {
+          name: step === 1 ? "Create your One" : step === 5 ? "Get started" : "Next",
+          exact: true,
+        });
         const result = await preview.evaluate((element) => {
           const root = document.querySelector<HTMLElement>("[data-app-scroll-root]")!;
           return { x: root.scrollWidth - root.clientWidth, y: root.scrollHeight - root.clientHeight, top: element.getBoundingClientRect().top };
@@ -191,7 +189,7 @@ for (const viewport of [
     await page.evaluate(() => document.fonts.ready);
 
     const failures = await page.evaluate(() => {
-      const main = document.querySelector<HTMLButtonElement>('button[aria-label="Create your One"]');
+      const main = document.querySelector<HTMLButtonElement>("[data-agent-one-onboarding] button[class*='main']");
       if (!main) return ["missing Create your One button"];
       const mainRect = main.getBoundingClientRect();
       const out: string[] = [];
@@ -230,7 +228,7 @@ for (const viewport of [
             }
             if (inFace && hitName !== name) {
               out.push(`${name} cap edge at (${Math.round(x)},${Math.round(y)}) hit ${hitName}`);
-            } else if (!inFace && hitName === "Create your One") {
+            } else if (!inFace && hit === main) {
               out.push(`${name} non-cap overlap at (${Math.round(x)},${Math.round(y)}) hit Create your One`);
             }
           }

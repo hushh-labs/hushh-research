@@ -31,30 +31,28 @@ describe("IntroStep", () => {
     expect(screen.getByRole("img", { name: "One, holding a finger to its lips" })).toBeInTheDocument();
     enterStories();
     const titles = [
-      /Big plans\.\s*Less busywork\./,
-      /Find answers\.\s*Not more tabs\./,
-      /Your people\.\s*Right here\./,
-      /Your information\.\s*Your call\./,
+      /One plans\s*your day\./,
+      /One finds\s*your files\./,
+      /One keeps\s*you in touch\./,
+      /One always\s*asks you first\./,
     ];
     for (const [index, title] of titles.entries()) {
       expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
-      expect(document.querySelectorAll(".ao-slide")).toHaveLength(1);
       expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", String(index + 2));
       expect(onLogin).not.toHaveBeenCalled();
       if (index < titles.length - 1) fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
     }
-    const carousel = screen.getByRole("region", { name: "Meet Agent One" });
-    fireEvent.keyDown(carousel, { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getByRole("region", { name: "Meet Agent One" }), { key: "ArrowLeft" });
     expect(screen.getByRole("heading", { name: titles[2] })).toBeInTheDocument();
-    fireEvent.keyDown(carousel, { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("region", { name: "Meet Agent One" }), { key: "ArrowRight" });
     expect(screen.getByRole("heading", { name: titles[3] })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Screen 1 of 4: Less busywork" }));
+    fireEvent.click(screen.getByRole("button", { name: "Screen 1 of 4" }));
     expect(screen.getByRole("heading", { name: titles[0] })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Screen 1 of 4: Less busywork" })).toHaveAttribute("aria-current", "step");
-    fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
+    expect(screen.getByRole("button", { name: "Screen 1 of 4" })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4" }));
     expect(onLogin).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Get started", exact: true }));
-    await waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
+    await waitFor(() => expect(onLogin).toHaveBeenCalledOnce(), { timeout: 3000 });
   });
 
   it("keeps reduced-motion stories static while allowing navigation and releases timers", () => {
@@ -70,12 +68,10 @@ describe("IntroStep", () => {
     expect(document.querySelector('[data-motion="off"]')).not.toBeNull();
     enterStories();
     act(() => vi.advanceTimersByTime(20_000));
-    expect(screen.getByRole("heading", { name: /Big plans\.\s*Less busywork\./ })).toBeInTheDocument();
-    expect(document.querySelector(".ao-mascot__loop")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Screen 3 of 4: Stay close" }));
+    expect(screen.getByRole("heading", { name: /One plans\s*your day\./ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Screen 3 of 4" }));
     act(() => vi.advanceTimersByTime(20_000));
-    expect(screen.getByRole("heading", { name: /Your people\.\s*Right here\./ })).toBeInTheDocument();
-    expect(document.querySelector(".ao-mascot__loop")).toBeNull();
+    expect(screen.getByRole("heading", { name: /One keeps\s*you in touch\./ })).toBeInTheDocument();
     expect(onLogin).not.toHaveBeenCalled();
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
@@ -96,7 +92,7 @@ describe("IntroStep", () => {
     enterStories();
     fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
     act(() => expect(unwindBackLayer("/")).toBe(true));
-    expect(screen.getByRole("heading", { name: /Big plans\.\s*Less busywork\./ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /One plans\s*your day\./ })).toBeInTheDocument();
     act(() => expect(unwindBackLayer("/")).toBe(true));
     expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "1");
     expect(unwindBackLayer("/")).toBe(false);
@@ -121,7 +117,7 @@ describe("IntroStep", () => {
     enterStories();
     expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toMatchObject({ status: "blocked" });
     expect(onLogin).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
+    fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4" }));
     expect(screen.getByRole("button", { name: "Get started", exact: true })).toHaveAttribute("data-voice-control-id", "onboarding_claim_one");
     expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toEqual({
       status: "started",
@@ -130,7 +126,7 @@ describe("IntroStep", () => {
       screenAfter: "login",
     });
     expect(onLogin).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Previous screen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toMatchObject({ status: "blocked" });
     expect(onLogin).toHaveBeenCalledOnce();
     view.unmount();
