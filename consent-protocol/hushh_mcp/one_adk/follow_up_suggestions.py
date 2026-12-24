@@ -33,8 +33,9 @@ from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
 FOLLOW_UP_TOOL_NAME = "suggest_follow_ups"
 A2UI_SIDECAR_TOOL_NAME = "send_a2ui_json_to_client"
+FILE_OFFER_TOOL_NAME = "offer_file_download"
 SIDECAR_PRESENTATION_TOOL_NAMES = frozenset(
-    {"react_to_message", A2UI_SIDECAR_TOOL_NAME, FOLLOW_UP_TOOL_NAME}
+    {"react_to_message", A2UI_SIDECAR_TOOL_NAME, FOLLOW_UP_TOOL_NAME, FILE_OFFER_TOOL_NAME}
 )
 MIN_SUGGESTIONS = 2
 MAX_SUGGESTIONS = 3
@@ -149,13 +150,23 @@ def _current_model_step(tool_context: ToolContext) -> list[Any]:
     return step
 
 
-def _has_answer_text(step: list[Any]) -> bool:
-    return any(
-        isinstance(part.text, str) and part.text.strip() and not part.thought
-        for event in step
+def _answer_parts(step: list[Any]) -> list[str]:
+    return [
+        part.text
+        for event in reversed(step)
         if event.content
         for part in event.content.parts or []
-    )
+        if isinstance(part.text, str) and part.text.strip() and not part.thought
+    ]
+
+
+def _has_answer_text(step: list[Any]) -> bool:
+    return bool(_answer_parts(step))
+
+
+def current_answer_text(tool_context: Any) -> str:
+    """The visible words of the model response that issued this call."""
+    return "\n".join(_answer_parts(_current_model_step(tool_context)))
 
 
 def model_step_has_answer_text(tool_context: Any) -> bool:
