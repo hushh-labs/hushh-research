@@ -67,7 +67,7 @@ function messagesPane(token = session.vaultOwnerToken, vaultKey = session.vaultK
   </VaultContext.Provider>;
 }
 
-it("shows the empty conversation prompt only after history loads successfully", async () => {
+it("keeps the empty conversation canvas clean after history loads successfully", async () => {
   const intro = "Start the conversation. Say hello or share a file.";
   let rejectHistory!: (reason: Error) => void;
   api.messages.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectHistory = reject; }));
@@ -81,8 +81,11 @@ it("shows the empty conversation prompt only after history loads successfully", 
 
   api.messages.mockResolvedValue({ items: [], hasMore: false });
   act(() => window.dispatchEvent(new Event("online")));
-  await screen.findByText(intro);
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(screen.getByText("Say hello to start")).toBeInTheDocument();
+  expect(screen.queryByText(intro)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Write a message" })).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
 });
 
 it("returns directly to the latest circle transcript while revalidation is pending", async () => {
@@ -198,7 +201,7 @@ it("fences an old POST after another device deletes the confirmed message", asyn
   let finishPost!: (value: unknown) => void;
   api.send.mockImplementation(() => new Promise(resolve => { finishPost = resolve; }));
   render(<CircleChat session={session} circleName="Family" initialOpen />);
-  await screen.findByText("Start the conversation. Say hello or share a file.");
+  await screen.findByRole("textbox", { name: "Message" });
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Do not restore" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(finishPost).toBeDefined());
@@ -641,7 +644,7 @@ it("keeps a text message visible before sealing and after an uncertain delivery"
     ...message, id: "sent-text", clientMessageId: "text-client", sequence: 2, senderUserId: "alice",
   });
   render(<CircleChat session={session} circleName="Family" initialOpen />);
-  await screen.findByText("Start the conversation. Say hello or share a file.");
+  await screen.findByRole("textbox", { name: "Message" });
   fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "A message that must not disappear" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(screen.getByRole("log")).toHaveTextContent("A message that must not disappear"));
@@ -1108,22 +1111,12 @@ it.each([false, true])("shows starter actions with local details=%s and Back to 
     </AgentDockProvider>,
   );
   await screen.findByText("Alice added Bob");
-  const writeBtn = screen.getByRole("button", { name: "Write a message" });
-  fireEvent.click(writeBtn);
-  expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveFocus();
-  const docSpy = vi.spyOn(screen.getByTestId("circle-attachment-document"), "click").mockImplementation(() => {});
-  fireEvent.click(screen.getByRole("button", { name: "Share document" }));
-  expect(docSpy).toHaveBeenCalledOnce();
-  expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
-  if (localDetails) {
-    expect(screen.queryByRole("link", { name: "Circle details" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Circle details" }));
-    expect(onOpenCircleDetails).toHaveBeenCalledOnce();
-  } else {
-    expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
-      "href", "/one/connect?tab=circles&action=circle-detail&circleId=circle",
-    );
-  }
+  expect(screen.queryByRole("button", { name: "Write a message" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Share photo" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Share document" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Circle details" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Circle details" })).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Message", exact: true })).toBeInTheDocument();
 
   api.messages.mockRejectedValueOnce(new ApiError("Removed", 403));
   act(() => window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: session.userId, circleId: session.circleId } })));

@@ -194,6 +194,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   const loading = loadingScope === directoryScope;
   const error = errorScope === directoryScope;
   const [search, setSearch] = useState("");
+  const [circleFilter, setCircleFilter] = useState<"all" | "unread">("all");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showArchivedCircles, setShowArchivedCircles] = useState(false);
   const [rowPrefsState, setRowPrefsState] = useState<{ ownerId: string | null; prefs: CircleRowPrefs }>(() => ({
@@ -323,6 +324,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
 
   const directoryReady = loaded?.scope === directoryScope;
   const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
+  const previews = useMemo(() => loaded?.scope === directoryScope ? loaded.previews : undefined, [loaded, directoryScope]);
   useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const pinnedSet = useMemo(() => new Set(rowPrefs.pinnedIds), [rowPrefs.pinnedIds]);
@@ -333,8 +335,14 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
   );
   const visibleCircles = useMemo(() => {
     const filtered = circles.filter((circle) => {
+      if (circleFilter === "unread" && (previews?.[circle.id]?.unreadCount ?? 0) <= 0) {
+        return false;
+      }
       if (normalizedSearch) {
         return circle.name.toLocaleLowerCase().includes(normalizedSearch);
+      }
+      if (circleFilter === "unread") {
+        return !archivedSet.has(circle.id);
       }
       return showArchivedCircles ? archivedSet.has(circle.id) : !archivedSet.has(circle.id);
     });
@@ -343,7 +351,7 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
       const rightPinned = !archivedSet.has(right.id) && pinnedSet.has(right.id) ? 1 : 0;
       return rightPinned - leftPinned;
     });
-  }, [circles, normalizedSearch, showArchivedCircles, archivedSet, pinnedSet]);
+  }, [circles, previews, circleFilter, normalizedSearch, showArchivedCircles, archivedSet, pinnedSet]);
   const togglePinCircle = (circleId: string) => {
     updateRowPrefs((current) => {
       const nextPinned = current.pinnedIds.includes(circleId)
@@ -490,8 +498,21 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
         </label>
       </div>
       {laneSwitcher}
+      <div role="group" aria-label="Filter Circles chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
+        {(["all", "unread"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={circleFilter === value}
+            className={`min-h-11 min-w-11 rounded-full px-3.5 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2 ${circleFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
+            onClick={() => setCircleFilter(value)}
+          >
+            {value === "all" ? "All" : "Unread"}
+          </button>
+        ))}
+      </div>
       <div className={styles.rows}>
-      {!normalizedSearch && (archivedCircleCount > 0 || showArchivedCircles) ? (
+      {!normalizedSearch && circleFilter === "all" && (archivedCircleCount > 0 || showArchivedCircles) ? (
         <div className="px-3 pb-1.5 pt-1">
           <button
             type="button"
@@ -530,6 +551,14 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
             <Button size="flow" className={styles.singlePaneCreate} onClick={() => openManagement()}>Create a circle</Button>
             <Link href={joinCircleHref} className={quietStyles.action}>Join a circle</Link>
           </div>}
+        />
+      ) : null}
+      {!normalizedSearch && circleFilter === "unread" && directoryReady && !loading && !error && circles.length > 0 && visibleCircles.length === 0 ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          title="No unread circles"
+          description="You're all caught up."
+          action={<button type="button" className={quietStyles.action} onClick={() => setCircleFilter("all")}>Show all circles</button>}
         />
       ) : null}
       {normalizedSearch && circles.length > 0 && visibleCircles.length === 0 ? (
@@ -574,9 +603,6 @@ export const CircleMessagesPane = memo(function CircleMessagesPane({ active = tr
           </button>
           <div className={peopleStyles.threadHeaderActions}>
             <div ref={setChatHeaderActionsHost} className="flex items-center" data-circle-messages-alerts-host />
-            <button type="button" onClick={() => openManagement(selected.id)} className={peopleStyles.headerAction} aria-label="Circle details" title="Circle members">
-              <UsersRound aria-hidden="true" className="size-5" />
-            </button>
             {profileAction ? <span className={peopleStyles.threadProfileAction}>{profileAction}</span> : null}
           </div>
           </div>
