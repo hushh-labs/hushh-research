@@ -1,0 +1,118 @@
+.background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    var(--cl-ground-top) 0%,
+    var(--cl-ground) 45%,
+    var(--cl-ground-low) 100%
+  );
+
+  /* Where the three lights sit. */
+  --rose-at: 112% 68% at 0% -6%;
+  --lilac-at: 112% 68% at 100% -6%;
+  --honey-at: 66% 31% at 50% 34.5%;
+  --grid-fade: 92% 50% at 50% 33%;
+  --grid-start: -1px 0;
+}
+
+[data-device='desktop'] .background {
+  --rose-at: 70% 78% at 10% -6%;
+  --lilac-at: 70% 78% at 90% -6%;
+  --honey-at: 500px 330px at 50% 340px;
+  --grid-fade: 70% 62% at 50% 34%;
+  --grid-start: 50% 0;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+}
+
+/* Ten steps per light, so the eye never finds a line where it ends. */
+.rose {
+  background: radial-gradient(
+    var(--rose-at),
+    rgba(var(--cl-glow-rose), 0.3) 0%,
+    rgba(var(--cl-glow-rose), 0.289) 8%,
+    rgba(var(--cl-glow-rose), 0.261) 18%,
+    rgba(var(--cl-glow-rose), 0.219) 29%,
+    rgba(var(--cl-glow-rose), 0.168) 41%,
+    rgba(var(--cl-glow-rose), 0.115) 53%,
+    rgba(var(--cl-glow-rose), 0.069) 65%,
+    rgba(var(--cl-glow-rose), 0.035) 77%,
+    rgba(var(--cl-glow-rose), 0.011) 89%,
+    rgba(var(--cl-glow-rose), 0) 100%
+  );
+  animation: breathe 8s ease-in-out 0s infinite alternate;
+}
+
+.lilac {
+  background: radial-gradient(
+    var(--lilac-at),
+    rgba(var(--cl-glow-lilac), 0.3) 0%,
+    rgba(var(--cl-glow-lilac), 0.289) 8%,
+    rgba(var(--cl-glow-lilac), 0.261) 18%,
+    rgba(var(--cl-glow-lilac), 0.219) 29%,
+    rgba(var(--cl-glow-lilac), 0.168) 41%,
+    rgba(var(--cl-glow-lilac), 0.115) 53%,
+    rgba(var(--cl-glow-lilac), 0.069) 65%,
+    rgba(var(--cl-glow-lilac), 0.035) 77%,
+    rgba(var(--cl-glow-lilac), 0.011) 89%,
+    rgba(var(--cl-glow-lilac), 0) 100%
+  );
+  animation: breathe 10s ease-in-out 2.4s infinite alternate;
+}
+
+.honey {
+  background: radial-gradient(
+    var(--honey-at),
+    rgba(var(--cl-glow-honey), 0.42) 0%,
+    rgba(var(--cl-glow-honey), 0.405) 8%,
+    rgba(var(--cl-glow-honey), 0.365) 18%,
+    rgba(var(--cl-glow-honey), 0.307) 29%,
+    rgba(var(--cl-glow-honey), 0.235) 41%,
+    rgba(var(--cl-glow-honey), 0.162) 53%,
+    rgba(var(--cl-glow-honey), 0.097) 65%,
+    rgba(var(--cl-glow-honey), 0.048) 77%,
+    rgba(var(--cl-glow-honey), 0.015) 89%,
+    rgba(var(--cl-glow-honey), 0) 100%
+  );
+}
+
+/* A drawing grid you feel more than see. */
+.grid {
+  --line: rgb(102 37 79 / 0.009);
+  --fade: radial-gradient(
+    var(--grid-fade),
+    #000 0,
+    rgba(0, 0, 0, 0.7) 45%,
+    transparent 100%
+  );
+
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-position: var(--grid-start);
+  background-size: 26px 26px;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+
+/* Paper grain. */
+.grain {
+  background-image: url('/intro/paper-grain.png');
+  background-size: 200px 200px;
+  opacity: 0.1;
+  mix-blend-mode: multiply;
+}
+
+@keyframes breathe {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.74;
+  }
+}
