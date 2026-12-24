@@ -1,6 +1,6 @@
 // Exact issuer mappings to artwork already shipped with the app. Share classes use the same mark.
 const localCompanyMarks = new Map([
-  ["AAPL", "/brand/email-domains/apple.png"],
+  ["AAPL", "/logos/apple.svg"],
   ["ACN", "/brand/email-domains/accenture.png"],
   ["ADBE", "/brand/email-domains/adobe.png"],
   ["AMD", "/brand/email-domains/amd.png"],

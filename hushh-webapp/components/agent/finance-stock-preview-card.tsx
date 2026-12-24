@@ -132,7 +132,7 @@ function FinanceDebateResult({
             {detailOpen ? (
               <div className="min-w-0 space-y-4">
                 <AnalysisSummaryView entry={result} embedded showHeader={false} userId={userId} />
-                <AnalysisDetailSection title="Full debate and research">
+                <AnalysisDetailSection title="Full research breakdown">
                   <HistoryDebateReplay entry={result} />
                 </AnalysisDetailSection>
                 <AnalysisDetailSection title="Detailed record and sources">
@@ -181,7 +181,7 @@ function FinanceStockReview({ preview }: { preview: KaiStockPreviewResponse }) {
       </div>
       <dl className="grid grid-cols-2 gap-3">
         <div className="min-w-0">
-          <RowDescription as="dt">Debate source</RowDescription>
+          <RowDescription as="dt">Research source</RowDescription>
           <MediumRowLabel as="dd" className="break-words">{source || "Unavailable"}</MediumRowLabel>
         </div>
         <div className="min-w-0 text-right">

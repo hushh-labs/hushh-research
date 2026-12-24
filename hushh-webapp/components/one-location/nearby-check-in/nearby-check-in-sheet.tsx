@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { uniquePlaces, NEARBY_EMPTY_MESSAGE } from "./place-results";
 
 import {
@@ -1927,7 +1928,7 @@ export function NearbyCheckInSheet({
       if (!ownerId || !vaultOwnerToken || context?.signal?.aborted)
         return {
           status: "blocked",
-          summary: "Unlock One to find nearby places.",
+          summary: vaultUnlockPrompt("to find nearby places."),
         };
       const expectedOwnerEpoch = ownerEpochRef.current;
       // Use the exact completed provider read. A React effect may still hold the
@@ -2385,7 +2386,7 @@ export function NearbyCheckInSheet({
       return {
         status: "blocked",
         summary:
-          "Unlock One and wait for the current Nearby operation to finish.",
+          vaultUnlockPrompt("and wait for the current Nearby operation to finish."),
       };
     const binding = context?.preparedBinding as
       NearbyCheckoutBinding | undefined;
