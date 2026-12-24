@@ -135,6 +135,26 @@ def test_every_goal_draft_comes_back_on_its_own_reply() -> None:
     assert len({_cards(message)[0]["id"] for message in messages[1::2]}) == 3
 
 
+def test_a_staged_goal_draft_keeps_its_stages_after_a_reload() -> None:
+    draft = propose_goal_plan(
+        "Buy a laptop",
+        "Own a laptop within budget",
+        [],
+        stages=[
+            {"name": "Pick", "timing": "Week 1", "steps": [{"title": "Compare", "owner": "one"}]}
+        ],
+        zone_id="money",
+        goal_kind="buying",
+    )
+    assert draft["status"] == "proposal_ready"
+    events = [_user("t1", "Help me buy a laptop"), _tool("t1", "propose_goal_plan", draft)]
+
+    saved = _cards(_project([*events, _answer("t1", "Review it on the card.")])[-1])[0]["payload"]
+    assert {key: saved[key] for key in ("stages", "zone_id", "goal_kind", "steps")} == {
+        key: draft[key] for key in ("stages", "zone_id", "goal_kind", "steps")
+    }
+
+
 def test_a_card_has_the_same_id_live_and_after_a_reload() -> None:
     goal = _tool("t1", "propose_goal_plan", _goal("Run 5 km"))
     connect = _connect("t2")
