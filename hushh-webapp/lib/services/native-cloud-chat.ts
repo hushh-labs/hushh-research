@@ -15,6 +15,7 @@ import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { parseCardAnswer } from "@/lib/agent/waiting-card";
 import { AGENT_CHAT_STREAM_IDLE_MS, createAgentStreamLiveness } from "./agent-chat-liveness";
+import { inboxReceiptChatRunner } from "./inbox-receipt-chat";
 import { receiptCallRunner } from "./agent-chat-receipt-calls";
 import {
   connectionDropped,
@@ -99,7 +100,7 @@ export async function admitsNativeCloudChat(
 }
 
 /** The agent already checked this request. One this device can't read still gets an honest answer. */
-async function readReceipts(run: ReturnType<typeof receiptCallRunner>, tool: ReceiptFunction, value: unknown) {
+async function readReceipts(run: (tool: ReceiptFunction, request: ReceiptAnalysisRequest) => Promise<unknown>, tool: ReceiptFunction, value: unknown) {
   try {
     return await run(tool, parseReceiptAnalysisRequest(tool, value));
   } catch {
@@ -175,6 +176,7 @@ export async function streamNativeCloudChat(input: {
       vaultOwnerToken: input.receipts.vaultOwnerToken, isCurrent: active },
     state => handlers.onReceiptSetupNeeded?.(state),
   );
+  let runInboxReceiptRead: ReturnType<typeof inboxReceiptChatRunner> | undefined;
   let retryIndex = 0;
   // Per attempt: whether this attempt's run began, and whether it started any
   // tool or client action (each is announced before it executes).
@@ -431,7 +433,10 @@ export async function streamNativeCloudChat(input: {
           if (!input.receipts || !runReceiptRead) continue;
           runId = input.receipts.runId;
           handlers.onReceiptPrivate?.();
-          pending = readReceipts(runReceiptRead, read.tool, read.request);
+          if (read.inboxReceipts) {
+            runInboxReceiptRead ??= inboxReceiptChatRunner({ ...input.receipts, isCurrent: active }, signal);
+          }
+          pending = readReceipts(read.inboxReceipts ? runInboxReceiptRead! : runReceiptRead, read.tool, read.request);
         }
         sentReceiptRequests.add(read.requestId);
         void pending
