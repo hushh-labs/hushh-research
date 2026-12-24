@@ -169,10 +169,6 @@ export default defineConfig({
         // safe area and clear of the composer, read on an iPhone; own document.
         /agent-chat-slow-notice\.layout\.spec\.ts/,
         /settings-row-surface\.layout\.spec\.ts/,
-        // memory-files-home: the Memory Files / Vault & Secrets tabs, folder
-        // rows and the top-bar More menu are used on an iPhone first; the
-        // fixture builds its own document.
-        /memory-files-home\.layout\.spec\.ts/,
         // wallet-workspace: the card stack's ISO geometry, its no-overshoot
         // travel and the zero-shift open are felt on an iPhone first; the
         // fixture builds its own document.
