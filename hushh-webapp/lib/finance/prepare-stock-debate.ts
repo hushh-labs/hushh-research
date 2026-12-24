@@ -8,6 +8,7 @@ import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
 import type { PortfolioSource } from "@/lib/finance/brokerage/portfolio-sources";
+import { getInvestingPersona } from "@/lib/finance/investing-persona";
 import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
 import { isCuratedEquitySymbol } from "@/lib/finance/sector-classification";
 import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
@@ -553,6 +554,55 @@ export function inferRiskProfileFromPortfolioContext(
       ? (debateCtx.portfolio_snapshot as Record<string, unknown>)
       : null;
   let equityPct = toFiniteNumber(snapshot?.equity_allocation_pct);
+  let cashAndFixedIncomePct: number | undefined;
+  let largestPositionPct = 0;
+
+  const snapCashPct = toFiniteNumber(snapshot?.cash_allocation_pct);
+  const snapFiPct = toFiniteNumber(snapshot?.fixed_income_allocation_pct);
+  if (snapCashPct !== undefined || snapFiPct !== undefined) {
+    cashAndFixedIncomePct = Math.max(0, (snapCashPct ?? 0) + (snapFiPct ?? 0));
+  }
+
+  const ctxHoldings = Array.isArray(portfolioContext.holdings)
+    ? (portfolioContext.holdings as Array<Record<string, unknown>>)
+    : [];
+  if (ctxHoldings.length > 0) {
+    let equityVal = 0;
+    let fixedIncomeVal = 0;
+    let cashHoldingsVal = 0;
+    let nonCashVal = 0;
+    let largestNonCashVal = 0;
+    for (const row of ctxHoldings) {
+      const mv = Math.max(0, toFiniteNumber(row.market_value) ?? 0);
+      const bucket = classifyDebateHoldingBucket(row);
+      if (bucket === "cash_equivalent") {
+        cashHoldingsVal += mv;
+      } else {
+        nonCashVal += mv;
+        if (mv > largestNonCashVal) largestNonCashVal = mv;
+        if (bucket === "equity") equityVal += mv;
+        else if (bucket === "fixed_income") fixedIncomeVal += mv;
+      }
+    }
+    const cashVal =
+      cashHoldingsVal > 0
+        ? cashHoldingsVal
+        : Math.max(0, toFiniteNumber(portfolioContext.cash_balance) ?? 0);
+    const totalVal =
+      (toFiniteNumber(portfolioContext.total_value) ?? 0) > 0
+        ? (toFiniteNumber(portfolioContext.total_value) as number)
+        : nonCashVal + cashVal;
+    if (totalVal > 0) {
+      if (equityPct === undefined) {
+        equityPct = (equityVal / totalVal) * 100;
+      }
+      if (cashAndFixedIncomePct === undefined) {
+        cashAndFixedIncomePct = ((cashVal + fixedIncomeVal) / totalVal) * 100;
+      }
+      largestPositionPct = (largestNonCashVal / totalVal) * 100;
+    }
+  }
+
   if (equityPct === undefined) {
     const assetAlloc =
       portfolioContext.asset_allocation &&
@@ -568,38 +618,25 @@ export function inferRiskProfileFromPortfolioContext(
       equityPct = rawEqPct <= 1 ? rawEqPct * 100 : rawEqPct;
     }
   }
-  if (equityPct === undefined) {
-    const ctxHoldings = Array.isArray(portfolioContext.holdings)
-      ? (portfolioContext.holdings as Array<Record<string, unknown>>)
-      : [];
-    let equityVal = 0;
-    let cashHoldingsVal = 0;
-    let nonCashVal = 0;
-    for (const row of ctxHoldings) {
-      const mv = Math.max(0, toFiniteNumber(row.market_value) ?? 0);
-      const bucket = classifyDebateHoldingBucket(row);
-      if (bucket === "cash_equivalent") {
-        cashHoldingsVal += mv;
-      } else {
-        nonCashVal += mv;
-        if (bucket === "equity") equityVal += mv;
-      }
-    }
-    const cashVal =
-      cashHoldingsVal > 0
-        ? cashHoldingsVal
-        : Math.max(0, toFiniteNumber(portfolioContext.cash_balance) ?? 0);
-    const totalVal =
-      (toFiniteNumber(portfolioContext.total_value) ?? 0) > 0
-        ? (toFiniteNumber(portfolioContext.total_value) as number)
-        : nonCashVal + cashVal;
-    if (totalVal > 0) {
-      equityPct = (equityVal / totalVal) * 100;
-    }
+
+  // Mirror investing-persona.ts (`inferPortfolioBehaviorPersona`) thresholds so
+  // Portfolio (`Careful` / `Balanced` / `Growth-oriented`) and Stock Analysis agree.
+  if (
+    (cashAndFixedIncomePct !== undefined &&
+      Number.isFinite(cashAndFixedIncomePct) &&
+      cashAndFixedIncomePct >= 55) ||
+    (equityPct !== undefined && Number.isFinite(equityPct) && equityPct <= 35)
+  ) {
+    return "conservative";
+  }
+  if (
+    equityPct !== undefined &&
+    Number.isFinite(equityPct) &&
+    (equityPct >= 75 || (equityPct >= 60 && largestPositionPct >= 25))
+  ) {
+    return "aggressive";
   }
   if (equityPct !== undefined && Number.isFinite(equityPct)) {
-    if (equityPct >= 75) return "aggressive";
-    if (equityPct <= 35) return "conservative";
     return "balanced";
   }
   return fallback;
@@ -770,13 +807,19 @@ export async function prepareStockDebate({
   }
 
   if (portfolioContext) {
-    // When explicit user risk preference is unset (default "balanced"), align Stock Analysis
-    // persona with the Portfolio screen's inferred Growth-oriented / Balanced / Careful posture.
-    const explicitProfileRisk =
-      profile && typeof profile.preferences?.risk_profile === "string"
-        ? profile.preferences.risk_profile.trim().toLowerCase()
-        : "";
-    if (!explicitProfileRisk && (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced")) {
+    // Only treat risk_profile as an explicit user choice when the user actually
+    // answered risk preference questions or explicitly selected a risk profile;
+    // otherwise align Stock Analysis with Portfolio's inferred holdings persona.
+    const statedPersona = profile ? getInvestingPersona(profile.preferences) : null;
+    const hasExplicitPersonaChoice = Boolean(
+      profile &&
+        ((statedPersona && statedPersona.kind !== "exploring") ||
+          Boolean(profile.preferences?.risk_profile_selected_at)),
+    );
+    if (
+      !hasExplicitPersonaChoice &&
+      (!riskProfileProp || riskProfileProp.toLowerCase() === "balanced")
+    ) {
       effectiveRiskProfile = inferRiskProfileFromPortfolioContext(portfolioContext, effectiveRiskProfile);
     }
     const sourceTag =

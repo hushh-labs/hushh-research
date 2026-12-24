@@ -988,17 +988,24 @@ export function KaiAnalysisPageContent() {
     showWorkspace && activeTicker && userId
       ? getLatestMarketSnapshotFromCache(userId, activeTicker)
       : null;
-  const savedQuoteEpoch = savedHeaderSnapshot?.observed_at
+  const quoteObservedEpoch = savedHeaderSnapshot?.observed_at
     ? Date.parse(savedHeaderSnapshot.observed_at)
-    : activeEntry?.timestamp
-      ? Date.parse(activeEntry.timestamp)
-      : NaN;
+    : NaN;
+  const analysisRunEpoch = activeEntry?.timestamp ? Date.parse(activeEntry.timestamp) : NaN;
+  // Pin freshly completed analyses (within 10 minutes of completion or quote time)
+  // to their exact analysis quote so header and opening sentence match even after hours.
+  const freshestAnalysisEpoch =
+    Number.isFinite(analysisRunEpoch) && Number.isFinite(quoteObservedEpoch)
+      ? Math.max(analysisRunEpoch, quoteObservedEpoch)
+      : Number.isFinite(analysisRunEpoch)
+        ? analysisRunEpoch
+        : quoteObservedEpoch;
   const pinToSavedAnalysisQuote =
     savedHeaderSnapshot !== null &&
     savedHeaderSnapshot.last_price !== null &&
     savedHeaderSnapshot.last_price > 0 &&
-    Number.isFinite(savedQuoteEpoch) &&
-    Math.abs(Date.now() - savedQuoteEpoch) <= 10 * 60 * 1000;
+    Number.isFinite(freshestAnalysisEpoch) &&
+    Math.abs(Date.now() - freshestAnalysisEpoch) <= 10 * 60 * 1000;
   const headerSnapshot = pinToSavedAnalysisQuote
     ? savedHeaderSnapshot
     : pickPreferredMarketSnapshot(
