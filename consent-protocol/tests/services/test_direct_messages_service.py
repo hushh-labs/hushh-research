@@ -901,12 +901,11 @@ def test_edit_preserves_voice_duration_metadata(monkeypatch):
     monkeypatch.setattr(doc_service, "_require_active_connection", lambda *_args: "conn-1")
     monkeypatch.setattr(doc_service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
 
-    doc_service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="new pdf note")
-
-    content, reopened_pdf = _opened_message_content(doc_cipher.sealed[0][0])
-    assert content == "new pdf note"
-    assert reopened_pdf == pdf_attachment
-    assert "durationMs" not in reopened_pdf
+    with pytest.raises(DirectMessagesError) as caught:
+        doc_service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="new pdf note")
+    assert caught.value.code == "DIRECT_MESSAGE_EDIT_UNSUPPORTED"
+    assert caught.value.status_code == 409
+    assert doc_cipher.sealed == []
 
 
 @pytest.mark.parametrize("emoji", ["❤️", "👍🏽", "👩🏽‍💻", "🇮🇳", "1️⃣", "👨‍👩‍👧‍👦"])
@@ -1206,3 +1205,41 @@ def test_delete_message_syncs_unread_badges_and_emits_utc_action_event(monkeypat
         ("bob", _CONVERSATION_ID, _MESSAGE_ID),
     ]
     assert events and all(payload["at"].endswith("+00:00") for _uid, payload in events)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "[answer-request:",
+        "[info-request:",
+        "[wallet-request:",
+        "[location-share:",
+        "[wallet-access:",
+        "[wallet-card:",
+        "hushh-wallet-card:v1:",
+        "hushh-advisor-review:v1:",
+        "hushh-finance:v1:",
+    ],
+)
+@pytest.mark.parametrize("replace_reference", [False, True])
+def test_edit_cannot_change_shared_requests_or_convert_text_into_a_shared_request(
+    monkeypatch, prefix, replace_reference
+):
+    cipher = _Cipher()
+    reference = prefix + _MESSAGE_ID + "]"
+    original, replacement = (
+        (reference, "replacement") if replace_reference else ("ordinary message", reference)
+    )
+    monkeypatch.setattr(cipher, "open", lambda _row: original)
+    service = _service(cipher)
+    monkeypatch.setattr(service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "conn-1")
+    monkeypatch.setattr(
+        service,
+        "_execute_one",
+        lambda *_args, **_kwargs: pytest.fail("Read-only message reached a write"),
+    )
+    with pytest.raises(DirectMessagesError) as caught:
+        service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content=replacement)
+    assert caught.value.code == "DIRECT_MESSAGE_EDIT_UNSUPPORTED"
+    assert cipher.sealed == []
