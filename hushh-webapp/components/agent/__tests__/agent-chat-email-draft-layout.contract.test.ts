@@ -318,7 +318,9 @@ describe("Initial history warm return", () => {
     "renders expired memory before network and fences %s", async (transition) => {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
       const start = source.indexOf('    const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;');
-      const end = source.indexOf("    // History is never on the workspace", start);
+      const endMarker = "    setRestoringHistoryList(true);";
+      const endIndex = source.indexOf(endMarker, start);
+      const end = endIndex >= 0 ? endIndex + endMarker.length : -1;
       expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
       const compiled = ts.transpileModule(source.slice(start, end) + "\nreturn loadRecentConversation;",
         { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
