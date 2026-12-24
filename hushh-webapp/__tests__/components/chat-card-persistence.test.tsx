@@ -1,6 +1,7 @@
 import { fixture, resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import connectorCard from "../fixtures/connector-card-from-server.json";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -9,12 +10,22 @@ import {
   clearActiveAgentTurnSession,
   renewActiveAgentTurnSession,
 } from "@/lib/agent/active-agent-turn-session";
-import { clearAgentChatHistoryCache } from "@/lib/agent/agent-chat-history-cache";
+import { clearAgentChatHistoryCache, peekAgentChatConversationMessages } from "@/lib/agent/agent-chat-history-cache";
+import { forgetChatCardLedger } from "@/lib/agent/chat-card-ledger";
 import { setAlwaysAllow } from "@/lib/agent/confirmation-tap-policy";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
+import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import { notifyPrivateGoogleConnectorChanged } from "@/lib/services/private-google-connections";
+import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+
+const google = vi.hoisted(() => ({ accounts: vi.fn() }));
+vi.mock("@/lib/services/private-google-connections", async original => ({
+  ...await original<object>(), privateGoogleAccounts: google.accounts,
+}));
 
 /**
  * One said "Review the steps on the card to save it" three times with no card on screen.
@@ -22,7 +33,8 @@ import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault
  * the connection the way a phone does.
  */
 type Card = { id: string; tool: string; payload: unknown };
-type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?: true; locks?: true; file?: true };
+type Turn = { say: string; frames?: string[]; card?: Card; drops?: true; renews?: true; locks?: true; file?: true;
+  metadata?: unknown };
 
 const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 const toolFrame = (card: Card, name = card.tool) => frame("message", { author: "one", content: { role: "user", parts: [
@@ -47,6 +59,8 @@ function connectTurn(extra: Record<string, unknown> = {}): Turn {
 const ui = () => <AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
   <AgentChatWorkspace /></AgentDockProvider>;
 
+let ownerToken = "test-owner-token";
+
 /** A fresh token for the same unlocked owner, handed over the way the vault does it. */
 function renewToken() {
   const previousEpoch = snapshotVaultSessionEpoch();
@@ -54,7 +68,12 @@ function renewToken() {
   advanceVaultSessionEpoch({ renewal: true });
   renewActiveAgentTurnSession({ userId: "owner", previousEpoch });
   finish?.();
+  ownerToken = "renewed-owner-token";
 }
+
+/** Which cards the Pod was told are answered. An older Pod refuses to be told. */
+let answered: string[] = [];
+let podKeepsAnswers = true;
 
 /** The private Pod: it answers each message with the next turn, and keeps what it answered. */
 function pod(script: Turn[]) {
@@ -67,6 +86,9 @@ function pod(script: Turn[]) {
     if (path === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1 });
     // The dropped turn is over on the server too, so there is nothing to rejoin.
     if (path.startsWith("agent-chat/runs/")) return Response.json({}, { status: 404 });
+    const card = /^agent-chat\/conversations\/[^/]+\/answered-cards\/(.+)$/.exec(path)?.[1];
+    if (card && !podKeepsAnswers) return Response.json({}, { status: 404 });
+    if (card) answered.push(card);
     if (path !== "agent-chat") return Response.json({});
     const body = JSON.parse(String(init?.body));
     const turn = script[asked.length] ?? { say: `Reply ${asked.length + 1}` };
@@ -84,6 +106,7 @@ function pod(script: Turn[]) {
   });
   vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async ({ conversationId }) => Response.json({
     conversation_id: conversationId,
+    ...(podKeepsAnswers ? { answeredCards: answered } : {}),
     messages: asked.flatMap((_, index) => {
       const turn = script[index] ?? { say: `Reply ${index + 1}` };
       const row = { conversation_id: conversationId, status: "complete" };
@@ -91,7 +114,7 @@ function pod(script: Turn[]) {
         { ...row, id: `a${index}`, role: "assistant", content: turn.say,
           // The server returns every goal draft, and any other card for the newest reply only.
           metadata: turn.card && (turn.card.tool === "propose_goal_plan" || index === asked.length - 1)
-            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true } : null }];
+            ? { actionCards: [turn.card] } : turn.file ? { fileOffered: true } : turn.metadata ?? null }];
     }),
   }));
   return asked;
@@ -114,11 +137,20 @@ async function reload(view: ReturnType<typeof render>) {
   await quiet();
   return next;
 }
+/** The same owner opens the chat with nothing left on this device, as after a new install. */
+const freshDevice = () => { window.localStorage.clear(); forgetChatCardLedger("owner"); };
 const saves = () => screen.queryAllByRole<HTMLButtonElement>("button", { name: "Save goal" }).filter(button => !button.disabled);
 
 beforeEach(() => {
   window.localStorage.clear();
+  forgetChatCardLedger("owner");
+  answered = [];
+  podKeepsAnswers = true;
+  google.accounts.mockReset().mockResolvedValue([]);
+  fixture.milestone.mockClear();
   resetCalendarChatFixture();
+  ownerToken = "test-owner-token";
+  fixture.vault.getVaultOwnerToken = () => ownerToken;
   vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
   vi.spyOn(ApiService, "getFirebaseIdToken").mockResolvedValue("test-id-token");
   vi.spyOn(GoalsPkmService, "findSavedDraft").mockResolvedValue(null);
@@ -126,6 +158,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   setAlwaysAllow("owner", "connect_requests", false);
+  setAlwaysAllow("owner", "direct_messages", false);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   publishValidatedAuthSessionPrincipal(null);
@@ -204,6 +237,25 @@ describe("goal drafts in chat", { timeout: 20000 }, () => {
     await act(() => new Promise<void>(resolve => setTimeout(resolve, 400)));
     expect(screen.queryByText(/Drafted Finish my project/)).toBeNull();
     expect(saves()).toHaveLength(0);
+  });
+
+  it("holds an older draft while another card waits, and gives it back after", async () => {
+    pod([goalTurn(1, "Finish my project"), connectTurn()]);
+    render(ui());
+    await ask("finish my project", /Drafted Finish my project/);
+    await ask("connect with Menasri", "Menasri Vale is on Hussh.");
+    expect(saves()).toHaveLength(0);
+    await act(async () => { fireEvent.click(await screen.findByTestId("connect-person-decline")); });
+    await waitFor(() => expect(saves()).toHaveLength(1));
+  });
+
+  it("lets an older draft open its editor", async () => {
+    pod([goalTurn(1, "Finish my project"), { say: "Paris." }]);
+    render(ui());
+    await ask("finish my project", /Drafted Finish my project/);
+    await ask("capital of France", "Paris.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
+    expect(await screen.findByDisplayValue("Finish my project")).toBeVisible();
   });
 
   it("offers a replaced draft once, on the reply that updated it", async () => {
@@ -303,8 +355,9 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     expect(requests()).toHaveLength(0);
   });
 
-  it("belongs to its own chat: another chat never shows it, and coming back does", async () => {
-    const asked = pod([connectTurn()]);
+  /** Two chats side by side: the one being tested, and Errands. */
+  async function twoChats(turn: Turn) {
+    const asked = pod([turn]);
     const history = vi.mocked(ApiService.getAgentChatHistory).getMockImplementation()!;
     vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async input => input.conversationId === "errands"
       ? Response.json({ conversation_id: "errands", messages: [{ id: "e1", conversation_id: "errands", role: "assistant",
@@ -322,16 +375,32 @@ describe("a connection card after a reload", { timeout: 20000 }, () => {
     await quiet();
     await ask("connect with Menasri", "Menasri Vale is on Hussh.");
     await screen.findByTestId("connect-person-card");
-    const open = async (title: RegExp) => {
+    return async (title: RegExp) => {
       fireEvent.click(await screen.findByRole("button", { name: "Open chat history" }));
       fireEvent.click(await screen.findByRole("button", { name: title }));
       await quiet();
     };
+  }
+
+  it("belongs to its own chat: another chat never shows it, and coming back does", async () => {
+    const open = await twoChats(connectTurn());
     await open(/^Errands/);
     await screen.findByText("Milk and bread.");
     expect(screen.queryByTestId("connect-person-card")).toBeNull();
     await open(/^Goals/);
     await screen.findByTestId("connect-person-card");
+    expect(requests()).toHaveLength(0);
+  });
+
+  it("drops half-given answers with the card when the owner leaves the chat", async () => {
+    const pema = { ...PERSON, name: "Pema Holt", personRef: `cp1.${"p".repeat(80)}` };
+    const open = await twoChats(connectTurn({ slots: { person: "Menasri Vale and Pema Holt", people: [PERSON, pema],
+      resume: false, otherQuestion: false } }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip Pema Holt" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Skip Pema Holt" })).toBeNull());
+    await open(/^Errands/);
+    await open(/^Goals/);
+    expect(await screen.findByRole("button", { name: "Skip Pema Holt" })).toBeVisible();
     expect(requests()).toHaveLength(0);
   });
 
@@ -372,5 +441,241 @@ describe("a file One was asked for", { timeout: 20000 }, () => {
     render(ui());
     await ask("how can you help me today", "Groceries");
     expect(screen.queryByTestId("chat-list-export-bar")).toBeNull();
+  });
+});
+
+describe("a Gmail card built by the server", { timeout: 20000 }, () => {
+  const [row] = connectorCard.messages;
+  const turn: Turn = { say: row!.content, frames: [`event: message\n${connectorCard.live}`], metadata: row!.metadata };
+  const linked = { accountId: "first", email: "first@example.test", displayName: null, isDefault: true, status: "connected",
+    grantedScopes: [], capabilities: { read: true, manage: true }, updatedAt: null };
+
+  it("has one id live and after a reload, so Connected stays Connected on any device", async () => {
+    pod([turn]);
+    let view = render(ui());
+    await ask("connect my gmail", row!.content);
+    await screen.findByRole("button", { name: "Connect Gmail" });
+    google.accounts.mockResolvedValue([linked]);
+    await act(async () => { notifyPrivateGoogleConnectorChanged("gmail", "changed"); });
+    await screen.findByText("Connected");
+    await waitFor(() => expect(answered).toHaveLength(1));
+    // The id is the server's own, in the live stream and in the saved chat.
+    expect(connectorCard.live).toContain(answered[0]);
+    expect(JSON.stringify(row!.metadata)).toContain(answered[0]);
+
+    view = await reload(view);
+    await screen.findByText("Connected");
+    freshDevice();
+    await reload(view);
+    await screen.findByText("Connected");
+    expect(screen.queryByText("Access unverified")).toBeNull();
+    // Nothing kept on the device says which account it was, or which card.
+    const kept = Object.entries({ ...window.localStorage }).filter(([key]) => key.includes("chat-cards-answered"));
+    expect(JSON.stringify(kept)).not.toMatch(/gmail|calendar|example\.test/i);
+    expect(JSON.stringify(kept)).not.toContain(answered[0]);
+  });
+});
+
+describe("an older saved-goals card", { timeout: 20000 }, () => {
+  const task = (id: string, title: string) => ({ id, title, type: "manual", date: null, time: null, status: "pending",
+    sourceAgent: null, sourceId: null, link: null, notes: null, revision: 1, createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z", completedAt: null, deletedAt: null });
+
+  it("stays asleep when a later reply offers a goal draft, and never finishes a task", async () => {
+    const setStatus = vi.spyOn(TodoListPkmService, "setStatus").mockResolvedValue({ success: true } as never);
+    // Two tasks match at first, so One asks. Later only one does, which is what an old card must not act on.
+    const load = vi.spyOn(GoalsPkmService, "loadWorkspace").mockResolvedValue(
+      { goals: [], tasks: [task("t1", "Draft agenda"), task("t2", "Draft agenda again")] } as never);
+    const card = { id: uuid(20), tool: "review_saved_goal_workspace", payload: { status: "workspace_requested",
+      type: "goals.workspace", workspace: { target: "task", intent: "complete", query: "Draft agenda", runs_now: true } } };
+    pod([{ say: "Which one did you finish?", card, frames: [toolFrame(card)] }, goalTurn(1, "Finish my project")]);
+    render(ui());
+    await ask("I finished the agenda", "Which one did you finish?");
+    await screen.findByRole("region", { name: "Saved tasks" });
+    load.mockResolvedValue({ goals: [], tasks: [task("t1", "Draft agenda")] } as never);
+
+    await ask("a goal for my project", /Drafted Finish my project/);
+    expect(saves()).toHaveLength(1);
+    await quiet();
+    expect(screen.queryByRole("region", { name: "Saved tasks" })).toBeNull();
+    expect(setStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("a token that renews while One is working", { timeout: 20000 }, () => {
+  const kept = (asked: string[]) =>
+    JSON.stringify(peekAgentChatConversationMessages("owner", JSON.parse(asked[0]!).threadId) ?? []);
+
+  it("still saves the finished reply to the chat list", async () => {
+    const asked = pod([{ ...goalTurn(1, "Finish my project"), renews: true }]);
+    // Nothing else can fill the list in: the reply has to be saved by the turn itself.
+    vi.mocked(ApiService.getAgentChatHistory).mockRejectedValue(new Error("offline"));
+    render(ui());
+    await ask("finish my project today", /Drafted Finish my project/);
+    expect(kept(asked)).toContain("Drafted Finish my project");
+  });
+
+  it("saves nothing once the owner locks", async () => {
+    const asked = pod([{ ...goalTurn(1, "Finish my project"), locks: true }]);
+    render(ui());
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "finish it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 400)));
+    expect(kept(asked)).not.toContain("Drafted Finish my project");
+  });
+
+  async function savedByTyping() {
+    const card = goalTurn(1, "Finish my project").card!;
+    const direct = { ...card, payload: { ...card.payload as object, status: "save_requested", type: "goals.direct_save",
+      draft_id: uuid(1) } };
+    vi.spyOn(GoalsPkmService, "saveChatGoal").mockResolvedValue(
+      { id: "goal_1", title: "Finish my project", targetDate: null } as never);
+    const undo = vi.spyOn(GoalsPkmService, "undoChatGoal").mockResolvedValue(undefined as never);
+    const toast = vi.spyOn(morphyToast, "success");
+    pod([{ say: "Saving it.", frames: [toolFrame(direct)] }]);
+    render(ui());
+    await ask("save a goal to finish my project", /Saved “Finish my project”/);
+    const options = toast.mock.calls.find(([text]) => text === "Private goal saved")![1] as never as
+      { action: { onClick: () => void } };
+    return { undo, press: () => act(async () => { options.action.onClick(); }) };
+  }
+
+  it("undoes a saved goal with the new token", async () => {
+    const { undo, press } = await savedByTyping();
+    act(() => renewToken());
+    await press();
+    expect(undo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ vaultOwnerToken: "renewed-owner-token" }));
+    await screen.findByText("Goal save undone.");
+  });
+
+  it("undoes nothing after a lock", async () => {
+    const { undo, press } = await savedByTyping();
+    act(() => advanceVaultSessionEpoch());
+    await press();
+    expect(undo).not.toHaveBeenCalled();
+  });
+});
+
+describe("a card the owner declined", { timeout: 20000 }, () => {
+  const blockStorage = () => {
+    for (const method of ["getItem", "setItem", "removeItem"] as const) {
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    }
+  };
+
+  it("stays declined when the device cannot store anything, here and after a reload", async () => {
+    blockStorage();
+    pod([connectTurn()]);
+    let view = render(ui());
+    await ask("connect with Menasri", "Menasri Vale is on Hussh.");
+    await act(async () => { fireEvent.click(await screen.findByTestId("connect-person-decline")); });
+    await quiet();
+    const gone = () => {
+      expect(screen.queryByTestId("connect-person-card")).toBeNull();
+      expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+    };
+    gone();
+    expect(answered).toEqual(["people-1"]);
+    view = await reload(view);
+    await screen.findByText("Menasri Vale is on Hussh.");
+    gone();
+    // The page itself forgot too. Only the encrypted chat still knows.
+    forgetChatCardLedger("owner");
+    await reload(view);
+    await screen.findByText("Menasri Vale is on Hussh.");
+    gone();
+  });
+
+  it("does not come back in the open chat when the Pod is too old to remember either", async () => {
+    blockStorage();
+    podKeepsAnswers = false;
+    pod([connectTurn()]);
+    render(ui());
+    await ask("connect with Menasri", "Menasri Vale is on Hussh.");
+    await act(async () => { fireEvent.click(await screen.findByTestId("connect-person-decline")); });
+    await quiet();
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+    await ask("thanks", "Reply 2");
+    expect(screen.queryByTestId("connect-person-card")).toBeNull();
+  });
+});
+
+describe("an Always allow message", { timeout: 20000 }, () => {
+  const directive = { id: "direct-2", kind: "action", payload: { actionId: "messages.send_direct",
+    slots: { recipientPersonRef: PERSON.personRef, recipientName: "Asha", body: "On my way", clientMessageId: uuid(30) },
+    needsConfirmation: true, trustedActivationRequired: false, alwaysAllowed: true } };
+  const turn: Turn = { say: "I will let Asha know.", frames: [frame("client_directive", directive)],
+    card: { id: directive.id, tool: "app_action", payload: null } };
+  const send = async () => {
+    fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "tell Asha" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  };
+  beforeEach(() => setAlwaysAllow("owner", "direct_messages", true));
+
+  it("is answered only once it was really sent", async () => {
+    let finish!: () => void;
+    const sent = vi.spyOn(DirectMessagesService, "sendMessage").mockImplementation(() =>
+      new Promise(resolve => { finish = () => resolve({} as never); }));
+    pod([turn]);
+    render(ui());
+    await send();
+    await waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    expect(answered).toEqual([]);
+    await act(async () => { finish(); });
+    await screen.findByText(/Sent your direct message to Asha/);
+    expect(answered).toEqual([directive.id]);
+    expect(screen.queryByTestId("chat-card-recovery")).toBeNull();
+  });
+
+  it("offers a way back when the connection drops before it could run", async () => {
+    const sent = vi.spyOn(DirectMessagesService, "sendMessage").mockResolvedValue({} as never);
+    pod([{ ...turn, drops: true }]);
+    const view = render(ui());
+    await send();
+    await screen.findByRole("button", { name: "Show it again" }, { timeout: 15000 });
+    expect(sent).not.toHaveBeenCalled();
+    expect(answered).toEqual([]);
+    await reload(view);
+    await screen.findByRole("button", { name: "Show it again" });
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("stays unanswered when sending failed", async () => {
+    vi.spyOn(DirectMessagesService, "sendMessage").mockRejectedValue(new Error("Could not send that right now."));
+    pod([turn]);
+    const view = render(ui());
+    await send();
+    await screen.findByText("Could not send that right now.");
+    expect(answered).toEqual([]);
+    await reload(view);
+    await screen.findByRole("button", { name: "Show it again" });
+  });
+});
+
+describe("a file schedule One offers without words", { timeout: 20000 }, () => {
+  it("points at the card instead of saying it could not answer", async () => {
+    const card = { id: uuid(40), tool: "propose_file_schedule", payload: { status: "proposal_ready",
+      type: "files.schedule_organization", run_at: "2030-01-02T09:30:00+00:00" } };
+    pod([{ say: "", card, frames: [toolFrame(card)] }]);
+    render(ui());
+    await ask("tidy that file later", "Review this scheduled run.");
+    expect(screen.queryByText(/couldn't generate a response/)).toBeNull();
+  });
+});
+
+describe("a goal that was already saved", { timeout: 20000 }, () => {
+  it("celebrates the save, and not the reload", async () => {
+    pod([goalTurn(1, "Finish my project")]);
+    const view = render(ui());
+    await ask("finish my project", /Drafted Finish my project/);
+    vi.spyOn(GoalsPkmService, "create").mockResolvedValue({ goalId: "goal_1", result: { success: true } } as never);
+    fireEvent.click(saves()[0]!);
+    await screen.findByText("Goal saved");
+    expect(fixture.milestone).toHaveBeenCalledOnce();
+    vi.mocked(GoalsPkmService.findSavedDraft).mockResolvedValue({ id: "goal_1", status: "active" } as never);
+    await reload(view);
+    await screen.findByText("Goal saved");
+    expect(fixture.milestone).toHaveBeenCalledOnce();
   });
 });

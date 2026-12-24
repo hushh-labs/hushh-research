@@ -190,10 +190,14 @@ export function ChatSavedGoalsCard({
     }), "Goal updated.", editor.goal.id, plan.title.trim());
   }
 
-  function setTaskStatus(task: TodoItem, next: "pending" | "done") {
-    void confirm(() => TodoListPkmService.setStatus({
-      ...credentials, isCurrent, task, expectedRevision: task.revision, status: next,
-    }), next === "done" ? "Task marked complete." : "Task reopened.", task.id);
+  function setTaskStatus(task: TodoItem, next: "pending" | "done", ranFor?: string) {
+    void confirm(async () => {
+      const result = await TodoListPkmService.setStatus({
+        ...credentials, isCurrent, task, expectedRevision: task.revision, status: next,
+      });
+      if (result.success) markChatCardAnswered(credentials.userId, ranFor);
+      return result;
+    }, next === "done" ? "Task marked complete." : "Task reopened.", task.id);
   }
 
   function complete(item: SavedItem) {
@@ -226,12 +230,13 @@ export function ChatSavedGoalsCard({
     !isGoal(selected) && selected.status === "pending" && approvalTier("tasks.complete") === "auto_execute" &&
     !readVoicePreferences(credentials.userId).requireTapConfirmation &&
     Boolean(cardId) && !isChatCardAnswered(credentials.userId, cardId!) ? selected : undefined;
+  const ranOnce = useRef(false);
   useEffect(() => {
-    if (!runsNow || inFlight.current || !isCurrent()) return;
-    markChatCardAnswered(credentials.userId, cardId);
+    if (!runsNow || ranOnce.current || inFlight.current || !isCurrent()) return;
+    ranOnce.current = true;
     setUndoTaskId(runsNow.id);
-    setTaskStatus(runsNow, "done");
-    // One run per card. The saved mark above also holds after a remount.
+    setTaskStatus(runsNow, "done", cardId);
+    // One run per card. It is answered once the save succeeds, which also holds after a remount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runsNow?.id]);
 

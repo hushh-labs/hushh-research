@@ -111,7 +111,8 @@ export function ChatGoalPlanCard({
   answered?: boolean;
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
-  onSettled?: (outcome: ChatPlanningOutcome) => void;
+  /** `found` means an earlier save turned up. Nothing was saved just now. */
+  onSettled?: (outcome: ChatPlanningOutcome, found?: boolean) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
   earlierTurn?: boolean;
@@ -160,9 +161,9 @@ export function ChatGoalPlanCard({
     let current = true;
     GoalsPkmService.findSavedDraft({ ...checkedFor.current, draftId, title: proposal.title }).then(goal => {
       if (!current) return;
-      if (goal && goal.status !== "deleted") settledRef.current({ kind: "goal", state: "saved", goalId: goal.id });
+      if (goal && goal.status !== "deleted") settledRef.current({ kind: "goal", state: "saved", goalId: goal.id }, true);
       else if (goal || answered) setRemoved(true);
-    }).catch(() => undefined).finally(() => { if (current) setCheckingSaved(false); });
+    }).catch(() => { if (current && answered) setRemoved(true); }).finally(() => { if (current) setCheckingSaved(false); });
     return () => { current = false; };
   }, [mustCheck, answered, draftId, proposal.title]);
 
@@ -199,9 +200,9 @@ export function ChatGoalPlanCard({
 
   useBackLayer(ROUTES.HOME, open ? 3 : 0, back);
 
-  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>) {
+  function settle(next: Extract<ChatPlanningOutcome, { kind: "goal" }>, found?: boolean) {
     setOutcome(next);
-    onSettled?.(next);
+    onSettled?.(next, found);
   }
 
   async function loadSavedTasks() {

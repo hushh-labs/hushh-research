@@ -198,7 +198,7 @@ export const GoalsPkmService = {
     const goalId = goalIdForDraft(params.draftId);
     const goals = readGoals(await loadDomain(params));
     return goals.find(goal => goal.id === goalId) ??
-      goals.find(goal => goal.status !== "deleted" && sameGoalTitle(goal.title, params.title)) ?? null;
+      goals.find(goal => goal.status === "active" && sameGoalTitle(goal.title, params.title)) ?? null;
   },
 
   async create(input: GoalInput & { taskIds?: string[]; steps?: string[] }, params: GoalWriteParams & { draftId?: string }) {
