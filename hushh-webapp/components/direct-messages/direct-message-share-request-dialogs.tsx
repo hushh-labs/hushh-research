@@ -874,7 +874,7 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to unlock One before receiving your location.
+                {peerDisplayName} needs to unlock their vault before receiving your location.
               </p>
             ) : (
               <fieldset disabled={submitting} className="space-y-2">
@@ -893,6 +893,9 @@ export function DirectMessageLocationShareDialog({
                 />
                 <p className="text-sm text-muted-foreground">
                   {precision === "approximate" ? "Approximate area." : "Precise location."} You can stop sharing anytime.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sharing again replaces your existing live share with {peerDisplayName}.
                 </p>
               </fieldset>
             )}
