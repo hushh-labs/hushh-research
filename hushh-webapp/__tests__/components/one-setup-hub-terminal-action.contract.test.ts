@@ -294,7 +294,7 @@ describe("One setup hub terminal action contract", () => {
     );
     const masterHandler = source.slice(source.indexOf("const handleMasterAck"));
     expect(masterHandler).not.toContain("acknowledgeOneSetupExit");
-    expect(source).toContain("Set a lock");
+    expect(source).toContain("title={VAULT_CREATE_TITLE}");
     expect(source).not.toContain("I’ll do this later");
     expect(source).not.toContain("one-setup-vault-invitation-later");
     expect(source).toContain("<VaultUnlockDialog");

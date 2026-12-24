@@ -7,5 +7,5 @@
     "https://stage.one.hussh.ai",
     "https://stage.api.hussh.ai"
   ],
-  "guidance": "A dark-staged Release Train is currently held at 0% public traffic. Use traffic_posture=stage_dark to update 0% dark staging, supply emergency_source_ref and emergency_reason off live_baseline_sha for an isolated live hotfix, or set promote_dark_train=true for intentional Stage 2d cutover."
+  "guidance": "Keep public traffic on the existing live revision. The 26.12.9 stage_dark rehearsal requires separate schema preparation and approval, 503 expansion without strict 497, disabled Gmail request processing and verified zero traffic. Retain the columns on rollback. Do not promote this revision. Quiesce legacy writers and qualify strict 497 separately before a fresh live cutover."
 }

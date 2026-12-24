@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 _PLAID_TIMEOUT = httpx.Timeout(30.0, connect=6.0)
 _PLAID_NETWORK_RETRY_ATTEMPTS = 2
 _PLAID_ATTEMPT_DEADLINE_SECONDS = 10.0
+_PLAID_ENVIRONMENTS_BY_BASE_URL = {url.rstrip("/"): env for env, url in _PLAID_BASE_URLS.items()}
 
 # Keyed by (client_id, sha256(secret)) when ENVIRONMENT=dev holds Plaid Sandbox
 # credentials while runtime config still names `production`. Never consulted in
@@ -53,12 +54,14 @@ class PlaidApiError(RuntimeError):
         error_type: str | None = None,
         display_message: str | None = None,
         payload: dict[str, Any] | None = None,
+        environment: str | None = None,
     ) -> None:
         self.status_code = status_code
         self.error_code = error_code
         self.error_type = error_type
         self.display_message = display_message
         self.payload = payload or {}
+        self.environment = environment
         super().__init__(message)
 
 
@@ -170,6 +173,7 @@ class PlaidHttpClient:
             data = {}
 
         if response.is_error:
+            effective_env = _PLAID_ENVIRONMENTS_BY_BASE_URL.get(base_url.rstrip("/"), "unknown")
             raise PlaidApiError(
                 message=_clean_text(
                     data.get("error_message"),
@@ -180,6 +184,7 @@ class PlaidHttpClient:
                 error_type=_clean_text(data.get("error_type")) or None,
                 display_message=_clean_text(data.get("display_message")) or None,
                 payload=data if isinstance(data, dict) else {},
+                environment=effective_env,
             )
 
         if not isinstance(data, dict):
