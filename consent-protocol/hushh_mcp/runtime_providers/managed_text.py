@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 TEXT_SCOPES = frozenset({"one_text_chat", "drive_document_requests"})
 ONE_TOOL_FIRST_OUTPUT_SECONDS = 30.0
 ONE_NATIVE_FIRST_OUTPUT_SECONDS = 60.0
+# How long One waits on a silent first attempt before its one safe retry. In 631 measured
+# steps, 99% finished whole within 13 seconds, so 15 silent seconds means a stuck call.
+ONE_SILENT_ATTEMPT_SECONDS = 15.0
 ManagedProvider = Literal["azure_openai", "vertex"]
 
 
@@ -112,6 +115,21 @@ class ManagedPrimaryTextModel(AzureOpenAIAdkModel):
             raise ValueError("Managed Azure first-output budget must be at most 40 seconds")
         return self
 
+    def _searches_natively(self, request) -> bool:
+        return bool(
+            self.allow_web_search
+            and request.config is not None
+            and any(
+                getattr(tool, "google_search", None) is not None
+                for tool in request.config.tools or []
+            )
+        )
+
+    def _first_attempt_seconds(self, request) -> float:
+        """The first attempt's share of the wait. Only a native search is silent for long."""
+        half = self.primary_seconds / 2
+        return half if self._searches_natively(request) else min(half, ONE_SILENT_ATTEMPT_SECONDS)
+
     def _primary_timeout(self, request) -> float:
         if self.processing_scope != "one_text_chat":
             return self.primary_seconds
@@ -121,14 +139,7 @@ class ManagedPrimaryTextModel(AzureOpenAIAdkModel):
             and latest.role == "user"
             and any(part.function_response is not None for part in latest.parts or [])
         )
-        native_search = (
-            self.allow_web_search
-            and request.config is not None
-            and any(
-                getattr(tool, "google_search", None) is not None
-                for tool in request.config.tools or []
-            )
-        )
+        native_search = self._searches_natively(request)
         if self.primary_provider == "vertex" and (native_search or continuation):
             return ONE_NATIVE_FIRST_OUTPUT_SECONDS
         # Native search can be silent while searching. A tool response starts a
@@ -216,7 +227,9 @@ class ManagedPrimaryTextModel(AzureOpenAIAdkModel):
             attempt_deadline = first_output_deadline
             if attempt_deadline is not None:
                 if not index:
-                    attempt_deadline = min(attempt_deadline, loop.time() + self.primary_seconds / 2)
+                    attempt_deadline = min(
+                        attempt_deadline, loop.time() + self._first_attempt_seconds(llm_request)
+                    )
                 seconds = attempt_deadline - loop.time()
             logger.info(
                 "managed_text.selection scope=%s policy=%s provider=%s attempt=%s first_output_budget_ms=%s",

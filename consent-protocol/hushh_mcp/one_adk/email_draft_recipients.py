@@ -317,7 +317,7 @@ def _match_one(
     if not candidates:
         return _refusal(
             "recipient_not_found",
-            f"{name} isn't one of your connections. Ask for their email address.",
+            f"I didn't find {name} in your connections. Ask for their email address.",
             reason="not_found",
             name=name,
         )
