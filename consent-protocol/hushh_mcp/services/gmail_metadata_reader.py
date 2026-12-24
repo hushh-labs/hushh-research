@@ -179,6 +179,7 @@ _BODY_TEXT_BUDGET = 16000
 # popped down to 11 messages or starved to unreadable fragments.
 _ANALYSIS_BODY_TEXT_BUDGET = 60000
 _ANALYSIS_RESULT_JSON_BUDGET = 96000
+_RESULT_JSON_BUDGET = 24000
 _FULL_FIELDS = "id,threadId,internalDate,labelIds,payload"
 MailOperation = Literal[
     "list_needs_reply",
@@ -2282,7 +2283,9 @@ class GmailMetadataReader:
         # This pops from the END, so the surviving items keep their original
         # `mail:1..N` refs as a contiguous prefix. An ordinal the person was
         # offered therefore still means the message it meant when offered.
-        result_json_budget = _ANALYSIS_RESULT_JSON_BUDGET if operation == "analyze_mail" else 24000
+        result_json_budget = (
+            _ANALYSIS_RESULT_JSON_BUDGET if operation == "analyze_mail" else _RESULT_JSON_BUDGET
+        )
         while len(json.dumps(result).encode("utf-8")) > result_json_budget and items:
             items.pop()
             items_omitted = True

@@ -1714,6 +1714,21 @@ agent is added.
   text; semantically choosing which connector or operation the user asked for
   remains exclusively inside the ADK model layers.
 
+### Declared: one Mail read over every mailbox, with one wider search
+
+- Owner: `pod_all_mail_reader.AllMailReader`, `PodLocalEmailReadPort.mailboxes` and
+  `email_delegated_read` (`_broader_query`, `_mailbox_note`).
+- The planner model chooses the search and may name one mailbox. Code runs that plan in every
+  connected mailbox, labels each row with `account_email`, and writes which mailboxes were read and
+  which were not. The model never states coverage.
+- When a search matches nothing, code repeats it once in a wider form: any of the words in the same
+  dates, or the same search at any date. It rewrites the shape of the query and holds no list of
+  words, senders or shops. The interpreter model decides whether a near match fits.
+- More mailboxes add Gmail reads and never a model call. An empty search adds one more Gmail read
+  per mailbox, and the usual answer call only when that wider search finds something.
+- Live eval: `consent-protocol/scripts/eval_mail_all_mailboxes.py` asks 30 made-up questions over made-up mail. Ten
+  are held out and must never be used to tune an instruction.
+
 ### Declared: One Live Voice (ADK Native Operons and Authority-Bound Resumption)
 
 - Owner: `hushh_mcp.operons.voice` (`live_run_config`, `live_plugins`,
