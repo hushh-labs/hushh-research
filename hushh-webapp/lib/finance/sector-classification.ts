@@ -339,6 +339,20 @@ export function canonicalizeSectorLabel(value: string | null | undefined): strin
   return CANONICAL_SECTOR_SYNONYMS[lowered] ?? trimmed;
 }
 
+export function isCuratedEquitySymbol(symbol: string | null | undefined): boolean {
+  const normalized = String(symbol || "")
+    .trim()
+    .toUpperCase();
+  if (!normalized) return false;
+  const stripped = normalized.replace(/\.(NS|BO)$/i, "");
+  const sector =
+    CURATED_EQUITY_SECTORS[normalized] ??
+    CURATED_EQUITY_SECTORS[normalized.replace(/\./g, "-")] ??
+    CURATED_EQUITY_SECTORS[normalized.replace(/-/g, ".")] ??
+    CURATED_EQUITY_SECTORS[stripped];
+  return Boolean(sector && sector !== "Fixed Income" && sector !== "Real Estate");
+}
+
 export function isSpecificSectorLabel(value: string | null | undefined): boolean {
   const normalized = String(value || "")
     .trim()

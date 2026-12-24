@@ -641,3 +641,106 @@ async def test_ankit_review_missing_quote_settles_promptly_without_self_deadlock
     assert uncached_calls == 1
     # Must settle promptly without hitting the 1.5s timeout or deadlocking on snapshot.inflight.
     assert elapsed < 0.5
+
+
+def test_kushal_review4_goldman_not_gold_and_mutual_fund_classification() -> None:
+    from api.routes.finance.portfolio import _bucket_from_holding, _infer_instrument_kind_light
+    from hushh_mcp.one_adk.live_portfolio_valuation import classify_holding_asset_bucket
+
+    # 1. "Goldman" must NEVER trip real-asset "gold" matching across classifiers.
+    assert (
+        classify_holding_asset_bucket(
+            {"symbol": "GS", "name": "Goldman Sachs Group Inc", "sector": "Financials"}
+        )
+        == "Equities"
+    )
+    assert (
+        classify_holding_asset_bucket({"symbol": "GS", "name": "Goldman Sachs Group Inc"})
+        == "Equities"
+    )
+    assert (
+        classify_holding_asset_bucket(
+            {
+                "symbol": "GSLC",
+                "name": "Goldman Sachs ActiveBeta U.S. Large Cap Equity ETF",
+                "asset_type": "etf",
+            }
+        )
+        == "Equities"
+    )
+    assert (
+        _bucket_from_holding(
+            {"symbol": "GS", "name": "Goldman Sachs Group Inc", "asset_type": "stock"}
+        )
+        == "Equities"
+    )
+    assert _infer_instrument_kind_light(
+        symbol="GS", name="Goldman Sachs Group Inc", asset_type=""
+    ) == ("equity", False)
+    # Genuine gold ETFs still classify as Real Assets.
+    assert (
+        classify_holding_asset_bucket(
+            {"symbol": "AAAU", "name": "Goldman Sachs Physical Gold ETF", "asset_type": "etf"}
+        )
+        == "Real Assets"
+    )
+    assert (
+        classify_holding_asset_bucket({"symbol": "GLD", "name": "SPDR Gold Shares"})
+        == "Real Assets"
+    )
+
+    # 2. Holdings typed "mutual fund" / "mutual_fund" with no other evidence must NOT fall to Other.
+    assert (
+        classify_holding_asset_bucket({"symbol": "VFIAX", "asset_type": "mutual fund"})
+        == "Equities"
+    )
+    assert (
+        classify_holding_asset_bucket({"symbol": "FXAIX", "asset_type": "mutual_fund"})
+        == "Equities"
+    )
+    assert (
+        classify_holding_asset_bucket(
+            {
+                "symbol": "MIPTX",
+                "name": "Matthews Pacific Tiger Fund Insti Class",
+                "asset_type": "mutual fund",
+                "symbol_kind": "plaid_brokerage_symbol",
+            }
+        )
+        == "Equities"
+    )
+    # Non-equity mutual funds keep their explicit Fixed Income / Cash / Real Assets buckets.
+    assert (
+        classify_holding_asset_bucket(
+            {
+                "symbol": "DBLFX",
+                "name": "DoubleLine Core Fixed Income Fund I",
+                "asset_type": "mutual fund",
+            }
+        )
+        == "Fixed Income"
+    )
+    assert (
+        classify_holding_asset_bucket(
+            {
+                "symbol": "VMFXX",
+                "name": "Vanguard Federal Money Market",
+                "asset_type": "mutual fund",
+            }
+        )
+        == "Cash"
+    )
+    assert (
+        classify_holding_asset_bucket(
+            {
+                "symbol": "VGSLX",
+                "name": "Vanguard Real Estate Index Fund",
+                "asset_type": "mutual fund",
+            }
+        )
+        == "Real Assets"
+    )
+    # Truly unclassified holdings without mutual-fund / equity evidence remain Other.
+    assert (
+        classify_holding_asset_bucket({"symbol": "MYSTERY99", "name": "Private LP Fund"}) == "Other"
+    )
