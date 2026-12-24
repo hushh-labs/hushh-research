@@ -169,7 +169,7 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
 - Private Mail offers two thread-based writing suggestions per style when the
   evidence supports them. Owners can also give their own instruction. A proposed
   reply opens for review. Only an explicit send action can deliver it.
-- Follow-ups is its own tab: **In progress**, then **Done** folded away, each with its count. What the owner has to do is only in **Needs your attention**. A row names the title and time, then the person and what is next, with one button
+- Follow-ups is its own tab: **In progress**, then **Done** folded away, each with its count. Dropping a row on **Done** finishes it, the same as its circle. What the owner has to do is only in **Needs your attention**. A row names the title and time, then the person and what is next, with one button
   and a menu of what applies to it. Every menu change shows at once, offers **Undo** and goes back when it
   cannot be saved. Tracking an email and **View conversation** show the same thread first, then what One
   watches for, who acts next and the reminder. In an unlocked foreground session,
