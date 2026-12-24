@@ -293,6 +293,24 @@ def _scrub_user_prose(text: Any, *, max_len: int = 360) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(
+        r"\bunavailable\s*\(\s*null\s*\)", "not available", cleaned, flags=re.IGNORECASE
+    )
+    cleaned = re.sub(r"\(\s*null\s*\)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\bare\s+insufficient\s+data\b", "there is not enough data", cleaned, flags=re.IGNORECASE
+    )
+    cleaned = re.sub(
+        r"\binsufficient\s+data\b", "limited available data", cleaned, flags=re.IGNORECASE
+    )
+    cleaned = re.sub(
+        r"\b(?:the\s+)?(?:supplied|observed|provided)\s+dossier\b",
+        "the available market data",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\bdossier\b", "market data", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+([,.;:!?])", r"\1", cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     if len(cleaned) <= max_len:
         return cleaned
@@ -1664,8 +1682,10 @@ def build_kai_stock_committee_agent(
                     "specialist desks, supplied dossier, observed dossier, dossier, null, unavailable (null), are insufficient data). "
                     "Use only plain Buy, Hold, or Sell language and refer to the investor's profile as "
                     f"'{persona_label.lower()}' (never call a growth-oriented portfolio 'balanced'). "
-                    "When referencing the investor's portfolio, cite ONLY portfolio_facts.total_holdings_count "
-                    "(non-cash holdings count; refer to cash separately) and portfolio_facts.asset_allocation_pct "
+                    "When referencing the investor's portfolio, cite portfolio_facts.non_cash_holdings_count "
+                    "for non-cash holdings (referring to portfolio_facts.cash_positions_count cash positions separately, "
+                    "or portfolio_facts.total_holdings_count only when explicitly stating total positions including cash) "
+                    "and portfolio_facts.asset_allocation_pct "
                     "(never count rows in holdings_summary and never claim 100% equities when cash, bonds, real assets, or receivables are present). "
                     "If target_holding_live_position is present, base all profit/loss statements strictly on "
                     "live_price, live_market_value, and live_unrealized_gain_loss_pct vs average_cost, never "

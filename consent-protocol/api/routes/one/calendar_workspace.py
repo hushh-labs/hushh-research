@@ -490,7 +490,7 @@ async def meeting_library(
     response.headers["Cache-Control"] = "private, no-store"
     # Past meetings, the weekly activity and history search are display-only reads, so identical
     # Google calls inside the short window are shared. Writes drop the owner's copies.
-    display = payload.mode in {"history", "activity", "archive"}
+    display = payload.mode in {"history", "activity", "archive", "combined"}
     with read_cache_scope(refresh=refresh) if display else nullcontext():
         return await _meeting_library(payload, firebase_uid)
 
@@ -539,24 +539,43 @@ async def _meeting_library(payload: CalendarMeetingPage, firebase_uid: str):
             await service.calendar._check_read_binding(firebase_uid, binding)
             result["account_id"] = payload.account_id
 
-        elif payload.mode in {"activity", "archive"}:
-            from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
-
-            result = await read_activity(
-                service,
-                owner=firebase_uid,
-                day=payload.date,
-                zone=payload.time_zone,
-                mode="activity" if payload.mode == "activity" else "archive",
-                offset=payload.history_offset,
-                present=lambda event: activity_event(
-                    event,
-                    event_id=event["id"],
-                    calendar_id=event["calendar_id"],
-                    private=False,
-                    owner=firebase_uid,
-                ),
+        elif payload.mode in {"activity", "archive", "combined"}:
+            from hushh_mcp.services.calendar_insights_activity import (
+                activity_event,
+                read_activity,
+                read_activity_combined,
             )
+
+            def _present_hub_event(event: dict) -> dict:
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=event["id"],
+                        calendar_id=event["calendar_id"],
+                        private=False,
+                        owner=firebase_uid,
+                    )
+                )
+
+            if payload.mode == "combined":
+                result = await read_activity_combined(
+                    service,
+                    owner=firebase_uid,
+                    day=payload.date,
+                    zone=payload.time_zone,
+                    offset=payload.history_offset,
+                    present=_present_hub_event,
+                )
+            else:
+                result = await read_activity(
+                    service,
+                    owner=firebase_uid,
+                    day=payload.date,
+                    zone=payload.time_zone,
+                    mode="activity" if payload.mode == "activity" else "archive",
+                    offset=payload.history_offset,
+                    present=_present_hub_event,
+                )
         else:
             result = await service.library(
                 user_id=firebase_uid,
