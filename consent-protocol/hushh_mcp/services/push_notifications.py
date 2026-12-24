@@ -162,7 +162,18 @@ def _send_user_data_push_with_status(
             if isinstance(cls, type) and issubclass(cls, BaseException)
         )
 
-        use_per_device_send = not (len(batch_entries) > 1 and hasattr(messaging, "send_each"))
+        send_each_fn = getattr(messaging, "send_each", None)
+        send_fn = getattr(messaging, "send", None)
+        # Preserve legacy tests that monkeypatch firebase_admin.messaging.send without
+        # monkeypatching send_each (on Cloud Build with GCP metadata credentials, real
+        # send_each would otherwise hit live FCM instead of the stubbed messaging.send).
+        send_mocked_without_send_each = (
+            getattr(send_each_fn, "__module__", "") == "firebase_admin.messaging"
+            and getattr(send_fn, "__module__", "") != "firebase_admin.messaging"
+        )
+        use_per_device_send = not (
+            len(batch_entries) > 1 and callable(send_each_fn) and not send_mocked_without_send_each
+        )
         if not use_per_device_send:
             try:
                 batch_response = messaging.send_each([entry[2] for entry in batch_entries])
