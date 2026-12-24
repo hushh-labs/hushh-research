@@ -22,6 +22,7 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -432,6 +433,36 @@ def aggregate(results: Mapping[str, str]) -> dict[str, str]:
 Opener = Callable[[urllib.request.Request], Any]
 
 
+def _http_diagnostic(error: urllib.error.HTTPError, token: str) -> str:
+    """Keep only Google's status and a bounded, single-line public diagnostic."""
+    try:
+        with error:
+            body = json.loads(error.read(16384))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        return "unreadable or truncated error body"
+    detail = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(detail, dict):
+        return "unrecognized error body"
+    status = detail.get("status")
+    message = detail.get("message")
+    # Discard nested details and suppress messages containing credential markers.
+    if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,48}", status):
+        status = "UNKNOWN"
+    if not isinstance(message, str):
+        message = ""
+    if token:
+        message = message.replace(token, "[redacted]")
+        status = status.replace(token, "[redacted]")
+    message = " ".join(message.split())
+    if not message.isprintable() or re.search(
+        r"(?i)bearer|authorization|credential|token|password|secret|private.key|api.?key|"
+        r"signature|cookie|https?://|ya29\.|gh[pousr]_|github_pat_|AIza|eyJ|[a-z0-9_+=-]{40,}",
+        message,
+    ):
+        message = "[sensitive message withheld]"
+    return f"{status} {message[:512]}".strip()
+
+
 class CloudBuildApi:
     def __init__(
         self, project: str, region: str, token: Callable[[], str], opener: Opener | None = None
@@ -445,18 +476,24 @@ class CloudBuildApi:
         )
 
     def _call(self, method: str, url: str, body: Any = None) -> Any:
+        token = self._token()
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(
             url,
             data=data,
             method=method,
             headers={
-                "Authorization": f"Bearer {self._token()}",
+                "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             },
         )
-        with self._open(request) as response:
-            raw = response.read()
+        try:
+            with self._open(request) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as error:
+            diagnostic = _http_diagnostic(error, token)
+            print(f"Cloud Build {method} HTTP {error.code}: {diagnostic}", file=sys.stderr)
+            raise
         return json.loads(raw) if raw else {}
 
     def create(self, build: Mapping[str, Any]) -> str:
