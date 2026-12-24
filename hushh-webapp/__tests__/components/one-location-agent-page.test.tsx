@@ -2424,10 +2424,10 @@ describe("OneLocationAgentPage", () => {
     );
     expect(within(primary).getByText("You're not sharing")).toBeTruthy();
     expect(
-      within(primary).getByText(
+      within(primary).queryByText(
         "Share your live location with a circle or a contact. You choose for how long.",
       ),
-    ).toBeTruthy();
+    ).toBeNull();
 
     const actions = await screen.findByTestId("one-location-now-actions");
     expect(actions.className).toContain("space-y-2.5");
@@ -5991,7 +5991,8 @@ describe("OneLocationAgentPage", () => {
     });
     expect(createLinkButton).toHaveClass("h-11", "min-h-11", "self-start", "rounded-full");
     const invite = screen.getByRole("button", { name: "Invite", exact: true });
-    expect(invite.parentElement).toBe(createLinkButton.parentElement);
+    expect(screen.getByTestId("one-location-links-invite-section")).toContainElement(invite);
+    expect(invite.parentElement).not.toBe(createLinkButton.parentElement);
     expect(screen.getByRole("combobox", { name: "Duration" })).toHaveClass("h-11");
     expect(screen.getByText("Public location link")).toBeVisible();
     expect(screen.getByText("Anyone with the link can see your live location until the link ends.")).toBeVisible();
@@ -6718,8 +6719,10 @@ describe("OneLocationAgentPage", () => {
         active_invite_count: 1,
       }),
     );
-    expect(screen.getByTestId("one-location-links-live-url")).toHaveTextContent(
-      longPublicUrl,
+    const liveUrlLink = screen.getByTestId("one-location-links-live-url");
+    expect(liveUrlLink).toHaveAttribute("href", longPublicUrl);
+    expect(liveUrlLink).toHaveTextContent(
+      "https://uat.one.hushh.ai/one/location/view/aQluqHFAdg..",
     );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
@@ -8614,7 +8617,9 @@ describe("OneLocationAgentPage", () => {
     expect(createLink).toHaveAttribute("data-ui-action-size", "action");
     expect(createLink).toHaveAttribute("data-ui-primary");
     expect(createLink).toHaveClass("bg-[color:var(--app-accent)]");
-    const invite = within(linksCard).getByRole("button", { name: "Invite", exact: true });
+    expect(within(linksCard).queryByRole("button", { name: "Invite", exact: true })).toBeNull();
+    const inviteSection = screen.getByTestId("one-location-links-invite-section");
+    const invite = within(inviteSection).getByRole("button", { name: "Invite", exact: true });
     expect(invite).toHaveAttribute("data-ui-action-size", "action");
     expect(invite).not.toHaveAttribute("data-ui-primary");
     expect(screen.queryByTestId("one-location-links-invite-link")).toBeNull();

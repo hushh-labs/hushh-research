@@ -7979,23 +7979,6 @@ export function OneLocationAgentPageContent({
     if (!owner) throw new Error("Sign in to review the active SMS.");
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
-    const stoppedRecipientNames = [
-      ...new Set([
-        ...activeSosGrantsRef.current
-          .filter((grant) => grantIds.includes(grant.id))
-          .map((grant) => grantCounterpartyLabel(grant).trim())
-          .filter(Boolean),
-        ...sosSentRecipientNames.map((name) => name.trim()).filter(Boolean),
-      ]),
-    ];
-    const formattedStoppedNames =
-      stoppedRecipientNames.length === 0
-        ? ""
-        : stoppedRecipientNames.length === 1
-          ? stoppedRecipientNames[0]!
-          : stoppedRecipientNames.length === 2
-            ? `${stoppedRecipientNames[0]} and ${stoppedRecipientNames[1]}`
-            : `${stoppedRecipientNames.slice(0, -1).join(", ")}, and ${stoppedRecipientNames[stoppedRecipientNames.length - 1]}`;
     setBusy("sos");
     try {
       const result = await stopSosShares({ grantIds, signal,
@@ -8026,18 +8009,14 @@ export function OneLocationAgentPageContent({
         clearSosIncident(); setSosIncident(null);
         setSosDispatch(null);
         setSosSentRecipientNames([]);
-        toast.success(
-          formattedStoppedNames
-            ? `SMS alert stopped. ${formattedStoppedNames} will no longer receive your live location.`
-            : "SMS alert stopped.",
-        );
+        toast.success("SMS alert stopped");
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
       return result;
     } finally {
       if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) setBusy((current) => current === "sos" ? null : current);
     }
-  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, sosSentRecipientNames, vaultOwnerToken]);
+  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, vaultOwnerToken]);
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.

@@ -1,0 +1,182 @@
+/*
+ * The path of the ride: a small push, a small glide, never quite even, the way a person rides a
+ * skateboard. The wheels turn by exactly the way that is covered (one turn is 2 x pi x radius).
+ * The numbers come from the design. Change them together, or the wheels slip.
+ */
+
+@keyframes belt-phone {
+  0% { translate: 118px 0; }
+  2.8% { translate: 140.3px 0; }
+  5.6% { translate: 161px 0; }
+  8.3% { translate: 180px 0; }
+  11.1% { translate: 196.3px 0; }
+  13.9% { translate: 210.8px 0; }
+  16.7% { translate: 223.7px 0; }
+  19.4% { translate: 237px 0; }
+  22.2% { translate: 251.2px 0; }
+  25% { translate: 267.7px 0; }
+  27.8% { translate: 286.7px 0; }
+  30.6% { translate: 307.5px 0; }
+  33.3% { translate: 329.7px 0; }
+  36.1% { translate: 351.7px 0; }
+  38.9% { translate: 372.8px 0; }
+  41.7% { translate: 391.4px 0; }
+  44.4% { translate: 408px 0; }
+  47.2% { translate: 422.2px 0; }
+  50% { translate: 435.5px 0; }
+  52.8% { translate: 449px 0; }
+  55.6% { translate: 466.1px 0; }
+  58.3% { translate: 489.3px 0; }
+  61.1% { translate: 517.5px 0; }
+  63.9% { translate: 548.3px 0; }
+  66.7% { translate: 579.9px 0; }
+  69.4% { translate: 611.9px 0; }
+  72.2% { translate: 642.3px 0; }
+  75% { translate: 671px 0; }
+  77.8% { translate: 697.4px 0; }
+  80.6% { translate: 721.2px 0; }
+  83.3% { translate: 744.2px 0; }
+  86.1% { translate: 766.8px 0; }
+  88.9% { translate: 791px 0; }
+  91.7% { translate: 816.9px 0; }
+  94.4% { translate: 844.6px 0; }
+  97.2% { translate: 870.2px 0; }
+  100% { translate: 894px 0; }
+}
+
+@keyframes spin-phone {
+  0% { rotate: 0.0deg; }
+  2.8% { rotate: 89.9deg; }
+  5.6% { rotate: 173.6deg; }
+  8.3% { rotate: 250.2deg; }
+  11.1% { rotate: 315.8deg; }
+  13.9% { rotate: 374.3deg; }
+  16.7% { rotate: 426.5deg; }
+  19.4% { rotate: 480.1deg; }
+  22.2% { rotate: 537.3deg; }
+  25% { rotate: 604.1deg; }
+  27.8% { rotate: 680.7deg; }
+  30.6% { rotate: 764.5deg; }
+  33.3% { rotate: 854.4deg; }
+  36.1% { rotate: 943.0deg; }
+  38.9% { rotate: 1028.0deg; }
+  41.7% { rotate: 1103.3deg; }
+  44.4% { rotate: 1170.2deg; }
+  47.2% { rotate: 1227.3deg; }
+  50% { rotate: 1280.9deg; }
+  52.8% { rotate: 1335.7deg; }
+  55.6% { rotate: 1404.7deg; }
+  58.3% { rotate: 1498.3deg; }
+  61.1% { rotate: 1611.8deg; }
+  63.9% { rotate: 1736.3deg; }
+  66.7% { rotate: 1863.6deg; }
+  69.4% { rotate: 1993.0deg; }
+  72.2% { rotate: 2115.4deg; }
+  75% { rotate: 2231.5deg; }
+  77.8% { rotate: 2337.8deg; }
+  80.6% { rotate: 2433.7deg; }
+  83.3% { rotate: 2526.8deg; }
+  86.1% { rotate: 2617.8deg; }
+  88.9% { rotate: 2715.7deg; }
+  91.7% { rotate: 2820.0deg; }
+  94.4% { rotate: 2931.8deg; }
+  97.2% { rotate: 3035.0deg; }
+  100% { rotate: 3131.1deg; }
+}
+
+@keyframes belt-desktop {
+  0% { translate: 153.4px 0; }
+  2.8% { translate: 211.2px 0; }
+  5.6% { translate: 266.1px 0; }
+  8.3% { translate: 318.4px 0; }
+  11.1% { translate: 366.6px 0; }
+  13.9% { translate: 410.6px 0; }
+  16.7% { translate: 453.4px 0; }
+  19.4% { translate: 496.1px 0; }
+  22.2% { translate: 540.2px 0; }
+  25% { translate: 588.4px 0; }
+  27.8% { translate: 640.7px 0; }
+  30.6% { translate: 695.6px 0; }
+  33.3% { translate: 753.4px 0; }
+  36.1% { translate: 811.1px 0; }
+  38.9% { translate: 866.1px 0; }
+  41.7% { translate: 918.4px 0; }
+  44.4% { translate: 966.6px 0; }
+  47.2% { translate: 1010.6px 0; }
+  50% { translate: 1053.4px 0; }
+  52.8% { translate: 1096.2px 0; }
+  55.6% { translate: 1140.2px 0; }
+  58.3% { translate: 1188.4px 0; }
+  61.1% { translate: 1240.7px 0; }
+  63.9% { translate: 1295.7px 0; }
+  66.7% { translate: 1353.4px 0; }
+  69.4% { translate: 1411.2px 0; }
+  72.2% { translate: 1466.1px 0; }
+  75% { translate: 1518.4px 0; }
+  77.8% { translate: 1566.6px 0; }
+  80.6% { translate: 1610.7px 0; }
+  83.3% { translate: 1653.4px 0; }
+  86.1% { translate: 1696.2px 0; }
+  88.9% { translate: 1740.2px 0; }
+  91.7% { translate: 1788.4px 0; }
+  94.4% { translate: 1840.7px 0; }
+  97.2% { translate: 1895.7px 0; }
+  100% { translate: 1953.4px 0; }
+}
+
+@keyframes spin-desktop {
+  0% { rotate: 0.0deg; }
+  2.8% { rotate: 179.2deg; }
+  5.6% { rotate: 349.9deg; }
+  8.3% { rotate: 512.1deg; }
+  11.1% { rotate: 661.9deg; }
+  13.9% { rotate: 798.4deg; }
+  16.7% { rotate: 931.1deg; }
+  19.4% { rotate: 1063.8deg; }
+  22.2% { rotate: 1200.4deg; }
+  25% { rotate: 1350.1deg; }
+  27.8% { rotate: 1512.3deg; }
+  30.6% { rotate: 1683.0deg; }
+  33.3% { rotate: 1862.3deg; }
+  36.1% { rotate: 2041.5deg; }
+  38.9% { rotate: 2212.2deg; }
+  41.7% { rotate: 2374.4deg; }
+  44.4% { rotate: 2524.1deg; }
+  47.2% { rotate: 2660.7deg; }
+  50% { rotate: 2793.4deg; }
+  52.8% { rotate: 2926.1deg; }
+  55.6% { rotate: 3062.7deg; }
+  58.3% { rotate: 3212.4deg; }
+  61.1% { rotate: 3374.6deg; }
+  63.9% { rotate: 3545.3deg; }
+  66.7% { rotate: 3724.5deg; }
+  69.4% { rotate: 3903.8deg; }
+  72.2% { rotate: 4074.5deg; }
+  75% { rotate: 4236.7deg; }
+  77.8% { rotate: 4386.4deg; }
+  80.6% { rotate: 4523.0deg; }
+  83.3% { rotate: 4655.7deg; }
+  86.1% { rotate: 4788.4deg; }
+  88.9% { rotate: 4925.0deg; }
+  91.7% { rotate: 5074.7deg; }
+  94.4% { rotate: 5236.9deg; }
+  97.2% { rotate: 5407.6deg; }
+  100% { rotate: 5586.8deg; }
+}
+
+/* `--from` is the moment of the round the ride starts at. */
+.belt {
+  animation: belt-phone 16.4s linear calc(var(--from) * -1s) infinite;
+}
+
+.spin {
+  animation: spin-phone 16.4s linear calc(var(--from) * -1s) infinite;
+}
+
+[data-device='desktop'] .belt {
+  animation: belt-desktop 30s linear calc(var(--from) * -1s) infinite;
+}
+
+[data-device='desktop'] .spin {
+  animation: spin-desktop 30s linear calc(var(--from) * -1s) infinite;
+}
