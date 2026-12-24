@@ -181,6 +181,7 @@ export function ConsentRowDecisionButtons({
 export function ConsentPendingRequestRow({
   entry,
   summary,
+  moment = null,
   selected,
   onOpen,
   decision,
@@ -189,6 +190,8 @@ export function ConsentPendingRequestRow({
   entry: ConsentCenterEntry;
   /** "Food preferences", "Food preferences and 2 more", "Still arriving". */
   summary: string;
+  /** "Today, 1:51 PM", under the summary. */
+  moment?: string | null;
   selected: boolean;
   /** Opens the sheet. Absent only when there is nothing to open yet. */
   onOpen?: () => void;
@@ -214,13 +217,23 @@ export function ConsentPendingRequestRow({
       leading={<ConsentCounterpartAvatar entry={entry} />}
       title={counterpart}
       description={
-        <span className="line-clamp-2">
-          <span>{summary}</span>
-          {subtitle ? (
-            <>
-              <span aria-hidden="true"> · </span>
-              <span>{subtitle}</span>
-            </>
+        <span className="flex flex-col gap-0.5">
+          <span className="line-clamp-2">
+            <span>{summary}</span>
+            {subtitle ? (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span>{subtitle}</span>
+              </>
+            ) : null}
+          </span>
+          {moment ? (
+            <span
+              data-testid="consent-row-moment"
+              className="text-[11.5px] leading-[16px] tabular-nums text-[color:var(--app-secondary-label)]"
+            >
+              {moment}
+            </span>
           ) : null}
         </span>
       }
