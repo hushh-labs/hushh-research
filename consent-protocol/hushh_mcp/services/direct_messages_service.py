@@ -1880,7 +1880,23 @@ class DirectMessagesService:
                     require_sender=True,
                     deleted_error_message="A deleted message cannot be edited.",
                 )
-                _, attachment = _opened_message_content(self._cipher.open(current))
+                previous_content, attachment = _opened_message_content(self._cipher.open(current))
+                read_only_prefixes = self._OPAQUE_SHARE_PREFIXES + ("[wallet-access:",)
+                read_only_document = (
+                    attachment
+                    and attachment.get("kind") == "document"
+                    and not str(attachment.get("mimeType") or "").startswith("audio/")
+                )
+                if (
+                    read_only_document
+                    or previous_content.strip().lower().startswith(read_only_prefixes)
+                    or normalized_content.lower().startswith(read_only_prefixes)
+                ):
+                    raise DirectMessagesError(
+                        "DIRECT_MESSAGE_EDIT_UNSUPPORTED",
+                        "Documents and shared request cards cannot be edited in Messages.",
+                        status_code=409,
+                    )
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
                     conversation_id=conversation_key,
