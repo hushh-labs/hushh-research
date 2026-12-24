@@ -184,6 +184,7 @@ it("explains unavailable voice before tap, live-updates when readiness resolves,
 it("explains why the paused mic cannot start voice on touch devices while chat recovery is pending", async () => {
   let resolveRecovery!: (value: null) => void;
   let recoveryPromise = new Promise<null>((resolve) => { resolveRecovery = resolve; });
+  vi.spyOn(driveRecovery, "hasPendingDriveChatRecovery").mockReturnValue(true);
   vi.spyOn(driveRecovery, "takeDriveChatRecovery").mockImplementation(() => recoveryPromise);
   vi.spyOn(readiness, "useOneVoiceLiveEnabled").mockReturnValue(true);
   vi.spyOn(readiness, "useOneVoiceReadiness").mockReturnValue({
