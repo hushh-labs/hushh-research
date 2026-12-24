@@ -36,15 +36,11 @@ import {
   isReportedAccountDeletionFailure,
   isLostVaultPrecommitError,
 } from "./delete-account-outcomes";
-import {
-  ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE,
-  AccountErasureBanksNotDisconnectedError,
-  revokeVaultBanksBeforeErasure,
-} from "./delete-account-bank-preflight";
+import { revokeVaultBanksBeforeErasure } from "./delete-account-bank-preflight";
 export {
-  ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE,
-  AccountErasureBanksNotDisconnectedError,
+  BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS,
   revokeVaultBanksBeforeErasure,
+  type BankRevocationBeforeErasureResult,
 } from "./delete-account-bank-preflight";
 
 export {
@@ -142,7 +138,6 @@ export function isHandledAccountDeletionOutcome(error: unknown): boolean {
     error instanceof AccountDeletionPendingError ||
     error instanceof AccountDeletionInProgressError ||
     error instanceof AccountDeletionNotCompletedError ||
-    error instanceof AccountErasureBanksNotDisconnectedError ||
     isRecoverableAccountDeletionPrecondition(error)
   );
 }
@@ -157,9 +152,6 @@ export function accountDeletionErrorMessage(error: unknown): string {
   }
   if (isRecoverableAccountDeletionPrecondition(error)) {
     return ACCOUNT_DELETION_EXTERNAL_RESOURCES_REQUIRE_DEPROVISIONING_MESSAGE;
-  }
-  if (error instanceof AccountErasureBanksNotDisconnectedError) {
-    return ACCOUNT_ERASURE_BANKS_NOT_DISCONNECTED_MESSAGE;
   }
   return "Failed to delete account. Please try again.";
 }
@@ -303,7 +295,7 @@ export async function executeVerifiedAccountDeletion(params: {
   userId: string;
   vaultOwnerToken: string;
   sessionUser: AccountDeletionSessionUser;
-  /** When the vault is open, its bank connections are revoked at Plaid first. */
+  /** When the vault is open, bank connections are revoked at Plaid on a best-effort basis first. */
   vaultKey?: string | null;
   owner?: AccountDeletionOwner;
   isCurrent?: () => boolean;

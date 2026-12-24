@@ -21,6 +21,7 @@ from hushh_mcp.operons.pod_workspace import (
     WorkerExecutionOverrideInput,
     WorkerJobSpecInput,
     WorkerJobSpecInvalid,
+    WorkspaceResourceGuard,
     render_azure_container_app_job_spec,
     render_azure_container_app_job_start_body,
     render_gcp_cloud_run_job_overrides,
@@ -34,6 +35,7 @@ from hushh_mcp.services.azure_container_app_jobs import (
 )
 from hushh_mcp.services.gcp_run_client import GcpRunClient
 from hushh_mcp.services.pod_commit_log import ABSENT, LocalObjectStore
+from hushh_mcp.services.pod_resource_snapshot import ResourceSnapshot
 from hushh_mcp.services.pod_workspace import (
     LocalSubprefixWorkerDispatcher,
     WorkspaceCheckpointLibrary,
@@ -404,12 +406,27 @@ async def test_ephemeral_worker_dispatch_reconciles_checkpoints_fences_forget_an
             "bearerToken": "ephemeral-subprefix-bearer",
         }
 
+    idle_host: ResourceSnapshot = {
+        "status": "partial",
+        "observedAtMs": 0,
+        "memory": {
+            "currentBytes": 0,
+            "peakBytes": None,
+            "limitBytes": None,
+            "unlimited": None,
+            "events": {},
+        },
+        "cpu": {},
+        "sharedMemory": None,
+    }
     dispatcher = LocalSubprefixWorkerDispatcher(
         simulated_job_mode="cloud_run_jobs_v2",
         scratch_parent=tmp_path / "worker_scratch",
         subprefix_store_factory=lambda env: _SubprefixLocalStoreView(
             backing_store, f"workspaces/v1/{env['HUSSH_WS_ID']}"
         ),
+        # Fixed readings: a CI container's own memory use must not refuse these commands.
+        guard=WorkspaceResourceGuard(snapshot_fn=lambda: idle_host),
     )
     runtime = WorkspaceCliRuntime(
         checkpoints,

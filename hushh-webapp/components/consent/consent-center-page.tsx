@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   useSyncExternalStore,
   useTransition,
 } from "react";
@@ -86,6 +87,7 @@ import {
 } from "@/lib/consent";
 
 import { HandshakeTimeline } from "@/components/consent/handshake-timeline";
+import { ConsentHistoryClearDialog } from "@/components/consent/consent-history-clear-dialog";
 import {
   buildConsentTrailEventItems,
   consentHistoryBadgeClassName,
@@ -2093,6 +2095,7 @@ function ConsentSurfaceListSection({
   onStopEntry,
   onStopEntries,
   isEntryStopBusy,
+  footer,
 }: {
   loading: boolean;
   emptyMessage: string;
@@ -2108,6 +2111,7 @@ function ConsentSurfaceListSection({
   onStopEntry?: (entry: ConsentCenterEntry) => void;
   onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
+  footer?: ReactNode;
   pagination: {
     page: number;
     limit: number;
@@ -2233,6 +2237,7 @@ function ConsentSurfaceListSection({
                 />
               );
             })}
+        {footer}
       </div>
       {pagination ? (
         // Pagination rides above the Talk to One bar and the navigation while
@@ -2283,6 +2288,7 @@ export function ConsentCenterPage() {
     : undefined;
   const consentScopeKey = apiActor === "ria" ? "ria" : "one";
   const mode: ConsentManagerMode = "consents";
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
   const tab = resolveConsentTab(searchParams);
   // SwipeViews keeps every pane mounted, so each tab's resource must load only
   // once it has actually been visited (never eagerly on mount) - otherwise a
@@ -3960,6 +3966,10 @@ export function ConsentCenterPage() {
       query: deferredQuery,
       sentDocumentRequests: surface === "requests" && sentDocumentRequests,
     });
+  // Clearing covers the owner's own history, never the adviser view, and a
+  // search shows only part of it.
+  const canClearHistory =
+    !riaOutgoingCompatibilityRoute && !searchValue.trim() && !deferredQuery && previousItems.length > 0;
   const consentOverview =
     summaryData && !deferredQuery
       ? consentOverviewCopy({
@@ -4104,6 +4114,7 @@ export function ConsentCenterPage() {
     if (nativePagination.page > 1) actionRow("previous", "Previous page", nativePagination.onPrevious);
     if (nativePagination.hasMore) actionRow("next", "Next page", nativePagination.onNext);
   }
+  if (tab === "history" && canClearHistory) actionRow("clear-history", "Clear history", () => setClearHistoryOpen(true));
   const connectionsPageData = tab === "connections" ? centerResource.data?.activeConnections : null;
   if (connectionsPageData && (connectionsPageData.page > 1 || connectionsPageData.hasMore || connectionsPageData.totalCount > CONSENT_CENTER_PAGE_SIZE)) {
     nativeRows.push({ id: nativeHandles("page-status"), label: `Page ${connectionsPageData.page} of ${Math.max(1, Math.ceil(connectionsPageData.totalCount / CONSENT_CENTER_PAGE_SIZE))}`, enabled: false, readOnly: true });
@@ -4121,7 +4132,7 @@ export function ConsentCenterPage() {
     !(tab === "connections" && centerResource.data && centerResource.data.activeConnections == null) &&
     searchValue.length <= 256 && nativeRows.length <= 200 && nativeRows.every(row => row.label.length > 0 && row.label.length <= 4096 && (!row.detail || row.detail.length <= 4096) && (!row.trailing || row.trailing.length <= 32));
   const nativeActive = customNativePresentationEnabled() && nativeCurrent() && nativeSupported && !nativeChild &&
-    !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open;
+    !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open && !clearHistoryOpen;
   const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Access", enabled: nativeActive, backEnabled: false,
     sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Access", options: tabOptions },
     search: { id: searchId, label: searchPlaceholder, query: searchValue, live: true } };
@@ -4416,6 +4427,19 @@ export function ConsentCenterPage() {
                         setParam({ requestId: consentSelectionId(entry) })
                       }
                       pagination={previousPagination}
+                      footer={canClearHistory ? (
+                        <div className="flex justify-center py-1">
+                          <ActionButton
+                            type="button"
+                            variant="ghost"
+                            size="action"
+                            className="min-h-11 text-[color:var(--app-secondary-label)]"
+                            onClick={() => setClearHistoryOpen(true)}
+                          >
+                            Clear history
+                          </ActionButton>
+                        </div>
+                      ) : null}
                     />
                   </SwipeViews>
                 </div>
@@ -4704,6 +4728,14 @@ export function ConsentCenterPage() {
           onConfirm={() => pendingStopDialog?.onConfirm()}
         />
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
+        <ConsentHistoryClearDialog
+          open={clearHistoryOpen}
+          onOpenChange={setClearHistoryOpen}
+          onCleared={() => {
+            setParam({ page: null });
+            reconcileDocumentRequest();
+          }}
+        />
       </SettingsPresentationProvider>
       </>}
     </AppPageShell>

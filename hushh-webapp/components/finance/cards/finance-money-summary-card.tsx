@@ -12,7 +12,7 @@ import { rankMovers, sinceBought } from "@/lib/finance/portfolio-performance";
 import {
   isLiveQuotableHolding,
   repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
+  usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
 import { openOneMarketHref } from "@/components/finance/cards/one-market-movers";
 import { buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
@@ -119,7 +119,7 @@ export function FinanceMoneySummaryCard({
     };
   }, [isVaultUnlocked, portfolioOverride, userId, vaultKey, vaultOwnerToken]);
 
-  const liveQuotes = usePortfolioLiveQuotes(
+  const { quotes: liveQuotes, isSettling: liveQuotesSettling } = usePortfolioLiveQuotesStatus(
     loadedPortfolio?.holdings,
     Boolean(loadedPortfolio?.holdings?.length),
   );
@@ -141,11 +141,14 @@ export function FinanceMoneySummaryCard({
     const currency = resolvePortfolioCurrency(activePortfolio);
     const gain = sinceBought(model.canonicalModel.positions);
     const statementDate = formatShortStatementDate(activePortfolio.account_info?.statement_period_end);
-    const basisLabel = repriced.hasLivePricing
+    const livePricingSettled = repriced.hasLivePricing && !liveQuotesSettling;
+    const basisLabel = livePricingSettled
       ? "Live prices"
-      : statementDate
-        ? `Statement · ${statementDate}`
-        : "Saved portfolio";
+      : liveQuotesSettling
+        ? "Updating live prices…"
+        : statementDate
+          ? `Statement · ${statementDate}`
+          : "Saved portfolio";
     const oneThing = buildMoneyOneThingToKnow(activePortfolio, currency);
     return {
       totalValue: model.hero.totalValue,
@@ -154,18 +157,29 @@ export function FinanceMoneySummaryCard({
       gainPct: gain?.pct ?? null,
       currency,
       basisLabel,
-      hasLivePricing: repriced.hasLivePricing,
+      hasLivePricing: livePricingSettled,
       oneThing,
     };
-  }, [liveQuotes, loadedPortfolio]);
+  }, [liveQuotes, liveQuotesSettling, loadedPortfolio]);
 
   const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
+  const portfolioHoldingsSignature = useMemo(
+    () =>
+      (loadedPortfolio?.holdings ?? [])
+        .map((h) => String(h.symbol || "").toUpperCase())
+        .sort()
+        .join(","),
+    [loadedPortfolio?.holdings],
+  );
+  useEffect(() => {
+    setQuoteWaitExpired(false);
+  }, [portfolioHoldingsSignature]);
   const summaryHasLivePricing = Boolean(summary?.hasLivePricing);
   const needsLiveQuoteWait =
     portfolioOverride === undefined &&
     Boolean(summary) &&
     hasQuotableHoldings &&
-    !summaryHasLivePricing;
+    (liveQuotesSettling || !summaryHasLivePricing);
 
   useEffect(() => {
     if (!needsLiveQuoteWait || quoteWaitExpired) return;
