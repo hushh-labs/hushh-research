@@ -825,9 +825,13 @@ function NearbyReview({
           livePresence.status === "active" &&
           (!livePresence.expiresAt || Date.parse(livePresence.expiresAt) > Date.now())
         ) {
-          setCheckedInName(livePresence.placeLabel?.trim() || "Nearby venue");
+          const activeLabel = livePresence.placeLabel?.trim() || "Nearby venue";
+          setCheckedInName(activeLabel);
           setExistingExpiresAt(livePresence.expiresAt ?? null);
           setDiscovering(false);
+          if (reloadSeq > 0) {
+            onConversationTextRef.current?.(`You’re already checked in at ${activeLabel}.`);
+          }
           return;
         }
 
@@ -916,18 +920,30 @@ function NearbyReview({
             : `Check-ins use real places within 500 m of your current location${areaLabel ? ` (${areaLabel})` : ""}. Choose a nearby place below to check in.`;
           setPlaceContextNotice(notice);
           onConversationTextRef.current?.(notice);
+        } else if (reloadSeq > 0) {
+          if (topPlaces.length > 0) {
+            const firstLabel = topPlaces[0]!.name || topPlaces[0]!.text;
+            onConversationTextRef.current?.(
+              `Found ${topPlaces.length} nearby ${topPlaces.length === 1 ? "place" : "places"} starting with ${firstLabel}. Reply "yes" or tap Check in here to confirm.`,
+            );
+          } else {
+            onConversationTextRef.current?.(
+              "No nearby places matched your current location. You can try again or open Check-in.",
+            );
+          }
         }
       } catch (caught) {
         if (!active) return;
         const issue = chatLocationPermissionIssue(caught);
         setPermissionIssue(issue);
-        setError(
+        const message =
           issue === "denied"
             ? "Location permission was denied."
             : caught instanceof Error
               ? caught.message
-              : "Couldn’t load nearby venues right now.",
-        );
+              : "Couldn’t load nearby venues right now.";
+        setError(message);
+        onConversationTextRef.current?.(message);
       } finally {
         if (active) setDiscovering(false);
       }
@@ -982,7 +998,10 @@ function NearbyReview({
         onConversationTextRef.current?.(summary);
       } catch (caught) {
         if (!mountedRef.current) return;
-        setError(caught instanceof Error ? caught.message : "Couldn’t complete nearby check-in.");
+        const message =
+          caught instanceof Error ? caught.message : "Couldn’t complete nearby check-in.";
+        setError(message);
+        onConversationTextRef.current?.(message);
       } finally {
         if (mountedRef.current) setSubmitting(false);
       }
@@ -1008,7 +1027,10 @@ function NearbyReview({
       onConversationTextRef.current?.("Check-in ended. Nobody can see it now.");
     } catch (caught) {
       if (!mountedRef.current) return;
-      setError(caught instanceof Error ? caught.message : "Couldn’t end your check-in right now.");
+      const message =
+        caught instanceof Error ? caught.message : "Couldn’t end your check-in right now.";
+      setError(message);
+      onConversationTextRef.current?.(message);
     } finally {
       if (mountedRef.current) setEnding(false);
     }
@@ -1045,6 +1067,9 @@ function NearbyReview({
           return { handled: true, immediateReplyText: "Closed check-in." };
         }
         if (decision === "confirm" || /^(?:retry|try again)$/.test(cleaned)) {
+          if (discovering) {
+            return { handled: true, immediateReplyText: "Still finding nearby places…" };
+          }
           setReloadSeq((seq) => seq + 1);
           return true;
         }
@@ -1145,6 +1170,7 @@ function NearbyReview({
   }, [
     checkedInName,
     checkedOut,
+    discovering,
     endActiveCheckIn,
     ending,
     nearbyAvailable,
