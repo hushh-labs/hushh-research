@@ -9852,8 +9852,8 @@ svg[data-canonical-icon="true"] {
 
 @media (max-width: 600px) {
   .toaster[data-x-position="center"] {
-    left: 1rem !important;
-    right: 1rem !important;
+    left: var(--mobile-offset-left) !important;
+    right: var(--mobile-offset-right) !important;
     width: auto !important;
     transform: none !important;
   }
@@ -14762,11 +14762,16 @@ input[type="password"]::-ms-clear,
   right: 0;
 }
 
-/* Report 3 Fix 6 (I2) & Fix 12 (F26):
- * 1) Move Sonner toast close cross out of its unlayered top-left overhang to
- *    a standardized top-right 40px tap target inside the toast frame.
- * 2) Keep the toast layer above dialogs/sheets so save errors never vanish behind
- *    a modal backdrop. */
+/* Headerless routes keep the device inset. On a shell route, the top bar
+ * and its extension own the space above the first notice. */
+html:has([data-app-top-bar]) .toaster {
+  --notice-top: max(
+    var(--top-inset, 0px),
+    var(--top-shell-mask-solid-height, var(--top-shell-reserved-height))
+  );
+}
+
+/* Save errors must stay visible above sheets and dialogs. */
 [data-sonner-toaster] {
   z-index: 9500 !important;
 }
@@ -14774,17 +14779,24 @@ input[type="password"]::-ms-clear,
 .toaster [data-sonner-toast][data-styled="true"] {
   --sonner-toast-outer-radius: 20px;
   --sonner-toast-close-inset: 6px;
+  --sonner-control-radius: max(6px, calc(var(--sonner-toast-outer-radius) - var(--sonner-toast-close-inset)));
+  --toast-icon-margin-start: 0px;
+  --toast-icon-margin-end: 0px;
+  --toast-svg-margin-start: 0px;
+  --toast-svg-margin-end: 0px;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.06);
   display: flex !important;
   align-items: center !important;
   gap: 8px !important;
   border-width: 1px;
   border-radius: var(--sonner-toast-outer-radius) !important;
-  padding-block: 5px !important;
-  padding-inline: 13px 5px !important;
+  padding-block: calc(var(--sonner-toast-close-inset) - 1px) !important;
+  padding-inline: 13px calc(var(--sonner-toast-close-inset) - 1px) !important;
 }
 
 .toaster [data-sonner-toast][data-styled="true"]:not(:has(> [data-close-button])) {
   padding-inline-end: 13px !important;
+  min-height: 56px;
 }
 
 .toaster [data-sonner-toast][data-styled="true"] > [data-content] {
@@ -14808,15 +14820,32 @@ input[type="password"]::-ms-clear,
   min-block-size: 44px !important;
   display: grid !important;
   place-items: center !important;
-  border-radius: max(6px, calc(var(--sonner-toast-outer-radius) - var(--sonner-toast-close-inset))) !important;
+  border-radius: var(--sonner-control-radius) !important;
   border: 0 !important;
-  background: transparent !important;
-  color: inherit;
+  color: var(--normal-text);
+  background: color-mix(in srgb, currentColor 6%, transparent) !important;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent) !important;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-close-button]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+  box-shadow: none;
 }
 
 .toaster [data-sonner-toast][data-styled="true"] > [data-close-button] svg {
   width: 16px;
   height: 16px;
+  stroke-width: 2.5;
+}
+
+.toaster [data-sonner-toast][data-styled="true"] > [data-button] {
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--sonner-control-radius);
 }
 
 /* Agent start edge on the One identity pill. A warm trail circles the border
