@@ -8,6 +8,7 @@ import { GoalsWorkspace } from "@/components/goals/goals-workspace";
 import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { readActionCards } from "@/lib/agent/chat-action-cards";
+import { isChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { updateVoicePreferences } from "@/lib/agent/voice-preferences";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   loadWorkspace: vi.fn(),
   create: vi.fn(),
   findByDraft: vi.fn(),
+  findSavedDraft: vi.fn(),
   savePlan: vi.fn(),
   setStatus: vi.fn(),
   setTaskStatus: vi.fn(),
@@ -360,6 +362,20 @@ describe("Goals workspace", () => {
     expect(mocks.savePlan).not.toHaveBeenCalled();
   });
 
+  it("never offers Save again for an answered draft when the goals cannot be read", async () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const proposal = { title: "Read more", outcome: "One book a month", steps: ["Pick a book"] };
+    const draft = (answered: boolean) => <ChatGoalPlanCard draftId={DRAFT_ID} key={String(answered)} conversational restored
+      answered={answered} proposal={proposal} credentials={credentials} />;
+    mocks.findSavedDraft.mockRejectedValue(new Error("offline"));
+    const view = render(draft(true));
+    expect(await screen.findByRole("region", { name: "Earlier goal draft" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    // A draft nobody answered stays usable.
+    view.rerender(draft(false));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled());
+  });
+
   describe("a task the owner asked to finish in their own words", () => {
     const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
     const open = { ...task, status: "pending" as const, revision: 3, completedAt: null };
@@ -398,6 +414,21 @@ describe("Goals workspace", () => {
       render(card(live(task.title), "card-1"));
       expect(await screen.findByRole("button", { name: "Mark task complete" })).toBeVisible();
       expect(mocks.setTaskStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("is answered only when the save went through, and tries once", async () => {
+      mocks.setTaskStatus.mockResolvedValue({ success: false });
+      const view = render(card(live(task.title), "card-5"));
+      expect(await screen.findByText(/couldn’t be confirmed/)).toBeVisible();
+      expect(isChatCardAnswered(mocks.owner, "card-5")).toBe(false);
+      view.rerender(card(live(task.title), "card-5"));
+      expect(mocks.setTaskStatus).toHaveBeenCalledOnce();
+      view.unmount();
+
+      mocks.setTaskStatus.mockResolvedValue({ success: true });
+      render(card(live(task.title), "card-6"));
+      expect(await screen.findByText("Task marked complete.")).toBeVisible();
+      expect(isChatCardAnswered(mocks.owner, "card-6")).toBe(true);
     });
 
     it("still asks when two tasks match, nothing is named, or the server did not clear it", async () => {

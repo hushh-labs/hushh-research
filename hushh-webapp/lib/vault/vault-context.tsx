@@ -933,7 +933,14 @@ export function VaultProvider({ children }: VaultProviderProps) {
       // A same-owner, same-key re-unlock (Kai's token refresh) renews the session rather than starting one.
       const renewsSession = storedVaultKeyRef.current === key && vaultUserIdRef.current === unlockingUserId;
       sessionEpochRef.current += 1;
-      advanceVaultSessionEpoch({ renewal: renewsSession });
+      const endTurnRenewal = renewsSession ? beginVaultTokenRenewalForActiveTurn(unlockingUserId, priorVaultEpoch) : null;
+      try {
+        advanceVaultSessionEpoch({ renewal: renewsSession });
+        // Carry a live chat reply forward, exactly as a token renewal does.
+        if (renewsSession) renewActiveAgentTurnSession({ userId: unlockingUserId, previousEpoch: priorVaultEpoch });
+      } finally {
+        endTurnRenewal?.();
+      }
       const epoch = sessionEpochRef.current;
       if (renewsSession) {
         // Keep the live activity journal and memory.md sync attached, exactly as a token renewal does.

@@ -123,7 +123,7 @@ import {
   withoutActionCard,
   type ChatActionCard,
 } from "@/lib/agent/chat-action-cards";
-import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
+import { isChatCardAnswered, markChatCardAnswered, onChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import {
   coreFileReplacement,
@@ -280,6 +280,7 @@ import {
   buildReplyExcerpt,
   deleteAgentChatMessage,
   formatReplyDraftText,
+  saveChatCardAnswered,
 } from "@/lib/services/agent-chat-message-actions";
 import {
   hasPrivateConnectorCustody,
@@ -3100,10 +3101,26 @@ export function AgentChatWorkspace({
     connectStatusesRef.current = NO_CONNECT_STATUSES;
     setConnectStatuses(NO_CONNECT_STATUSES);
   }, []);
-  // A lock or an owner change starts a new chat session below. A new vault key alone does not.
+  // A lock or an owner change starts a new chat session below. A new vault key alone does not,
+  // so the messages still on screen give up their live card too, or it would be offered again.
+  const cardVaultKeyRef = useRef(vaultKey);
   useEffect(() => {
     dropPendingAppAction();
-  }, [unlockSession, dropPendingAppAction]);
+    const previousKey = cardVaultKeyRef.current;
+    cardVaultKeyRef.current = vaultKey;
+    if (!previousKey || !vaultKey || previousKey === vaultKey) return;
+    const retire = (current: AgentMessage[]) => current.map((message) => {
+      const card = actionCardOf(message, "app");
+      return card ? { ...message, actionCards: putActionCard(message.actionCards, { id: card.id, kind: "unavailable", of: "app" }) } : message;
+    });
+    messagesRef.current = retire(messagesRef.current);
+    setMessages(retire);
+  }, [unlockSession, vaultKey, dropPendingAppAction]);
+  // Every answered card is saved with its encrypted chat, so no device brings it back.
+  useEffect(() => onChatCardAnswered((ownerId, cardId) => {
+    const conversation = conversationIdRef.current;
+    if (conversation && workspaceOwnerIdRef.current === ownerId) void saveChatCardAnswered(conversation, cardId);
+  }), []);
   // Directive ids of review cards whose Allow once / Cancel can be pressed now.
   const actionableMcpReviewsRef = useRef(new Set<string>());
   // Reviews whose Allow once / Cancel was pressed and whose resume has not settled.
@@ -5069,7 +5086,9 @@ export function AgentChatWorkspace({
     clearMediaAttachments();
     setIsLoadingHistory(false);
     setWalletWidgets([]);
-    setPendingAppAction(null);
+    dropPendingAppAction();
+    emailDraftCardIdRef.current = null;
+    setOpenedGoal(null);
     setAppActionBusy(false);
     setPendingSpecialistDirective(null);
     setEmailDraftOpen(false);
@@ -5095,6 +5114,7 @@ export function AgentChatWorkspace({
     setEditingQueuedPromptText("");
     setWelcomePromptSetIndex((current) => getWelcomePromptSetIndex(current));
   }, [
+    dropPendingAppAction,
     applicationOwnerId,
     isCanonicalChatRoute,
     isVaultUnlocked,
@@ -7398,8 +7418,9 @@ export function AgentChatWorkspace({
       void restorePendingMcpReviews(nextConversationId, token, isCurrent).catch(() => undefined);
       // An app card belongs to the chat that offered it. Coming back restores it there.
       if (previousConversationId !== null && previousConversationId !== nextConversationId) {
-        pendingAppActionRef.current = null;
-        setPendingAppAction(null);
+        dropPendingAppAction();
+        emailDraftCardIdRef.current = null;
+        setOpenedGoal(null);
       }
       // Same-chat recovery must not erase local delivery receipts or proposals.
       if (preservePresentations) return restored;
@@ -7415,6 +7436,7 @@ export function AgentChatWorkspace({
       return restored;
     },
     [
+      dropPendingAppAction,
       clearTranscriptProgrammaticScroll,
       restoreHistoryConversation,
       restorePendingMcpReviews,
@@ -9070,9 +9092,10 @@ export function AgentChatWorkspace({
   const confirmAppActionCard = async (pending: NonNullable<typeof pendingAppAction>): Promise<string> => {
     if (appActionBusyRef.current) return "Still finishing that action.";
     setAppActionBusy(true);
-    markChatCardAnswered(applicationOwnerId, pending.event.directiveId);
     try {
       const result = await pending.execute();
+      // Only a finished action is answered. Anything else can still be asked for again.
+      if (result.status === "succeeded" || result.status === "started") settleAppCard(pending.event);
       if (result.status === "succeeded" && pending.anchorMessageId) {
         markActionCompleted(message => message.id === pending.anchorMessageId, "app");
       }
@@ -9101,12 +9124,24 @@ export function AgentChatWorkspace({
   const appendCardMessage = (message: AgentMessage) => {
     const append = (current: AgentMessage[]) =>
       current.some((item) => item.id === message.id) ? current : [...current, message];
-    const live = applicationOwnerId ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch) : null;
+    const live = applicationOwnerId ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, snapshotVaultSessionEpoch()) : null;
     if (live && applicationOwnerId && live.conversationId === conversationIdRef.current) {
       applyActiveAgentTurnMessages<AgentMessage>(applicationOwnerId, live.turnToken, append);
     }
     messagesRef.current = append(messagesRef.current);
     setMessages(append);
+  };
+
+  /** The owner is done with this app card. It leaves the chat too, so nothing can put it back. */
+  const settleAppCard = (event: AgentChatToolEvent) => {
+    const id = event.directiveId ?? event.callId;
+    markChatCardAnswered(applicationOwnerId, id);
+    const settle = (current: AgentMessage[]) => current.some((item) => item.actionCards?.some((card) => card.id === id))
+      ? current.map((item) => ({ ...item, actionCards: withoutActionCard(item.actionCards, id) })) : current;
+    const live = applicationOwnerId ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, snapshotVaultSessionEpoch()) : null;
+    if (live && applicationOwnerId) applyActiveAgentTurnMessages<AgentMessage>(applicationOwnerId, live.turnToken, settle);
+    messagesRef.current = settle(messagesRef.current);
+    setMessages(settle);
   };
 
   const connectCardId = (pending: NonNullable<typeof pendingAppAction>): ConnectCardId => ({
@@ -9132,7 +9167,7 @@ export function AgentChatWorkspace({
   };
 
   const closeConnectCard = (pending: NonNullable<typeof pendingAppAction>) => {
-    markChatCardAnswered(applicationOwnerId, pending.event.directiveId);
+    settleAppCard(pending.event);
     if (pendingAppActionRef.current === pending) pendingAppActionRef.current = null;
     setPendingAppAction(current => current === pending ? null : current);
   };
@@ -9384,7 +9419,7 @@ export function AgentChatWorkspace({
 
     const stillHere = (actionId: string, slots: Record<string, unknown>, atMs: number, trustedActivationRequired = false) =>
       workspaceOwnerIdRef.current === ownerId && conversationIdRef.current === conversation &&
-      isVaultSessionEpochCurrent(vaultSessionEpoch) && Date.now() - atMs < TYPED_APPROVAL_WINDOW_MS &&
+      isVaultUnlockGenerationCurrent(vaultUnlock) && Date.now() - atMs < TYPED_APPROVAL_WINDOW_MS &&
       approvalTier(actionId, slots) === "smart_approval" && typedYesAllowed(actionId, {
         trustedActivationRequired, requireTapConfirmation: readVoicePreferences(ownerId).requireTapConfirmation,
       }, slots);
@@ -9415,7 +9450,7 @@ export function AgentChatWorkspace({
           stillHere(actionId, app.event.slots ?? {}, app.stagedAtMs, app.event.trustedActivationRequired === true),
         answer: (approve) => {
           if (!approve.length) {
-            markChatCardAnswered(ownerId, app.event.directiveId);
+            settleAppCard(app.event);
             setPendingAppAction(current => current === app ? null : current);
             void app.cancel?.().catch(() => undefined);
             return;
@@ -9539,7 +9574,7 @@ export function AgentChatWorkspace({
       }
       if (isCancel && cards.length === 1 && appCard) {
         echoTypedReply(text, "app-action-cancel-reply");
-        markChatCardAnswered(applicationOwnerId, appCard.event.directiveId);
+        settleAppCard(appCard.event);
         setPendingAppAction(null);
         void appCard.cancel?.().catch(() => undefined);
         replyInChat("Cancelled.");
@@ -9755,14 +9790,13 @@ export function AgentChatWorkspace({
     let meetingAttachment: AgentTextAttachment | null = null;
     if (options.calendarMeeting) {
       if (!user || !vaultOwnerToken || !hasChatAccess) return;
-      const meetingEpoch = snapshotVaultSessionEpoch();
       const meetingConversation = conversationIdRef.current;
       const meetingOwner = applicationOwnerId;
       const controller = new AbortController();
       meetingContextRead.current = controller;
       pkmAbortControllersRef.current.add(controller);
       const isCurrent = () => !controller.signal.aborted &&
-        isVaultSessionEpochCurrent(meetingEpoch) &&
+        isVaultUnlockGenerationCurrent(vaultUnlock) &&
         workspaceOwnerIdRef.current === meetingOwner &&
         conversationIdRef.current === meetingConversation;
       try {
@@ -9913,7 +9947,7 @@ export function AgentChatWorkspace({
       if (accumulatedThinkingSummary) {
         setAgentThoughtSummary({
           ownerId: userId,
-          vaultEpoch: vaultSessionEpoch,
+          vaultEpoch: snapshotVaultSessionEpoch(),
           conversationId:
             conversationIdRef.current ||
             activeSessionBinding?.conversationId ||
@@ -11248,6 +11282,8 @@ export function AgentChatWorkspace({
         const result = await executeFrontendTool(event).catch(() => null);
         if (!reviewIsCurrent()) return;
         const done = result?.status === "succeeded";
+        // Answered only now. A reply that drops before this point can still offer it again.
+        if (done || result?.status === "started") markChatCardAnswered(userId, event.directiveId);
         const summary = result?.resultSummary ||
           (done || result?.status === "started" ? "Done." : "I couldn’t do that. Try again in a moment.");
         const kind = standingKinds.get(event.callId);
@@ -11277,6 +11313,7 @@ export function AgentChatWorkspace({
         if (result.resultSummary) toast.info(result.resultSummary);
         return;
       }
+      markChatCardAnswered(userId, event.directiveId);
       const chatChange = event.actionId === "chat.switch_conversation" || event.actionId === "chat.start_new";
       const back = chatChange
         ? leftConversationId && leftConversationId !== conversationIdRef.current
@@ -11479,7 +11516,7 @@ export function AgentChatWorkspace({
     // The store checks the original owner and editor even without a mounted view.
     if (isCanonicalChatRoute && !existingConversationId && turnDraftContext &&
         turnOwner?.userId === userId && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
-        isVaultSessionEpochCurrent(vaultSessionEpoch)) {
+        isVaultUnlockGenerationCurrent(vaultUnlock)) {
       useOneConversationSession.getState().assignComposerConversation(userId, turnDraftContext, turnConversationId);
     }
     if (isWorkspaceMountedRef.current) {
@@ -11547,24 +11584,25 @@ export function AgentChatWorkspace({
         : { id, kind: "unavailable", of: "app" };
     };
     const keepLostReview = (message: AgentMessage): AgentMessage => {
-      const [review] = nativeReviews;
+      // An "Always allow" action waits for the reply to finish, so a lost reply never ran it.
+      const review = nativeReviews[0] ??
+        afterReply.find((event) => event.autoRun === true || standingKinds.has(event.callId));
       return review
         ? { ...message, actionCards: putActionCard(message.actionCards, appCardRecord(review, false)) } : message;
     };
     const receiveScheduleProposal = (proposal: FileScheduleProposal | PodScheduleReview, cardId?: string) => {
       if (!mayReceiveCard()) return;
-      if ("instruction" in proposal || "operation" in proposal) {
-        hasPodScheduleReview = true;
-      } else if (!areScheduledTasksAvailable()) return;
+      if (!("instruction" in proposal || "operation" in proposal) && !areScheduledTasksAvailable()) return;
+      hasPodScheduleReview = true;
       receiveCard({ id: cardId ?? crypto.randomUUID(), kind: "schedule", proposal });
     };
     let turnPrimaryLocationProposalId: string | null = null;
     let turnLocationProposals: NonNullable<AgentMessage["locationChatProposal"]>[] = [];
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
       if (!locationChatReviewEnabled || turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive() ||
-          !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== userId) return;
+          !isVaultUnlockGenerationCurrent(vaultUnlock) || workspaceOwnerIdRef.current !== userId) return;
       const sameChat = () => locationChatScreenActive.current && isWorkspaceMountedRef.current &&
-        chatSessionRef.current.isCurrent(chatEpoch) && isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+        chatSessionRef.current.isCurrent(chatEpoch) && isVaultUnlockGenerationCurrent(vaultUnlock) &&
         workspaceOwnerIdRef.current === userId && conversationIdRef.current === turnConversationId &&
         !streamAbortController.signal.aborted && !turnStopped;
       const current = () => sameChat() && document.visibilityState !== "hidden";
@@ -11656,7 +11694,7 @@ export function AgentChatWorkspace({
     ) => {
       if (settledTurnCacheAndNotice) return;
       settledTurnCacheAndNotice = true;
-      const session = peekActiveAgentTurnSession<AgentMessage>(userId, nameEpoch);
+      const session = peekActiveAgentTurnSession<AgentMessage>(userId, snapshotVaultSessionEpoch());
       if (session && session.turnToken === turnToken && finalConversationId) {
         upsertAgentChatHistoryConversation({
           userId,
@@ -11731,13 +11769,13 @@ export function AgentChatWorkspace({
     const preferredNameTurn = !options.calendarMeeting && options.source === "typed" && vaultKey
       ? beginChatPreferredNameTurn({
           isCurrent: () => !streamAbortController.signal.aborted && !turnStopped &&
-            workspaceOwnerIdRef.current === userId && isVaultSessionEpochCurrent(nameEpoch) &&
+            workspaceOwnerIdRef.current === userId && isVaultUnlockGenerationCurrent(vaultUnlock) &&
             vaultKeyRef.current === vaultKey &&
-            isAgentPkmProcessingReady(pkmCaptureReadinessRef.current, token) &&
+            isAgentPkmProcessingReady(pkmCaptureReadinessRef.current, getVaultOwnerToken() ?? "") &&
             latestVisibleTurnIdRef.current === debugTurnId &&
             conversationIdRef.current === nameConversationId,
           save: (name, beforeEffect, mayPublish) => saveChatPreferredName({
-            userId, vaultKey, vaultOwnerToken: token, name, beforeEffect, mayPublish,
+            userId, vaultKey, vaultOwnerToken: getVaultOwnerToken() ?? token, name, beforeEffect, mayPublish,
           }),
         })
       : null;
@@ -11933,7 +11971,7 @@ export function AgentChatWorkspace({
         if (accumulatedThinkingSummary) {
           setAgentThoughtSummary({
             ownerId: userId,
-            vaultEpoch: vaultSessionEpoch,
+            vaultEpoch: snapshotVaultSessionEpoch(),
             conversationId: finalConversationId,
             messageId: assistantMessageId,
             serverMessageId: latestServerMessageId,
@@ -12420,7 +12458,6 @@ export function AgentChatWorkspace({
               if (executedToolCalls.has(toolEvent.callId)) return;
               if (standing) standingKinds.set(toolEvent.callId, standing);
               executedToolCalls.add(toolEvent.callId);
-              markChatCardAnswered(userId, toolEvent.directiveId);
               afterReply.push(toolEvent);
               return;
             }
@@ -12526,8 +12563,8 @@ export function AgentChatWorkspace({
             setActiveToolCalls(current => current.filter(item => item.id !== toolEvent.callId));
             const resultToolName = toolEvent.raw?.toolName;
             if (resultToolName === "propose_chat_task" && conversationId && conversationIdRef.current === conversationId &&
-              applicationOwnerId && workspaceOwnerIdRef.current === applicationOwnerId && isVaultSessionEpochCurrent(vaultSessionEpoch)) {
-              setTaskPanel({chat: conversationId, owner: applicationOwnerId, epoch: vaultSessionEpoch, open: true});
+              applicationOwnerId && workspaceOwnerIdRef.current === applicationOwnerId && isVaultUnlockGenerationCurrent(vaultUnlock)) {
+              setTaskPanel({chat: conversationId, owner: applicationOwnerId, epoch: snapshotVaultSessionEpoch(), open: true});
               void loadConversationList(true);
             }
             if (
@@ -12892,7 +12929,7 @@ export function AgentChatWorkspace({
             if (accumulatedThinkingSummary) {
               setAgentThoughtSummary({
                 ownerId: userId,
-                vaultEpoch: vaultSessionEpoch,
+                vaultEpoch: snapshotVaultSessionEpoch(),
                 conversationId: finalConversationId,
                 messageId: assistantMessageId,
                 serverMessageId: latestServerMessageId,
@@ -13043,8 +13080,11 @@ export function AgentChatWorkspace({
             toast.success("Private goal saved", {
               action: { label: "Undo", onClick: () => {
                 if (!reviewIsCurrent()) return;
+                // The token may have been renewed since the save.
+                const undoToken = getVaultOwnerToken();
+                if (!undoToken) return;
                 void GoalsPkmService.undoChatGoal({
-                  ...saveCredentials, confirmedByUser: true, draftId, isCurrent: reviewIsCurrent,
+                  ...saveCredentials, vaultOwnerToken: undoToken, confirmedByUser: true, draftId, isCurrent: reviewIsCurrent,
                 }).then(() => {
                   if (!reviewIsCurrent()) return;
                   setOpenedGoal(opened => opened?.goalId === saved.id ? null : opened);
@@ -13213,7 +13253,7 @@ export function AgentChatWorkspace({
       await settleLiveTurn(turnQueue, () => isTurnSessionActive());
       // FIFO can start the next operation before React commits the final token.
       // Hand it the completed turn for this exact owner, vault and conversation.
-      const settled = peekActiveAgentTurnSession<AgentMessage>(userId, nameEpoch);
+      const settled = peekActiveAgentTurnSession<AgentMessage>(userId, snapshotVaultSessionEpoch());
       if (settled?.turnToken === turnToken && !settled.isStreaming && reviewIsCurrent()) {
         const existing = messagesRef.current;
         const merged = mergePendingConsentMessages(settled.messages, existing);
@@ -15850,9 +15890,9 @@ export function AgentChatWorkspace({
     message.status !== "streaming" && !redactedAnswerIds.has(message.id);
   const cardMessages = planningCredentials && goalsInChat ? visibleMessages.filter(showsOwnCards) : [];
   const replacedGoalCards = replacedGoalDrafts(cardMessages);
-  const savedGoalsMessage = cardMessages.findLast(message => actionCardOf(message, "saved_goals"));
+  // Only the newest reply can hold a live saved-goals card. A later draft must never wake an old one.
   const activeGoalCard = cardMessages.find(message => message.id === latestVisibleMessage?.id &&
-    (actionCardOf(message, "goal") || message === savedGoalsMessage));
+    (actionCardOf(message, "goal") || actionCardOf(message, "saved_goals")));
   const openedGoalIsCurrent = Boolean(openedGoal && goalsInChat && planningCredentials &&
     openedGoal.ownerId === planningCredentials.userId && openedGoal.unlock === vaultUnlock &&
     cardMessages.some(message => message.id === openedGoal.assistantId));
@@ -15916,7 +15956,7 @@ export function AgentChatWorkspace({
     activeLocationProposal.locationChatProposal.id !== settledLocationReview &&
     !(locationSetupReturn?.outcome === "cancelled" &&
       locationSetupReturn.proposal.id === activeLocationProposal.locationChatProposal.id));
-  const pendingReview = activeGoalDraft && goalEditorOpen ? "goal"
+  const pendingReview = goalEditorOpen ? "goal"
     : scheduleCard && scheduleEditorOpen ? "schedule"
     : pendingMcpReviews.length ? "mcp"
     : emailDraftOpen ? "email"
@@ -18306,10 +18346,11 @@ export function AgentChatWorkspace({
   ): ReactNode =>
     node === null ? null : anchored && host ? createPortal(node, host) : node;
 
-  function recordPlanningOutcome(review: { assistantId: string; ownerId: string; unlock: number }, outcome: ChatPlanningOutcome) {
+  function recordPlanningOutcome(review: { assistantId: string; ownerId: string; unlock: number }, outcome: ChatPlanningOutcome, celebrate = true) {
     if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultUnlockGenerationCurrent(review.unlock)) return;
     // Something was built, or a run finished: the one place a milestone starts.
-    if (oneMilestoneKindForOutcome(outcome)) {
+    // A card that finds its goal already saved after a reload has nothing new to celebrate.
+    if (celebrate && oneMilestoneKindForOutcome(outcome)) {
       emitOneMilestone(`${review.assistantId}:${outcome.kind}:${"goalId" in outcome ? outcome.goalId : "taskId" in outcome ? outcome.taskId : ""}`);
     }
     updateMessage(review.assistantId, message => {
@@ -18391,31 +18432,31 @@ export function AgentChatWorkspace({
   };
 
   /** The owner is done with this card, so it leaves its message here and after a reload. */
-  function finishActionCard(messageId: string, cardId: string, outcome?: ChatPlanningOutcome) {
+  function finishActionCard(messageId: string, cardId: string, outcome?: ChatPlanningOutcome, celebrate = true) {
     if (!applicationOwnerId) return;
     markChatCardAnswered(applicationOwnerId, cardId);
-    if (outcome) recordPlanningOutcome({ assistantId: messageId, ownerId: applicationOwnerId, unlock: vaultUnlock }, outcome);
+    if (outcome) recordPlanningOutcome({ assistantId: messageId, ownerId: applicationOwnerId, unlock: vaultUnlock }, outcome, celebrate);
     updateMessage(messageId, message => ({ ...message, actionCards: withoutActionCard(message.actionCards, cardId) }));
   }
 
-  const renderSavedGoals = (key: string, offer: GoalWorkspaceOffer["workspace"], goalId?: string) =>
+  const renderSavedGoals = (messageId: string, key: string, offer: GoalWorkspaceOffer["workspace"], goalId?: string) =>
     planningCredentials ? <ChatSavedGoalsCard
       key={key}
       cardId={key}
       offer={offer}
       receiptGoalId={goalId}
       credentials={planningCredentials}
-      active={activeGoalDraft && pendingReview === "goal"}
+      active={messageId === latestVisibleMessage?.id && pendingReview === "goal"}
       busy={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
       onEditorOpenChange={setGoalEditorOpen}
     /> : null;
   const renderGoalCards = (message: AgentMessage) => {
     if (!planningCredentials || !goalsInChat || !showsOwnCards(message)) return null;
     if (openedGoalIsCurrent && openedGoal?.assistantId === message.id) {
-      return renderSavedGoals(`opened:${openedGoal.goalId}`, { target: "goal", intent: "view", query: "" }, openedGoal.goalId);
+      return renderSavedGoals(message.id, `opened:${openedGoal.goalId}`, { target: "goal", intent: "view", query: "" }, openedGoal.goalId);
     }
     const saved = actionCardOf(message, "saved_goals");
-    if (saved) return message === savedGoalsMessage ? renderSavedGoals(saved.id, saved.offer) : null;
+    if (saved) return message === activeGoalCard ? renderSavedGoals(message.id, saved.id, saved.offer) : null;
     const card = actionCardOf(message, "goal");
     if (!card) return null;
     const latest = message === activeGoalCard;
@@ -18428,10 +18469,10 @@ export function AgentChatWorkspace({
       hidden={latest && pendingReview !== "goal"}
       earlierTurn={replacedGoalCards.has(card.id)}
       conversational
-      actionsDisabled={suggestionsDisabled}
+      actionsDisabled={suggestionsDisabled || (!latest && pendingReview !== null && pendingReview !== "goal")}
       onAnswer={latest && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
-      onSettled={outcome => finishActionCard(message.id, card.id, outcome)}
-      onEditorOpenChange={latest ? setGoalEditorOpen : undefined}
+      onSettled={(outcome, found) => finishActionCard(message.id, card.id, outcome, !found)}
+      onEditorOpenChange={setGoalEditorOpen}
       credentials={planningCredentials}
     />;
   };
@@ -19959,7 +20000,7 @@ export function AgentChatWorkspace({
                     }}
                     onCancel={() => {
                       const pending = pendingAppAction;
-                      markChatCardAnswered(applicationOwnerId, pending.event.directiveId);
+                      settleAppCard(pending.event);
                       setPendingAppAction(null);
                       if (pending.anchorMessageId) {
                         const cancelText =
