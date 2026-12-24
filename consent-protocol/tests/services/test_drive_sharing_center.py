@@ -1240,7 +1240,7 @@ async def test_clear_history_hides_only_ended_drive_requests(permission_setup, m
         clear("owner")
     migrations = Path(__file__).resolve().parents[2] / "db" / "migrations"
     for _ in range(2):
-        run((migrations / "501_consent_history_cleared_at.sql").read_text())
+        run((migrations / "502_consent_history_cleared_at.sql").read_text())
     assert await seen() == 1
     with pytest.raises(LookupError):
         clear("nobody")

@@ -17,7 +17,7 @@ _STATE_ACTIONS = ("REQUESTED", "CONSENT_", "REVOKED", "CANCELLED", "TIMEOUT")
 
 
 def load_cleared_at(user_id: str) -> datetime | None:
-    # Through to_jsonb so a database without migration 501 reads as "never cleared".
+    # Through to_jsonb so a database without migration 502 reads as "never cleared".
     rows = (
         get_db()
         .execute_raw(
