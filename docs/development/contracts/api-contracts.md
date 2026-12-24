@@ -951,3 +951,23 @@ sealed Calendar review store on the hub and the owner’s encrypted commit log
 on the private agent. They are scoped to the owner, account, provider subject
 and event. Calendar Insights uses the existing Calendar OAuth permissions and
 storage schemas.
+
+## Reporting and blocking in Messages
+
+Use POST on `/api/one/messages/conversations/{conversation_id}/safety` with
+Firebase authentication or `/api/one/circles/{circle}/chat/safety` with
+the vault owner token. Send `messageId` and `action`. Only `report` takes a
+required `reason` from `spam`, `harassment`, `inappropriate` or `other`.
+The server derives the sender from a visible received message. Circle access
+requires the current membership epoch. The caller cannot supply another account.
+
+A report sends the reason and account, thread and message identifiers to
+the configured support mailbox. No message body, key or attachment is sent.
+`reported: true` means provider acceptance with a receipt. A 504 is uncertain.
+Do not replay it automatically. Verify support routing and human triage before rollout.
+
+`blocked: true` requires a stored directed block. Either direction prevents
+new direct messages and excludes the pair from new shared Circle message
+deliveries, including feed and push. History, membership and separate location
+shares stay intact. Pending connection requests use the request rejection
+and reporting flow instead. A public profile alone gives no DM block authority.
