@@ -124,19 +124,8 @@ export function addMailboxes(read: readonly { box: FollowupMailbox; month: Recei
 }
 
 export const signedMoney = ({ currency, minor }: Money) => `${minor < 0 ? "−" : ""}${formatMinor(Math.abs(minor), currency)}`;
-const receipts = (count: number) => `${count.toLocaleString()} ${count === 1 ? "receipt" : "receipts"}`;
-
-/** What the line above the list says: the sum, and how sure it is. */
-export function receiptMonthCopy(month: ReceiptMonthTotal, mailboxes = 1): { total: string; detail: string } {
-  return {
-    total: month.net.length ? month.net.map(signedMoney).join(", ") : "Nothing yet",
-    detail: [
-      month.counted ? `From ${receipts(month.counted)}${mailboxes > 1 ? `, ${mailboxes} mailboxes added together` : ""}.` : "",
-      month.not_counted ? `${month.not_counted.toLocaleString()} unclear, not counted.` : "",
-      month.partial ? "Some receipts weren’t read." : "",
-    ].filter(Boolean).join(" "),
-  };
-}
+/** The sum above the list. See the math says which receipts are in it, and which are unclear. */
+export const monthTotalCopy = ({ net }: ReceiptMonthTotal) => net.map(signedMoney).join(", ") || "Nothing yet";
 
 /** Purchases, less refunds, is the total. One set of lines per currency. */
 export function receiptMath({ net, rows }: ReceiptMonthTotal): { label: string; amount: string; total?: true }[] {

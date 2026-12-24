@@ -7,6 +7,7 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { reminderInstant } from "@/lib/mail/mail-reminder-model";
 import { receiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
+import { receiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
@@ -49,11 +50,12 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
     if (!saved.success) throw new Error("That did not save. Try again.");
   } : undefined), [userId, vaultKey, vaultOwnerToken]);
   const answers = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptAnswerStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
+  const receiptNotes = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptNoteStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
   const boxes = session?.viewAll ? session.lanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
   return (
     <>
       <MailInbox boxes={boxes} connected={session?.readableLanes.map((lane) => boxOf(lane.mailbox))} section={section} onSection={onSection} tasks={session?.mailItems}
-        onSnooze={snooze} answers={answers} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
+        onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
       <MailComposer request={request} boxes={boxes} onClose={() => setRequest(null)} onDrafts={() => setDraftsChanged((count) => count + 1)} />
     </>
   );

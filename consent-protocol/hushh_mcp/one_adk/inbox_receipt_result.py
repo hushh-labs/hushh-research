@@ -87,6 +87,38 @@ def _mailboxes(value, by_currency):
     return names
 
 
+def _recurring(request: dict, value: dict, keys: str) -> dict:
+    """What repeats, as Receipts lists it: normalized amounts, dates and merchant labels only."""
+    _shape(value, keys + " group_by partial still_reading through truncated results")
+    _require(value["status"] == "ok" and value["group_by"] == "recurring")
+    _require(all(type(value[key]) is bool for key in ("partial", "still_reading", "truncated")))
+    _require(value["partial"] >= value["still_reading"])
+    through = _day(value["through"])
+    results = value["results"]
+    limit = request.get("limit", 10)
+    _require(isinstance(results, list) and len(results) <= limit)
+    _require(not value["truncated"] or len(results) == limit)
+    for row in results:
+        _shape(
+            row,
+            "merchant every currency amount last_date next_date previous_amount went_up "
+            "percent_above_usual",
+        )
+        _merchant(row["merchant"])
+        _require(row["every"] in ("weekly", "monthly", "quarterly", "yearly"))
+        amount = _amount(row["amount"], row["currency"])
+        previous = _amount(row["previous_amount"], row["currency"])
+        _require(amount > 0 and previous > 0)
+        _require(type(row["went_up"]) is bool and row["went_up"] == (amount > previous))
+        percent = row["percent_above_usual"]
+        _require(
+            percent is None
+            or (isinstance(percent, str) and re.fullmatch(r"\d{2,9}\.\d", percent) is not None)
+        )
+        _require(_day(row["last_date"]) <= through and row["last_date"] < _day(row["next_date"]))
+    return value
+
+
 def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict:
     """Only bounded, normalized amounts and merchant labels may reach the model."""
     _require(len(json.dumps(value, allow_nan=False).encode()) <= 65536)
@@ -111,6 +143,8 @@ def validate_inbox_receipt_result(name: str, request: dict, value: dict) -> dict
             else value["reason"] == "mail_unavailable"
         )
         return value
+    if name == "receipt_spending" and request.get("group_by") == "recurring":
+        return _recurring(request, value, base)
     _shape(
         value,
         base

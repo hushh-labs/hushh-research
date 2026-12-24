@@ -1,0 +1,110 @@
+import type { Money, MonthReceipt, ReceiptMonthTotal } from "./mail-receipt-month";
+import { type Cadence, detectCadence, isoDate, nextCycle } from "./receipt-cadence";
+import { type PriceRise, evaluatePriceRise } from "./receipt-price-rise";
+
+/**
+ * Payments that keep coming back, found in the receipts themselves by fixed rules: the same shop, at a
+ * regular rhythm, for about the same amount. Nothing is asked of a model. Receipts and One's chat both use this,
+ * so they always name the same ones.
+ */
+export type RecurringPayment = {
+  /** Names it in the owner's saved choices. The same one the earlier Recurring tab used. */
+  key: string;
+  shop: string;
+  every: Cadence;
+  last: Money;
+  /** How much more the newest one was than the one before it. Null when it did not go up. */
+  up: Money | null;
+  /** Set when it is also more than 20% above its usual amount. */
+  rise: PriceRise | null;
+  /** The day the next one is expected, as YYYY-MM-DD. It is a guess from the days so far. */
+  nextOn: string;
+  /** Newest first. */
+  payments: readonly PaidReceipt[];
+};
+export type PaidReceipt = MonthReceipt & { money: Money };
+
+/** How far back repeats are looked for, inside the year the agent reads. Receipts and chat look equally far. */
+export const RECURRING_MONTHS_BACK = -11;
+const DAY = 86_400_000;
+/** A payment this many days late has probably been cancelled, so it is no longer listed. */
+const LATE_DAYS: Record<Cadence, number> = { weekly: 4, monthly: 15, quarterly: 30, yearly: 45 };
+
+/** "Notely, Inc." and "Notely" are one shop. */
+export const shopName = (shop: string) =>
+  shop.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(?:inc|llc|ltd|limited|corp|gmbh|pvt)\b/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
+
+const day = (row: PaidReceipt) => isoDate(new Date(row.received_at));
+const middle = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+/** The rhythm of these payments, oldest first, or null when they are not one repeating payment. */
+function rhythm(rows: readonly PaidReceipt[], strict: boolean): Cadence | null {
+  // Two on one day are two purchases, or two plans. They are looked at by amount instead.
+  if (new Set(rows.map(day)).size !== rows.length) return null;
+  const points = rows.map((row) => ({ at: new Date(row.received_at) }));
+  const every = detectCadence(points);
+  if (!every) return null;
+  if (strict && points.some((_, index) => index > 1 && detectCadence(points.slice(index - 2, index + 1)) !== every)) return null;
+  const amounts = rows.map(({ money }) => money.minor);
+  // A weekly shop is a habit, not a bill, unless it always costs the same.
+  if (every === "weekly") return new Set(amounts).size === 1 ? every : null;
+  // The newest may have jumped. The ones before it have to be alike.
+  const before = amounts.slice(0, -1);
+  const usual = middle(before);
+  return before.every((amount) => amount * 2 >= usual && amount <= usual * 2) ? every : null;
+}
+
+function describe(rows: readonly PaidReceipt[], every: Cadence, key: string, now: Date): RecurringPayment | null {
+  const last = rows.at(-1)!, before = rows.at(-2)!;
+  const on = day(last);
+  const nextOn = nextCycle(on, every, Number(on.slice(8)));
+  if (now.getTime() - new Date(`${nextOn}T00:00:00`).getTime() > LATE_DAYS[every] * DAY) return null;
+  const more = last.money.minor - before.money.minor;
+  const { currency } = last.money;
+  return {
+    key, shop: last.shop || last.sender, every, last: last.money, nextOn,
+    up: more > 0 ? { currency, minor: more } : null,
+    rise: evaluatePriceRise(rows.map((row) => ({ at: new Date(row.received_at), minor: row.money.minor, receiptKey: row.thread_ref, label: row.shop })), currency, now),
+    payments: [...rows].reverse(),
+  };
+}
+
+const urgency = ({ up, rise }: RecurringPayment) => (rise ? 2 : up ? 1 : 0);
+
+/** Every repeating payment in these receipts: what went up most over its usual first, then what is due soonest. */
+export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Date): RecurringPayment[] {
+  const shops = new Map<string, PaidReceipt[]>();
+  for (const row of rows) {
+    const name = shopName(row.shop || row.sender);
+    if (row.not_counted || row.refund || !row.money || row.money.minor <= 0 || !name) continue;
+    const key = `${name}|${row.money.currency === "$" ? "USD" : row.money.currency}`;
+    shops.set(key, [...(shops.get(key) ?? []), row as PaidReceipt]);
+  }
+  const found: RecurringPayment[] = [];
+  for (const [shop, paid] of shops) {
+    const all = paid.sort((a, b) => Date.parse(a.received_at) - Date.parse(b.received_at));
+    const every = rhythm(all, false);
+    if (every) {
+      const one = describe(all, every, `pattern:${shop}`, now);
+      if (one) found.push(one);
+      continue;
+    }
+    // One shop can hold several plans, or a plan beside ordinary purchases. Each plan keeps its own amount.
+    for (const minor of new Set(all.map(({ money }) => money.minor))) {
+      const same = all.filter((row, index) => row.money.minor === minor && all.findIndex((other) => other.money.minor === minor && day(other) === day(row)) === index);
+      const each = rhythm(same, true);
+      const one = each && describe(same, each, `pattern:${shop}|${minor}`, now);
+      if (one) found.push(one);
+    }
+  }
+  return found.sort((a, b) => urgency(b) - urgency(a) || a.nextOn.localeCompare(b.nextOn) || a.shop.localeCompare(b.shop));
+}
+
+export const everyLabel: Record<Cadence, string> = { weekly: "Weekly", monthly: "Monthly", quarterly: "Every 3 months", yearly: "Yearly" };
+
+/** "Jan 12" */
+export const shortDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+/** "Monthly · next Jan 12", or that it was expected when its day has passed. */
+export const whenCopy = ({ every, nextOn }: RecurringPayment, now: Date) =>
+  `${everyLabel[every]} · ${nextOn < isoDate(now) ? "expected" : "next"} ${shortDay(nextOn)}`;
