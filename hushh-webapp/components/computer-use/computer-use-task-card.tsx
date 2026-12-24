@@ -407,7 +407,7 @@ export function ComputerUseTaskCard({
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
     : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
 
-  const control = useCallback((action: "takeover" | "halt" | "resume" | "cancel"): void => {
+  const control = useCallback((action: "takeover" | "halt" | "cancel"): void => {
     void controller.control(action).catch(() => {
       morphyToast.error("Couldn’t confirm that change. Check the browser before continuing.");
       void controller.refresh().catch(() => undefined);
@@ -452,6 +452,43 @@ export function ComputerUseTaskCard({
     [controller, snapshot, state.pending, usable],
   );
 
+  const handBack = useMemo(() => {
+    if (!usable || snapshot?.controlOwner !== "owner") return null;
+    const blockedReason = snapshot.downloads?.length
+      ? "Save pending downloads before giving control back to One."
+      : snapshot.review
+        ? "Review the request before giving control back to One."
+        : !canPreview
+          ? "Wait until the browser is ready."
+          : null;
+    return (
+      <ShellActionSurface
+        variant="pill"
+        data-testid="browser-release-control-button"
+        className={COMPACT_BROWSER_ACTION_CLASS}
+        contentClassName="gap-1.5 sm:gap-1.5"
+        disabled={state.pending || Boolean(blockedReason)}
+        title={blockedReason ?? (snapshot.goalCompleted
+          ? "Give control to One and continue in chat"
+          : "Let One resume browsing")}
+        onClick={() => {
+          void controller.releaseControl()
+            .then(() => {
+              if (snapshot.goalCompleted) {
+                window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
+              }
+            })
+            .catch(() => {
+              morphyToast.error("Couldn’t confirm handing control back. Check the browser before continuing.");
+              void controller.refresh().catch(() => undefined);
+            });
+        }}
+      >
+        Give control to One
+      </ShellActionSurface>
+    );
+  }, [canPreview, controller, snapshot, state.pending, usable]);
+
   const controls = useMemo(() => (
     <div className="flex flex-wrap items-center gap-1" aria-busy={state.pending}>
       {state.verified === null ? null : !state.verified ? (
@@ -495,17 +532,7 @@ export function ComputerUseTaskCard({
       ) : (
         <>
           {snapshot?.controlOwner === "owner" ? (
-            interactiveReady ? null : (
-              <ShellActionSurface
-                variant="pill"
-                className={COMPACT_BROWSER_ACTION_CLASS}
-                contentClassName="gap-1.5 sm:gap-1.5"
-                disabled={!usable || state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted}
-                onClick={() => control("resume")}
-              >
-                {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
-              </ShellActionSurface>
-            )
+            handBack
           ) : (
             <ShellActionSurface
               variant="pill"
@@ -547,7 +574,7 @@ export function ComputerUseTaskCard({
         </>
       )}
     </div>
-  ), [canHaltInPlace, control, controller, interactiveReady, isTerminal, isTimedOut, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
+  ), [canHaltInPlace, control, controller, handBack, isTerminal, isTimedOut, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
 
   const loginCaptureNode = useMemo(
     () =>
@@ -754,37 +781,7 @@ export function ComputerUseTaskCard({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {usable && snapshot?.controlOwner === "owner" && !open ? (
           <>
-            <ShellActionSurface
-              variant="pill"
-              className={COMPACT_BROWSER_ACTION_CLASS}
-              contentClassName="gap-1.5 sm:gap-1.5"
-              disabled={state.pending || Boolean(snapshot?.review) || Boolean(snapshot?.downloads?.length)}
-              title={
-                snapshot?.downloads?.length
-                  ? "Save or close the pending download before handing control back to One."
-                  : snapshot.goalCompleted
-                    ? "Hand the browser back to One and continue in chat"
-                    : "Hand control back to One"
-              }
-              onClick={() => {
-                const handBack =
-                  typeof controller.releaseControl === "function"
-                    ? controller.releaseControl()
-                    : controller.control("resume");
-                void handBack
-                  .then(() => {
-                    if (snapshot.goalCompleted && typeof window !== "undefined") {
-                      window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
-                    }
-                  })
-                  .catch(() => {
-                    morphyToast.error("Couldn’t confirm handing control back. Check the browser before continuing.");
-                    void controller.refresh().catch(() => undefined);
-                  });
-              }}
-            >
-              {snapshot.goalCompleted ? "Give control to One" : "Resume agent"}
-            </ShellActionSurface>
+            {handBack}
             <ShellActionSurface
               variant="pill"
               className={COMPACT_BROWSER_ACTION_CLASS}

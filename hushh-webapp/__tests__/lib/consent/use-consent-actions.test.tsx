@@ -668,7 +668,7 @@ describe("useConsentActions owner-facing toasts", () => {
     );
     const shown = renderError(options, error as Error);
     expect(shown).not.toMatch(/token/i);
-    expect(shown).toBe("Your unlock expired, so sharing did not stop. Unlock One, then try again.");
+    expect(shown).toBe("Your unlock expired, so sharing did not stop. Unlock your vault, then try again.");
   });
 
   it("falls back when the revoke route hands over an envelope it cannot unwrap", async () => {
@@ -780,7 +780,7 @@ describe("useConsentActions quiet rejections", () => {
     );
 
     expect(error.message).toBe(
-      "Your unlock expired, so sharing did not stop. Unlock One, then try again.",
+      "Your unlock expired, so sharing did not stop. Unlock your vault, then try again.",
     );
     expect(error.message).not.toMatch(/[{}"]|detail|token/i);
     expect(((error.cause as Error).cause as Error).message).toBe("Token validation failed.");

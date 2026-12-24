@@ -112,6 +112,7 @@ import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { Capacitor } from "@capacitor/core";
 import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from "@/lib/capacitor/native-navigation";
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
+import { AttributionLifecycleBridge } from "@/components/referral/attribution-lifecycle-bridge";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
   useKaiBottomChromeProgressCssVar,
@@ -1356,6 +1357,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
           <AzureReturnBootRecovery />
           <AuthenticatedFeedStream />
           <ObservabilityRouteObserver />
+          <AttributionLifecycleBridge />
           {/* Session-scoped voice actions ("log me out") live here rather than
               on Profile: a local handler is only offered while it is mounted,
               so a page-scoped registration would make the action depend on

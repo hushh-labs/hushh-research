@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   CaretRightIcon,
@@ -16,6 +16,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PageTitle } from "@/components/app-ui/typography";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
+  customCapabilityIcon,
   getOneSetupCapability,
   isOneCapabilityEnabled,
   ONE_CAPABILITIES,
@@ -314,14 +315,17 @@ function useCachedAgentMetrics(
   return resolveCachedAgentMetrics(userId);
 }
 
-// The welcome illustration shares this roster's outline treatment.
-function rosterIcon(mode: OneAgentMode): OneCapabilityIcon {
-  if (mode.id === "goals") return mode.icon;
-  return {
-    kind: "custom",
-    component: (props) => <OneRosterAgentIcon {...props} agentId={mode.id} />,
-  };
-}
+// AgentSectionIcon mounts the descriptor's component directly. Keep its type
+// stable across metric updates so React can retain the existing SVG.
+const RosterGlyph = memo(OneRosterAgentIcon);
+const rosterIcons = new Map<string, OneCapabilityIcon>(
+  ONE_CAPABILITIES.map(({ id, icon }) => [
+    id,
+    id === "goals"
+      ? icon
+      : customCapabilityIcon((props) => <RosterGlyph {...props} agentId={id} />),
+  ]),
+);
 
 function buildModes(
   statusById: Record<string, CapabilityStatus>,
@@ -592,7 +596,7 @@ function AgentGridItem({
     >
       <AgentSectionIcon
         id={mode.id}
-        icon={rosterIcon(mode)}
+        icon={rosterIcons.get(mode.id) ?? mode.icon}
         tone={mode.tone}
         paletteIndex={mode.paletteIndex}
         // Greyscale-until-onboarded is reverted for now -- see isOnboarded's
@@ -638,7 +642,7 @@ function AgentListRow({ mode }: { mode: OneAgentMode }) {
       <span className="relative z-10 flex items-center justify-center">
         <AgentSectionIcon
           id={mode.id}
-          icon={rosterIcon(mode)}
+          icon={rosterIcons.get(mode.id) ?? mode.icon}
           tone={mode.tone}
           paletteIndex={mode.paletteIndex}
           isActive

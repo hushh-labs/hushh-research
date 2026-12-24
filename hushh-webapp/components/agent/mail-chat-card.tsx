@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useId, useState, type CSSProperties } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 
 import {
   CalendarClock,
@@ -25,7 +25,6 @@ import {
 import { formatRelativeTime } from "@/lib/format/relative-time";
 import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 
@@ -259,7 +258,6 @@ const RECEIPT_SYNC_LABELS: Record<ReceiptSetupExperience["state"], string> = {
 };
 
 function ReceiptSyncNotice({ state }: { state: ReceiptSetupExperience["state"] }) {
-  const router = useRouter();
   return (
     <div data-testid="receipt-setup" className={cn(styles.surface, "flex min-w-0 items-center gap-3 p-3")}>
       <span aria-hidden="true" className={cn(styles.tile, SEMANTIC_ROLE_CLASSES.neutral.tile, SEMANTIC_ROLE_CLASSES.neutral.glyph)}>
@@ -268,12 +266,6 @@ function ReceiptSyncNotice({ state }: { state: ReceiptSetupExperience["state"] }
       <p data-profile-role="label" className="min-w-0 flex-1" role={state === "syncing" ? "status" : undefined}>
         {RECEIPT_SYNC_LABELS[state]}
       </p>
-      {state === "sync_required" || state === "sync_incomplete" ? (
-        <Button type="button" variant="secondary" size="compact" className="shrink-0"
-          onClick={() => router.push(buildGmailWorkspaceRoute("receipts"))}>
-          Open receipts
-        </Button>
-      ) : null}
     </div>
   );
 }

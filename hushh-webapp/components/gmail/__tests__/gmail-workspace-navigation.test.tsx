@@ -15,7 +15,7 @@ describe("Gmail workspace navigation", () => {
     expect(renderToStaticMarkup(<GmailWorkspaceSkeleton />)).not.toContain("data-mail-hero");
   });
 
-  it("keeps Gmail focused on Overview, Follow-ups and Receipts", () => {
+  it("keeps Gmail focused on Overview and Follow-ups", () => {
     const onValueChange = vi.fn();
 
     render(
@@ -31,7 +31,6 @@ describe("Gmail workspace navigation", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Overview",
       "Follow-ups",
-      "Receipts",
     ]);
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
       "aria-selected",
@@ -52,7 +51,8 @@ describe("Gmail workspace navigation", () => {
     expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "false");
     expect(gmailWorkspaceTab("kyc")).toBe("overview");
-    expect(gmailWorkspaceTab("receipts")).toBe("receipts");
+    // An old Receipts link opens the Overview.
+    expect(gmailWorkspaceTab("receipts")).toBe("overview");
   });
 
   it("links Mail tabs to retained panes without exposing inactive controls", () => {
@@ -63,7 +63,6 @@ describe("Gmail workspace navigation", () => {
         <GmailWorkspacePanels value={value} onValueChange={setValue} panels={{
           overview: <p>Mail overview</p>,
           followups: <input aria-label="Synthetic KYC draft" defaultValue="Draft retained" />,
-          receipts: <p>Saved receipts</p>,
         }} />
       </>;
     }
@@ -73,11 +72,11 @@ describe("Gmail workspace navigation", () => {
     const followups = screen.getByRole("tabpanel", { name: "Follow-ups" });
     expect(screen.getByRole("tablist", { name: "Gmail workspace" })).toHaveAttribute("data-top-shell-tab-set", "gmail-workspace");
     expect(screen.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-controls", followups.id);
-    fireEvent.click(screen.getByRole("tab", { name: "Receipts" }));
-    expect(screen.getByRole("tabpanel", { name: "Receipts" })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
     expect(followups).toHaveAttribute("inert", "");
     expect(screen.queryByRole("textbox", { name: "Synthetic KYC draft" })).toBeNull();
-    expect(view.container.querySelectorAll('[role="tabpanel"]')).toHaveLength(3);
+    expect(view.container.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
     fireEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
     expect(screen.getByRole("textbox", { name: "Synthetic KYC draft" })).toBe(draft);
     expect(draft).toHaveValue("Edited draft");

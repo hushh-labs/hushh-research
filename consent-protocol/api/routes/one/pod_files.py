@@ -23,6 +23,7 @@ from hushh_mcp.services.pod_files.runtime import (
 )
 from hushh_mcp.services.pod_s3_object_store import PodMultiCloudStorageError
 from hushh_mcp.services.pod_session_authority import ROLE_APP, PodSessionRefused
+from hushh_mcp.services.pod_subject_work import SubjectRevoked, run_until_revoked
 from hushh_mcp.services.pod_workspace.checkpoint_store import WorkspaceRefused
 from hushh_mcp.services.wiki_memory.contracts import WikiRefused
 
@@ -1075,12 +1076,17 @@ async def execute_workspace_command(body: WorkspaceExecuteBody, owner: Owner):
     _ = body.request_id
     try:
         async with workspace_operation(mutation=True) as ws:
-            return await ws.execute(
-                workspace_id=body.workspace_id,
-                argv=body.argv,
-                actor=body.actor,
-                timeout_seconds=body.timeout_seconds,
+            return await run_until_revoked(
+                str(owner.get("subject_id") or ""),
+                ws.execute(
+                    workspace_id=body.workspace_id,
+                    argv=body.argv,
+                    actor=body.actor,
+                    timeout_seconds=body.timeout_seconds,
+                ),
             )
+    except SubjectRevoked:
+        raise HTTPException(403, detail={"code": "POD_SESSION_ENDED"}) from None
     except (WorkspaceRefused, FilesRefused, PodMultiCloudStorageError) as exc:
         raise wiki_refusal(exc) from exc
 

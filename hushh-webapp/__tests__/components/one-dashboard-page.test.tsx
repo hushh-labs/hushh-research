@@ -1,8 +1,8 @@
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
+import { nativeLauncherAgent, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
@@ -183,6 +183,39 @@ function countRosterMetrics(
 describe("OneDashboardPage", () => {
   beforeEach(() => {
     window.localStorage.clear();
+  });
+
+  it("leaves the first frame free and stops warming native routes when the launcher retires", () => {
+    const frames: FrameRequestCallback[] = [];
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback) => idle.push(fn));
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const router = { prefetch: vi.fn() };
+    const deadline = { didTimeout: false, timeRemaining: () => 10 };
+    try {
+      const { rerender, unmount } = renderHook((active: boolean) =>
+        useNativeLauncherPrefetch(router, active, [
+          { href: "/first" }, { href: "/first" }, { href: "/second" }, { href: "/third" },
+        ]), { initialProps: true });
+      expect(router.prefetch).not.toHaveBeenCalled();
+      frames.shift()!(0);
+      expect(router.prefetch).not.toHaveBeenCalled();
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first"]);
+      rerender(true);
+      frames.shift()!(16);
+      idle.shift()!(deadline);
+      expect(router.prefetch.mock.calls.map(([href]) => href)).toEqual(["/first", "/second"]);
+      frames.shift()!(32);
+      rerender(false);
+      idle.shift()!(deadline);
+      expect(router.prefetch).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("admits the authored label-only Goals metric without inventing a count", () => {

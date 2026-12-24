@@ -16,9 +16,9 @@ import { useNativeDockPorts } from "./native-dock-port";
 export const AGENT_DOCK_ROW_CLASSNAME =
   "flex min-h-[calc(var(--agent-dock-resting-height,3rem)-2px)] w-full min-w-0 items-center gap-2 py-px px-[var(--agent-dock-inline-padding,0.25rem)]";
 export const AGENT_DOCK_TARGET_CLASSNAME =
-  "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
+  "group flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]";
 export const AGENT_DOCK_ORB_BASE_CLASSNAME =
-  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,opacity] duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] group-active:opacity-85 motion-reduce:transition-none";
+  "pointer-events-none flex size-9 items-center justify-center rounded-full transition-[background-color,color,opacity] group-active:opacity-85 motion-reduce:transition-none";
 export const AGENT_DOCK_ORB_ACCENT_CLASSNAME = cn(
   AGENT_DOCK_ORB_BASE_CLASSNAME,
   "bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]",
@@ -160,7 +160,7 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
       className={cn(
         !embedded && !nativeOwned && "bottom-chrome-surface",
         !embedded && "min-h-12",
-        "pointer-events-auto relative flex items-center overflow-hidden rounded-full transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        "pointer-events-auto relative flex items-center overflow-hidden rounded-full transition-[opacity,transform] motion-reduce:transition-none",
         dock && "min-h-[var(--agent-dock-resting-height)] rounded-[1.875rem]",
         BOTTOM_CHROME_COLUMN_CLASSNAME,
         className,

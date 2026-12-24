@@ -5,6 +5,7 @@ import { createNativeWorkspaceHandles, useNativeWorkspaceHandoff } from "@/lib/c
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { scheduleIdleSteps } from "@/lib/perf/idle-scheduler";
 import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
@@ -90,6 +91,23 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
     // Fixed artwork colors and the authored Goals palette retain their Web treatment.
     iconHex };
 }
+
+/** Keep the launcher interactive while its destinations warm one at a time. */
+export function useNativeLauncherPrefetch(
+  router: Pick<ReturnType<typeof useRouter>, "prefetch">,
+  active: boolean,
+  modes: ReadonlyArray<Pick<OneAgentMode, "href">>,
+) {
+  const hrefs = modes.map((mode) => mode.href).join("\0");
+  useEffect(() => {
+    if (!active || !hrefs || typeof router.prefetch !== "function") return;
+    const destinations = new Set(hrefs.split("\0").filter(Boolean));
+    return scheduleIdleSteps(
+      Array.from(destinations, (href) => () => prefetchInternalRoute(router, href)),
+    );
+  }, [active, hrefs, router]);
+}
+
 function LauncherBody({ roster, discovery, tasks, frame, presentation, openDiscovery, activationRevision }: LauncherModel & {
   presentation: ReturnType<typeof useNativeWorkspacePresentation>; openDiscovery: () => Promise<void>; activationRevision: number;
 }) {
@@ -101,13 +119,7 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useLayoutEffect(() => { live.current = { roster, discovery, tasks, pathname }; });
   useLayoutEffect(() => { setPage(0); }, [tasks.open]);
-  const visibleModeHrefsKey = roster.visibleModes.map((mode) => mode.href).join("\0");
-  useEffect(() => {
-    if (pathname !== ROUTES.ONE_HOME || tasks.open || typeof router.prefetch !== "function") return;
-    for (const href of visibleModeHrefsKey ? visibleModeHrefsKey.split("\0") : []) {
-      if (href) prefetchInternalRoute(router, href);
-    }
-  }, [pathname, router, tasks.open, visibleModeHrefsKey]);
+  useNativeLauncherPrefetch(router, pathname === ROUTES.ONE_HOME && !tasks.open, roster.visibleModes);
   const owner = roster.userId!;
   const current = () => mounted.current && live.current.pathname === ROUTES.ONE_HOME && live.current.roster.userId === owner;
   const handles = useMemo(() => createNativeWorkspaceHandles(String(owner)), [owner]);

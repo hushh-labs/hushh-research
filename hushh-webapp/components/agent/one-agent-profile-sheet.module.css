@@ -88,6 +88,8 @@
 }
 
 .title {
+  flex-shrink: 0;
+  max-width: 50%;
   margin: 0;
   min-width: 0;
   overflow: hidden;
@@ -102,7 +104,7 @@
 
 .presenceSlot {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   align-items: center;
@@ -206,6 +208,19 @@
   letter-spacing: -0.01em;
   color: var(--app-secondary-label);
   transition: color 150ms ease;
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .renameRow button,
+  .tabTrigger {
+    min-height: 44px;
+  }
+
+  .tabList {
+    /* Keep the two-pixel inset around a full-height touch target. */
+    height: 48px;
+    min-height: 48px;
+  }
 }
 
 /* "Approvals" needs the full third of the rail on a 320px phone. */
@@ -360,4 +375,29 @@
 
 .todoTab[data-state="inactive"] {
   display: none;
+}
+
+.approvalSummary {
+  display: flex;
+  width: 100%;
+  min-height: 60px;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  text-align: left;
+}
+
+.approvalSummary[data-state="open"] > svg {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .approvalSummary > svg {
+    transition: transform var(--morphy-spring-default-duration) var(--morphy-spring-default-ease);
+  }
+
+  .profile .approvalDetails[data-state] {
+    animation-duration: var(--morphy-spring-default-duration);
+    animation-timing-function: var(--morphy-spring-default-ease);
+  }
 }

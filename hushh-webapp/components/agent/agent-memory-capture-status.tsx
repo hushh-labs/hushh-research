@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
+import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { AgentMemorySaveCard } from "@/components/agent/agent-memory-save-card";
 import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -13,6 +14,7 @@ import {
   type AgentPkmCaptureStatus,
 } from "@/lib/agent/agent-pkm-capture-runtime";
 import { useAuth } from "@/hooks/use-auth";
+import { MEMORY_PAGES_HREF } from "@/lib/agent/memory-removal-receipt";
 import { stageReservedOfferPrefill, type ReservedOfferItem } from "@/lib/pkm/reserved-offer";
 
 /**
@@ -128,4 +130,17 @@ export function AgentMemoryCaptureStatus({
       ) : null}
     </div>
   );
+}
+
+export type MemoryRemovalLine = { id: string; text: string; failed: boolean };
+
+/** What became of a request to forget something, as one more paragraph of One's reply. */
+export function MemoryRemovalLines({ lines }: { lines: readonly MemoryRemovalLine[] }) {
+  return lines.map(({ id, text, failed }) => (
+    // The link's tap area reaches past its line without moving it.
+    <div key={id} role={failed ? "alert" : "status"} data-testid="memory-removal-line"
+      className="mt-3 first:mt-0 [&_a]:relative [&_a]:after:absolute [&_a]:after:-inset-2.5 [&_a]:after:content-['']">
+      <AgentMarkdown text={text.replace(/\bMemory\.$/, `[Memory](${MEMORY_PAGES_HREF}).`)} />
+    </div>
+  ));
 }

@@ -1632,6 +1632,8 @@ jobs:
             -derivedDataPath "${RUNNER_TEMP}/derived-data" \
             -packageCachePath "${RUNNER_TEMP}/spm-cache" \
             -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -skipPackageUpdates \
             -resultBundlePath "${RUNNER_TEMP}/AppTests.xcresult" \
             -skipMacroValidation \
             -skipPackagePluginValidation \

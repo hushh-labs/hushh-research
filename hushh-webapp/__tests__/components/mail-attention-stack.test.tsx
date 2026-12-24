@@ -1,19 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { webcrypto } from "node:crypto";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import type { GmailInformationRequestWorkflow } from "@/lib/services/gmail-information-requests-service";
-import type { GmailLiveReceiptScanResponse, ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 
 const fixture = vi.hoisted(() => {
-  const resource = { snapshot: null as unknown, hydrated: true, refreshing: false, error: null, attemptedAt: 0, progress: null };
   return {
     user: { getIdToken: async () => "synthetic-id-token" },
     connected: true,
-    resource,
-    empty: { ...resource, hydrated: false },
-    hydrate: vi.fn(),
     list: vi.fn(),
     toast: vi.fn(),
   };
@@ -30,14 +23,6 @@ vi.mock("@/lib/profile/gmail-connector-store", () => ({
     status: fixture.connected ? { connected: true, needs_reauth: false, google_sub: "synthetic-account" } : null,
   }),
 }));
-vi.mock("@/lib/services/mail-receipt-resource-service", () => ({
-  MailReceiptResourceService: {
-    subscribe: () => () => undefined,
-    peek: (owner: string, account: string) =>
-      owner === "synthetic-owner" && account === "synthetic-account" ? fixture.resource : fixture.empty,
-    hydrate: fixture.hydrate,
-  },
-}));
 vi.mock("@/lib/services/gmail-information-requests-service", () => ({
   GmailInformationRequestsService: { list: fixture.list },
 }));
@@ -53,7 +38,6 @@ import {
   readMailAttentionDismissals,
   snoozeMailAttention,
 } from "@/lib/agent/mail-attention-dismissals";
-import { mergeReceiptSnapshot } from "@/lib/mail/receipt-continuity";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 
 const OWNER = "synthetic-owner";
@@ -63,49 +47,20 @@ type StoredChoices = { snoozed: Record<string, number>; done: Record<string, num
 const storedChoices = () =>
   JSON.parse(window.localStorage.getItem(mailAttentionStorageKey(OWNER)) ?? "{}") as StoredChoices;
 
-function receipt(id: number, merchant: string, ageDays: number, fields: Partial<ReceiptListItem>): ReceiptListItem {
-  return {
-    id, source_id: `synthetic-source-${id}`, receipt_key: `synthetic-source-${id}`, event_id: id.toString(16).padStart(64, "0"),
-    source_kind: "gmail_live", gmail_message_id: `synthetic-message-${id}`, merchant_name: merchant,
-    gmail_internal_date: new Date(Date.now() - ageDays * DAY).toISOString(), category: "Bills", category_confidence: 1,
-    amount: 15.49, amount_decimal: "15.49", currency: "USD", document_kind: "invoice", event_type: "purchase",
-    recurrence: "one_time", attention_state: "none", attention_reason: null, attention_is_prediction: false, ...fields,
-  };
-}
-
-async function snapshotOf(items: ReceiptListItem[]): Promise<ReceiptSnapshot> {
-  const response = { items, page: 1, per_page: items.length, returned_count: items.length, has_more: false, checkpoint: null,
-    coverage: { reached_limit: false, listed_count: items.length, max_pages: 50 } } as unknown as GmailLiveReceiptScanResponse;
-  return mergeReceiptSnapshot(null, items, "synthetic-account", response, [], true);
-}
-
-const overdue = { status: "overdue", attention_state: "needs_attention", attention_reason: "overdue" } as const;
-// Classified, but not a stated current fact: a prediction, a review guess and an old notice.
-const noise = [
-  receipt(2, "Synthetic Music", 2, { recurrence: "recurring", attention_state: "coming_up", attention_reason: "renewal_due", attention_is_prediction: true }),
-  receipt(3, "Synthetic Store", 1, { attention_state: "needs_review", attention_reason: "low_confidence" }),
-  receipt(4, "Synthetic Utility", 60, overdue),
-];
 const request: GmailInformationRequestWorkflow = {
   workflow_id: "synthetic-workflow", status: "detected", gmail_thread_id: "synthetic-thread",
   received_at: new Date(Date.now() - 2 * DAY).toISOString(), classification_confidence: 0.9,
   requested_field_labels: ["full_name", "pan_number"], attachment_review_required: false,
   candidate_scopes: [{ scope: "attr.identity.pan", domain: "identity", label: "Saved PAN", segment_ids: [] }],
 };
-let factualSnapshot: ReceiptSnapshot;
-let noiseSnapshot: ReceiptSnapshot;
-
-beforeAll(async () => {
-  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
-  factualSnapshot = await snapshotOf([receipt(1, "Synthetic Streaming", 3, overdue), ...noise]);
-  noiseSnapshot = await snapshotOf(noise);
-});
+/** Newer, so it is listed first. */
+const address: GmailInformationRequestWorkflow = { ...request, workflow_id: "synthetic-address", gmail_thread_id: "synthetic-thread-2",
+  received_at: new Date(Date.now() - DAY).toISOString(), requested_field_labels: ["home_address"] };
 
 beforeEach(() => {
   forgetMailAttentionDismissals(OWNER);
   fixture.connected = true;
-  fixture.resource.snapshot = factualSnapshot;
-  fixture.list.mockResolvedValue({ workflows: [request], limit: 10, offset: 0, next_offset: null, total_count: 1 });
+  fixture.list.mockResolvedValue({ workflows: [request, address], limit: 10, offset: 0, next_offset: null, total_count: 2 });
 });
 
 afterEach(() => cleanup());
@@ -120,7 +75,6 @@ describe("MailAttentionStack", () => {
     disconnected.unmount();
 
     fixture.connected = true;
-    fixture.resource.snapshot = noiseSnapshot;
     fixture.list.mockResolvedValue({ workflows: [{ ...request, status: "ignored" }], limit: 10, offset: 0, next_offset: null, total_count: 0 });
     const quiet = render(<MailAttentionStack onAskOne={vi.fn()} />);
     await waitFor(() => expect(fixture.list).toHaveBeenCalledTimes(1));
@@ -128,20 +82,20 @@ describe("MailAttentionStack", () => {
     expect(quiet.container).toBeEmptyDOMElement();
   });
 
-  it("shows a factual overdue receipt and a details request with safe fields only", async () => {
+  it("shows each request for details with safe fields only", async () => {
     const onAskOne = vi.fn();
     render(<MailAttentionStack onAskOne={onAskOne} />);
     const stack = await screen.findByTestId("mail-attention-stack");
-    await within(stack).findByText("1 overdue payment · 1 request for your details");
+    await within(stack).findByText("2 requests for your details");
     const card = screen.getByTestId("mail-attention-card");
-    expect(within(card).getByText("Synthetic Streaming")).toBeInTheDocument();
-    expect(within(card).getByText("Overdue · $15.49 · 3 days ago")).toBeInTheDocument();
+    expect(within(card).getByText(/^Home address/)).toBeInTheDocument();
+    expect(within(card).getByText(/^Home address · /)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     const rows = within(screen.getByRole("list", { name: "Mail items" })).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Synthetic Streaming"), expect.stringContaining("Full name, Pan number"),
+      expect.stringContaining("Home address"), expect.stringContaining("Full name, Pan number"),
     ]);
-    expect(stack).not.toHaveTextContent(/Synthetic (Music|Store|Utility)|Saved PAN|synthetic-thread/);
+    expect(stack).not.toHaveTextContent(/Saved PAN|synthetic-thread/);
     fireEvent.click(screen.getByRole("button", { name: "Brief me on my mail" }));
     expect(onAskOne).toHaveBeenCalledWith(MAIL_BRIEF_PROMPT);
     expect(MAIL_BRIEF_PROMPT).toBe("Brief me on my mail");
@@ -171,8 +125,8 @@ describe("MailAttentionStack choices", () => {
   it("leaves focus alone when a tap clears the stack, so no phone keyboard opens", async () => {
     const onEmpty = vi.fn();
     render(<MailAttentionStack onAskOne={vi.fn()} onEmpty={onEmpty} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Synthetic Streaming" }), { detail: 1 });
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details" }), { detail: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Home address" }), { detail: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Full name, Pan number" }), { detail: 1 });
     expect(screen.queryByTestId("mail-attention-stack")).not.toBeInTheDocument();
     expect(onEmpty).not.toHaveBeenCalled();
   });
@@ -180,16 +134,16 @@ describe("MailAttentionStack choices", () => {
   it("hides items on Remind me later and Mark as done, storing only opaque keys", async () => {
     const onEmpty = vi.fn(() => screen.getByRole("textbox", { name: "Message One" }).focus());
     render(<><MailAttentionStack onAskOne={vi.fn()} onEmpty={onEmpty} /><textarea aria-label="Message One" /></>);
-    fireEvent.click(await screen.findByRole("button", { name: "Remind me later: Synthetic Streaming" }));
-    expect(screen.queryByText("Synthetic Streaming")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Remind me later: Request for your details, Home address" }));
+    expect(screen.queryByText(/^Home address/)).not.toBeInTheDocument();
     const [message, options] = fixture.toast.mock.calls[0]!;
     expect(message).toBe("Hidden for 24 hours");
     act(() => options.action.onClick());
-    expect(await screen.findByText("Synthetic Streaming")).toBeInTheDocument();
+    expect(await screen.findByText(/^Home address/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remind me later: Synthetic Streaming" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remind me later: Request for your details, Home address" }));
     expect(onEmpty).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Full name, Pan number" }));
     expect(screen.queryByTestId("mail-attention-stack")).not.toBeInTheDocument();
     // The surface that owns the stack places focus once nothing is left in it.
     expect(onEmpty).toHaveBeenCalledTimes(1);
@@ -245,14 +199,14 @@ describe("MailAttentionStack choices", () => {
   it("never brings back a choice another tab reset, and places focus by what the write leaves", async () => {
     const onEmpty = vi.fn();
     render(<MailAttentionStack onAskOne={vi.fn()} onEmpty={onEmpty} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Synthetic Streaming" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Home address" }));
     // Another tab resets, and this tab chooses again before hearing about it.
     const key = mailAttentionStorageKey(OWNER);
     window.localStorage.removeItem(key);
-    const later = screen.getByRole("button", { name: "Remind me later: Request for your details" });
+    const later = screen.getByRole("button", { name: "Remind me later: Request for your details, Full name, Pan number" });
     later.focus();
     fireEvent.click(later);
-    expect(await screen.findByText("Synthetic Streaming")).toBeInTheDocument();
+    expect(await screen.findByText(/^Home address/)).toBeInTheDocument();
     expect(storedChoices().done).toEqual({});
     // Acting on the only card brought another back, so focus stays in the stack.
     expect(onEmpty).not.toHaveBeenCalled();
@@ -261,10 +215,10 @@ describe("MailAttentionStack choices", () => {
     const { snoozed: reminder } = storedChoices();
     window.localStorage.removeItem(key);
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
-    expect(screen.getByText("1 overdue payment · 1 request for your details")).toBeInTheDocument();
+    expect(screen.getByText("2 requests for your details")).toBeInTheDocument();
     // Another tab marks the request done, unheard: acting on one of two cards empties the stack.
     window.localStorage.setItem(key, JSON.stringify({ snoozed: {}, done: reminder }));
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Synthetic Streaming" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Request for your details, Home address" }));
     expect(screen.queryByTestId("mail-attention-stack")).not.toBeInTheDocument();
     expect(onEmpty).toHaveBeenCalledTimes(1);
   });
@@ -277,19 +231,19 @@ describe("MailAttentionStack choices", () => {
       window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
     };
     const first = render(<MailAttentionStack onAskOne={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Synthetic Streaming" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Home address" }));
     const done = window.localStorage.getItem(key);
     // A conversation opens, so the stack unmounts; meanwhile another tab resets.
     first.unmount();
     otherTab(null);
     const second = render(<MailAttentionStack onAskOne={vi.fn()} />);
-    expect(await screen.findByText("Synthetic Streaming")).toBeInTheDocument();
+    expect(await screen.findByText(/^Home address/)).toBeInTheDocument();
     // Closed again, another tab marks the same item done.
     second.unmount();
     otherTab(done);
     render(<MailAttentionStack onAskOne={vi.fn()} />);
-    expect(await screen.findByText("Request for your details")).toBeInTheDocument();
-    expect(screen.queryByText("Synthetic Streaming")).not.toBeInTheDocument();
+    expect(await screen.findByText(/^Full name, Pan number/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Home address/)).not.toBeInTheDocument();
   });
 
   it("keeps every choice while storage is full, until it takes a write or a Reset", async () => {
@@ -299,20 +253,20 @@ describe("MailAttentionStack choices", () => {
     });
     onTestFinished(() => full.mockRestore());
     render(<MailAttentionStack onAskOne={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Synthetic Streaming" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as done: Request for your details, Home address" }));
     // The second choice builds on the first, which storage never received.
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Request for your details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Request for your details, Full name, Pan number" }));
     expect(screen.queryByTestId("mail-attention-stack")).not.toBeInTheDocument();
     // A Reset in another tab brings back what this page could not save.
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
-    expect(screen.getByText("1 overdue payment · 1 request for your details")).toBeInTheDocument();
+    expect(screen.getByText("2 requests for your details")).toBeInTheDocument();
     // An unsaved choice outlasts another tab's write, and is saved with the
     // next write storage takes.
-    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Synthetic Streaming" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done: Request for your details, Home address" }));
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key, newValue: "{}" })); });
-    expect(screen.queryByText("Synthetic Streaming")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Home address/)).not.toBeInTheDocument();
     full.mockRestore();
-    fireEvent.click(screen.getByRole("button", { name: "Remind me later: Request for your details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remind me later: Request for your details, Full name, Pan number" }));
     expect(screen.queryByTestId("mail-attention-stack")).not.toBeInTheDocument();
     const { snoozed, done } = storedChoices();
     expect([Object.keys(snoozed).length, Object.keys(done).length]).toEqual([1, 1]);

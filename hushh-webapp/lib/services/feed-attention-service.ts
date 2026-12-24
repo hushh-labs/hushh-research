@@ -99,7 +99,9 @@ export const FeedAttentionService = {
     });
     if (!scope.isCurrent()) return;
     CacheSyncService.onFeedChanged(owner);
-    bumpFeedPresentationRevision(owner);
+    if (operation !== "seen") {
+      bumpFeedPresentationRevision(owner);
+    }
     dispatchFeedStateChanged(operation === "seen" ? "read" : "action");
   },
   preferences: (scope: RequestScope) => request<AttentionPreferences>("/preferences", scope),

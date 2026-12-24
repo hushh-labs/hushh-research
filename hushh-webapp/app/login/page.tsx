@@ -20,6 +20,7 @@ import {
   readAuthSessionLandingNotice,
 } from "@/lib/auth/session-invalidation";
 import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
+import { captureInboundReferralAttribution } from "@/lib/referral/attribution-handoff";
 
 function useSafeAuth() {
   try {
@@ -75,6 +76,13 @@ function LoginContent() {
     rememberPendingAttribution(referral);
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   }, [redirectPath]);
+
+  useEffect(() => {
+    void captureInboundReferralAttribution(
+      ROUTES.LOGIN,
+      searchParamsString ? `?${searchParamsString}` : "",
+    );
+  }, [searchParamsString]);
 
   useEffect(() => {
     const rawNotice = searchParams.get(AUTH_SESSION_NOTICE_QUERY_PARAM);

@@ -103,6 +103,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
     )
     owner = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -223,6 +224,7 @@ async def test_browser_activity_is_bound_static_encrypted_history_not_model_cont
 
     owner_without_turn_runtime = SimpleNamespace(
         owner=owner_id,
+        subject_id="",
         hushh_id=pod_id,
         _browser_incarnation=incarnation,
         sessions=service,
@@ -1686,16 +1688,18 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
         client.request_main_chat(user_id="owner", session_id=name)
         return await client.create_session(**scope, session_id=name)
 
-    # Both devices keep their message, and exactly one chat holds the Main role.
+    # Both devices converge onto the one winning canonical Main chat without spawning
+    # an orphaned secondary chat.
     results = await asyncio.gather(claim("a"), claim("b"))
-    assert sorted(result.state[key] for result in results) == [False, True]
-    main = next(result for result in results if result.state[key])
-    other = next(result for result in results if not result.state[key])
+    assert [result.state[key] for result in results] == [True, True]
+    assert len({result.id for result in results}) == 1
+    main = results[0]
     service = device()
     side = await service.create_session(
         **scope, session_id="c", state={"hussh:thread_title": "One"}
     )
     again = await claim(side.id)
+    assert again.id == "c"
     assert again.state[key] is False
     for target in (main, side):
         await service.append_event(
@@ -1704,7 +1708,6 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
     reopened = await device().list_sessions(**scope)
     assert {row.id: row.state[key] for row in reopened.sessions} == {
         main.id: True,
-        other.id: False,
         "c": False,
     }
 
@@ -2137,6 +2140,7 @@ class _TurnStack:
 
         self.owner = SimpleNamespace(
             owner=self.owner_id,
+            subject_id="",
             hushh_id="ha1_turn-reads",
             runtime_scope=nullcontext,
             require_access=require_access,
@@ -2351,17 +2355,22 @@ async def test_a_new_chat_on_a_retired_id_ends_with_the_conversation_unavailable
 
 
 @pytest.mark.asyncio
-async def test_a_second_main_chat_request_saves_the_new_chat_as_an_ordinary_one(
-    tmp_path, monkeypatch
-):
+async def test_a_second_main_chat_request_continues_the_canonical_main_chat(tmp_path, monkeypatch):
     """The app asks for Main before it has seen one; another device already made it."""
     from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
 
     stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
     other = stack.service()
     other.request_main_chat(user_id=stack.owner_id, session_id="main-elsewhere")
-    await other.create_session(
+    existing_main = await other.create_session(
         app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
+    )
+    await other.append_event(
+        existing_main,
+        Event(
+            author="user",
+            content=types.Content(role="user", parts=[types.Part(text="Earlier main turn.")]),
+        ),
     )
     stack.owner.sessions.request_main_chat(user_id=stack.owner_id, session_id=stack.thread)
 
@@ -2369,17 +2378,93 @@ async def test_a_second_main_chat_request_saves_the_new_chat_as_an_ordinary_one(
 
     assert frames[-1].startswith(b"event: done"), frames[-1:]
     reader = stack.service()
-    stored = await reader.get_session(
+    orphaned = await reader.get_session(
         app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
     )
     main = await reader.get_session(
         app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
     )
-    assert stored is not None and main is not None
-    assert stored.state[MAIN_CHAT] is False
-    assert "hussh:thread_title" not in stored.state
+    assert orphaned is None
+    assert main is not None
     assert main_chat_role(main) is True
-    assert stack.seen[-1] == ["Hello."]
+    assert main.state[MAIN_CHAT] is True
+    user_texts = [
+        part.text
+        for ev in main.events
+        if ev.author == "user" and ev.content and ev.content.parts
+        for part in ev.content.parts
+        if part.text
+    ]
+    assert user_texts == ["Earlier main turn.", "Hello."]
+    assert stack.seen[-1] == ["Earlier main turn.", "Hello."]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lazy_main_create_rebases_onto_canonical_main_without_demotion(
+    tmp_path, monkeypatch
+):
+    """If a concurrent device creates Main after turn_reads saw absence, append_event rebases."""
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    late_service = stack.service()
+    late_service.request_main_chat(user_id=stack.owner_id, session_id="late-main")
+    with late_service.turn_reads(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+    ):
+        # Step 1: late device reads absence before winning device writes Main.
+        assert (
+            await late_service.get_session(
+                app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+            )
+            is None
+        )
+        unsaved = await late_service.create_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+        )
+        assert getattr(unsaved, "_hushh_unsaved", False) is True
+        # Step 2: winning device commits canonical Main before late device appends.
+        winner = stack.service()
+        winner.request_main_chat(user_id=stack.owner_id, session_id="winner-main")
+        winning_main = await winner.create_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="winner-main"
+        )
+        await winner.append_event(
+            winning_main,
+            Event(
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="First device turn.")]),
+            ),
+        )
+        # Step 3: late device appends its owner turn; PodAdkMainChatExists rebases onto winner.
+        await late_service.append_event(
+            unsaved,
+            Event(
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="Second device turn.")]),
+            ),
+        )
+    assert unsaved.id == "winner-main"
+    reader = stack.service()
+    assert (
+        await reader.get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id="late-main"
+        )
+        is None
+    )
+    canonical = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="winner-main"
+    )
+    assert canonical is not None and main_chat_role(canonical) is True
+    assert canonical.state[MAIN_CHAT] is True
+    texts = [
+        part.text
+        for ev in canonical.events
+        if ev.content and ev.content.parts
+        for part in ev.content.parts
+        if part.text
+    ]
+    assert texts == ["First device turn.", "Second device turn."]
 
 
 @pytest.mark.asyncio
@@ -2411,7 +2496,8 @@ async def test_the_chat_count_covers_chats_beyond_the_hundred_listed(tmp_path):
     assert len(listed.sessions) == 101  # The newest hundred, and Main kept with them.
     assert chat_counts(listed) == {"total_count": 104, "focused_count": 103}
 
-    # Two Main claims stay readable and neither is left out of the count.
+    # Two legacy Main claims still resolve deterministically to one canonical Main
+    # plus all remaining conversations as readable secondary/focused chats.
     claimed = next(item for item in listed.sessions if item.id == "chat-103")
     claimed.state[MAIN_CHAT] = True
-    assert chat_counts(listed) == {"total_count": 104, "focused_count": 104}
+    assert chat_counts(listed) == {"total_count": 104, "focused_count": 103}

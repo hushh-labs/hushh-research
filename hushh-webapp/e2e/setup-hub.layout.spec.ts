@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -134,6 +134,32 @@ test.beforeAll(async () => {
   css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle() + moduleCss;
 });
 
+const origin = "http://localhost/setup-hub-fixture";
+
+async function startFixture(page: Page) {
+  await page.addScriptTag({ type: "module", url: `${origin}/fixture.js` });
+  await awaitProductFont(page);
+}
+
+async function openFixture(page: Page, theme: "light" | "dark", query = "") {
+  await page.route("**/*", (route) => route.abort());
+  await page.route(`${origin}/${query}`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<html class="${theme === "dark" ? "dark" : ""}"><head><base href="${origin}/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-background text-foreground"><div id="root"></div></body></html>`,
+    }),
+  );
+  await page.route(`${origin}/**/*.js`, async (route) => {
+    const file = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+    const body = scripts.get(file);
+    await route.fulfill(
+      body === undefined ? { status: 404 } : { contentType: "text/javascript", body },
+    );
+  });
+  await page.goto(`${origin}/${query}`);
+  await startFixture(page);
+}
+
 const proofDir = process.env.ONBOARDING_PROOF_DIR || "";
 if (proofDir) {
   fs.mkdirSync(proofDir, { recursive: true });
@@ -152,37 +178,7 @@ for (const { width, height, label } of [
       });
 
       await page.setViewportSize({ width, height });
-      const origin = "http://localhost/setup-hub-fixture";
-      await page.route("**/*", (route) => route.abort());
-      await page.route(`${origin}/`, (route) =>
-        route.fulfill({
-          contentType: "text/html",
-          body: `<html class="${theme === "dark" ? "dark" : ""}"><head><base href="${origin}/"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-background text-foreground"><div id="root"></div></body></html>`,
-        }),
-      );
-      await page.route(`${origin}/**/*.js`, async (route) => {
-        const file = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
-        const body = scripts.get(file);
-        await route.fulfill(
-          body === undefined ? { status: 404 } : { contentType: "text/javascript", body },
-        );
-      });
-      await page.route("**/icons/connectors/*", async (route) => {
-        const file = path.basename(new URL(route.request().url()).pathname);
-        const fullPath = path.join(process.cwd(), "public/icons/connectors", file);
-        if (fs.existsSync(fullPath)) {
-          await route.fulfill({
-            contentType: "image/svg+xml",
-            body: fs.readFileSync(fullPath),
-          });
-        } else {
-          await route.fulfill({ status: 404 });
-        }
-      });
-
-      await page.goto(`${origin}/`);
-      await page.addScriptTag({ type: "module", url: `${origin}/fixture.js` });
-      await awaitProductFont(page);
+      await openFixture(page, theme);
 
       const saveShot = async (stepName: string) => {
         const fileName = `${stepName}-${label}-${theme}.png`;
@@ -208,6 +204,7 @@ for (const { width, height, label } of [
       await saveShot("step1-name");
 
       // Advance to Step 2: what One can do, with real connections
+      await page.getByPlaceholder("e.g. Jarvis").fill("Jarvis");
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await expect(page.getByText("What I can help with")).toBeVisible();
       for (const connectorId of ["gmail", "calendar", "finance", "contacts"]) {
@@ -222,6 +219,12 @@ for (const { width, height, label } of [
       await expect(page.locator("select")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       await saveShot("step2-connect");
+
+      // A full-page sign-in redirect reloads the document: same step after it.
+      await page.reload();
+      await startFixture(page);
+      await expect(page.getByText("What I can help with")).toBeVisible();
+      await expect(page.getByText("You can call me Jarvis.")).toBeVisible();
 
       // Advance to Step 3: conversation style, then finish
       await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -247,6 +250,46 @@ for (const { width, height, label } of [
       // Clicking Finish setup opens the mandatory Vault Lock dialog
       await finish.click();
       await expect(page.getByRole("dialog")).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+
+    test(`Hosting sample request ${label} ${theme}`, async ({ page }, testInfo) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+      await page.setViewportSize({ width, height });
+      await openFixture(page, theme, "?sample-request");
+      const card = page.getByTestId("pchp-live-knock-card");
+      const shot = async (state: string) => {
+        const fileName = `sample-request-${state}-${label}-${theme}.png`;
+        await page.screenshot({ path: path.join(proofDir || testInfo.outputDir, fileName) });
+      };
+      const fits = async () => {
+        for (const button of await card.getByRole("button").all()) {
+          expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+        expect(
+          await card.evaluate((node) =>
+            [...node.querySelectorAll("*")].every((el) => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === "inline"),
+          ),
+        ).toBe(true);
+      };
+
+      await fits();
+      await shot("pending");
+      await page.getByTestId("pchp-preview-approve").click();
+      await expect(card.getByText("The hotel can see both details.")).toBeVisible();
+      await fits();
+      await shot("approved");
+      await page.getByTestId("pchp-preview-receipt").click();
+      await expect(card.getByText("Sharing stopped right away.")).toBeVisible();
+      await fits();
+      await page.getByTestId("pchp-preview-reset").click();
+      await page.getByTestId("pchp-preview-decline").click();
+      await expect(card.getByText("Declined. Nothing was shared.")).toBeVisible();
+      await fits();
       expect(errors).toEqual([]);
     });
   }

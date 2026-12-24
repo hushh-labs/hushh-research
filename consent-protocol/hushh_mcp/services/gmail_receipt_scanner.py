@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from email.utils import parseaddr
 from itertools import combinations
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -21,7 +22,7 @@ from hushh_mcp.services.email_authentication_results import (
     GMAIL_TRUSTED_AUTHSERV_IDS,
     GMAIL_TRUSTED_RECEIVER_SUFFIXES,
     count_trusted_tls_hops,
-    domains_align,
+    dkim_alignment,
     read_auth_details,
     topmost_header,
 )
@@ -1020,14 +1021,12 @@ def aggregate_receipt_scan(
 # Security, Auth & Encryption header analysis (SPF / DKIM / DMARC / S/MIME / TLS)
 # ---------------------------------------------------------------------------
 
-_EMAIL_ADDR_RE = re.compile(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")
-
 
 def _domain_of(header_val: str) -> str:
-    match = _EMAIL_ADDR_RE.search(str(header_val or ""))
-    if not match:
-        return ""
-    return match.group(1).split("@", 1)[-1].lower()
+    # An address in a display name or comment is not the author's mailbox.
+    _, mailbox = parseaddr(header_val, strict=True)
+    local, _, domain = mailbox.rpartition("@")
+    return domain.lower() if local else ""
 
 
 def parse_auth_and_security_headers(
@@ -1056,25 +1055,26 @@ def parse_auth_and_security_headers(
 
     def _first_header(name: str) -> str:
         if raw_headers:
-            top = topmost_header(raw_headers, name)
-            if top:
-                return top
+            return topmost_header(raw_headers, name) or ""
         return str(lower.get(name, "") or "")
 
-    from_domain = _domain_of(_first_header("from"))
+    # A collapsed From can disagree with the displayed sender on duplicate fields.
+    from_fields = (
+        [
+            str(entry.get("value") or "")
+            for entry in raw_headers
+            if isinstance(entry, Mapping) and str(entry.get("name") or "").strip().lower() == "from"
+        ]
+        if raw_headers
+        else [str(value or "") for key, value in headers.items() if key.lower() == "from"]
+    )
+    from_domain = _domain_of(from_fields[0]) if len(from_fields) == 1 else ""
     reply_to_domain = _domain_of(_first_header("reply-to"))
     return_path_domain = _domain_of(_first_header("return-path"))
 
-    passing_dkim_domains = sorted(
-        {
-            item.signing_domain
-            for item in details.dkim_results
-            if item.result == "pass" and item.signing_domain
-        }
-    )
-    dkim_aligned: bool | None = None
-    if passing_dkim_domains and from_domain:
-        dkim_aligned = any(domains_align(sig, from_domain) for sig in passing_dkim_domains)
+    signers = {item.signing_domain for item in details.dkim_results if item.result == "pass"}
+    passing_dkim_domains = sorted(domain for domain in signers if domain)
+    dkim_aligned = dkim_alignment(signers, from_domain) if signers else None
 
     warnings: list[str] = []
     if details.untrusted_verifier_reason:
@@ -1082,6 +1082,8 @@ def parse_auth_and_security_headers(
     for proto in ("spf", "dkim", "dmarc"):
         if verdicts.get(proto) in {"fail", "softfail", "permerror", "temperror"}:
             warnings.append(f"{proto.upper()} check returned '{verdicts[proto]}'")
+    if verdicts.get("dkim") == "pass" and dkim_aligned is None:
+        warnings.append("DKIM passed but alignment with a unique From domain could not be verified")
     if dkim_aligned is False:
         warnings.append(
             f"DKIM passed for third-party domain ({', '.join(passing_dkim_domains)}) "

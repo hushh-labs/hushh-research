@@ -794,16 +794,9 @@ def produce_queue_request(env, read, request):
             "decision": decision, "recorded_at": datetime.now(timezone.utc).isoformat()}
 
 
-def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=None):
-    """One explicit Main request per queue boundary; no PR observer or roster export."""
-    import time
-    from github_security_receipt import archive_read, unpack, timestamp
-    monotonic, sleep = monotonic or time.monotonic, sleep or time.sleep
+def _dispatch_authority(env, request):
+    """Store one dispatch intent. An uncertain POST must never be retried."""
     queue_request = request.get("kind") == "queue"
-    verify = source_identity if queue_request else operation_source
-    require(env.get("GITHUB_REPOSITORY") == REPOSITORY,
-            "Only canonical workflows request team admission")
-    verify(read, request)
     phase = request.get("phase", request.get("surface"))
     if not queue_request:
         step = env.get("GITHUB_ACTION", "operation")
@@ -829,6 +822,25 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         require(type(identifier) is int and identifier > 0 and dispatched.get("html_url") ==
                 f"https://github.com/{REPOSITORY}/actions/runs/{identifier}", "Permission dispatch response unproved")
         intent.write_text(json.dumps({"request": request, "run_id": identifier, "state": "dispatched"}))
+    return identifier
+
+
+def _request_authority(env, request, *, dispatched_id=None, read=cli_read, monotonic=None, sleep=None):
+    """One explicit Main request per queue boundary; no PR observer or roster export."""
+    import time
+    from github_security_receipt import archive_read, unpack, timestamp
+    monotonic, sleep = monotonic or time.monotonic, sleep or time.sleep
+    queue_request = request.get("kind") == "queue"
+    verify = source_identity if queue_request else operation_source
+    require(env.get("GITHUB_REPOSITORY") == REPOSITORY,
+            "Only canonical workflows request team admission")
+    verify(read, request)
+    if dispatched_id is None:
+        identifier = _dispatch_authority(env, request)
+    else:
+        require(queue_request and request["phase"] == "admission" and request["run_attempt"] == 1
+                and type(dispatched_id) is int and dispatched_id > 0, "Invalid admission dispatch")
+        identifier = dispatched_id
     started = monotonic()
     queue_deadline = started + AUTHORITY_QUEUE_WAIT_SECONDS
     execution_deadline = None
@@ -909,11 +921,34 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
     return receipt["decision"]
 
 
+def _queue_request(env, phase):
+    require(env.get("GITHUB_REPOSITORY") == REPOSITORY
+            and env.get("GITHUB_EVENT_NAME") == "merge_group" and phase in {"admission", "finish"},
+            "Only canonical merge-group boundaries request queue authorization")
+    return {"kind": "queue", "phase": phase, "id": int(env["GITHUB_RUN_ID"]),
+            "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "head_sha": env["GITHUB_SHA"]}
+
+
+def dispatch_queue_admission(env, *, read=cli_read):
+    """Return a locator only. The admission job must verify the complete Main receipt."""
+    request = _queue_request(env, "admission")
+    require(request["run_attempt"] == 1, "Reruns request fresh permission inline")
+    source = source_identity(read, request)
+    require(source.get("event") == "merge_group" and source.get("status") == "in_progress",
+            "Admission dispatch requires the current running queue attempt")
+    return _dispatch_authority(env, request)
+
+
 def request_queue_authority(env, phase, **kwargs):
-    require(env.get("GITHUB_EVENT_NAME") == "merge_group" and phase in {"admission", "finish"},
-            "Only merge-group boundaries request queue authorization")
-    return _request_authority(env, {"kind": "queue", "phase": phase, "id": int(env["GITHUB_RUN_ID"]),
-        "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "head_sha": env["GITHUB_SHA"]}, **kwargs)
+    request = _queue_request(env, phase)
+    # A partial rerun may retain a successful upstream job's old outputs.
+    # Never consume them for a different attempt or for the final boundary.
+    if phase == "admission" and request["run_attempt"] == 1 and "QUEUE_ADMISSION_RUN_ID" in env:
+        value = env["QUEUE_ADMISSION_RUN_ID"]
+        require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value),
+                "Missing or malformed admission dispatch ID")
+        return _request_authority(env, request, dispatched_id=int(value), **kwargs)
+    return _request_authority(env, request, **kwargs)
 
 
 def request_operation_authority(env, surface, actor, *, protected=False, **kwargs):

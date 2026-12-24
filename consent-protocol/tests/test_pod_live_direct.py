@@ -138,7 +138,7 @@ async def test_hosted_live_session_requires_consent_token_and_binds_grants(monke
         await pod_live_direct.create_pod_live_session(
             payload=pod_live_direct.PodLiveSessionRequest(),
             x_consent_token=None,
-            owner=("uid-hosted-1", "ha1_hosted_1", False),
+            owner=("uid-hosted-1", "ha1_hosted_1", False, "tdv_web"),
         )
     assert missing.value.status_code == 403
     assert missing.value.detail["code"] == "POD_VOICE_CONSENT_REQUIRED"
@@ -148,7 +148,7 @@ async def test_hosted_live_session_requires_consent_token_and_binds_grants(monke
             data_door_grants={"invoke": "synthetic-invoke"}
         ),
         x_consent_token="synthetic-pkm-read",  # noqa: S106
-        owner=("uid-hosted-1", "ha1_hosted_1", False),
+        owner=("uid-hosted-1", "ha1_hosted_1", False, "tdv_web"),
     )
     record = pod_live_direct.consume_pod_live_ticket(minted.ticket)
     assert record is not None

@@ -195,6 +195,22 @@ it("scopes API CSP strictly and preserves one-copy sandbox handler CSP", () => {
   expect(oneCopyResp.headers.get("content-security-policy")).toBeNull();
 });
 
+it("mirrors a valid ?att= handle into a shared-domain first-party cookie and ignores malformed or exempt routes", () => {
+  const siReq = new NextRequest("https://one.hussh.si/login?redirect=%2Fone&att=att-handle-123");
+  const siResp = proxy(siReq);
+  const cookie = siResp.cookies.get("hussh_pending_attribution");
+  expect(cookie?.value).toMatch(/^att-handle-123\|\d+$/);
+  expect(cookie?.sameSite).toBe("lax");
+  expect(cookie?.domain).toBe(".hussh.si");
+
+  // Negative controls: malformed handle and analytics-exempt / API routes must not set the cookie.
+  const badResp = proxy(new NextRequest("https://one.hussh.si/login?att=bad%20value!"));
+  expect(badResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
+
+  const apiResp = proxy(new NextRequest("https://one.hussh.si/api/one/referrals/resolve?att=att-handle-123"));
+  expect(apiResp.cookies.get("hussh_pending_attribution")).toBeUndefined();
+});
+
 describe("production One entry redirects", () => {
   function enable() {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");

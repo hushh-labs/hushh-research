@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   clearAgentChatHistoryCache: vi.fn(),
   clearFilesCache: vi.fn(),
   warmAgentChatHistoryCache: vi.fn(),
+  restoreChat: vi.fn().mockResolvedValue(null),
+  hydrateFinance: vi.fn().mockResolvedValue(null),
+  hydratePkm: vi.fn().mockResolvedValue(null),
   clearLiveActivity: vi.fn(), renewLiveActivitySession: vi.fn(), renewMarkdownMemorySession: vi.fn(),
   invalidateVaultState: vi.fn(),
   getIdToken: vi.fn(),
@@ -61,7 +64,7 @@ vi.mock("@/lib/pkm/markdown-memory", async (importOriginal) => ({ ...(await impo
 
 vi.mock("@/lib/agent/agent-chat-history-cache", () => ({
   clearAgentChatHistoryCache: mocks.clearAgentChatHistoryCache,
-  hydrateAgentChatHistoryFromEncryptedCache: vi.fn().mockResolvedValue(null),
+  hydrateAgentChatHistoryFromEncryptedCache: mocks.restoreChat,
   warmAgentChatHistoryCache: mocks.warmAgentChatHistoryCache,
 }));
 
@@ -129,14 +132,14 @@ vi.mock("@/lib/services/vault-service", () => ({
 
 vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: {
-    hydrateFromSecureCache: vi.fn().mockResolvedValue(null),
+    hydrateFromSecureCache: mocks.hydrateFinance,
     invalidate: vi.fn(),
   },
 }));
 
 vi.mock("@/lib/pkm/pkm-domain-resource", () => ({
   PkmDomainResourceService: {
-    hydrateFromSecureCache: vi.fn().mockResolvedValue(null),
+    hydrateFromSecureCache: mocks.hydratePkm,
     invalidateDomain: vi.fn(),
   },
 }));
@@ -593,9 +596,53 @@ describe("VaultProvider app-resume expiry recovery", () => {
     expect(currentVault.isVaultUnlocked).toBe(false);
   });
 
+  it("yields to input after unlock, reuses refreshed authority and retires pending work on lock", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const idle: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.stubGlobal("requestIdleCallback", (fn: IdleRequestCallback, options?: IdleRequestOptions) => {
+      // The PKM upgrade has a separate cadence from the read-only warm queue.
+      if (options?.timeout !== 6000) idle.push(fn);
+      return idle.length;
+    });
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const deadline = { didTimeout: false, timeRemaining: () => 8 };
+    try {
+      renderVault();
+      const tap = vi.fn();
+      const button = screen.getByRole("button", { name: "Lock" });
+      button.addEventListener("pointerdown", tap);
+      fireEvent.click(screen.getByRole("button", { name: "Unlock valid" }));
+      fireEvent.pointerDown(button);
+      expect(tap).toHaveBeenCalledOnce();
+      expect(screen.getByTestId("vault-status")).toHaveTextContent("unlocked");
+      expect(mocks.warmAgentChatHistoryCache).not.toHaveBeenCalled();
+      expect(mocks.hydrateFinance).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Unlock refreshed token" }));
+      expect(mocks.restoreChat).toHaveBeenCalledOnce();
+      expect(frames).toHaveLength(1);
+      frames.shift()!(0);
+      expect(mocks.warmAgentChatHistoryCache).not.toHaveBeenCalled();
+      await act(async () => idle.shift()!(deadline));
+      expect(mocks.warmAgentChatHistoryCache).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ vaultOwnerToken: "kai-token" }),
+      );
+      expect(mocks.hydrateFinance).not.toHaveBeenCalled();
+      frames.shift()!(16);
+      fireEvent.click(button);
+      await act(async () => idle.shift()!(deadline));
+      expect(mocks.hydrateFinance).not.toHaveBeenCalled();
+      expect(mocks.hydratePkm).not.toHaveBeenCalled();
+      expect(frames).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("starts protected Agent Chat warming before optional Firebase token resolution", async () => {
     vi.useFakeTimers();
-    let resolveIdToken: ((token: string) => void) | null = null;
+    let resolveIdToken!: (token: string) => void;
     mocks.getIdToken.mockImplementationOnce(
       () =>
         new Promise<string>((resolve) => {
@@ -604,11 +651,11 @@ describe("VaultProvider app-resume expiry recovery", () => {
     );
 
     renderVault();
-    fireEvent.click(screen.getByRole("button", { name: "Unlock valid" }));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
+    // Keep the five-minute token renewal timer out of this ordering check.
+    fireEvent.click(screen.getByRole("button", { name: "Unlock long-lived" }));
+    expect(mocks.warmAgentChatHistoryCache).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+    expect(mocks.getIdToken).toHaveBeenCalled();
     expect(mocks.warmAgentChatHistoryCache).toHaveBeenCalledWith({
       userId: "vault-owner",
       vaultOwnerToken: "vault-token",
@@ -619,7 +666,15 @@ describe("VaultProvider app-resume expiry recovery", () => {
       userId: "vault-owner", vaultOwnerToken: "vault-token", vaultKey: "vault-key",
     });
 
-    resolveIdToken?.("firebase-token");
+    await act(async () => resolveIdToken("firebase-token"));
+    expect(mocks.unlockWarmRun).toHaveBeenCalledOnce();
+    // Drain subsequent frames and the lazy imports launched by those steps.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.dynamicImportSettled();
+    });
+    expect(mocks.hydrateFinance).toHaveBeenCalledOnce();
+    expect(mocks.hydratePkm).toHaveBeenCalledOnce();
   });
 
   it("prepares receiving on setup-route unlock and retries on reconnect without Location onboarding", () => {

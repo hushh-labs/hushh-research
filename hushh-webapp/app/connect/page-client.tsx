@@ -615,7 +615,6 @@ export default function ConnectPageClient() {
     searchParams.get(CONNECT_SURFACE_PARAM),
   );
   const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
-  const [syncContactsConfirmOpen, setSyncContactsConfirmOpen] = useState(false);
   const [batchPrivacyDetailsOpen, setBatchPrivacyDetailsOpen] = useState(false);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
   const requestedSurfaceTimerRef = useRef<number | null>(null);
@@ -728,7 +727,6 @@ export default function ConnectPageClient() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const nativeInterface = customNativePresentationEnabled();
   const connectStackRef = useRef<HTMLDivElement | null>(null);
-  const [stickyHeader, setStickyHeader] = useState<HTMLDivElement | null>(null);
   const directoryMenuRef = useRef<HTMLDivElement | null>(null);
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
@@ -876,39 +874,23 @@ export default function ConnectPageClient() {
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
-  /**
-   * Publish the pinned header's height so the search row can sit under it.
-   *
-   * Measured rather than assumed: the strip's own height moves with the type
-   * scale and the breakpoint. A hard-coded offset is right at exactly one
-   * width.
-   *
-   * Written to the page's own stack, not `documentElement`, so it inherits down
-   * to the search row and to nothing else, and leaves with the page.
-   */
-  useEffect(() => {
-    const header = stickyHeader;
-    const stack = connectStackRef.current;
-    if (!header || !stack) return;
-    const toolbar = stack.querySelector<HTMLElement>(`[data-testid="${connectionView === "connections" ? "connect-my-connections-group" : "connect-directory-group"}"] > div:first-child`);
-    const publish = () => {
-      const bands = [
-        ["--connect-sticky-header-height", header],
-        ["--connect-list-toolbar-height", toolbar],
-      ] as const;
-      const measurements = bands.map(([name, node]) => [
-        name,
-        `${Math.ceil(node?.getBoundingClientRect().height ?? 0)}px`,
-      ] as const);
-      for (const [name, value] of measurements) {
-        if (stack.style.getPropertyValue(name) !== value) stack.style.setProperty(name, value);
+  // The Circles search sticks beneath the header. Observe its actual portal
+  // lifetime so retained tab reveals need no state update or forced layout.
+  const observeStickyHeader = useCallback((header: HTMLDivElement | null) => {
+    if (!header) return;
+    const publish = ([entry]: ResizeObserverEntry[]) => {
+      const stack = connectStackRef.current;
+      if (!stack || !entry) return;
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? header.getBoundingClientRect().height;
+      const value = `${Math.ceil(height)}px`;
+      if (stack.style.getPropertyValue("--connect-sticky-header-height") !== value) {
+        stack.style.setProperty("--connect-sticky-header-height", value);
       }
     };
-    publish();
     const observer = new ResizeObserver(publish);
-    for (const node of [header, toolbar]) if (node) observer.observe(node);
+    observer.observe(header, { box: "border-box" });
     return () => observer.disconnect();
-  }, [stickyHeader, surface, connectionView, tab]);
+  }, []);
 
   useEffect(() => {
     if (useWebDirectoryPopover) return;
@@ -3610,7 +3592,7 @@ export default function ConnectPageClient() {
                 >
                   <TopBarRouteExtension width="connect">
                     <div
-                      ref={setStickyHeader}
+                      ref={observeStickyHeader}
                       data-testid="connect-sticky-header"
                       data-top-chrome-collapse-consumer=""
                       className={CONNECT_STICKY_HEADER_CLASSNAME}
@@ -3915,7 +3897,7 @@ export default function ConnectPageClient() {
                               {contactSync.available ? (
                                 <Button type="button" size="compact" className="min-h-11" disabled={contactSync.syncing}
                                   aria-busy={contactSync.syncing}
-                                  onClick={() => setSyncContactsConfirmOpen(true)}>
+                                  onClick={() => void contactSync.sync()}>
                                   <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
                                 </Button>
@@ -4163,7 +4145,7 @@ export default function ConnectPageClient() {
                                     aria-busy={contactSync.syncing}
                                     title="Sync contacts"
                                     disabled={contactSync.syncing}
-                                    onClick={() => setSyncContactsConfirmOpen(true)}
+                                    onClick={() => void contactSync.sync()}
                                     className={cn(
                                       CONNECT_INLINE_BUTTON_CLASSNAME,
                                       CONNECT_SECTION_CONTROL_LABEL_CLASSNAME,
@@ -4840,60 +4822,6 @@ export default function ConnectPageClient() {
                   </Button>
                 }
               />
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog
-          modal
-          open={syncContactsConfirmOpen}
-          onOpenChange={setSyncContactsConfirmOpen}
-        >
-          <DialogContent
-            className="sm:max-w-md"
-            data-testid="connect-sync-contacts-consent-dialog"
-          >
-            <DialogHeader className="text-left">
-              <DialogTitle>Sync Google Contacts</DialogTitle>
-              <DialogDescription>
-                Find people you already know on hussh before connecting your Google account.
-              </DialogDescription>
-            </DialogHeader>
-            <ul className="space-y-2 text-[12px] leading-relaxed text-muted-foreground">
-              <li>
-                <strong className="text-foreground">What hussh reads:</strong> Names, email addresses, and phone numbers from your Google Contacts.
-              </li>
-              <li>
-                <strong className="text-foreground">Who sees it:</strong> Only you. hussh never messages or invites anyone without asking you first.
-              </li>
-              <li>
-                <strong className="text-foreground">How to undo:</strong> You can disconnect Google Contacts anytime in Settings.
-              </li>
-            </ul>
-            <DialogFooter className="gap-2 sm:gap-2">
-              <Button
-                type="button"
-                variant="none"
-                effect="fade"
-                size="standard"
-                onClick={() => setSyncContactsConfirmOpen(false)}
-              >
-                Not now
-              </Button>
-              <Button
-                type="button"
-                variant="blue-gradient"
-                effect="fill"
-                size="standard"
-                disabled={contactSync.syncing}
-                data-testid="connect-sync-contacts-continue"
-                onClick={() => {
-                  setSyncContactsConfirmOpen(false);
-                  void contactSync.sync();
-                }}
-              >
-                Continue to Google
-              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
