@@ -18,10 +18,13 @@ export type LocationConversationReplyOutcome =
        */
       immediateReplyText: string;
     };
-export type LocationConversationReply = (
-  text: string,
-  displayedQuestion?: string,
-) => LocationConversationReplyOutcome;
+/** `answer` is what One read in the owner's words for the card in `waiting`; then `text` is unused. */
+export type LocationConversationReply = {
+  (text: string, displayedQuestion?: string, answer?: "confirm" | "cancel"): LocationConversationReplyOutcome;
+  /** The review that can be answered in the owner's own words now. One reads it, not this file. */
+  waiting?: LocationWaitingReview | null;
+};
+export type LocationWaitingReview = { actionId: "location.send_request" | "location.add_emergency_contact"; names: string[] };
 
 export function resolveLocationConversationReplyOutcome(
   outcome: Exclude<LocationConversationReplyOutcome, { tap: string }>,

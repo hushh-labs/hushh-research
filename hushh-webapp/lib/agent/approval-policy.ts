@@ -8,7 +8,7 @@ import type { MainLocationAction, MainLocationProposal } from "@/lib/agent/main-
  * `consent-protocol/hushh_mcp/one_adk/approval_policy.py` is held to it by a backend test.
  *
  * - auto_execute: runs when the owner asks for it, with a receipt and no question.
- * - smart_approval: one tap or a clear typed yes, and some kinds can be allowed every time.
+ * - smart_approval: one tap or the owner's own words, read by One, and some kinds can be allowed every time.
  * - strict_tap_only: only a tap. Never typed, never automatic, never allowed every time.
  *
  * An action that is not listed is strict_tap_only.

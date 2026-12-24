@@ -361,22 +361,26 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
   const registry = useContext(AskProposalRegistryContext);
   const messageId = useContext(AskProposalMessageContext);
   const [key] = useState(() => Symbol("ask-proposal"));
+  const [dismissed, setDismissed] = useState(() => Boolean(messageId && registry?.dismissed.has(messageId)));
   useEffect(() => {
-    if (!registry || !messageId) return;
+    if (!registry || !messageId || dismissed) return;
     registry.open.set(key, {
       conversationId: registry.conversationId, messageId, personName,
       label: price && paid ? `Reserve & Send · ${formatCommerceMoney(price.totalCoins)}` : "Send",
       ready: canSend, sending: Boolean(sending), paid, submit,
+      dismiss: () => { registry.dismissed.add(messageId); setDismissed(true); },
     });
     return () => { registry.open.delete(key); };
   });
   // "Always allow information requests" sends the free request One prepared, unchanged.
   useEffect(() => {
-    if (!registry || !messageId || !canSend || paid || touched.size || extras.length || proposal.alwaysAllowed !== true ||
+    if (!registry || !messageId || dismissed || !canSend || paid || touched.size || extras.length || proposal.alwaysAllowed !== true ||
         !isAlwaysAllowed(registry.ownerId, "consent.request") || !registry.claimStanding(messageId)) return;
     registry.onStandingSend(personName);
     submit();
   });
+
+  if (dismissed) return null;
 
   return (
     <section

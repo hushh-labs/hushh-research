@@ -13,6 +13,7 @@ import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { ACCOUNT_CONTEXT_TOOL, parseAccountContextRequest, readAccountContext } from "./account-chat-context";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
+import { parseCardAnswer } from "@/lib/agent/waiting-card";
 import { AGENT_CHAT_STREAM_IDLE_MS, createAgentStreamLiveness } from "./agent-chat-liveness";
 import { receiptCallRunner } from "./agent-chat-receipt-calls";
 import {
@@ -555,6 +556,11 @@ export async function streamNativeCloudChat(input: {
       }
       if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
         handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
+        return;
+      }
+      const cardAnswer = sessionId === conversationId ? parseCardAnswer(directive.payload) : null;
+      if (cardAnswer) {
+        handlers.onCardAnswer?.(cardAnswer);
         return;
       }
       const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);

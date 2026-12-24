@@ -20,12 +20,18 @@ export type OpenAskProposal = {
   /** It costs coins, so only a tap sends it. */
   paid: boolean;
   submit: () => void;
+  /** Takes the card away unsent. */
+  dismiss: () => void;
 };
 
 export type AskProposalRegistry = {
   ownerId: string | null;
   conversationId: string | null;
   open: Map<symbol, OpenAskProposal>;
+  /** When each request arrived in this session, by the reply it belongs to. */
+  arrivedAtMs: Map<string, number>;
+  /** Requests the owner turned down in words. They stay away for this session. */
+  dismissed: Set<string>;
   /** True once, for a request that arrived in this session and that "Always allow" covers. */
   claimStanding: (messageId: string) => boolean;
   /** Says what was sent without asking. */
