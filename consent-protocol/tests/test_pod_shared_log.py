@@ -68,6 +68,21 @@ def test_every_request_gets_the_same_log_until_the_key_is_cleared(pod):
     assert _resolve_log() is not first
 
 
+async def test_clearing_the_key_also_drops_the_sealed_record_cache(pod, monkeypatch):
+    cleared: list[int] = []
+    monkeypatch.setattr(
+        pod, "clear_immutable_record_cache", lambda self: cleared.append(1), raising=False
+    )
+    held = _resolve_log()
+    await _history(3)
+    epoch = held.read_epoch
+
+    clear_pod_log_key_cache()
+
+    assert cleared and held.read_epoch > epoch
+    assert _resolve_log() is not held
+
+
 async def test_a_second_request_reads_no_history(pod):
     await _history()
     pod_storage.forget_shared_pod_log()
