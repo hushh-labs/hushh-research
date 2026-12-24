@@ -413,8 +413,8 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const readableLanes = useMemo<MailLane[]>(() => available.map(row => {
     const key = JSON.stringify([scope, row.accountId, row.credentialId]);
     const state = summaries[key];
-    return { mailbox: row, brief: saved[key]?.brief, updating: state?.updating ?? true, error: state?.error ?? false };
-  }), [available, scope, saved, summaries]);
+    return { mailbox: row, brief: saved[key]?.brief, updating: Boolean(vaultKey) && (state?.updating ?? true), error: state?.error ?? false };
+  }), [available, scope, saved, summaries, vaultKey]);
   const lanes = useMemo(() => viewAll ? readableLanes : [], [viewAll, readableLanes]);
   const pending = useRef<{ account: string; value: unknown } | null>(null);
   const handoff = useMemo(() => ({
