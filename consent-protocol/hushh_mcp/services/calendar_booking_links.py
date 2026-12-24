@@ -32,6 +32,7 @@ from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 logger = logging.getLogger(__name__)
 _CREATING_STALE_SECONDS = 300
+_UNCERTAIN_CREATE = object()
 
 
 class Guest(Model):
@@ -1037,19 +1038,38 @@ class BookingLinks:
                             )
 
         if cancel_source is not None:
+            if cancel_source["status"] == "creating":
+                raise refusal()
+            cancelled_provider = False
             # Perform Google Calendar cancel OUTSIDE any DB transaction/lock.
             if cancel_source["status"] == "confirmed":
                 await self.provider.write(owner, cancel_source["snapshot"], cancel_source, "cancel")
-            async with self.store.session(owner, write=True) as db:
-                link = await db.get("link", ctx["link"])
-                source = await self.managed(db, link, booking)
-                if source["status"] != "confirmed":
-                    await self.release_use(db, link, source)
-                for item in await db.list("reservation"):
-                    if item.get("original") == booking:
-                        await db.remove("reservation", item["id"])
-                await db.remove("reservation", booking)
-                return {"status": "cancelled"}
+                cancelled_provider = True
+            while True:
+                late_confirmed = None
+                async with self.store.session(owner, write=True) as db:
+                    link = await db.get("link", ctx["link"])
+                    source = await self.managed(db, link, booking)
+                    if source["status"] == "creating":
+                        # Never delete a reservation while create/approve I/O is in flight.
+                        raise refusal()
+                    if source["status"] == "confirmed" and not cancelled_provider:
+                        # A concurrent approval confirmed a Google event after our read peek;
+                        # release the DB lock and cancel that Google event before removing the row.
+                        late_confirmed = dict(source)
+                    else:
+                        if source["status"] != "confirmed":
+                            await self.release_use(db, link, source)
+                        for item in await db.list("reservation"):
+                            if item.get("original") == booking:
+                                await db.remove("reservation", item["id"])
+                        await db.remove("reservation", booking)
+                        return {"status": "cancelled"}
+                if late_confirmed is not None:
+                    await self.provider.write(
+                        owner, late_confirmed["snapshot"], late_confirmed, "cancel"
+                    )
+                    cancelled_provider = True
 
         if reconcile_row is not None:
             return await self.reconcile_create(owner, reconcile_row)
@@ -1228,6 +1248,40 @@ class BookingLinks:
             return await self.reconcile_create(owner, late_reconcile)
         return await self.dispatch_first_create(owner, ctx["link"], q.hold_id)
 
+    async def _compensate_orphaned_create(self, owner, link, write_row, provider_result) -> None:
+        if not isinstance(provider_result, dict) or provider_result.get("expired_unclaimed"):
+            return
+        try:
+            await self.link_provider(link).write(
+                owner,
+                write_row["snapshot"],
+                {**write_row, "provider": provider_result},
+                "cancel",
+            )
+        except Exception as cleanup_exc:  # noqa: BLE001
+            logger.warning(
+                "calendar_booking.compensating_cleanup_failed owner=%s link=%s err=%s",
+                owner,
+                link["id"],
+                type(cleanup_exc).__name__,
+            )
+
+    async def _rollback_creating(self, owner, link_id, hold_id, *, approval: bool) -> None:
+        try:
+            async with self.store.session(owner, write=True) as db:
+                cur_row = await db.get("reservation", hold_id)
+                cur_link = await db.get("link", link_id)
+                if cur_row["status"] == "creating":
+                    if approval:
+                        cur_row["status"] = "pending"
+                        cur_row.pop("creating_at", None)
+                        await db.put("reservation", cur_row)
+                    else:
+                        await self.release_use(db, cur_link, cur_row)
+                        await db.remove("reservation", cur_row["id"])
+        except Exception:  # noqa: BLE001
+            pass
+
     async def reconcile_create(self, owner, row):
         snapshot = row["snapshot"]
         retry = False
@@ -1247,16 +1301,27 @@ class BookingLinks:
         except GoogleConnectionError as exc:
             raise confirmation_pending() from exc
 
-        async with self.store.session(owner, write=True) as db:
-            current_row = await db.get("reservation", row["id"])
-            if current_row["status"] == "confirmed":
-                return receipt(current_row)
-            current_row["provider"] = provider_result
-            if snapshot.get("private_booking") and provider_result.get("expired_unclaimed"):
-                return await self.expire_unclaimed(db, current_row)
-            current_row.update(status="confirmed", version=identifier())
-            await db.put("reservation", current_row)
-            return receipt(current_row)
+        compensate = False
+        try:
+            async with self.store.session(owner, write=True) as db:
+                current_row = await db.get("reservation", row["id"])
+                if current_row["status"] == "confirmed":
+                    return receipt(current_row)
+                if current_row["status"] != "creating":
+                    compensate = True
+                else:
+                    current_row["provider"] = provider_result
+                    if snapshot.get("private_booking") and provider_result.get("expired_unclaimed"):
+                        return await self.expire_unclaimed(db, current_row)
+                    current_row.update(status="confirmed", version=identifier())
+                    await db.put("reservation", current_row)
+                    return receipt(current_row)
+        except Exception:
+            await self._compensate_orphaned_create(owner, snapshot, row, provider_result)
+            raise
+        if compensate:
+            await self._compensate_orphaned_create(owner, snapshot, row, provider_result)
+            raise refusal()
 
     async def dispatch_first_create(self, owner, link_id, hold_id, *, approval=False):
         # Phase 1: short DB tx to verify reservation & link and snapshot inputs, then release lock.
@@ -1264,6 +1329,8 @@ class BookingLinks:
             row = await db.get("reservation", hold_id)
             if row["status"] == "confirmed":
                 return receipt(row)
+            if row["status"] != "creating":
+                raise refusal()
             link = await db.get("link", link_id)
             valid = (
                 link["revision"] == row["revision"]
@@ -1276,6 +1343,7 @@ class BookingLinks:
                 # This request owns the first dispatch and has not sent it yet.
                 if approval:
                     row["status"] = "pending"
+                    row.pop("creating_at", None)
                     await db.put("reservation", row)
                 else:
                     await self.release_use(db, link, row)
@@ -1292,74 +1360,86 @@ class BookingLinks:
 
         # Phase 2: external Google Calendar / Pod HTTP I/O OUTSIDE any DB transaction or lock.
         action = "move" if original else "create"
+        provider_result = None
         try:
             provider_result = await self.link_provider(link).write(
                 owner, write_row["snapshot"], write_row, action
             )
         except GoogleConnectionError as exc:
-            # For reusable non-private creates or moves, surface error cleanly unless single-use/private.
-            if original or (not link.get("private_booking") and link["event"].get("max_uses") != 1):
-                # Revert the reservation cleanly when Google rejected the write (no event created).
-                if not original and exc.status_code in {400, 401, 403, 404, 409, 410, 422}:
-                    try:
-                        async with self.store.session(owner, write=True) as db:
-                            cur_row = await db.get("reservation", hold_id)
-                            cur_link = await db.get("link", link_id)
-                            if cur_row["status"] == "creating":
-                                if approval:
-                                    cur_row["status"] = "pending"
-                                    await db.put("reservation", cur_row)
-                                else:
-                                    await self.release_use(db, cur_link, cur_row)
-                                    await db.remove("reservation", cur_row["id"])
-                    except Exception:  # noqa: BLE001
-                        pass
+            if not original:
+                # Definite non-creation errors (including 429 rate limits) roll back cleanly so
+                # the reservation is never stranded permanently in `creating`.
+                definite_non_create = {400, 401, 403, 404, 409, 410, 422, 429}
+                if exc.status_code in definite_non_create:
+                    await self._rollback_creating(owner, link_id, hold_id, approval=approval)
                     raise
-            raise confirmation_pending() from exc
+                if exc.status_code == 503 and not link.get("private_booking"):
+                    # Check whether Google created the event before returning 503.
+                    find_fn = getattr(self.provider, "find_created", None)
+                    key_fn = getattr(self.provider, "_create_key", None)
+                    if callable(find_fn) and callable(key_fn):
+                        try:
+                            found = await find_fn(
+                                owner, write_row, key_fn(write_row["snapshot"], write_row)
+                            )
+                        except GoogleConnectionError:
+                            found = _UNCERTAIN_CREATE
+                        if isinstance(found, dict):
+                            provider_result = found
+                        elif found is None:
+                            await self._rollback_creating(
+                                owner, link_id, hold_id, approval=approval
+                            )
+                            raise
+                        else:
+                            raise confirmation_pending() from exc
+                    elif link["event"].get("max_uses") != 1:
+                        await self._rollback_creating(owner, link_id, hold_id, approval=approval)
+                        raise
+                    else:
+                        raise confirmation_pending() from exc
+                else:
+                    raise confirmation_pending() from exc
+            else:
+                raise confirmation_pending() from exc
 
-        # Phase 3: short DB tx to settle `confirmed` (or `expired`). Compensate if DB commit fails.
+        # Phase 3: short DB tx to settle `confirmed` (or `expired`). Compensate if DB commit fails
+        # or if a concurrent cancel/decline retired the `creating` reservation while Google I/O ran.
+        compensate_raced = False
         try:
             async with self.store.session(owner, write=True) as db:
                 settled = await db.get("reservation", hold_id)
-                settled["provider"] = provider_result
-                if original:
-                    settled["manage_token"] = write_row["manage_token"]
-                if link.get("private_booking") and provider_result.get("expired_unclaimed"):
-                    return await self.expire_unclaimed(db, settled)
-                settled.update(status="confirmed", version=identifier())
-                if original:
-                    await db.put(
-                        "reservation",
-                        {
-                            "id": settled["id"],
-                            "status": "moved",
-                            "link": link["id"],
-                            "original": original,
-                        },
-                    )
-                    settled = {**settled, "id": original, "original": None}
-                await db.put("reservation", settled)
-                return receipt(settled)
+                if settled["status"] == "confirmed":
+                    return receipt(settled)
+                if settled["status"] != "creating":
+                    compensate_raced = True
+                else:
+                    settled["provider"] = provider_result
+                    if original:
+                        settled["manage_token"] = write_row["manage_token"]
+                    if link.get("private_booking") and provider_result.get("expired_unclaimed"):
+                        return await self.expire_unclaimed(db, settled)
+                    settled.update(status="confirmed", version=identifier())
+                    if original:
+                        await db.put(
+                            "reservation",
+                            {
+                                "id": settled["id"],
+                                "status": "moved",
+                                "link": link["id"],
+                                "original": original,
+                            },
+                        )
+                        settled = {**settled, "id": original, "original": None}
+                    await db.put("reservation", settled)
+                    return receipt(settled)
         except Exception:
-            # DB commit failed AFTER Google created a new event: execute compensating cleanup
-            # so no orphaned ghost Google Calendar event is left behind (including reusable links).
-            if (
-                action == "create"
-                and isinstance(provider_result, dict)
-                and not provider_result.get("expired_unclaimed")
-            ):
-                try:
-                    await self.link_provider(link).write(
-                        owner,
-                        write_row["snapshot"],
-                        {**write_row, "provider": provider_result},
-                        "cancel",
-                    )
-                except Exception as cleanup_exc:  # noqa: BLE001
-                    logger.warning(
-                        "calendar_booking.compensating_cleanup_failed owner=%s link=%s err=%s",
-                        owner,
-                        link_id,
-                        type(cleanup_exc).__name__,
-                    )
+            # DB commit failed (or reservation was deleted mid-flight) AFTER Google created a new event:
+            # execute compensating cleanup so no orphaned ghost Google Calendar event is left behind.
+            if action == "create":
+                await self._compensate_orphaned_create(owner, link, write_row, provider_result)
             raise
+        if compensate_raced:
+            if action == "create":
+                await self._compensate_orphaned_create(owner, link, write_row, provider_result)
+            raise refusal()
