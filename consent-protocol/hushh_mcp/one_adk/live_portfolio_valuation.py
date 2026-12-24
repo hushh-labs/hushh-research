@@ -102,6 +102,7 @@ REAL_ASSET_SYMBOLS: frozenset[str] = frozenset(
         "GLDM",
         "IAU",
         "SGOL",
+        "AAAU",
         "SLV",
         "PPLT",
         "GSG",
@@ -216,7 +217,9 @@ _FIXED_INCOME_TEXT_RE = re.compile(
 _REAL_ASSETS_TEXT_RE = re.compile(
     r"\b(?:real[\s_]+assets?|real\s+estate|reits?|commodit(?:y|ies)|precious\s+metals?|gold|silver|infrastructure|energy\s+trust)\b"
 )
-_EQUITIES_TEXT_RE = re.compile(r"\b(?:equit(?:y|ies)|stocks?|common|adrs?|etfs?|index\s+funds?)\b")
+_EQUITIES_TEXT_RE = re.compile(
+    r"\b(?:equit(?:y|ies)|stocks?|common|adrs?|etfs?|index[\s_]+funds?|mutual[\s_]+funds?)\b"
+)
 
 
 def _normalize_bucket_label(raw: Any) -> str | None:
@@ -297,7 +300,7 @@ def classify_holding_asset_bucket(row: Mapping[str, Any]) -> str:
     if (
         bool(row.get("is_sec_common_equity_ticker"))
         or listing_status == "sec_common_equity"
-        or symbol_kind == "us_common_equity_ticker"
+        or symbol_kind in {"us_common_equity_ticker", "fund_or_etf_ticker"}
         or _is_known_curated_equity_symbol(sym)
     ):
         return "Equities"

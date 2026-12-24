@@ -9,10 +9,33 @@ import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
 import type { PortfolioSource } from "@/lib/finance/brokerage/portfolio-sources";
 import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
+import { isCuratedEquitySymbol } from "@/lib/finance/sector-classification";
 import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
 import type { PortfolioData } from "@/components/finance/types/portfolio";
 
 const TICKER_SYMBOL_REGEX = /^[A-Z][A-Z0-9.\-]{0,5}$/;
+
+const CASH_SYMBOL_SET = new Set([
+  "CASH",
+  "USD",
+  "SPAXX",
+  "VMFXX",
+  "SWVXX",
+  "FDRXX",
+  "FZFXX",
+  "FXRXX",
+  "MMF",
+  "SGOV",
+  "BIL",
+  "USFR",
+  "SHV",
+  "TFLO",
+  "SNSXX",
+  "TTTXX",
+]);
+
+const CASH_TEXT_REGEX =
+  /\b(?:cash|sweep|money\s+market|retail\s+prime|first\s+american|fxrxx|settlement\s+fund|liquidity|t[\s-]bill)\b/;
 
 function toFiniteNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -33,20 +56,15 @@ function isCashEquivalentRow(row: {
   security_listing_status?: string;
 }): boolean {
   if (row.is_cash_equivalent) return true;
+  const symbol = String(row.symbol || "").trim().toUpperCase();
+  if (CASH_SYMBOL_SET.has(symbol)) return true;
   const assetType = String(row.asset_type || "").trim().toLowerCase();
   if (assetType === "cash_equivalent" || assetType === "cash") return true;
   if (String(row.security_listing_status || "").trim().toLowerCase() === "cash_or_sweep") {
     return true;
   }
   const hint = `${row.symbol} ${row.name} ${row.asset_type || ""}`.toLowerCase();
-  return (
-    hint.includes("cash") ||
-    hint.includes("sweep") ||
-    hint.includes("money market") ||
-    hint.includes("retail prime") ||
-    hint.includes("first american") ||
-    hint.includes("fxrxx")
-  );
+  return CASH_TEXT_REGEX.test(hint);
 }
 
 type DebateAssetBucket = "cash_equivalent" | "fixed_income" | "real_asset" | "equity" | "other";
@@ -91,7 +109,83 @@ const CRYPTO_SYMBOL_SET = new Set([
   "FBTC",
   "GBTC",
   "ETHE",
+  "BITO",
 ]);
+
+const FIXED_INCOME_SYMBOL_SET = new Set([
+  "BND",
+  "AGG",
+  "TLT",
+  "SHY",
+  "IEF",
+  "IEI",
+  "LQD",
+  "HYG",
+  "JNK",
+  "TIP",
+  "STIP",
+  "VTIP",
+  "VBTLX",
+  "VCIT",
+  "VCSH",
+  "VCLT",
+  "VGIT",
+  "VGSH",
+  "VGLT",
+  "MUB",
+  "VTEB",
+  "SCHZ",
+  "BNDX",
+  "EMB",
+  "BSV",
+  "BIV",
+  "BLV",
+  "IGSB",
+  "IGIB",
+  "MBB",
+  "GOVT",
+  "SPTL",
+  "SPTS",
+  "FLOT",
+  "JPST",
+  "MINT",
+  "NEAR",
+]);
+
+const REAL_ASSET_SYMBOL_SET = new Set([
+  "VNQ",
+  "VNQI",
+  "SCHH",
+  "IYR",
+  "XLRE",
+  "REM",
+  "RWO",
+  "GLD",
+  "GLDM",
+  "IAU",
+  "SGOL",
+  "AAAU",
+  "SLV",
+  "PPLT",
+  "GSG",
+  "DBC",
+  "PDBC",
+  "COMT",
+  "USO",
+  "UNG",
+  "PAVE",
+  "IGF",
+  "NFRA",
+]);
+
+const CRYPTO_TEXT_REGEX =
+  /\b(?:crypto|cryptocurrency|bitcoin|ethereum|digital\s+asset|stablecoin)\b/;
+const FIXED_INCOME_TEXT_REGEX =
+  /\b(?:fixed[\s_]+income|bonds?|treasury|treasuries|municipal|muni|tax[\s-]+free|t[\s-]bill|certificate\s+of\s+deposit|cd|debt|corporate\s+note)\b/;
+const REAL_ASSET_TEXT_REGEX =
+  /\b(?:real[\s_]+assets?|real\s+estate|reits?|commodit(?:y|ies)|precious\s+metals?|gold|silver|infrastructure|energy\s+trust)\b/;
+const EQUITY_TEXT_REGEX =
+  /\b(?:equit(?:y|ies)|stocks?|common[\s_]+stock|adrs?|etfs?|equity[\s_]+etf|index[\s_]+funds?|mutual[\s_]+funds?)\b/;
 
 export function classifyDebateHoldingBucket(row: {
   symbol?: string;
@@ -126,64 +220,41 @@ export function classifyDebateHoldingBucket(row: {
   const hint = `${symbol} ${name} ${sector} ${assetType}`.toLowerCase();
   if (
     CRYPTO_SYMBOL_SET.has(symbol) ||
-    assetType.includes("crypto") ||
-    assetType.includes("digital") ||
-    hint.includes("bitcoin") ||
-    hint.includes("ethereum") ||
-    hint.includes("cryptocurrency") ||
-    hint.includes("digital asset")
+    CRYPTO_TEXT_REGEX.test(hint)
   ) {
     return "other";
   }
 
   if (
+    FIXED_INCOME_SYMBOL_SET.has(symbol) ||
     assetType === "fixed_income" ||
-    assetType.includes("bond") ||
-    assetType.includes("fixed income") ||
-    assetType.includes("fixed_income") ||
-    assetType.includes("treasury") ||
-    assetType.includes("debt") ||
     listingStatus === "fixed_income" ||
-    hint.includes("fixed income") ||
-    hint.includes("bond") ||
-    hint.includes("treasury") ||
-    hint.includes("municipal") ||
-    hint.includes("tax free") ||
-    hint.includes("income fund") ||
-    hint.includes("t-bill") ||
-    hint.includes("certificate of deposit")
+    FIXED_INCOME_TEXT_REGEX.test(hint) ||
+    (/\bincome\s+fund\b/.test(hint) && !/\bequity\s+income\b/.test(hint))
   ) {
     return "fixed_income";
   }
 
+  // Word-boundary matching ensures issuer names such as "Goldman Sachs" do not trip "gold".
   if (
+    REAL_ASSET_SYMBOL_SET.has(symbol) ||
     assetType === "real_asset" ||
-    assetType.includes("real estate") ||
-    assetType.includes("commodity") ||
-    hint.includes("real asset") ||
-    hint.includes("real estate") ||
-    hint.includes("reit") ||
-    hint.includes("commod") ||
-    hint.includes("gold")
+    REAL_ASSET_TEXT_REGEX.test(hint)
   ) {
     return "real_asset";
   }
 
-  // Require positive equity evidence so crypto and unclassified holdings are never
-  // promoted into equities.
+  // Require positive equity / mutual-fund evidence so crypto and unclassified holdings
+  // are never promoted into equities.
   if (
-    assetType === "equity" ||
-    assetType === "equities" ||
-    assetType === "stock" ||
-    assetType === "stocks" ||
-    assetType === "common_stock" ||
-    assetType === "common stock" ||
-    assetType === "equity_etf" ||
-    assetType === "etf" ||
+    EQUITY_TEXT_REGEX.test(assetType) ||
+    EQUITY_TEXT_REGEX.test(name.toLowerCase()) ||
     listingStatus === "sec_common_equity" ||
     symbolKind === "us_common_equity_ticker" ||
+    symbolKind === "fund_or_etf_ticker" ||
     row.is_sec_common_equity_ticker ||
-    KNOWN_EQUITY_SECTORS.has(sector.toLowerCase())
+    KNOWN_EQUITY_SECTORS.has(sector.toLowerCase()) ||
+    isCuratedEquitySymbol(symbol)
   ) {
     return "equity";
   }

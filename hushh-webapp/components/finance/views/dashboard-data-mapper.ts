@@ -160,7 +160,7 @@ function classifyNonEquityBucket(position: DashboardPosition): string {
     return "Fixed Income Taxable";
   }
   if (position.assetBucket === "real_asset") {
-    if (hint.includes("gold") || hint.includes("commodity")) {
+    if (/\b(?:gold|commodit(?:y|ies))\b/.test(hint)) {
       return "Commodities";
     }
     return "Real Assets";

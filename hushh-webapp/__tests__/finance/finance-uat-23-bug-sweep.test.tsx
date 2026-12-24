@@ -178,6 +178,70 @@ describe("UAT 23-bug Finance & One Chat regression sweep", () => {
     expect(classifyDebateHoldingBucket({ symbol: "BTC", name: "Bitcoin" })).toBe("other");
     expect(classifyDebateHoldingBucket({ symbol: "MYSTERY", name: "Unclassified Asset" })).toBe("other");
     expect(classifyDebateHoldingBucket({ symbol: "AAPL", name: "Apple Inc.", asset_type: "equity" })).toBe("equity");
+
+    // Kushal review #4: "Goldman" must never match real-asset "gold", while true gold funds do.
+    expect(
+      classifyDebateHoldingBucket({ symbol: "GS", name: "Goldman Sachs Group Inc", sector: "Financials" }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({ symbol: "GS", name: "Goldman Sachs Group Inc" }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "GSLC",
+        name: "Goldman Sachs ActiveBeta U.S. Large Cap Equity ETF",
+        asset_type: "etf",
+      }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "AAAU",
+        name: "Goldman Sachs Physical Gold ETF",
+        asset_type: "etf",
+      }),
+    ).toBe("real_asset");
+    expect(
+      classifyDebateHoldingBucket({ symbol: "GLD", name: "SPDR Gold Shares", asset_type: "etf" }),
+    ).toBe("real_asset");
+
+    // Kushal review #4: holdings typed "mutual fund" / "mutual_fund" with no other evidence
+    // must classify cleanly rather than falling through to "other", while bond/cash/REIT mutual
+    // funds retain their explicit non-equity buckets.
+    expect(
+      classifyDebateHoldingBucket({ symbol: "VFIAX", asset_type: "mutual fund" }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({ symbol: "FXAIX", asset_type: "mutual_fund" }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "MIPTX",
+        name: "Matthews Pacific Tiger Fund Insti Class",
+        asset_type: "mutual fund",
+        symbol_kind: "plaid_brokerage_symbol",
+      }),
+    ).toBe("equity");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "DBLFX",
+        name: "DoubleLine Core Fixed Income Fund I",
+        asset_type: "mutual fund",
+      }),
+    ).toBe("fixed_income");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "VMFXX",
+        name: "Vanguard Federal Money Market",
+        asset_type: "mutual fund",
+      }),
+    ).toBe("cash_equivalent");
+    expect(
+      classifyDebateHoldingBucket({
+        symbol: "VGSLX",
+        name: "Vanguard Real Estate Index Fund",
+        asset_type: "mutual fund",
+      }),
+    ).toBe("real_asset");
     const cryptoAndUnknown = extractDebatePortfolioContext("owner-crypto", {
       total_value: 100_000,
       cash_balance: 0,
