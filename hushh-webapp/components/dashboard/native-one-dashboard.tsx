@@ -10,6 +10,7 @@ import { prefetchInternalRoute } from "@/lib/utils/browser-navigation";
 import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type OneAgentRosterProps } from "./one-agent-roster";
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
 import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { formatLocalScheduleDateTime, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -92,6 +93,11 @@ export function nativeLauncherAgent(mode: OneAgentMode, id: string, accentHex: s
     iconHex };
 }
 
+/** Show the next run on the clock the reminder was saved with, not the phone's. */
+export function nativeScheduledTaskDetail(task: Pick<ScheduledTask, "state" | "next_run_at" | "timezone">) {
+  return `${scheduledTaskLabels[task.state]} · ${formatLocalScheduleDateTime(task.next_run_at, task.timezone)}`;
+}
+
 /** Keep the launcher interactive while its destinations warm one at a time. */
 export function useNativeLauncherPrefetch(
   router: Pick<ReturnType<typeof useRouter>, "prefetch">,
@@ -144,7 +150,7 @@ function LauncherBody({ roster, discovery, tasks, frame, presentation, openDisco
     const index = Math.min(page, Math.max(0, Math.ceil(all.length / 24) - 1));
     for (const task of all.slice(index * 24, (index + 1) * 24)) {
       const values = [row(`task:${task.id}`, task.title, undefined, {
-        detail: `${scheduledTaskLabels[task.state]} · ${new Date(task.next_run_at * 1000).toLocaleString()}`, pending: tasks.busy === task.id,
+        detail: nativeScheduledTaskDetail(task), pending: tasks.busy === task.id,
       })];
       if (task.last_run?.state === "outcome_uncertain") values.push(row(`uncertain:${task.id}`, "Check the result before scheduling again."));
       const action = (operation: "pause" | "resume" | "cancel", label: string) => row(`${operation}:${task.id}`, label,
