@@ -27,7 +27,8 @@ names and pass or fail rules.
    uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
    no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
    change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
-   adds `NODE_OPTIONS` to hide it.
+   adds `NODE_OPTIONS` to hide it. These machines run tests two to five times slower
+   than GitHub's, so Vitest allows 15 seconds per test here instead of 5.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`

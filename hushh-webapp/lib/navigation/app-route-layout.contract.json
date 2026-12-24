@@ -639,6 +639,7 @@
   {
     "route": "/one/career",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/career/page.tsx",
       "includes": [
@@ -1773,6 +1774,7 @@
   {
     "route": "/one/identity-verification",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/identity-verification/identity-verification-page-client.tsx",
       "includes": [
@@ -1989,6 +1991,7 @@
   {
     "route": "/one/tasks",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/todos/todo-list-page.tsx",
       "includes": [
@@ -2296,6 +2299,7 @@
   {
     "route": "/one/vault",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/vault/page.tsx",
       "includes": [
@@ -2456,6 +2460,7 @@
   {
     "route": "/one/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2666,6 +2671,7 @@
   {
     "route": "/one/puppy",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/puppy/page.tsx",
       "includes": [
@@ -2787,6 +2793,7 @@
   {
     "route": "/one/connected-systems",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/page.tsx",
       "includes": [
@@ -2838,6 +2845,7 @@
   {
     "route": "/one/connected-systems/[systemId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/connected-systems/[systemId]/page.tsx",
       "includes": [
@@ -5716,6 +5724,7 @@
   {
     "route": "/marketplace",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -5764,6 +5773,7 @@
   {
     "route": "/marketplace/ria",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -7423,6 +7433,7 @@
   {
     "route": "/one/referrals",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "persistentChrome": "standard",
     "interactionLayerPolicy": {
       "allowedFamilies": []
@@ -8716,6 +8727,7 @@
   {
     "route": "/people/[personRef]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/connections/person-profile-page.tsx",
       "includes": [
@@ -9106,6 +9118,7 @@
   {
     "route": "/one/documents/open",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/consent/hosted-documents-page.tsx",
       "includes": [

@@ -1,4 +1,5 @@
 "use client";
+import { VAULT_CREATE_TITLE, VAULT_SETUP_REMINDER } from "@/lib/vault/vault-copy";
 import { useFinanceShareContextForVault } from "@/lib/finance-sharing/use-finance-share-context";
 import { authorizeSelectedPortfolioReview } from "@/lib/finance-sharing/portfolio-review-authorization";
 
@@ -882,7 +883,7 @@ function OwnerCloudSetupPage({
           }
           return {
             status: "started" as const,
-            summary: "One step left: set a lock.",
+            summary: VAULT_SETUP_REMINDER,
           };
         }
         try {
@@ -1703,7 +1704,7 @@ function OwnerCloudSetupPage({
           }}
           dismissible={false}
           enableGeneratedDefault
-          title="Set a lock"
+          title={VAULT_CREATE_TITLE}
           description="Encrypts your vault and approves live requests. Not even hussh can read it."
           onSuccess={() => undefined}
         />
