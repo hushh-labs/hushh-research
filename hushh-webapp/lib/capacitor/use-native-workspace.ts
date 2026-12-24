@@ -378,11 +378,10 @@ export function useNativeWorkspace<D extends WorkspaceDraft = NativeWorkspaceCir
           // The fixed seat stays still while navigation translates the page.
           // Measure the committed layout even when the animation changes no sizes.
           const root = document.documentElement;
-          if (root.dataset.routeTransition === "pending" || root.dataset.routeTransition === "entering" ||
-              root.dataset.viewTransitionActive === "true") {
+          if (root.dataset.routeTransition === "pending" || root.dataset.routeTransition === "entering") {
             if (!transitionObserver) {
               transitionObserver = new MutationObserver(measure);
-              transitionObserver.observe(root, { attributes: true, attributeFilter: ["data-route-transition", "data-view-transition-active"] });
+              transitionObserver.observe(root, { attributes: true, attributeFilter: ["data-route-transition"] });
             }
             return;
           }
