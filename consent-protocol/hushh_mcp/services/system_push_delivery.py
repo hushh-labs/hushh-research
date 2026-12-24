@@ -402,28 +402,46 @@ def _deliver(db, event: dict) -> str:
     from hushh_mcp.services.account_deletion_lifecycle_service import (
         AccountDeletionLifecycleService,
     )
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        background_push_disabled,
+        check_transactional_push_allowed_conn,
+        omnichannel_platform_widening_enabled,
+    )
 
     user = event["recipient_user_id"]
+    if event["source_kind"] == NOTICE_KIND and background_push_disabled():
+        return "suppressed"
     if event["source_kind"] == "calendar_email_followup":
         freshness = _followup_freshness(event)
         if freshness != "ready":
             return "suppressed" if freshness == "unavailable" else "deferred"
+    web_only = event["source_kind"] == NOTICE_KIND and not omnichannel_platform_widening_enabled()
     with db.engine.begin() as conn:
         source = _source(conn, event)
         if not source:
             return "suppressed"
         payload = _notification(conn, event, source)
+        push_allowed = check_transactional_push_allowed_conn(
+            conn,
+            user,
+            notification_type=payload["notification_type"],
+            data=payload["data"],
+            show_alert=True,
+        )
         ids = (
             conn.execute(
                 # Only the fixed registry query is composed; identity is bound.
-                # Deliver scheduled run notices across web, iOS, and Android parity.
+                # Web-only outside Dev for scheduled run notices; widens behind rollout gate.
                 text(
-                    f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p WHERE user_id=:user"""  # nosec B608
+                    f"""SELECT id,source FROM ({PUSH_TOKEN_REGISTRY_SQL}) p
+                    WHERE user_id=:user AND (NOT :web_only OR platform='web')"""  # nosec B608
                 ),
-                {"user": user},
+                {"user": user, "web_only": web_only},
             )
             .mappings()
             .all()
+            if push_allowed
+            else []
         )
         data = {
             **{k: str(v) for k, v in payload["data"].items() if v is not None},
@@ -445,6 +463,8 @@ def _deliver(db, event: dict) -> str:
         publish_user_state_event_threadsafe(
             user, {**data, "title": payload["title"], "body": payload["body"]}
         )
+    if not push_allowed:
+        return "suppressed"
     if not ids or not ensure_firebase_admin()[0]:
         return "pending"
     from firebase_admin import messaging
@@ -499,7 +519,7 @@ def _deliver(db, event: dict) -> str:
                 .mappings()
                 .first()
             )
-            if not row:
+            if not row or (web_only and row["platform"] != "web"):
                 continue
             params = {"event": event["id"], "device": row["device_id"]}
             if conn.execute(

@@ -231,7 +231,7 @@ export function PushNotificationPreferencePanel() {
             icon={PROFILE_ICONS.bell}
             iconTone="capability"
             title="Messages and urgent requests"
-            description="Direct messages, Circle chat, SOS alerts, and access requests."
+            description="Direct messages, Circle chat, and access or Wallet requests. Emergency SOS alerts always deliver."
             trailing={
               <Switch
                 size="ios"

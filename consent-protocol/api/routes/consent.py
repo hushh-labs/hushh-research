@@ -586,6 +586,92 @@ class ConsentApprovalPayload(BaseModel):
         return values
 
 
+_CONSENT_BUNDLE_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    flags=re.IGNORECASE,
+)
+
+
+async def _notify_consent_approval_requester(
+    *,
+    subject_user_id: str,
+    request_id: str,
+    requested_scope: str,
+    bundle_id: str,
+    metadata: dict[str, Any] | None,
+) -> None:
+    """Emit feed event + Zero-PII push for non-bundle person-to-person consent approvals.
+
+    UUID bundle approvals receive their Zero-PII push from ``consent_listener``
+    (``information_request_updated``); non-bundle approvals emit a Zero-PII
+    ``consent_granted`` push here with no plaintext ``scope_desc`` or raw ``user_id``.
+    """
+    from hushh_mcp.services.consent_db import resolve_approval_requester_notification_target_sync
+
+    notification_target = await run_in_threadpool(
+        resolve_approval_requester_notification_target_sync,
+        bundle_id=bundle_id,
+        metadata=metadata,
+        subject_user_id=subject_user_id,
+    )
+    if not notification_target:
+        return
+    requester_user_id = notification_target["requester_user_id"]
+    subject_display_name = notification_target["subject_display_name"]
+    subject_person_ref = notification_target["subject_person_ref"]
+    subject_photo_url = notification_target["subject_photo_url"]
+    scope_desc = get_dynamic_scope_description(requested_scope) or requested_scope
+
+    from hushh_mcp.services.feed_service import FeedService
+
+    try:
+        await run_in_threadpool(
+            FeedService().record_event,
+            user_id=requester_user_id,
+            source_domain="consent",
+            event_type="consent_granted",
+            actor_label=subject_display_name,
+            metadata={
+                "person_ref": subject_person_ref,
+                "display_name": subject_display_name,
+                "counterpart_photo_url": subject_photo_url,
+                "scope": requested_scope,
+                "scope_description": scope_desc,
+                "request_id": request_id,
+                "bundle_id": bundle_id,
+            },
+            source_row_id=request_id,
+        )
+    except Exception as feed_exc:  # noqa: BLE001
+        logger.warning("consent.approve.feed_event_failed error=%s", feed_exc)
+
+    if not _CONSENT_BUNDLE_UUID_RE.fullmatch(bundle_id):
+        from hushh_mcp.services.push_notifications import send_user_data_push
+
+        deep_link = (
+            f"/people/{subject_person_ref}?section=shared"
+            if subject_person_ref
+            else "/one/consent?tab=history"
+        )
+        await run_in_threadpool(
+            send_user_data_push,
+            requester_user_id,
+            notification_type="consent_granted",
+            title="Access request approved",
+            body="Your access request was approved in One. Tap to view.",
+            deep_link=deep_link,
+            notification_tag=f"consent-granted:{request_id}",
+            notification_category="CONSENT_GRANTED",
+            data={
+                "request_id": request_id,
+                "subagent_key": "consent",
+                **({"person_ref": subject_person_ref} if subject_person_ref else {}),
+            },
+            show_alert=True,
+            include_user_id=False,
+        )
+
+
 @router.post("/pending/approve")
 async def approve_consent(
     request: Request,
@@ -1148,43 +1234,13 @@ async def approve_consent(
     # Notify requester via feed and push notification if this was a person-to-person request
     bundle_id = str(metadata.get("bundle_id") or "").strip() if isinstance(metadata, dict) else ""
     try:
-        from hushh_mcp.services.consent_db import (
-            resolve_approval_requester_notification_target_sync,
-        )
-
-        notification_target = await run_in_threadpool(
-            resolve_approval_requester_notification_target_sync,
-            bundle_id=bundle_id,
-            metadata=metadata,
+        await _notify_consent_approval_requester(
             subject_user_id=userId,
+            request_id=requestId,
+            requested_scope=requested_scope,
+            bundle_id=bundle_id,
+            metadata=metadata if isinstance(metadata, dict) else None,
         )
-        if notification_target:
-            requester_user_id = notification_target["requester_user_id"]
-            subject_display_name = notification_target["subject_display_name"]
-            subject_person_ref = notification_target["subject_person_ref"]
-            subject_photo_url = notification_target["subject_photo_url"]
-            scope_desc = get_dynamic_scope_description(requested_scope) or requested_scope
-
-            from hushh_mcp.services.feed_service import FeedService
-
-            FeedService().create_event(
-                user_id=requester_user_id,
-                source_domain="consent",
-                event_type="consent_granted",
-                actor_label=subject_display_name,
-                metadata={
-                    "person_ref": subject_person_ref,
-                    "display_name": subject_display_name,
-                    "counterpart_photo_url": subject_photo_url,
-                    "scope": requested_scope,
-                    "scope_description": scope_desc,
-                    "request_id": requestId,
-                    "bundle_id": bundle_id,
-                },
-                source_row_id=requestId,
-            )
-            # Zero-PII push for consent approval is delivered by consent_listener
-            # (`information_request_updated`); do not emit legacy plaintext scope_desc push.
     except Exception as exc:  # noqa: BLE001
         logger.warning("consent.approve.notification_dispatch_failed error=%s", exc)
 

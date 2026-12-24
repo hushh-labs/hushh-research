@@ -221,8 +221,15 @@ def proactive_push_enabled() -> bool:
     return _env_truthy("ONE_PROACTIVE_PUSH_ENABLED", default=False)
 
 
+def omnichannel_platform_widening_enabled() -> bool:
+    """Gate web/native platform widenings behind the Dev-only rollout switch outside Dev."""
+    if background_push_disabled():
+        return False
+    return proactive_push_enabled()
+
+
 def proactive_daily_slots_limit() -> int:
-    return _env_int("ONE_PROACTIVE_DAILY_SLOTS", DEFAULT_DAILY_SLOTS, minimum=1, maximum=6)
+    return _env_int("ONE_PROACTIVE_DAILY_SLOTS", DEFAULT_DAILY_SLOTS, minimum=0, maximum=6)
 
 
 def proactive_min_spacing_minutes() -> int:
@@ -288,7 +295,9 @@ def normalize_iana_timezone(value: str | None) -> str | None:
 
 def active_daypart_slots(max_slots: int | None = None) -> tuple[tuple[int, int, int, str], ...]:
     """Return active (slot_index, hour, minute, slot_name) tuples for current slot ceiling."""
-    count = proactive_daily_slots_limit() if max_slots is None else max(1, min(6, int(max_slots)))
+    count = proactive_daily_slots_limit() if max_slots is None else max(0, min(6, int(max_slots)))
+    if count <= 0:
+        return ()
     indices = _SLOT_INDEX_PRESETS.get(count, _SLOT_INDEX_PRESETS[6])
     return tuple((idx, *ALL_DAYPART_SLOTS[idx]) for idx in indices)
 
@@ -945,18 +954,19 @@ async def record_user_presence_heartbeat(
             streak = 1
             touched: list[str] = []
             if existing is not None:
-                prev_active = _ensure_utc(existing["last_active_at"])
-                tz_obj = ZoneInfo(normalized_tz) if normalized_tz else timezone.utc
-                prev_day = prev_active.astimezone(tz_obj).date()
-                curr_day = utc_now.astimezone(tz_obj).date()
-                delta_days = (curr_day - prev_day).days
-                prev_streak = int(existing["current_streak_days"] or 0)
-                if delta_days == 0:
-                    streak = max(1, prev_streak)
-                elif delta_days == 1:
-                    streak = max(1, prev_streak + 1)
-                else:
-                    streak = 1
+                if existing["last_active_at"] is not None:
+                    prev_active = _ensure_utc(existing["last_active_at"])
+                    tz_obj = ZoneInfo(normalized_tz) if normalized_tz else timezone.utc
+                    prev_day = prev_active.astimezone(tz_obj).date()
+                    curr_day = utc_now.astimezone(tz_obj).date()
+                    delta_days = (curr_day - prev_day).days
+                    prev_streak = int(existing["current_streak_days"] or 0)
+                    if delta_days == 0:
+                        streak = max(1, prev_streak)
+                    elif delta_days == 1:
+                        streak = max(1, prev_streak + 1)
+                    else:
+                        streak = 1
                 touched = list(existing["touched_subagents"] or [])
             if clean_subagent and clean_subagent not in touched:
                 touched.append(clean_subagent)
@@ -1140,7 +1150,10 @@ async def record_push_notification_clicked(
                     $1, $2, $2, 'active', NOW()
                 )
                 ON CONFLICT (user_id) DO UPDATE SET
-                    last_active_at = GREATEST(one_user_engagement_state.last_active_at, EXCLUDED.last_active_at),
+                    last_active_at = GREATEST(
+                        COALESCE(one_user_engagement_state.last_active_at, EXCLUDED.last_active_at),
+                        EXCLUDED.last_active_at
+                    ),
                     winback_stage = 'active',
                     updated_at = NOW()
                 """,
@@ -1350,4 +1363,300 @@ def check_proactive_user_eligible_sync(
         quiet_hours_end=int(
             row["quiet_hours_end"] if row.get("quiet_hours_end") is not None else 8
         ),
+    )
+
+
+_SOS_EMERGENCY_NOTIFICATION_TYPES: frozenset[str] = frozenset(
+    {
+        "location_sos",
+        "location_sos_alert",
+        "sos_alert",
+    }
+)
+
+_MESSAGES_AND_REQUESTS_TYPES: frozenset[str] = frozenset(
+    {
+        "direct_message",
+        "location_circle_message",
+        "connection_request",
+        "consent_request",
+        "consent_granted",
+        "information_request_updated",
+        "location_access_request",
+        "location_share_created",
+        "location_circle_invite",
+        "location_circle_member_added",
+        "location_circle_member_removed",
+        "location_circle_member_left",
+        "location_circle_renamed",
+        "location_circle_deleted",
+        "location_sms_contact_added",
+        "wallet_card_request",
+        "wallet_card_shared",
+        "wallet_card_revoked",
+        "answer_request_received",
+        "answer_request_payment_ready",
+        "answer_delivered",
+        "document_request_received",
+        "document_request_approved",
+        "document_request_denied",
+        "drive_share_received",
+        "drive_share_updated",
+    }
+)
+
+_AGENT_ACTIVITY_TYPES: frozenset[str] = frozenset(
+    {
+        "one_reply",
+        "one_feed_attention",
+        "scheduled_run_notice",
+        "scheduled_run_update",
+        "calendar_email_follow_up",
+        "calendar.meeting_prep_15m",
+        "kai_analysis_completed",
+        "portfolio_import_ready",
+        "world_model_ready",
+        "advisor_review_updated",
+        "career_resume_ready",
+        "personal_agent_ready",
+        "personal_agent_updated",
+        "personal_agent_failed",
+        "kyc_status_changed",
+        "pod_drafts_ready",
+        "circle_rule_fulfilled",
+        "information_request_ready",
+        "pod_brief_updated",
+    }
+)
+
+
+def is_emergency_sos_push(notification_type: str, data: dict[str, Any] | None = None) -> bool:
+    """Return True for P0 SOS safety alerts that must never be muted by preference toggles."""
+    ntype = str(notification_type or "").strip().lower()
+    if ntype in _SOS_EMERGENCY_NOTIFICATION_TYPES:
+        return True
+    payload = data or {}
+    if str(payload.get("share_kind") or "").strip().lower() == "sos":
+        return True
+    if str(payload.get("reason") or "").strip().lower() == "sos_panic":
+        return True
+    return str(payload.get("push_tier") or "").strip().upper() == "P0"
+
+
+def infer_push_subagent_key(
+    notification_type: str,
+    data: dict[str, Any] | None = None,
+    subagent_key: str | None = None,
+) -> str:
+    """Resolve canonical subagent key for preference and muted_subagents enforcement."""
+    explicit = str(subagent_key or (data or {}).get("subagent_key") or "").strip().lower()
+    if explicit:
+        return explicit
+    ntype = str(notification_type or "").strip().lower()
+    if ntype.startswith(("location", "circle_")):
+        return "location"
+    if ntype.startswith(("document_", "drive_")):
+        return "files"
+    if ntype.startswith(("connection_", "advisor_")):
+        return "connect"
+    if ntype.startswith(("consent", "answer_", "information_")):
+        return "consent"
+    if ntype.startswith("wallet_"):
+        return "wallet"
+    if ntype.startswith(("kai_", "portfolio_")):
+        return "finance"
+    if ntype.startswith("calendar"):
+        return "calendar"
+    if ntype.startswith("mail"):
+        return "mail"
+    if ntype.startswith("world_model"):
+        return "memory"
+    if ntype.startswith("career_"):
+        return "career"
+    if ntype.startswith("scheduled_"):
+        return "scheduled"
+    if ntype.startswith("referral_"):
+        return "referrals"
+    return "one"
+
+
+def classify_transactional_push_category(
+    notification_type: str,
+    data: dict[str, Any] | None = None,
+) -> Literal["emergency", "messages_and_requests", "agent_activity", "proactive"]:
+    """Map any push notification_type to its user-facing preference toggle category."""
+    if is_emergency_sos_push(notification_type, data):
+        return "emergency"
+    ntype = str(notification_type or "").strip().lower()
+    if str((data or {}).get("proactive_brief", "")).strip().lower() == "true" or ntype.startswith(
+        ("habit.", "winback.", "checkpoint.", "lifecycle.")
+    ):
+        return "proactive"
+    if ntype in _MESSAGES_AND_REQUESTS_TYPES or ntype.startswith(
+        (
+            "document_request_",
+            "document_share_",
+            "drive_share_",
+            "wallet_card_",
+            "location_circle_",
+            "connection_",
+        )
+    ):
+        return "messages_and_requests"
+    if ntype in _AGENT_ACTIVITY_TYPES:
+        return "agent_activity"
+    return "agent_activity"
+
+
+def evaluate_transactional_preference_row(
+    row: dict[str, Any] | None,
+    *,
+    notification_type: str,
+    data: dict[str, Any] | None = None,
+    subagent_key: str | None = None,
+    show_alert: bool = True,
+) -> bool:
+    """Evaluate a preference row for a transactional/agent push without touching DB.
+
+    - Silent sync notifications (`show_alert=False` or `sync_only=true`) always pass.
+    - P0 SOS emergency alerts always pass regardless of preference toggles.
+    - Missing preference rows default to allowed (transactional categories default ON).
+    - Explicit `messages_and_requests_enabled=False` suppresses DMs/Circles/requests.
+    - Explicit `agent_activity_enabled=False` or `subagent_key in muted_subagents`
+      suppresses subagent replies/updates.
+    """
+    if not show_alert or str((data or {}).get("sync_only", "")).strip().lower() == "true":
+        return True
+    category = classify_transactional_push_category(notification_type, data)
+    if category in {"emergency", "proactive"}:
+        return True
+    if not row or not isinstance(row, dict):
+        return True
+    if (
+        "messages_and_requests_enabled" not in row
+        and "agent_activity_enabled" not in row
+        and "muted_subagents" not in row
+    ):
+        return True
+
+    resolved_subagent = infer_push_subagent_key(notification_type, data, subagent_key=subagent_key)
+    muted = {str(item).strip().lower() for item in (row.get("muted_subagents") or []) if item}
+
+    if category == "messages_and_requests":
+        if row.get("messages_and_requests_enabled") is False:
+            return False
+        # Wallet requests also honor explicit per-subagent mute of `wallet`.
+        if resolved_subagent == "wallet" and "wallet" in muted:
+            return False
+        return True
+
+    if row.get("agent_activity_enabled") is False:
+        return False
+    if resolved_subagent and resolved_subagent in muted:
+        return False
+    return True
+
+
+def check_transactional_push_allowed_sync(
+    user_id: str,
+    *,
+    notification_type: str,
+    data: dict[str, Any] | None = None,
+    subagent_key: str | None = None,
+    show_alert: bool = True,
+) -> bool:
+    """Synchronously enforce `messages_and_requests_enabled`, `agent_activity_enabled`,
+    and `muted_subagents` for visible transactional and subagent pushes.
+
+    Never mutes P0 SOS safety alerts or silent sync pushes. Gracefully allows when
+    migration 504 is absent or no preference row has been created yet.
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return False
+    if not show_alert or str((data or {}).get("sync_only", "")).strip().lower() == "true":
+        return True
+    category = classify_transactional_push_category(notification_type, data)
+    if category in {"emergency", "proactive"}:
+        return True
+    try:
+        from db.db_client import get_db
+
+        rows = (
+            get_db()
+            .execute_raw(
+                """
+                SELECT messages_and_requests_enabled, agent_activity_enabled, muted_subagents
+                  FROM one_push_notification_preferences
+                 WHERE user_id = :user_id
+                 LIMIT 1
+                """,
+                {"user_id": uid},
+            )
+            .data
+            or []
+        )
+    except Exception as exc:  # noqa: BLE001 - pre-504 schema or mocked DB stays fail-open for transactional alerts
+        logger.debug("push.transactional_pref_check_skipped error_type=%s", type(exc).__name__)
+        return True
+
+    row = dict(rows[0]) if rows and isinstance(rows[0], dict) else None
+    return evaluate_transactional_preference_row(
+        row,
+        notification_type=notification_type,
+        data=data,
+        subagent_key=subagent_key,
+        show_alert=show_alert,
+    )
+
+
+def check_transactional_push_allowed_conn(
+    conn: Any,
+    user_id: str,
+    *,
+    notification_type: str,
+    data: dict[str, Any] | None = None,
+    subagent_key: str | None = None,
+    show_alert: bool = True,
+) -> bool:
+    """Enforce preferences on an existing SQLAlchemy connection using a SAVEPOINT so
+    pre-504 test schemas never abort an active transaction."""
+    uid = str(user_id or "").strip()
+    if not uid:
+        return False
+    if not show_alert or str((data or {}).get("sync_only", "")).strip().lower() == "true":
+        return True
+    category = classify_transactional_push_category(notification_type, data)
+    if category in {"emergency", "proactive"}:
+        return True
+    try:
+        from sqlalchemy import text
+
+        with conn.begin_nested():
+            row_map = (
+                conn.execute(
+                    text(
+                        """
+                        SELECT messages_and_requests_enabled, agent_activity_enabled, muted_subagents
+                          FROM one_push_notification_preferences
+                         WHERE user_id = :user_id
+                         LIMIT 1
+                        """
+                    ),
+                    {"user_id": uid},
+                )
+                .mappings()
+                .first()
+            )
+    except Exception as exc:  # noqa: BLE001 - pre-504 schema safely rolls back savepoint only
+        logger.debug("push.transactional_pref_conn_skipped error_type=%s", type(exc).__name__)
+        return True
+
+    row = dict(row_map) if row_map is not None else None
+    return evaluate_transactional_preference_row(
+        row,
+        notification_type=notification_type,
+        data=data,
+        subagent_key=subagent_key,
+        show_alert=show_alert,
     )

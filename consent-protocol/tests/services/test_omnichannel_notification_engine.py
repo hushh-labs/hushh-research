@@ -598,3 +598,673 @@ def test_advisor_meeting_propose_time_dispatches_push_after_commit_and_skips_on_
         service.propose_time("owner-2", "rev-2", body)
     assert events == ["tx_enter", "tx_rollback"]
     assert push_calls == []
+
+
+def test_preference_toggles_enforce_messages_agent_activity_muted_subagents_and_preserve_sos(
+    monkeypatch,
+):
+    from hushh_mcp.services import push_notifications as push_module
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        evaluate_transactional_preference_row,
+    )
+
+    pref_state: dict[str, object] = {
+        "messages_and_requests_enabled": False,
+        "agent_activity_enabled": True,
+        "muted_subagents": [],
+    }
+    sent_calls: list[str] = []
+
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "hushh_mcp.services.system_push_delivery.durable_push_receipt",
+        lambda *_a, **_kw: None,
+    )
+
+    def _fake_execute_raw(sql: str, *_args, **_kwargs):
+        if "one_push_notification_preferences" in sql:
+            return SimpleNamespace(data=[dict(pref_state)])
+        return SimpleNamespace(data=[{"token": "ios-tok-1", "platform": "ios"}])
+
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(execute_raw=_fake_execute_raw),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.log_push_delivery_ledger_sync",
+        lambda **_kw: None,
+    )
+    fake_messaging = SimpleNamespace(
+        send=lambda msg: sent_calls.append(msg.notification_type) or "ok",
+        UnregisteredError=type("Unregistered", (Exception,), {}),
+        SenderIdMismatchError=type("SenderMismatch", (Exception,), {}),
+    )
+    fake_admin = ModuleType("firebase_admin")
+    fake_admin.messaging = fake_messaging
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_admin)
+    monkeypatch.setattr(
+        "api.utils.fcm_messages.build_push_message",
+        lambda *_a, **kw: SimpleNamespace(token=kw["token"], notification_type=kw["data"]["type"]),
+    )
+
+    # 1. messages_and_requests_enabled=False suppresses DMs, Wallet & Consent requests.
+    assert (
+        push_module.send_user_data_push(
+            "user-pref-1",
+            notification_type="direct_message",
+            title="Message",
+            body="New message",
+            deep_link="/one/connect",
+            notification_tag="dm:1",
+            notification_category="ONE_CHAT",
+        )
+        == 0
+    )
+    assert push_module.send_wallet_activity_push("user-pref-1", resource_id="req-1") == 0
+    assert (
+        push_module.send_user_data_push(
+            "user-pref-1",
+            notification_type="consent_granted",
+            title="Approved",
+            body="Approved",
+            deep_link="/one/consent",
+            notification_tag="consent:1",
+            notification_category="CONSENT_GRANTED",
+        )
+        == 0
+    )
+    assert sent_calls == []
+
+    # 2. P0 SOS safety alert MUST STILL DELIVER even with messages_and_requests_enabled=False!
+    sos_sent = push_module.send_user_data_push(
+        "user-pref-1",
+        notification_type="location_share_created",
+        title="Emergency SOS",
+        body="Emergency alert",
+        deep_link="/one/location",
+        notification_tag="sos:1",
+        notification_category="ONE_LOCATION_SOS",
+        data={"share_kind": "sos"},
+    )
+    assert sos_sent == 1
+    assert sent_calls == ["location_share_created"]
+
+    # 3. agent_activity_enabled=False suppresses subagent update senders & one_reply.
+    sent_calls.clear()
+    pref_state.update(
+        {
+            "messages_and_requests_enabled": True,
+            "agent_activity_enabled": False,
+            "muted_subagents": [],
+        }
+    )
+    assert push_module.send_finance_activity_push("user-pref-1", resource_id="run-1") == 0
+    assert push_module.send_advisor_review_push("user-pref-1", review_id="rev-1") == 0
+    assert push_module.send_world_model_ready_push("user-pref-1", draft_id="draft-1") == 0
+    assert push_module.send_career_activity_push("user-pref-1") == 0
+    assert (
+        push_module.send_personal_agent_lifecycle_push(
+            "user-pref-1", event_type="personal_agent_ready", operation_id="op-1"
+        )
+        == 0
+    )
+    assert (
+        push_module.send_user_data_push(
+            "user-pref-1",
+            notification_type="one_reply",
+            title="Hussh One",
+            body="One replied",
+            deep_link="/one/feed",
+            notification_tag="one_reply:1",
+            notification_category="ONE_CHAT",
+        )
+        == 0
+    )
+    assert sent_calls == []
+
+    # 4. muted_subagents suppresses only muted subagent while allowing unmuted ones.
+    pref_state.update(
+        {
+            "messages_and_requests_enabled": True,
+            "agent_activity_enabled": True,
+            "muted_subagents": ["finance"],
+        }
+    )
+    assert push_module.send_finance_activity_push("user-pref-1", resource_id="run-2") == 0
+    assert push_module.send_advisor_review_push("user-pref-1", review_id="rev-2") == 1
+    assert sent_calls == ["advisor_review_updated"]
+
+    # Silent sync_only notifications always pass preference checks.
+    assert (
+        evaluate_transactional_preference_row(
+            {"messages_and_requests_enabled": False, "agent_activity_enabled": False},
+            notification_type="connection_graph_changed",
+            data={"sync_only": "true"},
+            show_alert=False,
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_feed_attention_sweep_enforces_agent_activity_and_muted_subagents(monkeypatch):
+    from hushh_mcp.services.feed_attention_push import FeedCandidate, run_feed_attention_sweep
+
+    class _MemStore:
+        def __init__(self, rows: list[FeedCandidate]) -> None:
+            self._rows = rows
+            self.settled: list[tuple[str, str]] = []
+
+        async def candidates(self, *, event_types: list[str], limit: int) -> list[FeedCandidate]:
+            return self._rows
+
+        async def claim(self, *, user_id: str, item_id: str, daily_cap: int) -> str | None:
+            return "sent"
+
+        async def settle(self, *, user_id: str, item_id: str, outcome: str) -> None:
+            self.settled.append((item_id, outcome))
+
+        async def prune(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(
+            execute_raw=lambda *_a, **_kw: SimpleNamespace(
+                data=[
+                    {
+                        "messages_and_requests_enabled": True,
+                        "agent_activity_enabled": True,
+                        "muted_subagents": ["mail"],
+                    }
+                ]
+            )
+        ),
+    )
+
+    sent_items: list[str] = []
+
+    async def _sender(_uid: str, payload: dict[str, object]) -> int:
+        sent_items.append(str(payload["data"]["feed_item_id"]))  # type: ignore[index]
+        return 1
+
+    store = _MemStore(
+        [
+            FeedCandidate("10", "user-1", "mail_information_request_detected"),
+            FeedCandidate("11", "user-1", "kai_analysis_completed"),
+        ]
+    )
+    counts = await run_feed_attention_sweep(store=store, sender=_sender)
+    assert sent_items == ["11"]
+    assert store.settled == [("10", "no_device")]
+    assert counts == {"sent": 1, "throttled": 0, "no_device": 1}
+
+
+@pytest.mark.asyncio
+async def test_dark_stage_blocks_new_senders_and_skips_lifecycle_email_drain(monkeypatch):
+    from fastapi import Response
+
+    from api.routes.one import push_preferences as route_mod
+    from hushh_mcp.services import push_notifications as push_module
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        push_module,
+        "send_user_data_push",
+        lambda *_a, **_kw: called.append("send") or 1,
+    )
+    monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "true")
+    assert push_module.send_wallet_activity_push("u1", resource_id="r1") == 0
+    assert push_module.send_finance_activity_push("u1", resource_id="r1") == 0
+    assert push_module.send_world_model_ready_push("u1", draft_id="d1") == 0
+    assert push_module.send_advisor_review_push("u1", review_id="rev1") == 0
+    assert push_module.send_career_activity_push("u1") == 0
+    assert (
+        push_module.send_personal_agent_lifecycle_push(
+            "u1", event_type="personal_agent_ready", operation_id="op1"
+        )
+        == 0
+    )
+    assert called == []
+
+    email_drain_called = False
+
+    async def _boom_email_drain(**_kw):
+        nonlocal email_drain_called
+        email_drain_called = True
+        return {"sent": 1}
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.one_lifecycle_reminder_service.drain_lifecycle_reminders",
+        _boom_email_drain,
+    )
+    monkeypatch.setattr(route_mod, "get_firebase_auth_app", lambda: object())
+    resp = await route_mod.drain_omnichannel_lifecycle_route(
+        response=Response(),
+        limit=10,
+        _authorized=None,
+    )
+    import json
+
+    body = json.loads(resp.body.decode("utf-8"))
+    assert resp.status_code == 200
+    assert email_drain_called is False
+    assert body["lifecycle_email"] == {"disabled": 1}
+    assert body["habit_push"]["enabled"] == 0
+    assert body["winback_push"]["enabled"] == 0
+
+
+def test_platform_widening_and_zero_daily_slots_alignment(monkeypatch):
+    from hushh_mcp.one_adk.turn_completion import one_reply_push
+    from hushh_mcp.services.feed_attention_push import feed_attention_push
+    from hushh_mcp.services.omnichannel_notification_engine import proactive_daily_slots_limit
+
+    monkeypatch.delenv("ONE_PROACTIVE_PUSH_ENABLED", raising=False)
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+
+    assert one_reply_push("conv-1")["platforms"] == frozenset({"ios", "android"})
+    assert feed_attention_push("42")["platforms"] == frozenset({"ios", "android"})
+
+    monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
+    assert one_reply_push("conv-1")["platforms"] == frozenset({"ios", "android", "web"})
+    assert feed_attention_push("42")["platforms"] == frozenset({"ios", "android", "web"})
+
+    monkeypatch.setenv("HUSHH_DARK_STAGE_REVISION", "true")
+    assert one_reply_push("conv-1")["platforms"] == frozenset({"ios", "android"})
+    assert feed_attention_push("42")["platforms"] == frozenset({"ios", "android"})
+
+    # ONE_PROACTIVE_DAILY_SLOTS=0 disables daypart slots cleanly (matches #11817).
+    monkeypatch.setenv("ONE_PROACTIVE_DAILY_SLOTS", "0")
+    assert proactive_daily_slots_limit() == 0
+    assert active_daypart_slots() == ()
+    assert (
+        _can_send_proactive_slot(
+            last_proactive_push_at=None,
+            daily_slots_sent_count=0,
+            last_daypart_slot_date=None,
+            last_daypart_slot_index=None,
+            local_date=date(2026, 12, 27),
+            slot_index=0,
+            now=datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc),
+            max_slots=0,
+            min_spacing_minutes=120,
+        )
+        is False
+    )
+
+
+def test_send_user_data_push_detailed_distinguishes_transient_failure_from_no_devices(monkeypatch):
+    from hushh_mcp.services import push_notifications as push_module
+
+    class _Unregistered(Exception):
+        pass
+
+    cleaned: list[str] = []
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "hushh_mcp.services.system_push_delivery.durable_push_receipt",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        push_module,
+        "remove_stale_push_token",
+        lambda _db, _uid, tok: cleaned.append(tok),
+    )
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(
+            execute_raw=lambda *_a, **_kw: SimpleNamespace(
+                data=[{"token": "tok-1", "platform": "ios"}]
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "api.utils.fcm_messages.build_push_message",
+        lambda *_a, **kw: SimpleNamespace(token=kw["token"]),
+    )
+
+    # Case 1: transient FCM failure -> (0, "failed")
+    fake_admin = ModuleType("firebase_admin")
+    fake_admin.messaging = SimpleNamespace(
+        send=MagicMock(side_effect=RuntimeError("FCM 503 Unavailable")),
+        UnregisteredError=_Unregistered,
+        SenderIdMismatchError=type("SenderMismatch", (Exception,), {}),
+    )
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_admin)
+    assert push_module.send_user_data_push_detailed(
+        "user-1",
+        notification_type="habit.morning_brief",
+        title="Brief",
+        body="Ready",
+        deep_link="/",
+        notification_tag="one-daily-pulse",
+        notification_category="ONE_PROACTIVE_ONE",
+        data={"proactive_brief": "true"},
+        include_user_id=False,
+    ) == (0, "failed")
+
+    # Case 2: unregistered token -> cleaned up and (0, "no_registered_devices")
+    fake_admin.messaging = SimpleNamespace(
+        send=MagicMock(side_effect=_Unregistered("stale")),
+        UnregisteredError=_Unregistered,
+        SenderIdMismatchError=type("SenderMismatch", (Exception,), {}),
+    )
+    assert push_module.send_user_data_push_detailed(
+        "user-1",
+        notification_type="habit.morning_brief",
+        title="Brief",
+        body="Ready",
+        deep_link="/",
+        notification_tag="one-daily-pulse",
+        notification_category="ONE_PROACTIVE_ONE",
+        data={"proactive_brief": "true"},
+        include_user_id=False,
+    ) == (0, "no_registered_devices")
+    assert cleaned == ["tok-1"]
+
+
+@pytest.mark.asyncio
+async def test_proactive_drains_release_db_pool_before_offloaded_fcm_and_settle_states(
+    monkeypatch,
+):
+    import asyncio
+    import threading
+    import time
+
+    from hushh_mcp.services import one_daily_habit_push_service as habit_mod
+    from hushh_mcp.services import one_inactivity_winback_service as winback_mod
+
+    monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.setenv("ONE_PROACTIVE_DAILY_SLOTS", "6")
+
+    main_thread = threading.current_thread()
+    pool_state = {"active_conns": 0, "max_active_during_fcm": -1}
+    executed_sql: list[tuple[str, tuple[object, ...]]] = []
+    fcm_threads: list[threading.Thread] = []
+
+    now_utc = datetime(2026, 12, 27, 3, 5, tzinfo=timezone.utc)  # 08:35 IST -> Slot 0
+
+    class _FakeConn:
+        async def fetchval(self, query: str, *args):
+            if "one_push_notification_preferences" in query:
+                return True
+            if "one_user_engagement_state" in query:
+                return True
+            return False
+
+        async def fetch(self, query: str, *args):
+            if "FROM one_user_engagement_state e" in query:
+                return [
+                    {
+                        "user_id": "u-winback",
+                        "last_active_at": now_utc - timedelta(hours=30),
+                        "touched_subagents": [],
+                        "winback_stage": "active",
+                        "last_winback_sent_at": None,
+                        "last_pitched_subagent": None,
+                        "nudges_and_unfinished_work_enabled": True,
+                        "quiet_hours_enabled": True,
+                        "quiet_hours_start": 22,
+                        "quiet_hours_end": 8,
+                        "pref_tz": "Asia/Kolkata",
+                        "time_zone_source": "user_override",
+                        "muted_subagents": [],
+                        "email_tz": None,
+                        "device_tz": "Asia/Kolkata",
+                    }
+                ]
+            if "daily_slots_sent_count" in query:
+                return [
+                    {
+                        "user_id": "u-sent",
+                        "daily_brief_enabled": True,
+                        "quiet_hours_enabled": True,
+                        "quiet_hours_start": 22,
+                        "quiet_hours_end": 8,
+                        "pref_tz": "Asia/Kolkata",
+                        "time_zone_source": "user_override",
+                        "muted_subagents": [],
+                        "email_tz": None,
+                        "device_tz": "Asia/Kolkata",
+                        "last_active_at": None,
+                        "touched_subagents": [],
+                        "winback_stage": "active",
+                        "last_daypart_slot_date": None,
+                        "last_daypart_slot_index": None,
+                        "daily_pitched_subagents": [],
+                        "daily_slots_sent_count": 0,
+                        "last_proactive_push_at": None,
+                    },
+                    {
+                        "user_id": "u-transient",
+                        "daily_brief_enabled": True,
+                        "quiet_hours_enabled": True,
+                        "quiet_hours_start": 22,
+                        "quiet_hours_end": 8,
+                        "pref_tz": "Asia/Kolkata",
+                        "time_zone_source": "user_override",
+                        "muted_subagents": [],
+                        "email_tz": None,
+                        "device_tz": "Asia/Kolkata",
+                        "last_active_at": None,
+                        "touched_subagents": [],
+                        "winback_stage": "active",
+                        "last_daypart_slot_date": None,
+                        "last_daypart_slot_index": None,
+                        "daily_pitched_subagents": [],
+                        "daily_slots_sent_count": 0,
+                        "last_proactive_push_at": None,
+                    },
+                    {
+                        "user_id": "u-nodevice",
+                        "daily_brief_enabled": True,
+                        "quiet_hours_enabled": True,
+                        "quiet_hours_start": 22,
+                        "quiet_hours_end": 8,
+                        "pref_tz": "Asia/Kolkata",
+                        "time_zone_source": "user_override",
+                        "muted_subagents": [],
+                        "email_tz": None,
+                        "device_tz": "Asia/Kolkata",
+                        "last_active_at": None,
+                        "touched_subagents": [],
+                        "winback_stage": "active",
+                        "last_daypart_slot_date": None,
+                        "last_daypart_slot_index": None,
+                        "daily_pitched_subagents": [],
+                        "daily_slots_sent_count": 0,
+                        "last_proactive_push_at": None,
+                    },
+                ]
+            return []
+
+        async def fetchrow(self, query: str, *args):
+            if "INSERT INTO one_proactive_push_outbox" in query:
+                return {"outbox_id": f"00000000-0000-4000-8000-00000000000{len(executed_sql) + 1}"}
+            if "FROM one_push_notification_preferences p" in query:
+                return {
+                    "agent_activity_enabled": True,
+                    "daily_brief_enabled": True,
+                    "nudges_and_unfinished_work_enabled": True,
+                    "proactive_opt_in_at": now_utc - timedelta(days=2),
+                    "quiet_hours_enabled": True,
+                    "quiet_hours_start": 22,
+                    "quiet_hours_end": 8,
+                    "pref_tz": "Asia/Kolkata",
+                    "time_zone_source": "user_override",
+                    "muted_subagents": [],
+                    "email_tz": None,
+                    "device_tz": "Asia/Kolkata",
+                }
+            if "SET state = 'sending'" in query:
+                return {"outbox_id": args[0]}
+            return None
+
+        async def execute(self, query: str, *args):
+            executed_sql.append((query, args))
+            return "UPDATE 1"
+
+    class _AcquireCtx:
+        async def __aenter__(self):
+            pool_state["active_conns"] += 1
+            return _FakeConn()
+
+        async def __aexit__(self, *_exc):
+            pool_state["active_conns"] -= 1
+
+    class _FakePool:
+        def acquire(self):
+            return _AcquireCtx()
+
+    def _fake_push_detailed(user_id: str, **_kw):
+        fcm_threads.append(threading.current_thread())
+        pool_state["max_active_during_fcm"] = max(
+            pool_state["max_active_during_fcm"], pool_state["active_conns"]
+        )
+        time.sleep(0.04)  # Simulates slow sync FCM HTTP call
+        if user_id == "u-transient":
+            return 0, "failed"
+        if user_id == "u-nodevice":
+            return 0, "no_registered_devices"
+        return 1, "sent"
+
+    monkeypatch.setattr(habit_mod, "get_pool", AsyncMock(return_value=_FakePool()))
+    monkeypatch.setattr(winback_mod, "get_pool", AsyncMock(return_value=_FakePool()))
+    monkeypatch.setattr(habit_mod, "send_user_data_push_detailed", _fake_push_detailed)
+
+    # Verify event loop stays responsive while sync FCM runs in worker threads.
+    ticks = 0
+
+    async def _ticker():
+        nonlocal ticks
+        for _ in range(3):
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    drain_res, _ = await asyncio.gather(
+        habit_mod.drain_daily_habit_and_checkpoint_pushes(limit=10, now=now_utc),
+        _ticker(),
+    )
+    assert drain_res == {
+        "enabled": 1,
+        "daypart_sent": 1,
+        "checkpoint_sent": 0,
+        "meeting_prep_sent": 0,
+    }
+    assert ticks == 3
+    assert pool_state["max_active_during_fcm"] == 0  # DB pool released before FCM!
+    assert len(fcm_threads) == 3
+    assert all(t is not main_thread for t in fcm_threads)  # Offloaded off event loop!
+
+    # First-time outbound daypart insert must write last_active_at = NULL (never utc_now).
+    engagement_inserts = [
+        sql for sql, _args in executed_sql if "INSERT INTO one_user_engagement_state" in sql
+    ]
+    assert len(engagement_inserts) == 1
+    assert "VALUES (\n                            $1, $2, NULL," in engagement_inserts[0]
+
+    # Async ledger write happened directly on asyncpg connection.
+    ledger_inserts = [
+        sql for sql, _args in executed_sql if "INSERT INTO one_push_engagement_ledger" in sql
+    ]
+    assert len(ledger_inserts) == 1
+
+    # Transient failure settles as state = 'failed', while no_devices settles as 'suppressed'.
+    assert any(
+        "SET state = 'failed'" in sql and "fcm_transient_error" in sql
+        for sql, _args in executed_sql
+    )
+    assert any(
+        "SET state = 'suppressed'" in sql and args[1] == "no_registered_devices"
+        for sql, args in executed_sql
+    )
+
+    # Win-back drain also releases pool before worker-thread FCM dispatch.
+    fcm_threads.clear()
+    pool_state["max_active_during_fcm"] = -1
+    winback_res = await winback_mod.drain_inactivity_winback_pushes(limit=10, now=now_utc)
+    assert winback_res == {"enabled": 1, "winback_sent": 1}
+    assert pool_state["max_active_during_fcm"] == 0
+    assert len(fcm_threads) == 1 and fcm_threads[0] is not main_thread
+
+
+@pytest.mark.asyncio
+async def test_consent_approve_non_bundle_emits_zero_pii_push_and_uuid_defers(monkeypatch):
+    import json
+
+    from api.routes import consent as consent_routes
+
+    pushed: list[tuple[str, dict[str, object]]] = []
+    feed_events: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        consent_routes,
+        "get_dynamic_scope_description",
+        lambda _s: "SECRET NET WORTH $4,500,000",
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.consent_db.resolve_approval_requester_notification_target_sync",
+        lambda **_kw: {
+            "requester_user_id": "requester-uid-1",
+            "subject_display_name": "Alice Private",
+            "subject_person_ref": "person-ref-99",
+            "subject_photo_url": None,
+        },
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.feed_service.FeedService.record_event",
+        lambda self, **kw: feed_events.append(kw),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.push_notifications.send_user_data_push",
+        lambda uid, **kw: pushed.append((uid, kw)) or 1,
+    )
+
+    # 1. Non-bundle approval (empty or non-UUID bundle_id) emits Zero-PII push without scope_desc.
+    await consent_routes._notify_consent_approval_requester(
+        subject_user_id="owner-1",
+        request_id="req-non-bundle",
+        requested_scope="attr.financial.net_worth",
+        bundle_id="legacy-non-uuid",
+        metadata={"bundle_id": "legacy-non-uuid"},
+    )
+    assert len(feed_events) == 1
+    assert len(pushed) == 1
+    uid, payload = pushed[0]
+    assert uid == "requester-uid-1"
+    assert payload["notification_type"] == "consent_granted"
+    assert payload["include_user_id"] is False
+    assert payload["deep_link"] == "/people/person-ref-99?section=shared"
+    serialized = json.dumps(payload, default=str)
+    assert "SECRET NET WORTH" not in serialized
+    assert "$4,500,000" not in serialized
+    assert "Alice Private" not in serialized
+
+    # 2. Empty bundle_id also emits Zero-PII push (even if feed write raises).
+    pushed.clear()
+    monkeypatch.setattr(
+        "hushh_mcp.services.feed_service.FeedService.record_event",
+        MagicMock(side_effect=RuntimeError("transient feed error")),
+    )
+    await consent_routes._notify_consent_approval_requester(
+        subject_user_id="owner-1",
+        request_id="req-empty-bundle",
+        requested_scope="attr.financial.net_worth",
+        bundle_id="",
+        metadata={},
+    )
+    assert len(pushed) == 1
+
+    # 3. Valid UUID bundle_id defers to consent_listener (no duplicate push).
+    pushed.clear()
+    await consent_routes._notify_consent_approval_requester(
+        subject_user_id="owner-1",
+        request_id="req-uuid-bundle",
+        requested_scope="attr.financial.net_worth",
+        bundle_id="11111111-2222-4333-8444-555555555555",
+        metadata={"bundle_id": "11111111-2222-4333-8444-555555555555"},
+    )
+    assert pushed == []

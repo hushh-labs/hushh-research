@@ -14,6 +14,7 @@ Privacy & Access, Career), enforcing:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,11 @@ from hushh_mcp.services.omnichannel_notification_engine import (
     resolve_user_timezone,
 )
 from hushh_mcp.services.one_daily_habit_push_service import (
-    _enqueue_and_dispatch_proactive_push,
+    ClaimedProactivePush,
+    _claim_proactive_push_outbox,
+    _dispatch_claimed_proactive_pushes,
+    _mark_cancelled_proactive_jobs_failed,
+    _settle_dispatched_proactive_pushes,
     build_proactive_dedup_key,
 )
 
@@ -294,14 +299,19 @@ async def drain_inactivity_winback_pushes(
     limit: int = 50,
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Sweep inactive users (`24h -> 72h -> 7d -> 14d -> 30d`) and send local-daytime win-back pushes."""
+    """Sweep inactive users (`24h -> 72h -> 7d -> 14d -> 30d`) and send local-daytime win-back pushes.
+
+    Uses decoupled DB claim, offloaded concurrent network dispatch (no DB connection
+    held), and short async DB settlement so sync FCM I/O never blocks the event loop.
+    """
     if not proactive_push_enabled():
         return {"enabled": 0, "winback_sent": 0}
 
     utc_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     pool = await get_pool()
-    sent = 0
+    claimed_jobs: list[ClaimedProactivePush] = []
 
+    # Phase 1: short DB claim (releases pool connection before any network I/O)
     async with pool.acquire() as conn:
         has_state_table = await conn.fetchval(
             "SELECT to_regclass('public.one_user_engagement_state') IS NOT NULL"
@@ -323,7 +333,8 @@ async def drain_inactivity_winback_pushes(
               FROM one_user_engagement_state e
               INNER JOIN one_push_notification_preferences p ON p.user_id = e.user_id
               LEFT JOIN one_lifecycle_email_preferences ep ON ep.user_id = e.user_id
-             WHERE e.last_active_at <= $1 - INTERVAL '24 hours'
+             WHERE e.last_active_at IS NOT NULL
+               AND e.last_active_at <= $1 - INTERVAL '24 hours'
                AND p.proactive_opt_in_at IS NOT NULL
                AND p.nudges_and_unfinished_work_enabled = TRUE
                AND NOT EXISTS (
@@ -343,7 +354,7 @@ async def drain_inactivity_winback_pushes(
         )
 
         for row in rows:
-            if sent >= limit:
+            if len(claimed_jobs) >= limit:
                 break
             user_id = str(row["user_id"])
             due_stage = compute_due_winback_stage(
@@ -390,7 +401,7 @@ async def drain_inactivity_winback_pushes(
             )
             dedup_key = build_proactive_dedup_key(user_id, trigger_key, discriminator)
 
-            dispatched = await _enqueue_and_dispatch_proactive_push(
+            job = await _claim_proactive_push_outbox(
                 conn,
                 user_id=user_id,
                 subagent_key=subagent_key,
@@ -403,25 +414,30 @@ async def drain_inactivity_winback_pushes(
                 body=body,
                 daypart_slot=None,
                 now=utc_now,
+                kind="winback",
                 ttl_hours=48,
                 use_collapse_tag=True,
+                winback_stage=due_stage,
             )
-            if dispatched:
-                await conn.execute(
-                    """
-                    UPDATE one_user_engagement_state
-                       SET winback_stage = $2,
-                           last_winback_sent_at = $3,
-                           last_pitched_subagent = $4,
-                           last_proactive_push_at = $3,
-                           updated_at = NOW()
-                     WHERE user_id = $1
-                    """,
-                    user_id,
-                    due_stage,
-                    utc_now,
-                    subagent_key,
-                )
-                sent += 1
+            if job is not None:
+                claimed_jobs.append(job)
 
-    return {"enabled": 1, "winback_sent": sent}
+    if not claimed_jobs:
+        return {"enabled": 1, "winback_sent": 0}
+
+    # Phase 2: offloaded bounded-concurrency network dispatch (ZERO DB connections held)
+    try:
+        results = await _dispatch_claimed_proactive_pushes(claimed_jobs)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(_mark_cancelled_proactive_jobs_failed(pool, claimed_jobs)),
+                timeout=2.0,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+
+    # Phase 3: short async DB settlement
+    counts = await _settle_dispatched_proactive_pushes(pool, results, now=utc_now)
+    return {"enabled": 1, "winback_sent": counts["winback"]}
