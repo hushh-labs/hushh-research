@@ -399,6 +399,7 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
 def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_block(
     push_db, monkeypatch
 ):
+    import hashlib
     import json
     import time
 
@@ -408,24 +409,31 @@ def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_b
     )
 
     db = push_db
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    sql(db, (ROOT / "db/migrations/486_scheduled_run_notifications.sql").read_text())
+    sql(
+        db,
+        """CREATE TABLE personal_agent_registry (
+        user_id text, hushh_id text, pod_signing_key_id text, status text,
+        deployment_target text, backend text, backend_metadata jsonb
+    )""",
+    )
     owner = "recipient"
-    pod = "pod_widened"
-    key = "key_widened"
-    url = "https://pod.example.invalid"
+    pod = "pod-widened-notice"
+    key = "key-widened"
+    url = f"https://sandbox.example.test/u/{pod}"
     admission = {
-        "scheme": "hosted_ace_pod_admission_v1",
-        "ownerUserId": owner,
-        "podId": pod,
-        "podKeyId": key,
-        "podUrl": url,
-        "tenancy": "hussh-hosted",
-        "admittedAt": "2026-12-20T00:00:00Z",
+        "version": 1,
+        "environment": "dev",
+        "ownerId": owner,
+        "ownerHash": "sha256:" + hashlib.sha256(owner.encode()).hexdigest(),
+        "hushhId": pod,
+        "url": url,
     }
     sql(
         db,
-        """INSERT INTO user_personal_agents
-            (user_id, pod_id, status, metadata, pod_key_id)
-        VALUES (:owner, :pod, 'ready', CAST(:metadata AS JSONB), :key)""",
+        """INSERT INTO personal_agent_registry
+        VALUES (:owner,:pod,:key,'provisioned','ace','ace',CAST(:metadata AS JSONB))""",
         {
             "owner": owner,
             "pod": pod,
