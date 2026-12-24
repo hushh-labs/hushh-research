@@ -951,6 +951,11 @@ def _normalize_portfolio_summary(parsed_data: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+_REAL_ASSET_HINT_RE = re.compile(
+    r"\b(?:reits?|real\s+estate|real[\s_]+assets?|gold|commodit(?:y|ies))\b"
+)
+
+
 def _bucket_from_holding(row: dict[str, Any]) -> str:
     symbol = str(row.get("symbol") or "").strip().upper()
     name = (
@@ -965,7 +970,7 @@ def _bucket_from_holding(row: dict[str, Any]) -> str:
         return "Cash"
     if any(tag in hint for tag in ("bond", "fixed income", "treasury", "municipal", "tax free")):
         return "Fixed Income"
-    if any(tag in hint for tag in ("reit", "real estate", "real asset", "gold", "commodity")):
+    if _REAL_ASSET_HINT_RE.search(hint):
         return "Real Assets"
     if any(tag in hint for tag in ("equity", "stock", "etf", "fund", "growth", "value", "cap")):
         return "Equities"
@@ -1459,9 +1464,7 @@ def _normalize_raw_holding_row(row: dict[str, Any], idx: int) -> dict[str, Any]:
         instrument_kind = "cash_equivalent"
     elif any(h in asset_type_hint for h in ("bond", "fixed income", "treasury", "municipal")):
         instrument_kind = "fixed_income"
-    elif any(
-        h in asset_type_hint for h in ("real estate", "reit", "commodity", "gold", "real asset")
-    ):
+    elif _REAL_ASSET_HINT_RE.search(asset_type_hint):
         instrument_kind = "real_asset"
     elif any(h in asset_type_hint for h in ("fund", "etf", "stock", "equity")):
         instrument_kind = "equity"
@@ -2457,8 +2460,7 @@ def _infer_instrument_kind_light(
     if any(marker in probe for marker in fixed_income_markers):
         return "fixed_income", False
 
-    real_asset_markers = ("reit", "real estate", "commodity", "gold", "real asset")
-    if any(marker in probe for marker in real_asset_markers):
+    if _REAL_ASSET_HINT_RE.search(probe):
         return "real_asset", False
 
     if _PICK_TICKER_RE.match(symbol):
