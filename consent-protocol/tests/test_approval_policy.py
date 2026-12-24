@@ -163,7 +163,7 @@ async def test_accepting_a_request_asks_and_says_a_typed_yes_works() -> None:
     context = _ctx()
     result = await run_app_action("connect.accept_request", {"person": "Ankit"}, context)
     assert result["directive"]["needsConfirmation"] is True
-    assert "reply yes" in result["next_step"]
+    assert "say so in their own words" in result["next_step"]
 
 
 @pytest.mark.parametrize(

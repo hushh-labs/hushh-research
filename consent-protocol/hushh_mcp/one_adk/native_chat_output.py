@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from hushh_mcp.adk_bridge.contract import SpecialistReadResult
 from hushh_mcp.one_adk.approval_policy import CHAT_CONNECTION_ACTIONS
+from hushh_mcp.one_adk.card_answer import ACTION_ID as CARD_ANSWER_ACTION
 from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
 from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
@@ -131,6 +132,8 @@ _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
         "consent.deny",
         "consent.revoke",
         "connect.send_request",
+        # Only the reading of the owner's own message answers a card, never a tool result.
+        CARD_ANSWER_ACTION,
         *CHAT_CONNECTION_ACTIONS,
         "finance.review_portfolio_import",
         "finance.commit_portfolio_artifact",

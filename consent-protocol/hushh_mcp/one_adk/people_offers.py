@@ -11,7 +11,7 @@ an information request all show the same card in the same way:
   Asking about them directly shows the card again.
 
 The card is the existing ``connect.send_request`` action. Nothing here sends anything: the
-owner's tap or typed yes does, or their "Always allow" when they asked to connect. The hub
+owner's tap or own words do, or their "Always allow" when they asked to connect. The hub
 checks everything again (``request_from_ref``). The model sees names and public hints. The
 sealed reference goes only to the card.
 """
@@ -296,7 +296,7 @@ def offer_cards(
             "sent."
             if sends_now
             else "Their card is under your reply. If no request is waiting, it has Send "
-            "request and No thanks. The owner can tap Send request or reply yes. Say in one line "
+            "request and No thanks. The owner can tap Send request or say so in their own words. Say in one line "
             "that they are on Hussh and not connected yet, by name, never he or she. Do not "
             "claim a request was sent."
             + (

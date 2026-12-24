@@ -4,7 +4,8 @@
 and fails when this copy differs.
 
 - Auto-execute: runs when the owner asks for it in their own typed message.
-- Smart approval: one tap or a clear typed yes. Some kinds can be allowed every time.
+- Smart approval: one tap, or the owner says so in their own words (``card_answer.py``). Some
+  kinds can be allowed every time.
 - Anything else, listed or not, needs a tap.
 """
 
@@ -132,7 +133,7 @@ def _settings(context: Any) -> dict[str, Any]:
     return settings if isinstance(settings, dict) else {}
 
 
-def _wants_taps(context: Any) -> bool:
+def wants_taps(context: Any) -> bool:
     """The owner's own "tap to confirm" setting. It wins over every tier."""
     return _settings(context).get("require_tap_confirmation") is True
 
@@ -148,7 +149,7 @@ def runs_when_asked(context: Any, action_id: str, slots: Mapping[str, Any] | Non
 
     return (
         approval_tier(action_id, slots) == "auto_execute"
-        and not _wants_taps(context)
+        and not wants_taps(context)
         and owner_typed_turn_untainted(context)
     )
 
@@ -185,14 +186,14 @@ def location_runs_when_asked(
     else:
         # The app compares the new end time with the current one and asks unless it is sooner.
         auto = action in AUTO_EXECUTE_LOCATION_ACTIONS or action == "set_duration"
-    return auto and not _wants_taps(context) and owner_typed_turn_untainted(context)
+    return auto and not wants_taps(context) and owner_typed_turn_untainted(context)
 
 
 def personal_event_runs_when_asked(context: Any) -> bool:
     """A new Calendar event with no guests. The caller checks that it emails nobody."""
     from hushh_mcp.one_adk.external_read_boundary import owner_typed_turn_untainted
 
-    return not _wants_taps(context) and owner_typed_turn_untainted(context)
+    return not wants_taps(context) and owner_typed_turn_untainted(context)
 
 
 def always_allowed(context: Any, action_id: str) -> bool:
@@ -207,7 +208,7 @@ def always_allowed(context: Any, action_id: str) -> bool:
     return (
         category in ALWAYS_ALLOW_CATEGORIES
         and category in (_settings(context).get("always_allow") or ())
-        and not _wants_taps(context)
+        and not wants_taps(context)
         and owner_typed_turn_untainted(context)
     )
 
@@ -229,4 +230,4 @@ def approval_note(action_id: str, label: str, *, tap_only: bool = False) -> str:
     """How the owner can approve a waiting card, said the same way everywhere."""
     if tap_only or approval_tier(action_id) == "strict_tap_only":
         return f"Only a tap on {label} approves this. A typed yes does not."
-    return f"The owner can tap {label} or reply yes."
+    return f"The owner can tap {label} or say so in their own words."
