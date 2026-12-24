@@ -283,10 +283,21 @@ if [[ -n "${_DARK_EDGE_ROUTE:-}" || "${_CLOUD_RUN_TAG:-}" == *dark* || ( "${_CLO
   one_feed_attention_push_enabled="false"
   hushh_schedule_run_notifications_enabled="false"
 fi
+# BEGIN DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE
 if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" && -z "${one_background_push_disabled}" ]]; then
   one_push_scheduler_sa="one-push-lifecycle-sched@${PROJECT_ID}.iam.gserviceaccount.com"
-  one_push_scheduler_audience="${_CONSENT_API_PUBLIC_ORIGIN}"
+  one_push_scheduler_audience="${_CONSENT_API_PUBLIC_ORIGIN:-}"
+  if [[ -z "${one_push_scheduler_audience}" ]]; then
+    one_push_scheduler_audience="$(gcloud run services describe "${_BACKEND_SERVICE}" \
+      --region="${_REGION}" --project="${PROJECT_ID}" --format='value(status.url)' 2>/dev/null || true)"
+  fi
+  one_push_scheduler_audience="${one_push_scheduler_audience%/}"
+  if [[ -z "${one_push_scheduler_audience}" || ! "${one_push_scheduler_audience}" =~ ^https://[A-Za-z0-9._-]+(:[0-9]+)?$ ]]; then
+    echo "Shared Dev omnichannel push scheduler requires a valid https:// ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE." >&2
+    exit 1
+  fi
 fi
+# END DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE
 # One adoption uses release-pinned UAT settings and stays off without the opt-in file.
 metrics_uat_adoption=""
 if [[ "${_DEPLOY_ENV}" == "uat" && "$PROJECT_ID" == "hushh-pda-uat" &&
