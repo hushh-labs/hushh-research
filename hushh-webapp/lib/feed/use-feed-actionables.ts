@@ -174,11 +174,13 @@ export type FeedIcon = ComponentType<{ className?: string }>;
 /** `success` is a decision's green positive answer (Allow beside a red Deny). */
 export type FeedActionTone = "primary" | "ghost" | "danger" | "success";
 
+export type FeedActionOutcome = "settled" | "navigated" | void;
+
 export interface FeedActionButton {
   key: string;
   label: string;
   tone: FeedActionTone;
-  run: () => Promise<void> | void;
+  run: () => Promise<FeedActionOutcome> | FeedActionOutcome;
   disabled?: boolean;
   /** Irreversible action — the row requires a second confirming tap. */
   confirm?: boolean;
@@ -1649,27 +1651,29 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
               run: async () => {
                 const current = currentCheckout(userId, `drive-payment:${payment.requestId}`, "pay",
                   `Pay ${formatDocumentRequestPrice(payment.amountCents)}`);
-                if (!current()) return;
+                if (!current()) return "navigated";
                 try {
                   const idToken = await user?.getIdToken();
-                  if (!current()) return;
+                  if (!current()) return "navigated";
                   if (!idToken) throw new Error("Sign in to continue");
                   const checkoutUrl = await DriveRequestPaymentService.checkout(
                     idToken,
                     payment.requestId,
                   );
-                  if (!current()) return;
-                  if (typeof checkoutUrl === "string") window.location.assign(checkoutUrl);
-                  else {
-                    markConsentSettled(`drive-payment:${payment.requestId}`);
-                    CacheSyncService.onConsentMutated(userId);
-                    notifyFeedActionResolved();
-                    await Promise.all([refreshDocumentRequests(), sentProgressRefresh({ force: true })]);
+                  if (!current()) return "navigated";
+                  if (typeof checkoutUrl === "string") {
+                    window.location.assign(checkoutUrl);
+                    return "navigated";
                   }
+                  markConsentSettled(`drive-payment:${payment.requestId}`);
+                  CacheSyncService.onConsentMutated(userId);
+                  notifyFeedActionResolved();
+                  await Promise.all([refreshDocumentRequests(), sentProgressRefresh({ force: true })]);
+                  return "settled";
                 } catch (cause) {
-                  if (!current()) return;
-                  toast.error(drivePaymentErrorMessage(cause));
+                  if (!current()) return "navigated";
                   void refreshDocumentRequests();
+                  throw new Error(drivePaymentErrorMessage(cause));
                 }
               },
             },

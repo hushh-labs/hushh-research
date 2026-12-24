@@ -145,9 +145,14 @@ function AttentionProofSummary({ detail }: { detail: AttentionCase }) {
   </div>;
 }
 
-const CONFIRM_VERB_PATTERN = /\b(pay|price|set price|send|share|allow|approve|revoke|stop|decline|deny|reject|cancel)\b/i;
+const CONFIRM_VERB_PATTERN = /\b(pay|price|set price|send|share|allow|approve|confirm|revoke|stop|decline|deny|reject|cancel)\b/i;
+
+function isNavigationActionKey(key: string): boolean {
+  return key.startsWith("open:") || key.startsWith("review-group:") || key === "review" || key === "view";
+}
 
 function requiresCardConfirm(action: FeedActionButton): boolean {
+  if (isNavigationActionKey(action.key)) return false;
   return Boolean(action.confirm) || CONFIRM_VERB_PATTERN.test(action.label);
 }
 
@@ -210,6 +215,49 @@ function InlineCardActionButton({
   );
 }
 
+function RetryInlineButton({
+  action,
+  locked,
+  onRun,
+}: {
+  action: FeedActionButton;
+  locked: boolean;
+  onRun: (action: FeedActionButton) => Promise<void>;
+}) {
+  const confirmTap = useArmedAction();
+  const mustConfirm = requiresCardConfirm(action);
+
+  useEffect(() => {
+    if (locked) confirmTap.disarm();
+  }, [locked, confirmTap]);
+
+  return (
+    <Button
+      type="button"
+      variant={mustConfirm && confirmTap.armed ? "destructive" : "ghost"}
+      size="compact"
+      disabled={action.disabled || locked}
+      aria-label={mustConfirm ? confirmTap.ariaLabel(`Retry ${action.label}`) : `Retry ${action.label}`}
+      className="h-7 px-2 text-xs"
+      onClick={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        if (locked || action.disabled) return;
+        const execute = () => {
+          void onRun(action);
+        };
+        if (mustConfirm) {
+          confirmTap.activate(execute);
+          return;
+        }
+        execute();
+      }}
+    >
+      {mustConfirm ? confirmTap.label("Retry") : "Retry"}
+    </Button>
+  );
+}
+
 function AttentionInlineActions({
   buttons,
   onResolved,
@@ -219,7 +267,20 @@ function AttentionInlineActions({
 }) {
   const runningRef = useRef(false);
   const [runningKey, setRunningKey] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ kind: "done" | "error"; message: string; retry?: FeedActionButton } | null>(null);
+  const [status, setStatus] = useState<{ kind: "done" | "error"; message: string; retryKey?: string } | null>(null);
+
+  const retryAction = useMemo(
+    () => (status?.kind === "error" && status.retryKey
+      ? buttons.find(button => button.key === status.retryKey && !button.disabled) ?? null
+      : null),
+    [status, buttons],
+  );
+
+  useEffect(() => {
+    if (status?.kind === "error" && status.retryKey && !retryAction) {
+      setStatus(null);
+    }
+  }, [status, retryAction]);
 
   const runAction = useCallback(async (action: FeedActionButton) => {
     if (runningRef.current) return;
@@ -227,14 +288,19 @@ function AttentionInlineActions({
     setRunningKey(action.key);
     setStatus(null);
     try {
-      await action.run();
+      const outcome = action.run();
+      const isAsync = outcome !== null && typeof outcome === "object" && typeof (outcome as Promise<unknown>).then === "function";
+      const resolved = isAsync ? await outcome : outcome;
+      if (!isAsync || resolved === "navigated" || isNavigationActionKey(action.key)) {
+        return;
+      }
       setStatus({ kind: "done", message: "Done" });
       onResolved();
     } catch (error) {
       setStatus({
         kind: "error",
         message: ownerFacingConsentError(error, "Action failed. Try again."),
-        retry: action,
+        retryKey: action.key,
       });
     } finally {
       runningRef.current = false;
@@ -255,20 +321,8 @@ function AttentionInlineActions({
           <span className={status.kind === "error" ? "text-[color:var(--app-destructive)]" : "text-muted-foreground"}>
             {status.message}
           </span>
-          {status.kind === "error" && status.retry ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={runningKey !== null}
-              className="h-7 px-2 text-xs"
-              onClick={(event) => {
-                event.stopPropagation();
-                if (status.retry) void runAction(status.retry);
-              }}
-            >
-              Retry
-            </Button>
+          {status.kind === "error" && retryAction ? (
+            <RetryInlineButton action={retryAction} locked={runningKey !== null} onRun={runAction} />
           ) : null}
         </div>
       ) : null}
@@ -294,23 +348,35 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
     : item.needs_you
       ? "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
       : "bg-[color:var(--app-segmented-track-surface)] text-muted-foreground";
-  const matchedAction = useMemo(
-    () => actions.find(action => matches(item, action)),
+  const matchedActions = useMemo(
+    () => actions.filter(action => matches(item, action)),
     [actions, item],
   );
   const inlineButtons = useMemo<FeedActionButton[]>(() => {
-    if (matchedAction && matchedAction.actions.length > 0) return matchedAction.actions;
+    // Grouped cards (multiple children or multiple matched actions) must never
+    // bind an inline mutation to an unspecified child; open grouped review instead.
+    if (item.child_count > 1 || matchedActions.length > 1) {
+      if (!item.needs_you) return [];
+      return [{
+        key: `review-group:${item.id}`,
+        label: item.intent === "review_connections" ? `Review ${item.child_count} requests` : "Review",
+        tone: "primary",
+        run: () => { open(); return "navigated"; },
+      }];
+    }
+    const singleAction = matchedActions[0];
+    if (singleAction && singleAction.actions.length > 0) return singleAction.actions;
     const childItem = item.children.find(child => child.item)?.item;
     if (item.needs_you && item.next_action && childItem) {
       return [{
         key: `open:${item.id}`,
         label: item.next_action,
         tone: "primary",
-        run: () => { onOpenItem(childItem); },
+        run: () => { onOpenItem(childItem); return "navigated"; },
       }];
     }
     return [];
-  }, [matchedAction, item, onOpenItem]);
+  }, [matchedActions, item, onOpenItem, open]);
   return <div className="px-3 py-2" data-testid="feed-attention-row">
     <div className="flex items-center gap-2">
       <button type="button" onClick={open} className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-xl py-2 text-left active:opacity-60">
@@ -373,7 +439,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [loading, setLoading] = useState(true);
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
-  const visibleSlotsRef = useRef(5);
+  const totalBudgetRef = useRef(5);
   const paginatedRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const prefsRef = useRef<AttentionPreferences | null>(null);
@@ -437,15 +503,17 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     }
   }, [view, selectLegacy]);
   const handleResolved = useCallback(() => {
-    void refresh(null, visibleSlotsRef.current);
-  }, [refresh]);
+    const baseCap = page?.config?.act_today_cap ?? 5;
+    const targetLimit = totalBudgetRef.current > baseCap ? totalBudgetRef.current : undefined;
+    void refresh(null, targetLimit);
+  }, [page?.config?.act_today_cap, refresh]);
   useEffect(() => {
     if (!active) return;
     let retired = false;
     paginatedRef.current = false;
-    visibleSlotsRef.current = 5;
+    totalBudgetRef.current = 5;
     setExtraPendingShown(0);
-    const reload = () => { if (!retired) void refresh(null, visibleSlotsRef.current > 5 ? visibleSlotsRef.current : undefined); };
+    const reload = () => { if (!retired) void refresh(null, totalBudgetRef.current > 5 ? totalBudgetRef.current : undefined); };
     const onPoll = () => {
       if (retired) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -514,8 +582,9 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const pendingVisible = useMemo(() => {
     if (view !== "for_you") return pending;
     const baseCap = page?.config?.act_today_cap ?? 5;
+    const budget = Math.max(baseCap, totalBudgetRef.current);
     const usedSlots = (page?.live?.length ?? 0) + visibleItems.length;
-    const allowance = Math.max(0, baseCap - usedSlots) + extraPendingShown;
+    const allowance = Math.max(0, budget - usedSlots) + extraPendingShown;
     return pending.slice(0, allowance);
   }, [view, page?.config?.act_today_cap, page?.live?.length, visibleItems.length, pending, extraPendingShown]);
   const pendingRemaining = Math.max(0, pending.length - pendingVisible.length);
@@ -523,15 +592,17 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const totalRemaining = serverRemaining + (view === "for_you" ? pendingRemaining : 0);
   const handleShowMore = useCallback(() => {
     if (loadingMore) return;
+    const baseCap = page?.config?.act_today_cap ?? 5;
+    const currentTotal = (page?.live?.length ?? 0) + visibleItems.length + pendingVisible.length;
     if (page?.next_cursor) {
-      visibleSlotsRef.current = Math.max(visibleSlotsRef.current, visibleItems.length) + 1;
+      totalBudgetRef.current = Math.max(baseCap, currentTotal) + 1;
       void refresh(page.next_cursor, 1);
       return;
     }
     if (pendingRemaining > 0) {
       setExtraPendingShown(count => count + 1);
     }
-  }, [loadingMore, page?.next_cursor, visibleItems.length, refresh, pendingRemaining]);
+  }, [loadingMore, page?.config?.act_today_cap, page?.live?.length, page?.next_cursor, visibleItems.length, pendingVisible.length, refresh, pendingRemaining]);
   const totalNeedsYou = (page?.needs_you_count ?? 0) + pending.length;
   const hasAnyVisible = Boolean(
     page?.live?.length ||
