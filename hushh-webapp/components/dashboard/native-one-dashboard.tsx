@@ -11,6 +11,7 @@ import { OneAgentRosterBody, useOneAgentRosterModel, type OneAgentMode, type One
 import { PublicProfileDiscoveryEntryBody, usePublicProfileDiscoveryEntry } from "@/components/profile/public-profile-discovery-card";
 import { scheduledTaskLabels, useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
+import { EmailOptInBanner } from "@/components/account/email-optin-banner";
 import { WalletEntryWarmup } from "@/components/wallet/wallet-entry-warmup";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { AGENT_ICON_MAP } from "@/components/icons/agents/agent-icons";
@@ -47,6 +48,7 @@ function LauncherOwner(props: OneAgentRosterProps) {
     {customNativePresentationEnabled()
       ? <LauncherPresentation roster={roster} discovery={discovery} tasks={tasks} frame={frame} fallback={fallback} />
       : fallback}
+    <EmailOptInBanner />
   </AppPageShell>;
 }
 type LauncherModel = {
