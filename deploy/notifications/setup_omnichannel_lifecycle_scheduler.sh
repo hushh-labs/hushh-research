@@ -7,14 +7,15 @@ set -euo pipefail
 # the Hussh One omnichannel multi-timezone proactive push & win-back engine
 # (POST /api/internal/notifications/lifecycle-drain, #11810).
 #
-# Defaults target UAT. Pass PROJECT_ID, JOB_NAME, BACKEND_URL, and optional
-# BATCH_LIMIT explicitly for Production or Dev. Pass DRY_RUN=1 to validate
-# arguments and print the exact OIDC target without mutating Cloud Scheduler.
+# Defaults target Dev (strictly Dev-only until post-26.12.9 promotion).
+# Pass PROJECT_ID, JOB_NAME, BACKEND_URL, and optional BATCH_LIMIT (1..200)
+# explicitly for governed promotion. Pass DRY_RUN=1 to validate arguments and
+# print the exact OIDC target without mutating Cloud Scheduler.
 
-PROJECT_ID="${PROJECT_ID:-hushh-pda-uat}"
+PROJECT_ID="${PROJECT_ID:-hushh-pda-dev}"
 SCHEDULER_LOCATION="${SCHEDULER_LOCATION:-us-central1}"
 BACKEND_URL="${BACKEND_URL:-}"
-JOB_NAME="${JOB_NAME:-one-omnichannel-push-drain-uat}"
+JOB_NAME="${JOB_NAME:-one-omnichannel-push-drain-dev}"
 CRON="${CRON:-*/5 * * * *}"
 TIMEZONE="${TIMEZONE:-Etc/UTC}"
 BATCH_LIMIT="${BATCH_LIMIT:-200}"
@@ -46,8 +47,8 @@ if [[ -n "${SCHEDULER_SERVICE_ACCOUNT_EMAIL}" \
   exit 1
 fi
 
-if ! [[ "${BATCH_LIMIT}" =~ ^[1-9][0-9]{0,2}$ ]] || (( BATCH_LIMIT > 500 )); then
-  echo "BATCH_LIMIT must be an integer from 1 through 500" >&2
+if ! [[ "${BATCH_LIMIT}" =~ ^[1-9][0-9]{0,2}$ ]] || (( BATCH_LIMIT > 200 )); then
+  echo "BATCH_LIMIT must be an integer from 1 through 200" >&2
   exit 1
 fi
 
