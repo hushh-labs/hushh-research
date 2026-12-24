@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Contract tests for omnichannel push scheduler and commit-pinned deploy gates (#11810)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _read(rel_path: str) -> str:
+    return (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+
+
+def _load_gate_reader():
+    spec = importlib.util.spec_from_file_location(
+        "read_proactive_push_gates",
+        REPO_ROOT / "deploy/notifications/read_proactive_push_gates.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_omnichannel_scheduler_script_uses_oidc_dev_defaults_and_200_limit_cap() -> None:
+    script = _read("deploy/notifications/setup_omnichannel_lifecycle_scheduler.sh")
+    assert 'PROJECT_ID="${PROJECT_ID:-hushh-pda-dev}"' in script
+    assert 'JOB_NAME="${JOB_NAME:-one-omnichannel-push-drain-dev}"' in script
+    assert (
+        'SCHEDULER_SERVICE_ACCOUNT_NAME="${SCHEDULER_SERVICE_ACCOUNT_NAME:-one-push-lifecycle-sched}"'
+        in script
+    )
+    assert 'CRON="${CRON:-*/5 * * * *}"' in script
+    assert "(( BATCH_LIMIT > 200 ))" in script
+    assert "/api/internal/notifications/lifecycle-drain?limit=${BATCH_LIMIT}" in script
+    assert "--oidc-service-account-email=" in script
+    assert "--oidc-token-audience=" in script
+    assert "--http-method=POST" in script
+    assert "Authorization:" not in script
+
+
+def test_commit_pinned_proactive_push_gates_are_strictly_dev_only() -> None:
+    reader = _load_gate_reader()
+    raw = _read("deploy/notifications/proactive-push-gates.json")
+
+    dev_vals = reader.parse_proactive_push_gates(raw, "dev")
+    uat_vals = reader.parse_proactive_push_gates(raw, "uat")
+    prod_vals = reader.parse_proactive_push_gates(raw, "production")
+
+    assert dev_vals == ("true", "6", "120", "true", "22-08", "true", "true")
+    assert uat_vals == ("false", "6", "120", "true", "22-08", "false", "false")
+    assert prod_vals == ("false", "6", "120", "true", "22-08", "false", "false")
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("ONE_PROACTIVE_PUSH_ENABLED", "yes"),
+        ("ONE_PROACTIVE_DAILY_SLOTS", "9"),
+        ("ONE_PROACTIVE_MIN_SPACING_MINUTES", "15"),
+        ("ONE_PROACTIVE_MIN_SPACING_MINUTES", "400"),
+        ("ONE_PROACTIVE_COLLAPSE_TRAY", "1"),
+        ("ONE_PROACTIVE_QUIET_HOURS", "25-08"),
+        ("ONE_FEED_ATTENTION_PUSH_ENABLED", "on"),
+        ("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "off"),
+    ],
+)
+def test_proactive_push_gate_reader_rejects_malformed_values(field: str, bad_value: str) -> None:
+    reader = _load_gate_reader()
+    payload = json.loads(_read("deploy/notifications/proactive-push-gates.json"))
+    payload["dev"][field] = bad_value
+    with pytest.raises(ValueError):
+        reader.parse_proactive_push_gates(json.dumps(payload), "dev")
+
+
+def test_backend_deploy_script_reads_gates_blocks_dark_stage_and_binds_push_oidc() -> None:
+    script = _read("scripts/deploy/backend-deploy.sh")
+    assert "deploy/notifications/read_proactive_push_gates.py" in script
+    assert "deploy/notifications/proactive-push-gates.json" in script
+    assert 'one_background_push_disabled="true"' in script
+    assert (
+        'one_push_scheduler_sa="one-push-lifecycle-sched@${PROJECT_ID}.iam.gserviceaccount.com"'
+        in script
+    )
+    for env_name, var_name in (
+        ("ONE_PROACTIVE_PUSH_ENABLED", "one_proactive_push_enabled"),
+        ("ONE_PROACTIVE_DAILY_SLOTS", "one_proactive_daily_slots"),
+        ("ONE_PROACTIVE_MIN_SPACING_MINUTES", "one_proactive_min_spacing_minutes"),
+        ("ONE_PROACTIVE_COLLAPSE_TRAY", "one_proactive_collapse_tray"),
+        ("ONE_PROACTIVE_QUIET_HOURS", "one_proactive_quiet_hours"),
+        ("ONE_FEED_ATTENTION_PUSH_ENABLED", "one_feed_attention_push_enabled"),
+        ("HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED", "hushh_schedule_run_notifications_enabled"),
+        ("ONE_BACKGROUND_PUSH_DISABLED", "one_background_push_disabled"),
+        ("ONE_PUSH_LIFECYCLE_SCHEDULER_SERVICE_ACCOUNT_EMAIL", "one_push_scheduler_sa"),
+        ("ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE", "one_push_scheduler_audience"),
+    ):
+        assert f'append_optional_env "{env_name}" "${{{var_name}}}"' in script
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs POSIX bash")
+def test_scheduler_script_dry_run_validates_and_rejects_over_200_limit() -> None:
+    script = str(REPO_ROOT / "deploy/notifications/setup_omnichannel_lifecycle_scheduler.sh")
+    ok = subprocess.run(  # noqa: S603 - dry-run shell validation only
+        ["bash", script],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "DRY_RUN": "1",
+            "BACKEND_URL": "https://consent-protocol-621416509462.us-central1.run.app",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert "project=hushh-pda-dev" in ok.stdout
+    assert "job=one-omnichannel-push-drain-dev" in ok.stdout
+    assert (
+        "uri=https://consent-protocol-621416509462.us-central1.run.app/api/internal/notifications/lifecycle-drain?limit=200"
+        in ok.stdout
+    )
+    assert "sa=one-push-lifecycle-sched@hushh-pda-dev.iam.gserviceaccount.com" in ok.stdout
+    assert "auth=oidc" in ok.stdout
+
+    too_big = subprocess.run(  # noqa: S603 - dry-run bounds check only
+        ["bash", script],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "DRY_RUN": "1",
+            "BATCH_LIMIT": "201",
+            "BACKEND_URL": "https://consent-protocol-621416509462.us-central1.run.app",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert too_big.returncode != 0
