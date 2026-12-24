@@ -2,6 +2,10 @@ import { ownerUsesPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { confirmPrivateGoogleAction, PrivateGoogleUnsupportedError } from './private-google-connections';
 import { AuthService } from './auth-service';
 import { ApiService } from "@/lib/services/api-service";
+import {
+  areScheduledTasksAvailable, formatLocalScheduleDateTime, isScheduledTaskId, MAIL_FOLLOWUP_TEMPLATE,
+  PodScheduledTasksClient, PodScheduleError, scheduledRunBlockMessage, type ScheduledTask,
+} from "@/lib/services/pod-scheduled-tasks";
 import { mailReviewHash } from "@/lib/mail/mail-attachments";
 import { deliverableEmailHtml, emailHtmlToText } from "@/lib/mail/email-html";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -68,7 +72,7 @@ export type SentEmailResult = {
 
 export type EmailSendStatus = {
   actionId: string;
-  state: "prepared" | "sending" | "sent" | "failed" | "outcome_unknown" | "expired" | "cancelled";
+  state: "prepared" | "sending" | "sent" | "failed" | "outcome_unknown" | "expired" | "cancelled" | "scheduled";
 };
 
 export type RevealedEphemeralCode = {
@@ -282,6 +286,9 @@ function safeErrorMessage(code: string | null, status: number): string {
   if (code === "EMAIL_ACTION_ALREADY_USED") {
     return "This mail action was already used. Check Sent Mail before trying again.";
   }
+  if (code === "EMAIL_ACTION_SCHEDULED") {
+    return "This email is already scheduled, so nothing was sent now. Cancel the scheduled email first to send it another way.";
+  }
   if (code === "EMAIL_ACTION_OUTCOME_UNKNOWN") {
     return "We could not confirm delivery. Check Sent Mail before trying again.";
   }
@@ -475,10 +482,100 @@ function draftFromPayload(payload: unknown): EmailDraftResult {
   };
 }
 
+function privateScheduler(): PodScheduledTasksClient {
+  const owner = AuthService.getCurrentUser()?.uid;
+  if (!owner) throw new Error("Sign in to connect your private agent.");
+  return new PodScheduledTasksClient(owner);
+}
+
+function scheduleUnavailable(message?: string | null): EmailDeliveryError {
+  return new EmailDeliveryError(
+    message || "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+    422,
+    "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+  );
+}
+
+/** Only a finished run proves the email went out, even when the owner cancelled during the send. */
+function scheduledSendState(task: ScheduledTask): EmailSendStatus["state"] {
+  if (task.state === "completed" || task.last_run?.state === "completed") return "sent";
+  if (task.last_run?.state === "outcome_uncertain") return "outcome_unknown";
+  if (task.state === "cancelled") return "cancelled";
+  if (task.state === "running" || task.state === "cancelling") return "sending";
+  return task.state === "needs_review" ? "failed" : "prepared";
+}
+
+async function privateScheduledSend(client: PodScheduledTasksClient, id: string): Promise<ScheduledTask> {
+  const task = (await client.status()).tasks.find((row) => row.id === id && row.capability === MAIL_FOLLOWUP_TEMPLATE);
+  if (!task) throw new EmailDeliveryError("That scheduled email is unavailable.", 404, "ACTION_NOT_FOUND");
+  return task;
+}
+
+const EMAIL_SCHEDULE_REFUSALS: Readonly<Record<string, string>> = {
+  SCHEDULE_AUTHORIZATION_HORIZON_REFUSED: "That is further ahead than your private agent is allowed to act. Choose an earlier time.",
+  SCHEDULE_LIMIT_REACHED: "You have too many scheduled tasks. Remove one, then try again.",
+  SCHEDULE_DRAFT_ALREADY_SCHEDULED: "This email is already scheduled. Cancel the scheduled email first to choose another time.",
+  SCHEDULE_DRAFT_ALREADY_SENT: "This email was already sent, so it was not scheduled.",
+  SCHEDULE_OUTCOME_UNCERTAIN: "We could not confirm the last send. Check Sent Mail before trying again.",
+};
+
+/** The agent named its reason and kept nothing. Any other failure may still have been scheduled. */
+function scheduleRefusal(cause: unknown): EmailDeliveryError | null {
+  if (!(cause instanceof PodScheduleError) || /UNCONFIRMED|FAILED|UNAVAILABLE|CALLER_CHANGED/.test(cause.code)) return null;
+  const message = EMAIL_SCHEDULE_REFUSALS[cause.code] ?? scheduledRunBlockMessage(cause.code) ??
+    "This email could not be scheduled. Review it and try again.";
+  return new EmailDeliveryError(message, 409, cause.code);
+}
+
+/** Schedules exactly the email `prepare` returns for review. Nothing is prepared when it cannot be scheduled. */
+async function schedulePrepared(input: {
+  sendAt: string; recipient: string; subject: string; prepare: () => Promise<{ proposalId: string; reviewHash?: string }>;
+}): Promise<ScheduledEmailSummary> {
+  const { recipient, subject } = input;
+  const due = Math.floor(Date.parse(input.sendAt) / 1000);
+  if (!(due > Date.now() / 1000)) throw new EmailDeliveryError("Choose a time in the future.", 400, "SCHEDULE_TIME_REFUSED");
+  if (!areScheduledTasksAvailable()) throw scheduleUnavailable();
+  const client = privateScheduler();
+  const status = await client.status();
+  if (!status.available || !status.mail_send_later) throw scheduleUnavailable(scheduledRunBlockMessage(status.code));
+  const prepared = await input.prepare();
+  const terms = {
+    proposal: prepared.proposalId, reviewHash: prepared.reviewHash, due,
+    title: Array.from(`Email to ${recipient}: ${subject || "(no subject)"}`).slice(0, 80).join("").trim(),
+  };
+  let task: ScheduledTask;
+  try {
+    task = await client.sendMailLater(terms);
+  } catch (cause) {
+    const refused = scheduleRefusal(cause);
+    if (refused) throw refused;
+    // The answer was lost. The same request returns the schedule it already made, never a second one.
+    // A refusal now may only mean the first request got through, so it proves nothing.
+    task = await client.sendMailLater(terms).catch(() => {
+      throw new EmailDeliveryError(
+        "We could not confirm that this was scheduled. Check Scheduled tasks before trying again.",
+        502, "SCHEDULE_SEND_UNCONFIRMED",
+      );
+    });
+  }
+  return {
+    actionId: task.id, state: "scheduled", sendAt: new Date(task.next_run_at * 1000).toISOString(),
+    sendAtDisplay: formatLocalScheduleDateTime(task.next_run_at), recipientDisplay: recipient,
+    subject, created: true,
+  };
+}
+
 export class EmailDeliveryService {
+  /** A Mail reply, which its own service prepares, sent later the same way as any other email. */
+  static readonly schedulePrepared = schedulePrepared;
+
   /** Reconcile the same reviewed attempt after a lost response; this never sends. */
   static async sendStatus(input: EmailDeliveryAuth & { actionId: string }): Promise<EmailSendStatus> {
     if (await ownerUsesPrivateConnectorCustody()) {
+      if (isScheduledTaskId(input.actionId)) {
+        const task = await privateScheduledSend(privateScheduler(), input.actionId);
+        return { actionId: input.actionId, state: scheduledSendState(task) };
+      }
       if (!/^gmod_[A-Za-z0-9_-]{16,64}$/.test(input.actionId)) {
         throw new EmailDeliveryError("That mail review is unavailable.", 404, "ACTION_NOT_FOUND");
       }
@@ -487,7 +584,7 @@ export class EmailDeliveryService {
       const record = asRecord(await response.json().catch(() => null));
       const state = stringValue(record, "state");
       if (stringValue(record, "proposalId") !== input.actionId || record?.kind !== "gmail_mailbox" ||
-          !["prepared", "sent", "expired", "outcome_unknown"].includes(state)) {
+          !["prepared", "sent", "expired", "outcome_unknown", "scheduled"].includes(state)) {
         throw new EmailDeliveryError("We could not confirm delivery. Check Sent Mail before trying again.", 502, "EMAIL_ACTION_OUTCOME_UNKNOWN");
       }
       return { actionId: input.actionId, state: state as EmailSendStatus["state"] };
@@ -611,13 +708,10 @@ export class EmailDeliveryService {
     },
   ): Promise<ScheduledEmailSummary> {
     input = outgoing(input);
-    if (await ownerUsesPrivateConnectorCustody()) {
-      throw new EmailDeliveryError(
-        "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
-        422,
-        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
-      );
-    }
+    if (await ownerUsesPrivateConnectorCustody()) return schedulePrepared({
+      sendAt: input.sendAt, recipient: input.recipientDisplay || input.draft.to, subject: input.draft.subject,
+      prepare: () => preparePrivateEmail(input.draft, "send_email"),
+    });
     const payload = await postJson<unknown>("/api/one/email/schedule", input, {
       to: input.draft.to,
       cc: input.draft.cc,
@@ -649,8 +743,20 @@ export class EmailDeliveryService {
   static async listScheduledSends(
     input: EmailDeliveryAuth & { limit?: number },
   ): Promise<ScheduledEmailSummary[]> {
-    if (await ownerUsesPrivateConnectorCustody()) return [];
     const limit = Math.max(1, Math.min(input.limit ?? 10, 25));
+    if (await ownerUsesPrivateConnectorCustody()) {
+      if (!areScheduledTasksAvailable()) return [];
+      return (await privateScheduler().status()).tasks
+        .filter((task) => task.capability === MAIL_FOLLOWUP_TEMPLATE &&
+          ["prepared", "sending"].includes(scheduledSendState(task)))
+        .sort((a, b) => a.next_run_at - b.next_run_at)
+        .slice(0, limit)
+        // The agent lists a title, never the recipient or the text it holds.
+        .map((task) => ({
+          actionId: task.id, state: "scheduled", sendAt: new Date(task.next_run_at * 1000).toISOString(),
+          recipientDisplay: "", subject: task.title,
+        }));
+    }
     const response = await ApiService.apiFetch(`/api/one/email/scheduled?limit=${limit}`, {
       method: "GET",
       headers: emailHeaders(input),
@@ -678,11 +784,16 @@ export class EmailDeliveryService {
     input: EmailDeliveryAuth & { actionId: string },
   ): Promise<CancelledScheduledEmail> {
     if (await ownerUsesPrivateConnectorCustody()) {
-      throw new EmailDeliveryError(
-        "Scheduled send is not available on your private agent yet.",
-        422,
-        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
-      );
+      const client = privateScheduler();
+      let task = await privateScheduledSend(client, input.actionId);
+      if (!["cancelled", "completed", "cancelling"].includes(task.state)) task = await client.control(task, "cancel");
+      const state = scheduledSendState(task);
+      if (state === "sending" || state === "outcome_unknown") {
+        throw new EmailDeliveryError(
+          "This email may already be on its way. Check Sent Mail.", 409, "SCHEDULE_SEND_STARTED",
+        );
+      }
+      return { actionId: task.id, cancelled: state === "cancelled", state, sentAt: null };
     }
     if (!/^[A-Za-z0-9-]{1,128}$/.test(input.actionId)) {
       throw new EmailDeliveryError("That scheduled email is unavailable.", 404, "ACTION_NOT_FOUND");
@@ -787,14 +898,23 @@ export class EmailDeliveryService {
     }
     return { action: stringValue(payload, "action"), count };
   }
-  static async draft(input: EmailDeliveryAuth & { instruction: string }): Promise<EmailDraftResult> {
+  static async draft(input: EmailDeliveryAuth & {
+    instruction: string;
+    /** The Mail window: a body without Markdown, signed with this name when it is a real one. */
+    plain?: { signer?: string };
+    signal?: AbortSignal;
+  }): Promise<EmailDraftResult> {
     if (await ownerUsesPrivateConnectorCustody()) {
-      const response = await ApiService.ownerPodRequest("gmail/draft", {
+      const ask = (extra: object) => ApiService.ownerPodRequest("gmail/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instruction: input.instruction }),
+        body: JSON.stringify({ instruction: input.instruction, ...extra }),
         cache: "no-store",
+        ...(input.signal ? { signal: input.signal } : {}),
       });
+      let response = await ask(input.plain ? { plain: true, ...input.plain } : {});
+      // An agent that is not updated yet refuses the fields before it writes anything.
+      if (response.status === 422 && input.plain) response = await ask({});
       if (!response.ok) throw await readFailure(response);
       return draftFromPayload(await response.json());
     }

@@ -327,7 +327,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     });
     expect(await screen.findByTestId("memory-files-home")).toBeTruthy();
     expect(navigate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("radio", { name: "Vault & Secrets" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Vault & Secrets" }));
     const vaultTab = await screen.findByTestId("memory-vault-tab");
     expect(within(vaultTab).queryByRole("tablist")).toBeNull();
   });

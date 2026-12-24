@@ -48,7 +48,8 @@ vi.mock("@/lib/services/api-service", () => ({
   },
 }));
 
-const receiptTools = vi.hoisted(() => ({ run: vi.fn() }));
+const receiptTools = vi.hoisted(() => ({ run: vi.fn(), inbox: vi.fn() }));
+vi.mock("@/lib/services/inbox-receipt-chat", () => ({ inboxReceiptChatRunner: () => receiptTools.inbox }));
 vi.mock("@/lib/mail/receipt-store", () => ({ runReceiptFunction: receiptTools.run }));
 const accountRead = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/services/account-chat-context", async importOriginal => ({
@@ -1001,14 +1002,16 @@ describe("native Cloud chat", () => {
   });
 
   // QA 11466: private chat said it could not see bills that were saved on this device.
-  it("answers two receipt reads that arrive together, each from this device and once", async () => {
+  it.each([false, true])("answers two receipt reads that arrive together once (Inbox: %s)", async inboxReceipts => {
     const ownerPod = vi.mocked(ApiService.ownerPodRequest);
     const query = (year: number) => ({ from_date: `${year}-01-01`, to_date: `${year + 1}-01-01`, timezone: "UTC", limit: 10 });
     const reads = [["a", 2025], ["b", 2026]].map(([id, year]) => ({
-      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)),
+      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)), ...(inboxReceipts ? { inboxReceipts: true } : {}),
     }));
     const frames = reads.map(read => `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`).join("");
     receiptTools.run.mockReset().mockImplementation(async (_session, operation, request) =>
+      ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
+    receiptTools.inbox.mockReset().mockImplementation(async (operation, request) =>
       ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const encode = (text: string) => new TextEncoder().encode(text);
@@ -1037,6 +1040,8 @@ describe("native Cloud chat", () => {
 
     const sent = JSON.parse(String(ownerPod.mock.calls.find(([route]) => route === "agent-chat")![1]?.body));
     expect(sent.receiptContext).toBe(true);
+    expect(receiptTools.inbox).toHaveBeenCalledTimes(inboxReceipts ? 2 : 0);
+    expect(receiptTools.run).toHaveBeenCalledTimes(inboxReceipts ? 0 : 2);
     expect(replies.map(({ requestId, result }) => [requestId, (result as { from: string }).from]).sort())
       .toEqual(reads.map(read => [read.requestId, read.request.from_date]));
     expect(replies.every(reply => reply.runId === sent.runId && reply.threadId === "native-thread")).toBe(true);

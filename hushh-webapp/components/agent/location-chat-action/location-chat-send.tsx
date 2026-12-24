@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 
@@ -14,6 +15,7 @@ export function LocationChatSend({
   onNoteChange,
   notePlaceholder,
   noteMaxLength,
+  footer,
 }: {
   host?: HTMLElement | null;
   label: string;
@@ -26,10 +28,11 @@ export function LocationChatSend({
   onNoteChange?: (value: string) => void;
   notePlaceholder?: string;
   noteMaxLength?: number;
+  footer?: ReactNode;
 }) {
   const buttons = (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" className="min-h-11 rounded-full px-4"
+      <Button type="button" size="sm" className="min-h-11 rounded-full px-4" data-testid="location-chat-confirm"
         disabled={disabled} isLoading={busy} onClick={onSend}>{label}</Button>
       {onCancel ? (
         <Button type="button" size="sm" variant="outline" className="min-h-11 rounded-full px-4"
@@ -52,7 +55,7 @@ export function LocationChatSend({
       {buttons}
     </div>
   ) : (
-    <div className="mt-2">{buttons}</div>
+    <div className="mt-2 max-w-md">{buttons}{footer}</div>
   );
   // Always fall back to inline rendering when no portal host is attached so the
   // action button (e.g. "Create public link") never silently disappears.

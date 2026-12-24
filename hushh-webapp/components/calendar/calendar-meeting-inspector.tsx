@@ -27,6 +27,7 @@ import {
 import { CalendarMeetingBriefContext } from "./calendar-meeting-brief-context";
 import { cadenceLabel } from "./calendar-meeting-workspace";
 import { readScheduleRange, readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
+import { CacheService } from "@/lib/services/cache-service";
 import { ACCOUNT_DOTS, accountSlot, clashesFor } from "@/lib/calendar/calendar-timeline-model";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
@@ -279,26 +280,38 @@ export function CalendarMeetingInspector({
   const guestCount = guests.length || (event.attendee_count ?? 0);
   const isRecurring = Boolean(event.recurring_event_id || podDetail?.is_recurring);
   const series = seriesKey(event);
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
   const token = useRef(getIdToken);
   useEffect(() => { token.current = getIdToken; });
-  // A week strip rarely contains two weekly instances. Read the selected series'
-  // surrounding dates once when its dialog opens, independently of the timeline.
+  // Load surrounding recurring-series dates on demand (when expanding series or opening brief),
+  // cached for 60s so opening the event inspector never triggers a redundant schedule/today refetch.
   const accountId = account?.account_id;
   useEffect(() => {
-    if (!series || !local?.date || !accountId) return;
+    if (!series || !local?.date || !accountId || (!seriesOpen && !briefOpen)) return;
+    const day = local.date;
+    const cacheKey = `calendar_inspector_series:${userId}:${accountId}:${day}:${zone}`;
+    const cached = CacheService.getInstance().peek<CalendarEventSummary[]>(cacheKey);
+    if (cached?.isFresh) {
+      setInstances(cached.data);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    const day = local.date;
     void token.current().then(firebaseIdToken => readScheduleRange({
       firebaseIdToken, startDate: shiftDate(day, -14), endDate: shiftDate(day, 14), timeZone: zone,
       accounts: [{ account_id: accountId, google_email: email, connected: true }],
       signal, isEffectCurrent: () => !signal.aborted,
     })).then(result => {
-      if (!signal.aborted) setInstances(result.accounts.find(row => row.account_id === accountId)?.events ?? []);
+      if (!signal.aborted) {
+        const events = result.accounts.find(row => row.account_id === accountId)?.events ?? [];
+        if (result.complete) CacheService.getInstance().set(cacheKey, events, 60_000);
+        setInstances(events);
+      }
     }).catch(() => { /* Keep the dates already on the Schedule. */ });
     return () => controller.abort();
-  }, [series, local?.date, zone, accountId, email]);
+  }, [series, local?.date, zone, accountId, email, userId, seriesOpen, briefOpen]);
   const family = useMemo(() => {
     if (!series) return [event];
     const visible = range?.accounts.find(row => row.account_id === accountId)?.events ?? [];
@@ -326,8 +339,6 @@ export function CalendarMeetingInspector({
   const [reason, setReason] = useState("");
   const [other, setOther] = useState<{ date: string; board: CalendarBoardDay | null } | null>(null);
   const [reminder, setReminder] = useState<string>("default-10");
-  const [seriesOpen, setSeriesOpen] = useState(false);
-  const [briefOpen, setBriefOpen] = useState(false);
   const briefPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (briefOpen) briefPanel.current?.focus();

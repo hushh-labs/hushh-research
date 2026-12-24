@@ -23,6 +23,7 @@ from hushh_mcp.one_adk.connector_continuation import (
 )
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.mail_instruction import STATE_EMAIL_DRAFT_ENVELOPE
+from hushh_mcp.one_adk.state_keys import STATE_VOICE_CONTEXT
 from hushh_mcp.services import pod_command_reads
 from hushh_mcp.services.connect_person_ref import (
     TTL_SECONDS,
@@ -260,6 +261,29 @@ async def test_email_and_connect_with_use_the_same_card(chat):
     )
     assert [one["name"] for one in cards(chat)["people"]] == ["Menasri Vale", "Pema Holt"]
     assert not private(result)
+
+
+async def test_always_allow_covers_only_people_the_owner_asked_to_connect_with(chat):
+    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {"always_allow": ["connect_requests"]}}
+
+    def cleared():
+        return chat.state[people_offers.CONNECT_DIRECTIVE]["payload"].get("alwaysAllowed", False)
+
+    ask = {"person": "Menasri and Pema"}
+    await action_tools.run_app_action(
+        "connect.send_request", ask, chat.context("connect with Menasri and Pema")
+    )
+    assert cleared()
+    # Looking someone up, or needing them for a meeting, is not asking to connect.
+    await action_tools.list_my_connections(chat.context("find Menasri"), query="Menasri")
+    assert not cleared()
+    await chat.say("meet Ari and Ros at 5", attendee_names=["Ari", "Ros"])
+    assert not cleared()
+    chat.state[STATE_VOICE_CONTEXT] = {"voice_settings": {}}
+    await action_tools.run_app_action(
+        "connect.send_request", ask, chat.context("connect with Menasri and Pema")
+    )
+    assert not cleared()
 
 
 async def test_no_card_where_the_owner_limited_the_search_or_spoke(chat):

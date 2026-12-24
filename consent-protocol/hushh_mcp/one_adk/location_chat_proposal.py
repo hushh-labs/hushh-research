@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from hushh_mcp.one_adk.approval_policy import always_allowed, location_runs_when_asked
 from hushh_mcp.operons.location.policy import MAX_LOCATION_SHARE_HOURS, MIN_LOCATION_SHARE_HOURS
 
 TOOL_NAME = "propose_location_action"
@@ -1134,15 +1135,17 @@ def propose_location_action(
     proposal = make_location_chat_proposal(intent)
     if conversational:
         proposal.conversation = True
-        if (
-            action == "stop"
-            or action == "checkout_nearby"
-            or (action == "manage_links" and stop_all is True)
-            or (
-                action == "manage_circles"
-                and circle_member_op in {"create", "rename", "add", "remove"}
-            )
-        ):
+        if location_runs_when_asked(
+            tool_context,
+            action,
+            stop_all=stop_all is True,
+            circle_op=circle_member_op,
+            place_op=place_op,
+            precision=precision,
+            sharing_off=sharing_state == "off",
+            has_people=bool(people),
+            keeps_history=never_share_history is not True,
+        ) or (action == "ask" and always_allowed(tool_context, "location.send_request")):
             proposal.auto_execute = True
         if action in _REVIEWED_TERMS and (
             terms_check == "explicit_replacement"

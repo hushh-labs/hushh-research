@@ -244,6 +244,7 @@ tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
 tests/test_native_receipt_context.py
+tests/test_inbox_receipt_result.py
 tests/test_private_chat_reads_receipts.py
 tests/test_receipt_continuation_replay.py
 tests/test_receipt_result_contract.py
@@ -987,6 +988,7 @@ tests/services/test_external_mcp_safe_logging.py
 tests/services/test_mcp_catalog_cache.py
 tests/services/test_mcp_connector_probe.py
 tests/services/test_mcp_public_http.py
+tests/services/test_mail_email_images.py
 tests/services/test_google_calendar_mcp_service.py
 tests/services/test_google_gmail_mcp_service.py
 tests/test_registered_connector_keys.py
@@ -1473,6 +1475,7 @@ tests/test_pod_external_ingress_admission_strict.py
 tests/test_pod_gmail_doorbell.py
 tests/test_pod_gmail_local.py
 tests/test_pod_mail_receipts.py
+tests/services/test_mail_receipt_month.py
 tests/test_pod_mail_followups.py
 tests/test_private_mail_sync.py
 tests/test_pod_mail_accounts.py
@@ -1979,5 +1982,10 @@ tests/test_finance_wave2_alphaagents_and_commit.py
 tests/test_one_chat_continuous_history_and_wave0.py
 tests/test_one_chat_fuzzy_intelligence_and_location_wave2.py
 tests/services/test_mail_rules.py
+tests/test_pod_mail_inbox.py
+tests/test_pod_mail_reply_window.py
+tests/test_pod_mail_saved_drafts.py
+tests/test_pod_mail_send_later.py
 tests/test_private_mail_group.py
 tests/test_private_mail_one_request.py
+tests/test_private_mail_sections.py
