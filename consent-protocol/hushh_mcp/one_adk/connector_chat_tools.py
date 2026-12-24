@@ -18,6 +18,7 @@ from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.follow_up_suggestions import ends_turn_on_connect_card
 from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
@@ -83,6 +84,10 @@ _PROVIDER_LABELS: dict[str, str] = {
     "location": "Device Location",
     "custom": "Custom connector",
 }
+# The card's own button is what happens next, so nothing is left for One to say.
+_CARD_ASKS_THE_OWNER = frozenset(
+    {"connect_required", "reconnect_required", "permission_required", "needs_location_permission"}
+)
 _VALID_BILLING_CYCLES: frozenset[str] = frozenset({"one_time", "monthly", "quarterly", "annual"})
 
 
@@ -467,6 +472,14 @@ async def manage_connector(
     screen_state = _screen_state(tool_context)
 
     def _finish(payload: dict[str, Any]) -> dict[str, Any]:
+        if (
+            normalized_op in {"connect", "add_account"}
+            and payload.get("connected") is not True
+            and payload.get("status") in _CARD_ASKS_THE_OWNER
+            and ends_turn_on_connect_card(tool_context)
+        ):
+            # The card carries the button, and One has already said what it is for.
+            tool_context.actions.skip_summarization = True
         return _finalize_connector_operation(
             result=payload,
             provider=normalized_provider,

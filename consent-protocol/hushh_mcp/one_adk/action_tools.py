@@ -2878,7 +2878,6 @@ def _filter_connections_with_near_matches(
             suggestions = [
                 {
                     "displayName": item.display_name,
-                    **({"email": item.candidate["email"]} if item.candidate.get("email") else {}),
                     "match_kind": "fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
                 }
                 for item in ranked
@@ -4335,23 +4334,19 @@ async def propose_information_request(
 ) -> dict[str, Any]:
     """Prepare a request to one named person for what was asked about, ready to confirm.
 
-    Call it directly when someone asks about another person's information
-    ("What is Kushal's favorite restaurant?") or asks you to request it. Pass
-    the person, the requested item in the person's own words as ``fields``, a
-    clean, concise recipient-facing request or question as ``question`` naming
-    only what is being asked for (omit meta-commands like "Ask <Name> to..."
-    and omit any payment or offer phrase because the recipient and offer amount
-    appear in dedicated card fields), optional whole-dollar
-    ``offered_amount_usd`` (0 to 500) when they mention a payment or offer, and
-    ``purpose``: their reason if
-    they gave one, otherwise a short reason you infer from the question ("To
-    pick a restaurant for dinner"); they can edit it on the card. The server picks the
-    closest thing that person makes requestable, from labels only, and parks a
-    proposal; the card shows it with Send and Change. Nothing is sent by
-    this call: the person's answer to that card is the authorization, so do not
-    ask again or call another consent action. If connectorReady is false the owner's
-    secure key is not ready and nothing can be asked for yet; tell them to
-    unlock their private agent and try again.
+    Call it directly when someone asks about another person's information ("What is
+    Kushal's favorite restaurant?") or asks you to request it. Pass the person, and the
+    requested item in the owner's own words as ``fields``. ``question`` is what the
+    recipient reads: name only what is asked for, without "Ask <Name> to..." and without
+    any payment or offer, which have their own card fields. ``offered_amount_usd`` is
+    whole dollars (0 to 500) when they mention an offer. ``purpose`` is their reason,
+    or a short one you infer ("To pick a restaurant for dinner"); they can edit it. The
+    server picks the closest thing that person makes requestable, from labels only, and
+    parks a proposal; the card shows it with Send and Change. Nothing is sent by this
+    call: the answer to that card is the authorization, so do not ask again or call
+    another consent action. If connectorReady is false the owner's secure key is not
+    ready and nothing can be asked for yet; tell them to unlock their private agent and
+    try again.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
