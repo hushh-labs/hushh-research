@@ -516,18 +516,30 @@ if has_match '^hushh-webapp/(lib/theme/|__tests__/lib/theme-accent)'; then
   ran=1
 fi
 
-# The shared bottom-sheet primitive.
-#
-# `components/ui/sheet.tsx` is imported by ten surfaces and matched NO pack at
-# all, so a change to the one component that decides whether a phone sheet can
-# be dragged away -- and whether its close button is reachable underneath the
-# drag handle -- ran zero tests on a pull request. Both of those have been real
-# defects.
-#
-# `shared-sheet-consumers.contract.test.tsx` is reachable from the One Location
-# pack too, but only when a file under components/one-location/ changes. A
-# change confined to the primitive itself reaches it only through here.
-if has_match '^hushh-webapp/(components/ui/sheet\.tsx|__tests__/components/(bottom-sheet-drag-dismiss|shared-sheet-consumers))'; then
+# The contract discovers consumers by import, including brand-new surfaces.
+# Check only changed sources, on both sides so removing the last import counts.
+# Do not classify otherwise unknown files as browser-safe in the browser plan.
+shared_sheet_consumer_changed() {
+  [ "$WEB_TARGETED_PLAN_ONLY" = 0 ] && [ "$WEB_TARGETED_PART" != browser ] || return 1
+  local path revision pattern="[\"']@/components/ui/sheet[\"']"
+  local -a sources=()
+  while IFS= read -r path; do
+    case "$path" in
+      hushh-webapp/*.[jt]s|hushh-webapp/*.[jt]sx|hushh-webapp/*.[cm][jt]s) sources+=("$path") ;;
+    esac
+  done <<<"$CHANGED_FILE_LIST"
+  [ "${#sources[@]}" -gt 0 ] || return 1
+
+  # Only a definite no-match (exit 1) may skip the pack. Treat paths like
+  # [slug] literally, and include new local files before they are staged.
+  for revision in --untracked "${WEB_TARGETED_BASE_SHA:-HEAD}"; do
+    git -C "$REPO_ROOT" --literal-pathspecs grep -q -E -e "$pattern" "$revision" -- "${sources[@]}" && return 0
+    [ "$?" -eq 1 ] || return 0
+  done
+  return 1
+}
+
+if has_match '^hushh-webapp/(components/ui/sheet|__tests__/components/(bottom-sheet-drag-dismiss|shared-sheet-consumers))' || shared_sheet_consumer_changed; then
   run_full_suite_check "bottom sheet" npm run verify:bottom-sheet
   ran=1
 fi

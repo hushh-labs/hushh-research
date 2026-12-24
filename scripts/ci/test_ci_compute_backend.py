@@ -10,7 +10,10 @@ decision tables, idempotency keys, and lane-runner parity with GitHub runners.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import gzip
+import hashlib
 import io
 import itertools
 import json
@@ -20,11 +23,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_compute_backend as cb  # noqa: E402
@@ -446,6 +450,12 @@ class BackendDecision(unittest.TestCase):
                 self.assertNotIn("planner error", log)
                 self.assertEqual(calls, [])
 
+    def test_facts_that_cannot_be_sent_keep_the_run_on_github(self):
+        with patch.object(cb, "facts_substitutions", side_effect=ValueError("too large")):
+            output, log = self.plan(lambda path, token: {"workflow_runs": []})
+        self.assertEqual(output, "compute=github")
+        self.assertIn("planner error: ValueError: too large", log)
+
     def test_failed_or_malformed_job_page_does_not_offload_partial_inventory(self):
         def get(path, token):
             if "status=" in path:
@@ -462,6 +472,53 @@ class BackendDecision(unittest.TestCase):
                 self.assertEqual(output, "compute=github")
                 self.assertIn("planner error", log)
                 self.assertNotIn("in_progress=", log)
+
+
+class CloudBuildApiErrors(unittest.TestCase):
+    def failure(self, body):
+        error = urllib.error.HTTPError(
+            "https://example.invalid", 403, "Forbidden", {}, io.BytesIO(body)
+        )
+        opener = Mock(side_effect=error)
+        token = Mock(return_value="caller-token")
+        api = cb.CloudBuildApi("project", "region", token, opener)
+        with (
+            redirect_stderr(io.StringIO()) as log,
+            self.assertRaises(urllib.error.HTTPError) as caught,
+        ):
+            api.create({"sensitive": "request-payload"})
+        self.assertIs(caught.exception, error)
+        token.assert_called_once_with()
+        opener.assert_called_once()
+        self.assertNotIn("request-payload", log.getvalue())
+        return log.getvalue()
+
+    def test_google_diagnostic_is_one_line_and_does_not_echo_credentials(self):
+        detail = {
+            "status": "PERMISSION_DENIED",
+            "message": "Missing\r\ncloudbuild.workerpools.use for caller-token",
+            "details": [{"secret": "untrusted"}],
+        }
+        log = self.failure(json.dumps({"error": detail}).encode())
+        self.assertEqual(
+            log,
+            "Cloud Build POST HTTP 403: PERMISSION_DENIED Missing cloudbuild.workerpools.use for [redacted]\n",
+        )
+
+    def test_untrusted_responses_are_bounded_and_preserve_the_original_failure(self):
+        for body in (
+            b'{"error":{"message":"Bearer private-value"}}',
+            b'{"error":{"message":"https://example.invalid/?key=private-value"}}',
+            b'{"error":{"message":"private-value' + b"x" * 20000 + b'"}}',
+            b"<html>private-value</html>",
+            b'{"error":["private-value"]}',
+            b"",
+        ):
+            with self.subTest(length=len(body)):
+                log = self.failure(body)
+                self.assertNotIn("private-value", log)
+                self.assertIn("HTTP 403", log)
+                self.assertLess(len(log), 600)
 
 
 class BaseImage(unittest.TestCase):
@@ -756,6 +813,129 @@ class AdoptionTrust(unittest.TestCase):
         self.assertEqual(records, [])
 
 
+class LargeFacts(unittest.TestCase):
+    """A long backend_test_files must reach the worker inside Cloud Build's limits."""
+
+    CONFIG = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+    MAX_ARG_CHARS = 10_000
+    MAX_ENV_CHARS = 65_536
+
+    def payload(self, tests, job="protocol-check"):
+        facts = replace(
+            IdempotencyKey.FACTS,
+            needs={"preflight-gate": {"document": "true", "backend_test_files": tests}},
+        )
+        return facts.lane_payload(
+            cb.Lane(job), WORKFLOW, origin="github", run_id="1", run_attempt="1"
+        )
+
+    def names(self, count):
+        # Hashed names compress far worse than real test paths do.
+        return " ".join(
+            f"tests/services/test_{hashlib.sha256(str(i).encode()).hexdigest()[:42]}.py"
+            for i in range(count)
+        )
+
+    def body(self, payload, config=None):
+        return cb.build_body(POLICY, config or self.CONFIG, payload, ["hussh-ci"], 35)
+
+    def expand(self, text, substitutions):
+        """Substitute the way Cloud Build does, before it checks field lengths."""
+        text = re.sub(r"\$\{(_[A-Z0-9_]+)\}", lambda m: substitutions[m.group(1)], text)
+        return text.replace("$$", "$")
+
+    def received(self, body):
+        """Decode the facts through the lane step's own shell lines."""
+        lane = next(step for step in body["steps"] if step["id"] == "lane")
+        name, _, value = self.expand(lane["env"][0], body["substitutions"]).partition("=")
+        script = self.expand(lane["args"][1], body["substitutions"]).splitlines()
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp, "facts")
+            write = next(line for line in script if line.startswith("printf"))
+            write = write.replace("/workspace/lane-facts.b64", str(target))
+            subprocess.run(["bash", "-c", write], env={**os.environ, name: value}, check=True)
+            return runner.facts_from(Mock(facts_file=str(target)))
+
+    def test_large_selections_fit_every_limit_and_round_trip(self):
+        # The second list is longer than the selector's own ceiling can produce.
+        for count, least in ((470, 30_000), (780, 50_000)):
+            with self.subTest(count=count):
+                tests = self.names(count)
+                self.assertGreater(len(tests), least)
+                payload = self.payload(tests)
+                body = self.body(payload)
+                subs = body["substitutions"]
+                self.assertEqual(set(subs), set(self.CONFIG["substitutions"]))
+                self.assertLessEqual(max(map(len, subs.values())), cb.MAX_SUBSTITUTION_CHARS)
+                self.assertTrue(subs["_FACTS_B64_1"])
+                for step in body["steps"]:
+                    for arg in step["args"]:
+                        self.assertLessEqual(len(self.expand(arg, subs)), self.MAX_ARG_CHARS)
+                    for entry in step.get("env", []):
+                        self.assertLessEqual(len(self.expand(entry, subs)), self.MAX_ENV_CHARS)
+                facts = self.received(body)
+                self.assertEqual(facts, payload)
+                self.assertEqual(facts["needs"]["preflight-gate"]["backend_test_files"], tests)
+
+    def test_small_facts_keep_the_plain_encoding(self):
+        payload = self.payload("tests/test_one.py")
+        body = self.body(payload)
+        plain = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
+        self.assertEqual(body["substitutions"]["_FACTS_B64"], plain)
+        self.assertEqual(body["substitutions"]["_FACTS_B64_1"], "")
+        self.assertEqual(self.received(body), payload)
+        self.assertEqual(runner.decode_facts(plain), payload)
+
+    def test_lane_step_joins_every_declared_part_in_order(self):
+        keys = cb.facts_keys(self.CONFIG["substitutions"])
+        lane = next(step for step in self.CONFIG["steps"] if step["id"] == "lane")
+        self.assertEqual(lane["env"], ["LANE_FACTS=" + "".join(f"${{{key}}}" for key in keys)])
+        self.assertEqual(
+            cb.facts_keys(["_FACTS_B64_10", "_FACTS_B64_2", "_SHA", "_FACTS_B64"]),
+            ["_FACTS_B64", "_FACTS_B64_2", "_FACTS_B64_10"],
+        )
+
+    def test_large_build_is_trusted_only_with_every_part_intact(self):
+        payload = self.payload(self.names(450))
+        build = {**self.body(payload), "id": "x", "status": "SUCCESS"}
+
+        def problems(subs):
+            return cb.build_trust_problems(
+                {**build, "substitutions": subs},
+                policy=POLICY,
+                config=self.CONFIG,
+                payload=payload,
+            )
+
+        subs = build["substitutions"]
+        self.assertEqual(problems(subs), [])
+        self.assertEqual(problems({**subs, "_FACTS_B64_1": ""}), ["lane facts unreadable"])
+        other = self.body(self.payload(self.names(451)))["substitutions"]
+        self.assertEqual(problems(other), ["lane fact needs does not match"])
+        undeclared = {**subs, "_FACTS_B64": "", "_FACTS_B64_99": subs["_FACTS_B64"]}
+        self.assertEqual(problems(undeclared), ["lane facts unreadable"])
+
+    def test_a_base_without_parts_sends_small_facts_and_refuses_large_ones(self):
+        old = {**self.CONFIG, "substitutions": {"_SHA": "", "_FACTS_B64": ""}}
+        small = self.body(self.payload("tests/test_one.py"), old)["substitutions"]
+        self.assertEqual(cb.facts_keys(small), ["_FACTS_B64"])
+        with self.assertRaisesRegex(ValueError, "lane facts need"):
+            self.body(self.payload(self.names(450)), old)
+
+    def test_malformed_or_oversized_facts_are_value_errors(self):
+        packed = gzip.compress(b'{"job": "x"}')
+        for data in (
+            packed[:-4],
+            packed + b"tail",
+            packed[:10] + b"\xff" * 8,
+            gzip.compress(b" " * (runner.MAX_FACTS_BYTES + 1)),
+            b"[]",
+            b"\xff\xfe",
+        ):
+            with self.subTest(data=data[:12]), self.assertRaises(ValueError):
+                runner.decode_facts(base64.b64encode(data).decode())
+
+
 class LaneRunnerParity(unittest.TestCase):
     """The Cloud Build lane reproduces the GitHub job, not a restatement of it."""
 
@@ -843,6 +1023,150 @@ class LaneRunnerParity(unittest.TestCase):
                     self.assertEqual(event["pull_request"]["head"]["sha"], "c" * 40)
             finally:
                 runner.HOME = original
+
+    def test_runner_supplies_host_tools_before_workflow_steps_only_where_needed(self):
+        with (
+            tempfile.TemporaryDirectory() as home,
+            patch.object(runner, "HOME", Path(home)),
+            patch.object(runner, "install_node", return_value=Path("/node/bin")) as node,
+            patch.object(
+                runner, "install_integration_postgres", return_value=Path("/pg/bin")
+            ) as pg,
+            patch.object(runner.JobRunner, "run_steps") as steps,
+        ):
+            for job in POLICY.lanes:
+                node.reset_mock()
+                pg.reset_mock()
+                steps.reset_mock()
+                lane = runner.JobRunner(
+                    self.facts(job), WORKFLOW, WORKFLOW["jobs"][job], POLICY.raw
+                )
+                self.assertEqual(lane.run(), "success", job)
+                steps.assert_called_once()
+                env = lane._process_env({})
+                if job in {"protocol-check", "protocol-check-two", "protocol-check-three"}:
+                    node.assert_called_once_with(WORKFLOW["env"]["NODE_VERSION"])
+                    self.assertTrue(env["PATH"].startswith("/node/bin:"))
+                else:
+                    node.assert_not_called()
+                if job == "integration-check":
+                    pg.assert_called_once_with()
+                    self.assertEqual(env["HUSHH_TEST_PG_BIN"], "/pg/bin")
+                    self.assertTrue(env["PATH"].startswith("/pg/bin:"))
+                else:
+                    pg.assert_not_called()
+
+    def test_integration_requires_the_native_server_and_pg_config(self):
+        with (
+            patch.object(runner.subprocess, "run") as run,
+            patch.object(runner.shutil, "which", return_value=None),
+            self.assertRaisesRegex(runner.LaneError, "pg_config"),
+        ):
+            runner.install_integration_postgres()
+        install = run.call_args.args[0]
+        for package in ("postgresql-16", "libpq-dev", "postgresql-16-pgvector=0.6.0-1"):
+            self.assertIn(package, install)
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_parallel_protocol_reserves_cpu_without_overriding_stricter_settings(self):
+        key = "PYTEST_XDIST_AUTO_NUM_WORKERS"
+        job = "protocol-check-three"
+        with tempfile.TemporaryDirectory() as home, patch.object(runner, "HOME", Path(home)):
+            lane = runner.JobRunner(self.facts(job), WORKFLOW, WORKFLOW["jobs"][job], POLICY.raw)
+            parallel = {"PROTOCOL_TEST_PARTITION": "parallel"}
+            with patch.object(runner.os, "cpu_count", return_value=4):
+                self.assertEqual(lane._process_env(parallel)[key], "3")
+                self.assertEqual(lane._process_env({**parallel, key: "2"})[key], "2")
+                self.assertNotIn(key, lane._process_env({"PROTOCOL_TEST_PARTITION": "database"}))
+            with patch.object(runner.os, "cpu_count", return_value=8):
+                self.assertNotIn(key, lane._process_env(parallel))
+
+    def test_forward_limits_connect_time_but_allows_idle_pooled_sessions(self):
+        client = Mock()
+        with (
+            patch.object(runner.socket, "create_server") as server,
+            patch.object(runner.socket, "create_connection") as connect,
+            patch.object(runner.threading, "Thread") as thread,
+        ):
+            server.return_value.accept.side_effect = [(client, None), StopIteration]
+            upstream = connect.return_value
+
+            def check_idle_timeout(**kwargs):
+                upstream.settimeout.assert_called_once_with(None)
+                return Mock()
+
+            thread.side_effect = check_idle_timeout
+            with self.assertRaises(StopIteration):
+                runner.forward(5432, "command-postgres", 5432)
+            connect.assert_called_once_with(("command-postgres", 5432), timeout=30)
+            self.assertEqual(
+                thread.call_args_list,
+                [
+                    call(target=runner._pipe, args=(client, upstream), daemon=True),
+                    call(target=runner._pipe, args=(upstream, client), daemon=True),
+                ],
+            )
+
+    def test_protocol_memory_is_scoped_to_the_three_parallel_lanes(self):
+        with (
+            patch.object(runner, "decode_facts") as decode,
+            patch.object(runner, "load_job") as load,
+            patch.object(runner, "start_services", return_value=[]),
+            patch.object(runner, "bound_protocol_memory") as bound,
+        ):
+            for job in POLICY.lanes:
+                bound.reset_mock()
+                decode.return_value = self.facts(job)
+                # Even a PR-controlled workflow that sets this on every lane cannot opt in.
+                load.return_value = WORKFLOW, {"env": {"CI_PROTOCOL_SHARD": "1"}}
+                runner.cmd_services(Mock(facts_file=None))
+                self.assertEqual(bound.called, job.startswith("protocol-check"), job)
+
+    def test_protocol_limit_only_bounds_its_own_unlimited_container(self):
+        host = "abcdef123456"
+        info = {
+            "Id": host + "a" * 52,
+            "Config": {"Hostname": host},
+            "State": {"Running": True},
+            "HostConfig": {"Memory": 0},
+        }
+        with (
+            patch.object(runner.socket, "gethostname", return_value=host),
+            patch.object(runner, "docker", return_value=info) as docker,
+            patch.object(runner.os, "sysconf", side_effect=[4194304, 4096]),
+            patch.object(runner.shutil, "disk_usage"),
+            patch.object(Path, "exists", return_value=True),
+            patch.object(Path, "read_text") as read,
+            redirect_stdout(io.StringIO()),
+        ):
+            budget = 12 * 1024**3
+            read.side_effect = ["max", str(budget), "100"]
+            runner.bound_protocol_memory()
+            self.assertEqual(
+                docker.call_args_list,
+                [
+                    call("GET", f"/containers/{host}/json"),
+                    call(
+                        "POST",
+                        f"/containers/{info['Id']}/update",
+                        {"Memory": budget, "MemorySwap": budget},
+                    ),
+                ],
+            )
+            docker.reset_mock()
+            read.side_effect = ["2147483648", "100"]
+            runner.bound_protocol_memory()
+            docker.assert_not_called()
+            read.side_effect = ["max", "max"]
+            with patch.object(runner.os, "sysconf", side_effect=[4194304, 4096]):
+                with self.assertRaisesRegex(runner.LaneError, "did not take effect"):
+                    runner.bound_protocol_memory()
+            docker.reset_mock()
+            info["Id"] = "b" * 64
+            read.side_effect = ["max"]
+            with self.assertRaisesRegex(runner.LaneError, "identity mismatch"):
+                runner.bound_protocol_memory()
+            docker.assert_called_once_with("GET", f"/containers/{host}/json")
 
     def test_command_files_and_service_options(self):
         with tempfile.TemporaryDirectory() as temp:

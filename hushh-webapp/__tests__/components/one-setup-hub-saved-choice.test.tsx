@@ -111,7 +111,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
   VaultUnlockDialog: ({ open }: { open: boolean }) =>
-    open ? <div role="dialog">Set a lock</div> : null,
+    open ? <div role="dialog">Create your vault</div> : null,
 }));
 vi.mock("@/lib/services/cache-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/cache-service")>()),

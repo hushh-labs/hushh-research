@@ -1,8 +1,12 @@
+vi.mock("@/components/account/email-optin-banner", () => ({
+  EmailOptInBanner: () => <div data-testid="one-email-optin-banner" />,
+}));
 vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: () => null }));
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
+import { formatLocalScheduleDateTime } from "@/lib/services/pod-scheduled-tasks";
+import { nativeLauncherAgent, nativeScheduledTaskDetail, useNativeLauncherPrefetch } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
@@ -59,6 +63,14 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, templates: [], tasks: [] });
   });
+  it("shows the saved reminder clock on the native task row", () => {
+    const instant = Date.parse("2026-12-17T04:30:00Z") / 1000;
+    const detail = nativeScheduledTaskDetail({
+      state: "scheduled", next_run_at: instant, timezone: "Asia/Kolkata",
+    });
+    expect(detail).toBe(`Scheduled · ${formatLocalScheduleDateTime(instant, "Asia/Kolkata")}`);
+  });
+
   it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
@@ -242,6 +254,12 @@ describe("OneDashboardPage", () => {
     expect(nativeLauncherAgent(mode, "location-handle", "#123456")).toMatchObject({ artworkId: "roster-location", iconHex: "#007AFF" });
     expect(nativeLauncherAgent({ ...mode, id: "finance", tone: "finance" }, "finance-handle", "#123456").artworkId).toBe("roster-finance");
     expect(nativeLauncherAgent({ ...mode, id: "messages" }, "messages-handle", "#123456").artworkId).toBe("roster-default");
+  });
+
+  it("offers the email choices in the page, after the agents", () => {
+    const { container } = render(<OneDashboardPage userId="user-1" />);
+    const root = container.querySelector("[data-one-launcher-root]");
+    expect(root?.lastElementChild).toBe(screen.getByTestId("one-email-optin-banner"));
   });
 
   it("leaves pod presence to the shared top bar", () => {

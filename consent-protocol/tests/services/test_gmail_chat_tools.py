@@ -1355,12 +1355,36 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
         },
     }
 
+    list_msg = {
+        "id": "m_list",
+        "threadId": "t_trust",
+        "internalDate": "1795280991000",
+        "labelIds": ["INBOX"],
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+                {"name": "Received", "value": "from lists.example.net by mx.google.com with SMTP"},
+                {"name": "Received", "value": "from relay.example by mx.google.com with ESMTPS"},
+                {
+                    "name": "Authentication-Results",
+                    "value": "mx.google.com; dkim=pass header.d=lists.example.net; spf=pass",
+                },
+                {"name": "From", "value": '"editor@lists.example.net" <writer@example.org>'},
+                {"name": "Subject", "value": "Discussion digest"},
+                {"name": "List-Unsubscribe", "value": "<mailto:leave@lists.example.net>"},
+            ],
+            "body": {"data": _b64("Discussion summary.")},
+        },
+    }
+    messages = [forged_msg, legit_msg, list_msg]
+
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/threads/t_trust"):
-            return _json_response({"id": "t_trust", "messages": [forged_msg, legit_msg]})
-        if request.url.path.endswith("/messages/m_legit"):
-            return _json_response(legit_msg)
-        return _json_response(forged_msg)
+            return _json_response({"id": "t_trust", "messages": messages})
+        for message in messages:
+            if request.url.path.endswith(f"/messages/{message['id']}"):
+                return _json_response(message)
+        raise AssertionError("unexpected Gmail request")
 
     transport = httpx.MockTransport(respond)
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmail())
@@ -1402,6 +1426,17 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
     assert forged_auth["tls_encrypted_hops"] == 0
     assert forged_auth["trusted_received_hops"] == 1
     assert any("mail.evil.example" in w for w in forged_auth["risk_warnings"])
+
+    list_auth = by_subject["Discussion digest"]
+    assert list_auth["has_list_unsubscribe"] is True
+    assert list_auth["authserv_trusted"] is True
+    assert list_auth["from_domain"] == "example.org"
+    assert list_auth["dkim"] == "pass"
+    assert list_auth["dkim_aligned"] is False
+    assert list_auth["dkim_signing_domains"] == ["lists.example.net"]
+    assert any("third-party domain" in note for note in list_auth["risk_warnings"])
+    assert list_auth["trusted_received_hops"] == 1
+    assert list_auth["tls_encrypted_hops"] == 0
 
     legit_auth = by_subject["Receipt #101"]
     assert (legit_auth["spf"], legit_auth["dkim"], legit_auth["dmarc"]) == ("pass", "pass", "pass")
@@ -1757,6 +1792,23 @@ async def test_mailbox_insights_forward_draft_and_friendly_mailbox_aliases(monke
     pending_fwd = state["hussh:pending_directive:gmail_email_draft"]["payload"]["envelope"]
     assert "Please process for GST." in pending_fwd["body"]
     assert "Invoice body text." in pending_fwd["body"]
+
+    # On a pod the forward has a draft id, so sending it from its card leaves a receipt.
+    from hushh_mcp.services import pod_gmail_mailbox
+
+    forward_id = "gmod_" + "f" * 32
+    prepare = AsyncMock(return_value={"proposal_id": forward_id, "envelope_sha256": "d"})
+    monkeypatch.setattr(
+        pod_gmail_mailbox,
+        "pod_mailbox_actions",
+        lambda: SimpleNamespace(propose_prepared_draft=prepare),
+    )
+    on_pod = await chat_tools.open_gmail_forward_draft(
+        ordinal=1, to="ca@example.com", tool_context=ctx
+    )
+    assert on_pod["proposal_id"] == on_pod["draft"]["proposalId"] == forward_id
+    assert prepare.await_args.kwargs["draft_payload"]["to"] == "ca@example.com"
+    assert "proposal_id" not in fwd
 
     # Friendly mailbox aliases (star, mark_spam, not_spam) map onto SQL-safe add/remove_label!
     captured_propose: list[dict[str, Any]] = []

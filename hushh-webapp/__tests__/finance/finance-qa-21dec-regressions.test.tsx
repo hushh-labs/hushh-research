@@ -311,7 +311,7 @@ describe("21 Dec 2026 Finance QA regressions (#10926)", () => {
     expect(marcusFit).toContain("CFP");
     expect(elenaFit).toContain("CFA");
 
-    expect(formatAdvisorRatingState(marcus)).toBe("SEC/FINRA verified · No client reviews yet");
+    expect(formatAdvisorRatingState(marcus)).toBe("SEC/FINRA verified");
     expect(formatAdvisorRatingState({ rating: 4.9, reviewCount: 12 })).toBe("★ 4.9 (12 reviews)");
   });
 
