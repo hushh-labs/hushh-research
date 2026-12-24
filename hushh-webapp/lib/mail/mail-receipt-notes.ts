@@ -3,7 +3,7 @@ import type { MonthReceipt } from "./mail-receipt-month";
 import { loadReceiptPreferencesWithRevision, resolveCategoryOverride, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, type ReceiptPreferencesV1 } from "./receipt-preferences";
 import type { ReceiptIconHint } from "./receipt-category-contract";
 import type { ReceiptStoreSession } from "./receipt-store";
-import { loadTracking, saveTracking, setReceiptFiled, type ReceiptTrackingDoc } from "./receipt-tracking";
+import { loadTracking, saveTracking, setReceiptFiled, type ReceiptTrackingDoc, type TrackedBill } from "./receipt-tracking";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 
 /**
@@ -11,10 +11,11 @@ import { DurableResourceError } from "@/lib/services/durable-resource-error";
  * not recurring. It is kept in the same encrypted records as before, one set for each mailbox, so earlier
  * choices still hold.
  */
-export type ReceiptNotes = { hidden: readonly string[]; filed: readonly string[]; categories: ReceiptPreferencesV1 | null };
+export type ReceiptNotes = { hidden: readonly string[]; filed: readonly string[]; categories: ReceiptPreferencesV1 | null; /** Costs the owner added, and dates they changed. */ bills: readonly TrackedBill[] };
 export type ReceiptNoteChange =
   | { kind: "hidden"; key: string; on: boolean }
   | { kind: "filed"; thread: string; on: boolean }
+  | { kind: "bill"; bill: TrackedBill }
   | { kind: "category"; shop: string; category: string; icon: ReceiptIconHint };
 export type ReceiptNoteStore = {
   read: (box: FollowupMailbox) => Promise<ReceiptNotes>;
@@ -28,11 +29,14 @@ export const RECEIPT_CATEGORIES: readonly { label: string; icon: ReceiptIconHint
   { label: "Health", icon: "health" }, { label: "Home", icon: "home" }, { label: "Work", icon: "services" },
 ];
 
-export const EMPTY_NOTES: ReceiptNotes = { hidden: [], filed: [], categories: null };
+export const EMPTY_NOTES: ReceiptNotes = { hidden: [], filed: [], categories: null, bills: [] };
+
+const withBill = (bills: readonly TrackedBill[], bill: TrackedBill) => (bills.some(({ id }) => id === bill.id) ? bills.map((held) => (held.id === bill.id ? bill : held)) : [...bills, bill]);
 
 /** The notes with one change in them, as the record will hold it. */
 export function withNote(notes: ReceiptNotes, change: ReceiptNoteChange): ReceiptNotes {
   if (change.kind === "category") return { ...notes, categories: upsertReceiptCategoryOverride(notes.categories, { scope: "merchant", merchantName: change.shop, category: change.category, iconHint: change.icon }) };
+  if (change.kind === "bill") return { ...notes, bills: withBill(notes.bills, change.bill) };
   const [list, item] = change.kind === "hidden" ? ["hidden", change.key] as const : ["filed", change.thread] as const;
   const rest = notes[list].filter((held) => held !== item);
   return { ...notes, [list]: change.on ? [...rest, item] : rest };
@@ -43,6 +47,7 @@ export const isFiled = (notes: ReceiptNotes, row: Pick<MonthReceipt, "thread_ref
 
 function changed(doc: ReceiptTrackingDoc, change: Exclude<ReceiptNoteChange, { kind: "category" }>): ReceiptTrackingDoc {
   if (change.kind === "filed") return setReceiptFiled(doc, { primaryReceiptKey: change.thread, sourceReceiptKeys: [change.thread] }, change.on);
+  if (change.kind === "bill") return { ...doc, bills: withBill(doc.bills, change.bill) };
   const rest = doc.hiddenPatterns.filter((key) => key !== change.key);
   return { ...doc, hiddenPatterns: change.on ? [...rest, change.key].slice(-200) : rest };
 }
@@ -73,7 +78,7 @@ export function receiptNoteStore(session: ReceiptStoreSession): ReceiptNoteStore
         loadTracking(session, box.account, mailbox(box)),
         loadReceiptPreferencesWithRevision(session, box.account, { privateMailbox: mailbox(box) }),
       ]);
-      return { hidden: doc.hiddenPatterns, filed: doc.filed ?? [], categories: prefs };
+      return { hidden: doc.hiddenPatterns, filed: doc.filed ?? [], categories: prefs, bills: doc.bills };
     },
     save: (box, change) => {
       const saving = last.then(() => save(box, change));

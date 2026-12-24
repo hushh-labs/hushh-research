@@ -7,6 +7,9 @@ import type { InboxItem } from "@/lib/mail/mail-inbox-list";
 import type { MailPlace } from "@/lib/mail/mail-inbox-sections";
 import { reminderInstant } from "@/lib/mail/mail-reminder-model";
 import { receiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
+import { reminderItem } from "@/lib/mail/mail-receipt-added";
+import { signedMoney } from "@/lib/mail/mail-receipt-month";
+import type { RecurringPayment } from "@/lib/mail/mail-receipt-recurring";
 import { receiptNoteStore } from "@/lib/mail/mail-receipt-notes";
 import { snoozeMeta } from "@/lib/mail/mail-snooze-model";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
@@ -49,13 +52,21 @@ export function MailInboxPanel({ mailbox, section, onSection, onAllowChanges }: 
     });
     if (!saved.success) throw new Error("That did not save. Try again.");
   } : undefined), [userId, vaultKey, vaultOwnerToken]);
+  const remind = useMemo(() => (userId && vaultKey && vaultOwnerToken ? async (payment: RecurringPayment, box: FollowupMailbox, on: string, at: Date | null) => {
+    const saved = await TodoListPkmService.decideMailItem({ userId, vaultKey, vaultOwnerToken }, {
+      meta: { account: box.account, connection: box.connection, subject: "reminder", item: reminderItem(payment.key), state: at ? "set" : "dismissed", stamp: on, source: null, manual: true },
+      title: `${payment.shop}, ${signedMoney(payment.last)}`, date: on, notes: "Recurring cost",
+      ...(at ? { remindAt: reminderInstant(at), status: "pending" as const } : { status: "deleted" as const }),
+    });
+    if (!saved.success) throw new Error("That did not save. Try again.");
+  } : undefined), [userId, vaultKey, vaultOwnerToken]);
   const answers = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptAnswerStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
   const receiptNotes = useMemo(() => (userId && vaultKey && vaultOwnerToken ? receiptNoteStore({ userId, vaultKey, vaultOwnerToken }) : undefined), [userId, vaultKey, vaultOwnerToken]);
   const boxes = session?.viewAll ? session.lanes.map((lane) => boxOf(lane.mailbox)) : [boxOf(mailbox)];
   return (
     <>
       <MailInbox boxes={boxes} connected={session?.readableLanes.map((lane) => boxOf(lane.mailbox))} section={section} onSection={onSection} tasks={session?.mailItems}
-        onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
+        onSnooze={snooze} answers={answers} receiptNotes={receiptNotes} onRemind={remind} onReply={reply} onDraft={draft} draftsChanged={draftsChanged} onCompose={() => setRequest({ kind: "new", box: boxOf(mailbox) })} onAllowChanges={onAllowChanges} />
       <MailComposer request={request} boxes={boxes} onClose={() => setRequest(null)} onDrafts={() => setDraftsChanged((count) => count + 1)} />
     </>
   );

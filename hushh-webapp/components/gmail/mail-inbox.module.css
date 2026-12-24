@@ -82,6 +82,15 @@
 .receiptActions { margin-bottom: 12px; }
 .recurringNote, .recurringRise { margin: 4px 0 0; color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 .recurringRise { padding: 8px 12px; border-radius: var(--mail-radius-inner); background: var(--app-warning-tint); color: var(--app-label); font-size: 14px; line-height: 21px; }
+/* A cost the owner adds. Text is 16px in the boxes, so a phone does not zoom in. */
+.cost { display: grid; gap: 12px; padding-top: 8px; font-size: 12px; line-height: 18px; }
+.cost > div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.cost label { display: grid; min-width: 0; gap: 4px; color: var(--app-secondary-label); font-weight: 550; }
+.cost :is(input, select) { width: 100%; min-width: 0; height: 44px; padding-inline: 12px; border: 1px solid var(--app-separator); border-radius: var(--mail-radius-inner); background: transparent; color: var(--app-label); font: inherit; font-size: 16px; font-weight: 400; }
+.cost [aria-invalid] { border-color: var(--app-destructive); }
+.cost p { margin: 0; color: var(--app-secondary-label); }
+.cost [role="alert"] { color: var(--app-destructive); }
+.cost > .costActions { display: flex; }
 .math { margin: 0; padding-block: 4px 12px; font-size: 14px; line-height: 21px; font-variant-numeric: tabular-nums; }
 .math div { display: flex; justify-content: space-between; gap: 12px; padding-block: 4px; }
 .math dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: end; }
@@ -101,6 +110,7 @@
 .amount { flex: 1 0 100%; padding-bottom: 12px; font-size: 14px; line-height: 21px; }
 .amount > div { display: flex; gap: 4px; }
 .amount input { width: 120px; min-height: 44px; padding-inline: 12px; border: 1px solid var(--app-separator); border-radius: var(--mail-radius-inner); background: transparent; color: var(--app-label); font: inherit; font-size: 16px; }
+.amount input[type="date"] { width: 160px; }
 .amount .link { padding-inline: 10px; }
 .amount p, .unsaved { margin: 4px 0 0; color: var(--app-destructive); font-size: 14px; line-height: 21px; }
 .mathList li > span { flex: none; font-size: 14px; line-height: 21px; font-variant-numeric: tabular-nums; }

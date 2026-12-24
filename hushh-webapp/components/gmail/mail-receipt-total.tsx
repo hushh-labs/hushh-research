@@ -4,12 +4,14 @@ import type { ReceiptMonthState } from "./use-receipt-month";
 import styles from "./mail-inbox.module.css";
 
 /** One line above the Receipts list: what they add up to in a month, and the months before it. */
-export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, onShowMath, onShowRecurring }: {
+export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, withoutAdded, onShowMath, onShowRecurring }: {
   state: ReceiptMonthState | null;
   /** Missing where there is no month to go to. */
   onEarlier?: () => void;
   onLater?: () => void;
   onRetry: () => void;
+  /** The owner's own costs could not be read, so they are not in the sum. */
+  withoutAdded?: boolean;
   onShowMath: () => void;
   onShowRecurring: () => void;
 }) {
@@ -36,6 +38,7 @@ export function MailReceiptTotal({ state, onEarlier, onLater, onRetry, onShowMat
         <p>{month} spending</p>
         <strong>{!ready ? "Adding up…" : onLater && !ready.net.length ? "Nothing" : monthTotalCopy(ready)}</strong>
         {ready?.partial ? <small>Some receipts weren’t read.</small> : null}
+        {ready && withoutAdded ? <small>Costs you added aren’t included. They couldn’t be read.</small> : null}
       </div>
       <button type="button" className={styles.link} onClick={onShowRecurring}>View recurring costs</button>
       <div>

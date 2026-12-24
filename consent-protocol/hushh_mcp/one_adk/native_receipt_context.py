@@ -45,7 +45,8 @@ RECEIPT_READ_TIMEOUT = 60
 _RECURRING_RULE = (
     ' For subscriptions, bills that repeat or price rises, use group_by "recurring" with a '
     "limit of 25: it always covers the past year and gives the same list as Recurring in Mail "
-    "receipts. next_date is an estimate from past dates. went_up compares with previous_amount."
+    "receipts. next_date is an estimate from past dates. went_up compares with previous_amount. "
+    "A null last_date is a cost the owner added themselves."
 )
 _MAX_READS = 4
 _UNAVAILABLE = {"status": "unavailable", "content_redacted": True}

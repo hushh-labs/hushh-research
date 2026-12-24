@@ -2,8 +2,10 @@
 
 import { useRef, useState } from "react";
 
-import { ArrowLeft, Check, ChevronDown } from "@/components/icons";
+import { ArrowLeft, Check, ChevronDown, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
+import { answerSame } from "@/lib/mail/mail-receipt-added";
 import type { ReceiptAnswer } from "@/lib/mail/mail-receipt-answers";
 import { formatMailTime } from "@/lib/mail/mail-overview-copy";
 import { receiptMath, receiptSorts, signedMoney, sortReceipts, whyNotCounted, type MonthReceipt, type ReceiptMonthTotal, type ReceiptSort } from "@/lib/mail/mail-receipt-month";
@@ -17,7 +19,7 @@ import workspace from "./mail-workspace.module.css";
 import type { ReceiptNotesState } from "./use-receipt-recurring";
 
 /** How the month's total was reached: the sum, the emails in it, and the ones left out. */
-export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onClose }: {
+export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onAdded, onClose }: {
   title: string;
   month: ReceiptMonthTotal;
   notes: ReceiptNotesState;
@@ -25,6 +27,8 @@ export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onClos
   unsaved: boolean;
   /** Without it the owner's answers cannot be kept, so they are not asked. */
   onAnswer?: (row: MonthReceipt, answer: ReceiptAnswer | null) => void;
+  /** Opens a cost the owner added, which has no email. */
+  onAdded: (key: string) => void;
   onClose: () => void;
 }) {
   const [reading, setReading] = useState<MonthReceipt | null>(null);
@@ -61,7 +65,17 @@ export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onClos
       (next ?? list.current?.querySelector<HTMLElement>("[data-total]"))?.focus();
     });
   }
-  const choice = (row: MonthReceipt) => onAnswer && row.not_counted && !row.answer
+  /** One payment told of twice, or two of the same price. */
+  function same(row: MonthReceipt, yes: boolean) {
+    const cost = notes.bills.find(({ bill }) => bill.patternKey === row.added!.key);
+    if (cost) void notes.change(cost.box, { kind: "bill", bill: answerSame(cost.bill, row.added!.maybe!, yes) }).catch((error: Error) => toast.error(error.message));
+  }
+  const choice = (row: MonthReceipt) => row.added?.maybe ? (
+    <div className={styles.choice} role="group" aria-label={`${row.shop} and ${row.added.maybe}`}>
+      <button type="button" data-choice="paid" onClick={() => same(row, true)}><Check aria-hidden="true" />Same payment</button>
+      <button type="button" data-choice="not" onClick={() => same(row, false)}><X aria-hidden="true" />Count both</button>
+    </div>
+  ) : onAnswer && row.not_counted && !row.answer
     ? <MailReceiptChoice row={row} currency={month.net[0]?.currency ?? "USD"} onAnswer={(given) => answer(row, given)} /> : null;
   return (
     <BriefDialog open onOpenChange={(next) => { if (!next) onClose(); }} title={title} className={styles.mathWindow}>
@@ -103,9 +117,9 @@ export function MailReceiptMath({ title, month, notes, unsaved, onAnswer, onClos
           <ul aria-label={name} className={styles.snoozed}>
             {receipts.map((row) => (
               <li key={row.source} data-row={row.source}>
-                <button type="button" data-source={row.source} onClick={() => setReading(row)}>
+                <button type="button" data-source={row.source} onClick={() => (row.added ? onAdded(row.added.key) : setReading(row))}>
                   <b>{row.shop || "Unknown sender"}</b>
-                  <small>{[formatMailTime(row.received_at), row.answer === "paid" ? "Added by you" : row.answer ? null : whyNotCounted(row), row.refund ? "Refund" : null, notes.about(row).category, notes.about(row).filed ? "Filed" : null, row.emails > 1 ? `${row.emails} emails, counted once` : null, row.subject.trim() || "No subject"].filter(Boolean).join(" · ")}</small>
+                  <small>{row.added ? [formatMailTime(row.received_at), row.added.maybe ? `May be your ${row.added.maybe} receipt` : "Added by you"].join(" · ") : [formatMailTime(row.received_at), row.answer === "paid" ? "Added by you" : row.answer ? null : whyNotCounted(row), row.refund ? "Refund" : null, notes.about(row).category, notes.about(row).filed ? "Filed" : null, row.emails > 1 ? `${row.emails} emails, counted once` : null, row.subject.trim() || "No subject"].filter(Boolean).join(" · ")}</small>
                 </button>
                 {row.money ? <span>{signedMoney(row.money)}</span> : null}
                 {row.answer && onAnswer ? <button type="button" className={styles.link} aria-label={`Undo, ${row.shop || "Unknown sender"}`} onClick={() => answer(row, null)}>Undo</button> : null}

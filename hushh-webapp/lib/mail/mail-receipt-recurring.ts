@@ -1,5 +1,7 @@
 import type { Money, MonthReceipt, ReceiptMonthTotal } from "./mail-receipt-month";
 import { type Cadence, detectCadence, isoDate, nextCycle } from "./receipt-cadence";
+import type { FollowupMailbox } from "./mail-followup-model";
+import type { TrackedBill } from "./receipt-tracking";
 import { type PriceRise, evaluatePriceRise } from "./receipt-price-rise";
 
 /**
@@ -19,7 +21,11 @@ export type RecurringPayment = {
   rise: PriceRise | null;
   /** The day the next one is expected, as YYYY-MM-DD. It is a guess from the days so far. */
   nextOn: string;
-  /** Newest first. */
+  /** The owner's own cost, or the one its receipts stand for. */
+  added?: { bill: TrackedBill; box: FollowupMailbox };
+  /** The next date is the owner's, not a guess. */
+  ownDate?: boolean;
+  /** Newest first. None for a cost the owner added. */
   payments: readonly PaidReceipt[];
 };
 export type PaidReceipt = MonthReceipt & { money: Money };
@@ -76,7 +82,7 @@ export function findRecurring({ rows }: Pick<ReceiptMonthTotal, "rows">, now: Da
   const shops = new Map<string, PaidReceipt[]>();
   for (const row of rows) {
     const name = shopName(row.shop || row.sender);
-    if (row.not_counted || row.refund || !row.money || row.money.minor <= 0 || !name) continue;
+    if (row.added || row.not_counted || row.refund || !row.money || row.money.minor <= 0 || !name) continue;
     const key = `${name}|${row.money.currency === "$" ? "USD" : row.money.currency}`;
     shops.set(key, [...(shops.get(key) ?? []), row as PaidReceipt]);
   }

@@ -559,7 +559,7 @@ for (const [width, theme] of [[360, "dark"], [390, "light"], [1280, "light"], [1
     // Taken off, it stays in reach, so it can be put back at any time.
     await one.getByRole("button", { name: "Not recurring" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(4);
-    await expect(all.getByRole("list", { name: "Not recurring" })).toContainText("Streambox");
+    await expect(all.getByRole("list", { name: "Taken off" })).toContainText("Streambox");
     await all.getByRole("button", { name: "Undo, Streambox" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(5);
     // Going back finds the row that was pressed.
