@@ -1,3 +1,4 @@
+import type { NextAction } from "./follow-up-suggestions";
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
 import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
@@ -268,7 +269,7 @@ export type LiveLocationMessageLike = {
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
   nativeSurfaces?: ReadonlyMap<string, unknown>;
-  followUps?: readonly string[];
+  followUps?: readonly NextAction[];
   structuredExperiences?: readonly unknown[];
   structuredExperience?: unknown;
   receiptPrivate?: unknown;

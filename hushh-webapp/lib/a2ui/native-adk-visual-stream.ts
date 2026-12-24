@@ -5,7 +5,7 @@ import { parseMainLocationProposal, type MainLocationProposal } from "../agent/m
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
 import { FILE_OFFER_TOOL_NAME, isFileOffer } from "../agent/file-offer";
-import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions, type NextAction } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { readActionCardId } from "../agent/chat-action-cards";
 import { RECEIPT_FUNCTIONS, type ReceiptFunction } from "../mail/receipt-analysis";
@@ -114,7 +114,7 @@ export type NativeAdkTurnOutput = {
     response: Record<string, unknown>;
   }>;
   emailDraftEvents?: NativeMailDraftToolEvent[];
-  followUps?: string[];
+  followUps?: NextAction[];
   /** The person asked for a file, so this answer offers one. */
   fileOffered?: true;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
