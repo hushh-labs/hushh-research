@@ -6,10 +6,11 @@ import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import AwareDatetime, Field
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.calendar_availability_rules import (
     AvailabilitySchedule,
     EventType,
@@ -23,7 +24,7 @@ from hushh_mcp.services.calendar_booking_store import refusal
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, incomplete, resolve
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.pod_commit_log import PodLogConflict
-from hushh_mcp.services.pod_log_fold import fold_kinds
+from hushh_mcp.services.pod_log_fold import FoldStillRunning, fold_kinds
 from hushh_mcp.services.pod_sync_proof import body_digest
 
 GRANT_KIND = "calendar_booking_grant_v1"
@@ -147,6 +148,13 @@ class PrivateCalendarProvider(GoogleLinkProvider):
 
 _Ledger = tuple[dict[str, dict], dict[str, dict]]
 _LEDGER_KINDS = frozenset({GRANT_KIND, CLAIM_KIND})
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+# How long one request waits for a first read of the booking ledger.
+_LEDGER_WAIT_SECONDS = 25.0
+
+
+def _encode_ledger(ledger: _Ledger) -> dict[str, Any]:
+    return {"grants": ledger[0], "claims": ledger[1]}
 
 
 class PodBookingGrants:
@@ -177,14 +185,41 @@ class PodBookingGrants:
         # Guests drive this from outside, twice per reservation. Fold only the
         # records added since the last read; the head is still the global log
         # head, so append(expected_seq=...) keeps fencing concurrent claims.
+        def decode(saved: Any, _cursor: Any) -> _Ledger:
+            grants, claims = saved["grants"], saved["claims"]
+            if any(
+                not isinstance(value, dict) or value.get("owner") != owner
+                for rows in (grants, claims)
+                for value in rows.values()
+            ):
+                raise ValueError("Calendar booking checkpoint")
+            return dict(grants), dict(claims)
+
         ledger: _Ledger
-        ledger, sequence = await fold_kinds(
-            self.log,
-            kinds=_LEDGER_KINDS,
-            key=("calendar_pod_booking", owner),
-            initial=({}, {}),
-            reducer=reduce,
-        )
+        try:
+            ledger, sequence = await fold_kinds(
+                self.log,
+                kinds=_LEDGER_KINDS,
+                key=("calendar_pod_booking", owner),
+                initial=({}, {}),
+                reducer=reduce,
+                checkpoint=pod_fold_checkpoint.FoldCheckpoint(
+                    self.log,
+                    key=pod_fold_checkpoint.CALENDAR_BOOKING_KEY,
+                    owner=owner,
+                    hushh_id=getattr(self.log, "_owner_id", "") or "",
+                    max_bytes=_CHECKPOINT_MAX_BYTES,
+                    decode=decode,
+                ),
+                encode=_encode_ledger,
+                wait_seconds=_LEDGER_WAIT_SECONDS,
+            )
+        except FoldStillRunning:
+            raise refusal(
+                "calendar_booking_loading",
+                "Your booking links are still loading. Try again in a minute.",
+                503,
+            ) from None
         return dict(ledger[0]), dict(ledger[1]), sequence
 
     async def approve(

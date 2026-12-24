@@ -1152,6 +1152,10 @@ class PodCommitLog:
         # Decrypted status folds must not outlive a fence or a tamper refusal.
         forget_log_folds(self)
 
+    def release_read_caches(self) -> None:
+        """Drop cached bytes and folded values when this process is done with the log."""
+        self._invalidate_read_caches()
+
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:
             self._open_verified_at = time.monotonic()

@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from hushh_mcp.services.calendar_insights_memory import (
+    HISTORY_LOADING,
     CalendarInsightsMemory,
     confirmed_change,
     event_revision,
@@ -175,6 +176,8 @@ async def read_activity(
                 )
                 return memory, await memory.read(), True
             except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False  # Still reading; the next visit has it.
                 # A private pod without optional commit-log persistence configured has no
                 # stored change receipts; that is not a degraded Google Calendar read.
                 if exc.status_code == 503 and "storage is unavailable" in str(exc):
@@ -328,6 +331,8 @@ async def read_activity_combined(
                 )
                 return memory, await memory.read(), True
             except GoogleConnectionError as exc:
+                if exc.reason_code == HISTORY_LOADING:
+                    return None, [], False
                 if exc.status_code == 503 and "storage is unavailable" in str(exc):
                     return None, [], True
                 if attempt + 1 < _MEMORY_READ_ATTEMPTS:

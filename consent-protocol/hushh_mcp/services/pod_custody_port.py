@@ -806,7 +806,11 @@ def resolve_cached_log_key(port: KeyCustodyPort) -> bytes:
 
 def clear_pod_log_key_cache() -> None:
     """Forget every cached log key (erasure, rotation, warm-spare claim, tests)."""
+    from hushh_mcp.services.pod_storage import forget_shared_pod_log  # noqa: PLC0415
+
     global _log_key_epoch
     with _log_key_guard:
         _log_key_epoch += 1
         _log_key_cache.clear()
+    # The shared log holds that key, so it goes with it.
+    forget_shared_pod_log()

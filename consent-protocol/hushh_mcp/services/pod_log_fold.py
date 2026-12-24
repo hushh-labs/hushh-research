@@ -28,6 +28,9 @@ Safety:
 * With ``checkpoint`` (a ``pod_fold_checkpoint.FoldCheckpoint``), a fold with no
   cached value starts from the sealed checkpoint and folds only newer records.
   An unusable checkpoint means a full fold, as without one.
+* With ``wait_seconds``, a first fold runs on its own task and is shared by every
+  caller of the same log, kinds and key. A caller that stops waiting gets
+  ``FoldStillRunning``; the fold carries on and fills the cache for the next one.
 
 Contract for callers: ``reducer`` must return a new value and never mutate the
 value it receives, and callers must treat the returned value as read-only. The
@@ -36,13 +39,30 @@ value is shared by every later caller until a newer record changes it.
 
 from __future__ import annotations
 
+import asyncio
 import weakref
 from collections.abc import Callable, Hashable, Sequence
+from functools import partial
 from typing import Any, Generic, Optional, TypeVar
 
 T = TypeVar("T")
 
 Reducer = Callable[[T, Sequence[dict[str, Any]]], T]
+
+
+class FoldStillRunning(RuntimeError):
+    """A first read of the history has not finished; ask again shortly."""
+
+
+# First folds in progress. The task holds its log, so ``id(log)`` stays unique.
+_FIRST_FOLDS: dict[tuple[int, Hashable], asyncio.Task[Any]] = {}
+
+
+def _first_fold_done(slot: tuple[int, Hashable], task: asyncio.Task[Any]) -> None:
+    if _FIRST_FOLDS.get(slot) is task:
+        del _FIRST_FOLDS[slot]
+    if not task.cancelled():
+        task.exception()  # Retrieved: every waiter may already have stopped.
 
 
 class _Entry(Generic[T]):
@@ -86,6 +106,7 @@ async def fold_kinds(
     reducer: Reducer[T],
     checkpoint: Any = None,
     encode: Callable[[T], Any] = lambda value: value,
+    wait_seconds: Optional[float] = None,
 ) -> tuple[T, int]:
     """Return ``(value, head_seq)`` for records of ``kinds`` folded by ``reducer``.
 
@@ -93,7 +114,37 @@ async def fold_kinds(
     ``key`` must identify the reducer and every argument it closes over (for
     example the owner), because the value is cached under ``(kinds, key)``.
     A log without ``fold_since`` (a test double) is read with ``replay()``.
+    ``wait_seconds`` bounds how long this caller waits for a first fold.
     """
+    if wait_seconds is not None and callable(getattr(log, "fold_since", None)):
+        cached_entries = _entries(log)
+        held = cached_entries.get((kinds, key)) if cached_entries is not None else None
+        if cached_entries is not None and (
+            held is None or held.epoch != int(getattr(log, "read_epoch", 0))
+        ):
+            slot_id = (id(log), (kinds, key))
+            loop = asyncio.get_running_loop()
+            task = _FIRST_FOLDS.get(slot_id)
+            if task is None or task.done() or task.get_loop() is not loop:
+                task = loop.create_task(
+                    fold_kinds(
+                        log,
+                        kinds=kinds,
+                        key=key,
+                        initial=initial,
+                        reducer=reducer,
+                        checkpoint=checkpoint,
+                        encode=encode,
+                    )
+                )
+                _FIRST_FOLDS[slot_id] = task
+                task.add_done_callback(partial(_first_fold_done, slot_id))
+            finished, _ = await asyncio.wait({task}, timeout=wait_seconds)
+            if not finished:
+                raise FoldStillRunning("the history is still being read")
+            task.result()
+            # Fall through: an ordinary fold adds anything committed meanwhile.
+
     fold_since = getattr(log, "fold_since", None)
     if not callable(fold_since):
         records = await log.replay()
@@ -165,4 +216,4 @@ def keep_records(
     return _reduce
 
 
-__all__ = ["fold_kinds", "forget", "keep_records"]
+__all__ = ["FoldStillRunning", "fold_kinds", "forget", "keep_records"]
