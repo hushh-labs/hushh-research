@@ -97,7 +97,7 @@ const titles: Record<MainLocationAction, string> = {
   sos_review: "SMS", sos_stop: "Stop SMS alert", sos_test: "Test SMS alert", emergency_share: "SMS alert", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
-  check_in: "Private check-in", nearby_check_in: "Nearby check-in", checkout_nearby: "Check out",
+  check_in: "Check in nearby", nearby_check_in: "Check in nearby", checkout_nearby: "Check out",
   view_self: "Your current location",
   sharing_history: "Location sharing history", forget_location_history: "Forget location history",
   set_geofence: "Arrival rule", manage_geofences: "Arrival rules", block_location_peer: "Remove from Location",
@@ -966,19 +966,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (proposal.action === "check_in" || proposal.action === "nearby_check_in") {
           if (!allowReview) { setStage("cancelled"); markInitialized(); return; }
-          if (proposal.action === "nearby_check_in") {
-            const settings = await preparationSettings(token).catch(() => null);
-            if (!stillCurrent(version)) return;
-            if (settings?.sharing_state === "off") { setStage("sharing-off"); markInitialized(); return; }
-            if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); markInitialized(); return; }
-            setStage("check-in");
-            markInitialized();
-            return;
-          }
-          const settings = await preparationSettings(token);
+          const settings = await preparationSettings(token).catch(() => null);
           if (!stillCurrent(version)) return;
-          setStage(settings.sharing_state === "unset" ? "setup-offer" :
-            settings.sharing_state === "off" ? "sharing-off" : "check-in");
+          if (settings?.sharing_state === "off") { setStage("sharing-off"); markInitialized(); return; }
+          if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); markInitialized(); return; }
+          setStage("check-in");
           markInitialized();
           return;
         }
@@ -2173,7 +2165,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         if (tier3NotOnHussh.length > 0) {
           tierNotes.push(
-            `${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link or create a temporary public link below.`,
+            `I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link or create a temporary public link below.`,
           );
         }
         if (uncheckedPeople.length > 0) tierNotes.push(uncheckedPeopleNote(uncheckedPeople));
@@ -2346,7 +2338,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         : "";
       const uncheckedText = uncheckedPeople.length ? ` ${uncheckedPeopleNote(uncheckedPeople)}` : "";
       const tier3Text = tier3NotOnHussh.length
-        ? ` ${tier3NotOnHussh.join(", ")} ${tier3NotOnHussh.length === 1 ? "isn’t" : "aren’t"} on Hussh yet — copy an invite link below.`
+        ? ` I couldn’t find ${tier3NotOnHussh.join(", ")} among people I can search. You can copy an invite link below.`
         : tier2Matches.length === 0 && !uncheckedText
           ? ` You can send ${missingList} a temporary public link or copy an invite link below.`
           : "";

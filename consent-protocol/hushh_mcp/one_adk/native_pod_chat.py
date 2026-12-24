@@ -138,7 +138,7 @@ async def run_native_pod_chat(
         )
         # First-turn setup is timed phase by phase (#9744 rule 3). Each line carries only a
         # phase name and elapsed milliseconds, correlated by the edge request number.
-        started = time.monotonic()
+        opened = started = time.monotonic()
         app, memory, prepare_memory = await prepare()
         pod_phase("native_app_setup", started)
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
@@ -211,6 +211,8 @@ async def run_native_pod_chat(
                         artifact_service=artifact_service,
                     ) as runner,
                 ):
+                    # App, connectors, memory and session: all the owner waits for before One starts.
+                    timing.record_stage("turn_setup", (time.monotonic() - opened) * 1000)
                     try:
                         if (
                             turn.decision
@@ -218,7 +220,9 @@ async def run_native_pod_chat(
                             and (current_pending_handle() != expected_handle)
                         ):
                             raise ActionDirectiveAuthorityError("Connector review changed.")
-                        with bind_mcp_turn(resources):
+                        from hushh_mcp.one_adk.finance_market_tools import turn_quote_snapshot_scope
+
+                        with bind_mcp_turn(resources), turn_quote_snapshot_scope():
                             async with aclosing(
                                 runner.run_async(
                                     user_id=owner.owner,

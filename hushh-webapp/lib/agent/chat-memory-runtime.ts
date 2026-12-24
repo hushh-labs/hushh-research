@@ -9,6 +9,7 @@ import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT } from "./agent-pkm-auto-save-policy";
 import { hasExplicitMemoryAsk } from "@/lib/files/wiki/canonical-autowriter";
 import { forgetRequest } from "@/lib/pkm/forget-request";
+import { removesFromDraft } from "./action-lifecycle";
 import { emptyMemoryV2, isMemoryV2Markdown, validateMemoryV2Rewrite, type MemoryV2OwnerRequest, type MemoryV2UpdateMode } from "@/lib/pkm/memory-v2";
 
 export type ChatMemoryMessage = {
@@ -67,11 +68,63 @@ const CORRECTION_OR_REPLACEMENT_CUE_RE =
 const PERSONAL_OWNER_SUBJECT_RE =
   /\b(?:i|i'm|i’m|i've|i’ve|my|mine|me|meri|mera|mere|main|mujhe)\b/i;
 
-const PERSONAL_FACT_DECLARATION_RE =
-  /\b(?:my\s+(?:[\w'’.-]+\s+){0,4}(?:is|are|was|will\s+be|moved\s+to|changed\s+to|lives?\s+in|works?\s+(?:at|in))|(?:birthday|anniversary)\s+is\b|favou?rite\s+[\w'’-]+\s+is\b|i\s+(?:live\s+in|work\s+(?:at|in)|moved\s+to|prefer|love|hate|am\s+allergic\s+to)|(?:meri|mera|mere)\s+(?:[\w'’.-]+\s+){0,4}(?:hai|hain))\b/i;
-
 const QUESTION_LEAD_RE =
   /^(?:what|who|when|where|why|how|which|is|are|do|does|did|can|could|would|should)\b/i;
+
+// The same reading as `_owner_facts` in `hushh_mcp/one_adk/action_lifecycle.py`.
+const ABOUT_OWNER_RE = new RegExp([
+  String.raw`\b(?:my|our) (?:[\w'’.-]+,? ){0,6}(?:is|are|was|were|has|had|will be|moved to|changed to|lives?|works?|likes?|loves?|hates?)\b`,
+  String.raw`\b(?:birthday|anniversary) is\b|\bfavou?rite [\w'’-]+ is\b`,
+  String.raw`\bi(?:['’]ve)? (?:(?:also|really|still|now|usually|always|never|just|recently|do not|don['’]t|can['’]?t|cannot) )*(?:have|had|live|work|moved to|prefer|love|like|hate|enjoy|speak|teach|study|studied|graduated|completed|finished|grew up|was born|got married|eat|drink|drive|own|play|suffer|avoid)\b(?! to\b)`,
+  String.raw`\bi(?:['’]?m| am) (?:(?:not|also|very|severely|really|quite) )*(?:(?:a|an) (?!bit|little|few)|(?:\w+ )?(?:allergic|intolerant|vegetarian|vegan|diabetic|coeliac|celiac)\b|(?:from|based|married|single|divorced|pregnant|retired|deaf|blind)\b)`,
+  String.raw`\b(?:meri|mera|mere) (?:[\w'’.-]+ ){0,4}(?:hai|hain)\b`,
+].join("|"), "i");
+const ASK_VERBS =
+  "(?:e-?mail|mail|message|text|write|reply|forward|send|draft|tell|ask|let|inform|remind|call|ping|book|schedule|reschedule|meet|set|add|remove|drop|skip|invite|share|connect|cancel|move|make|change|find|check|show|create|put|say)";
+const LEAD = "(?:(?:and|so|then|also|now|please|pls|can you|could you|just|hey|hi|ok|okay|one)[, ]+)*";
+const ASKS_RE = new RegExp(
+  `^${LEAD}${ASK_VERBS}\\b|\\b(?:batao|bata do|bhejo|bhej do|karo|kar do|bolo|bol do|likho|hata do)\\b`, "i");
+/** Where a request starts inside a sentence that opened with a fact. */
+const THEN_ASKS_RE = new RegExp(
+  `(?:\\s*[,;:]\\s*|\\s+[-\u2013\u2014]\\s+|\\s+(?=(?:and|so|then|please|pls)\\b))${LEAD}${ASK_VERBS}\\b.*$`, "is");
+/** "My meeting with Giri is at 5" is the unfinished request again, not a fact about the owner. */
+const ABOUT_THE_TASK_RE =
+  /\b(?:my|our|a|an|the|another) (?:[\w'’.-]+ ){0,2}(?:meetings?|events?|calls?|invit(?:e|ation)s?|e-?mails?|drafts?|appointments?)\b/i;
+
+const sentences = (text: string) =>
+  text.replace(/([.!?।])\s+/g, "$1\n").split(/\n+/).map(part => part.trim()).filter(Boolean);
+
+const asks = (sentence: string) =>
+  sentence.endsWith("?") || QUESTION_LEAD_RE.test(sentence) || ASKS_RE.test(sentence);
+
+const FORGETS_RE = new RegExp(
+  `^${LEAD}(?:forget|drop|remove|delete|erase|clear|purge|wipe|get rid of|take|stop|quit|never|do not|don['’]?t)\\b|\\b(?:hata|mita)\\s+do\\b`, "i");
+/** "Drop my address from what you know" is for memory itself, so no answer can turn it into a draft. */
+const asksOnlyToForget = (sentence: string) =>
+  FORGETS_RE.test(sentence) && forgetRequest(sentence) === "clear";
+
+/** Whether the message also asks One for something, so all of it is not a fact to keep. */
+export function asksForSomething(text: string): boolean {
+  return sentences(text).some(sentence =>
+    (asks(sentence) && !asksOnlyToForget(sentence)) || THEN_ASKS_RE.test(sentence));
+}
+
+/** What the owner said about themselves, or asked to remember, without the request beside it. */
+export function ownerFacts(text: string): string {
+  return sentences(text).flatMap(sentence => {
+    const fact = sentence.replace(THEN_ASKS_RE, "");
+    if (asksToRemember(sentence)) return [fact];
+    return !asks(sentence) && ABOUT_OWNER_RE.test(fact) && !ABOUT_THE_TASK_RE.test(fact) ? [fact] : [];
+  }).join(" ");
+}
+
+const SAVE_CUE_RE =
+  /\b(?:remember|memorize|save (?:this|that|my|these|it|into|to)|add (?:this|that|these|it) to (?:my )?(?:wiki|memory|notes|profile)|(?:create|make|build|organize)(?: [\w-]+){0,4} (?:wiki|scope|scopes|memory)|in a wiki format|keep (?:this|that) in mind)\b/i;
+
+/** The owner asked One to remember or forget this, so what they attached is part of it. */
+export const asksToRemember = (text: string) =>
+  SAVE_CUE_RE.test(text) || hasExplicitMemoryAsk(text) || /\b(?:yaad\s+rakh|bhool\s+ja)/i.test(text) ||
+  (forgetRequest(text) !== null && !removesFromDraft(text));
 
 export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
   return hasExplicitMemoryAsk(text) || forgetRequest(text) !== null;
@@ -97,6 +150,14 @@ const clearlyAsksToForget = (message: ChatMemoryMessage) =>
   message.role === "user" && forgetRequest(message.content) === "clear";
 
 /**
+ * Whether the owner's words hold something to keep even when the request around them was
+ * never finished: an explicit remember or forget, or a plain statement about themselves.
+ */
+export function statesLastingFact(text: string): boolean {
+  return ownerFacts(text) !== "";
+}
+
+/**
  * Detects personal memory mutations that should trigger immediate background
  * consolidation instead of waiting for idle debounce: explicit remember/forget,
  * multilingual Hinglish memory requests, factual corrections/replacements, and
@@ -110,10 +171,7 @@ export function hasImmediateMemoryMutationCue(text: string): boolean {
   if (CORRECTION_OR_REPLACEMENT_CUE_RE.test(trimmed) && PERSONAL_OWNER_SUBJECT_RE.test(trimmed)) {
     return true;
   }
-  if (!trimmed.endsWith("?") && !QUESTION_LEAD_RE.test(trimmed) && PERSONAL_FACT_DECLARATION_RE.test(trimmed)) {
-    return true;
-  }
-  return false;
+  return ownerFacts(trimmed) !== "";
 }
 
 function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boolean {

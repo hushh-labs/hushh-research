@@ -1792,8 +1792,10 @@ class TestGmailEmailDraftDirective:
         assert "person@example.com" not in durable_json
         assert "Hello there" not in durable_json
         assert durable.events[0].content.parts[0].function_call.args == {}
+        # Where the draft stands is kept, so a failed one is never read as prepared.
         assert durable.events[1].content.parts[0].function_response.response == {
-            "content_redacted": True
+            "content_redacted": True,
+            "status": "draft_opened",
         }
 
     @pytest.mark.asyncio

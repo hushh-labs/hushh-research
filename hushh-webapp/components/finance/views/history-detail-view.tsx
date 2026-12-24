@@ -296,14 +296,14 @@ export function HistoryDetailView({
       {entry.debate_transcript && (
         <div className="pt-6 space-y-4 animate-in fade-in slide-in-from-bottom-4">
            <div className="flex items-center gap-2 px-1">
-              <h3 className="ui-text-section-label">Debate Transcript</h3>
+              <h3 className="ui-text-section-label">Research Breakdown</h3>
               <div className="h-px bg-border/50 flex-1" />
            </div>
            
            <RoundTabsCard 
               roundNumber={1} 
-              title="Initial Deep Analysis" 
-              description="Agents analyzed the source information independently."
+              title="Initial Research"
+              description="Independent review of business, market, and price."
               isCollapsed={collapsedRounds[1] ?? true} 
               onToggleCollapse={() => setCollapsedRounds(prev => ({ ...prev, 1: !prev[1] }))}
               agentStates={entry.debate_transcript.round1 as Record<string, AgentState>}
@@ -312,8 +312,8 @@ export function HistoryDetailView({
            {entry.debate_transcript.round2 && Object.keys(entry.debate_transcript.round2).length > 0 && (
              <RoundTabsCard 
                 roundNumber={2}
-                title="Strategic Debate"
-                description="Agents challenged and refined positions."
+                title="Cross-Check & Trade-Offs"
+                description="Weighing key risks and counterarguments."
                 isCollapsed={collapsedRounds[2] ?? true}
                 onToggleCollapse={() => setCollapsedRounds(prev => ({ ...prev, 2: !prev[2] }))}
                 agentStates={entry.debate_transcript.round2 as Record<string, AgentState>}

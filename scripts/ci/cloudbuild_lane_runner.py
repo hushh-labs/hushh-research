@@ -38,6 +38,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -52,6 +53,8 @@ ARTIFACTS = Path(os.environ.get("HUSSH_CI_ARTIFACTS", "/workspace/artifacts"))
 DOCKER_SOCKET = "/var/run/docker.sock"
 CLOUDBUILD_NETWORK = "cloudbuild"
 RUNNER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+GZIP_MAGIC = b"\x1f\x8b"
+MAX_FACTS_BYTES = 1_000_000
 CACHE_ACTIONS = {"actions/cache", "actions/cache/restore", "actions/cache/save"}
 
 
@@ -60,7 +63,27 @@ class LaneError(RuntimeError):
 
 
 def decode_facts(blob: str) -> dict[str, Any]:
-    return json.loads(base64.b64decode(blob).decode())
+    """Facts from base64 JSON, or base64 gzip JSON when the submitter had to shrink them."""
+    data = base64.b64decode(blob, validate=True)
+    if data.startswith(GZIP_MAGIC):
+        # Bounded: reuse checks also read facts from builds nobody has vetted yet.
+        stream = zlib.decompressobj(wbits=31)
+        try:
+            data = stream.decompress(data, MAX_FACTS_BYTES)
+        except zlib.error as error:
+            raise ValueError("lane facts are not valid gzip") from error
+        if not stream.eof or stream.unused_data:
+            raise ValueError("lane facts are truncated or too large")
+    facts = json.loads(data.decode())
+    if not isinstance(facts, dict):
+        raise ValueError("lane facts are not an object")
+    return facts
+
+
+def facts_from(args: argparse.Namespace) -> dict[str, Any]:
+    if args.facts_file:
+        return decode_facts(Path(args.facts_file).read_text(encoding="ascii"))
+    return decode_facts(args.facts_b64)
 
 
 def load_job(facts: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -831,7 +854,7 @@ def bound_protocol_memory() -> None:
 
 
 def cmd_services(args: argparse.Namespace) -> int:
-    facts = decode_facts(args.facts_b64)
+    facts = facts_from(args)
     _, job = load_job(facts)
     # Scope the root operation to coordinator facts, never an env key in the PR.
     if facts["job"] in {"protocol-check", "protocol-check-two", "protocol-check-three"}:
@@ -849,7 +872,7 @@ def cmd_services(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    facts = decode_facts(args.facts_b64)
+    facts = facts_from(args)
     workflow, job = load_job(facts)
     started = time.time()
     runner = JobRunner(facts, workflow, job, _policy())
@@ -905,7 +928,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name, func in (("services", cmd_services), ("run", cmd_run)):
         command = sub.add_parser(name)
-        command.add_argument("--facts-b64", required=True)
+        source = command.add_mutually_exclusive_group(required=True)
+        source.add_argument("--facts-b64")
+        source.add_argument("--facts-file")
         command.add_argument("--result", default="/workspace/lane-result.json")
         command.set_defaults(func=func)
     verdict = sub.add_parser("verdict")

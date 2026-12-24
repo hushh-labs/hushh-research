@@ -990,6 +990,7 @@ def _assert_legacy_request_recovery(connection, service, sync, edge) -> None:
         connection.execute(
             text("CREATE TABLE one_location_circles (id UUID PRIMARY KEY, name TEXT)")
         )
+        _assert_a_profile_card_sends_once(connection, service)
         request = service.create_request("owner", addressee_user_id="kushal")
         assert edge("kushal")["status"] == "revoked"
         with pytest.raises(ConnectionsError) as forbidden:
@@ -999,6 +1000,31 @@ def _assert_legacy_request_recovery(connection, service, sync, edge) -> None:
         assert service.accept_request("kushal", request["id"])["status"] == "accepted"
     assert edge("kushal")["status"] == "active"
     assert sync()["alreadyConnectedCount"] == 3
+
+
+def _assert_a_profile_card_sends_once(connection, service) -> None:
+    """A chat card's checks run in the send's own transaction, on real timestamps."""
+
+    def tap(sender, person, issued_at_ms):
+        return service.create_request(
+            sender, addressee_user_id=person, card_issued_at_ms=issued_at_ms
+        )
+
+    now_ms = connection.execute(text("SELECT EXTRACT(EPOCH FROM NOW()) * 1000")).scalar_one()
+    first = tap("owner", "kushal", int(now_ms) - 1)
+    assert tap("owner", "kushal", int(now_ms) - 1)["id"] == first["id"]
+    with pytest.raises(ConnectionsError) as incoming:
+        tap("kushal", "owner", int(now_ms) - 1)
+    assert incoming.value.code == "CONNECTION_REQUEST_INCOMING"
+    connection.execute(text("UPDATE connection_requests SET status='rejected'"))
+    with pytest.raises(ConnectionsError) as used:
+        tap("owner", "kushal", int(now_ms) - 1)
+    assert used.value.code == "CONNECTION_CARD_USED"
+    # Their answered request, and one sent a moment before this card, use up nothing.
+    assert tap("kushal", "owner", int(now_ms) - 1)["status"] == "pending"
+    connection.execute(text("UPDATE connection_requests SET status='rejected'"))
+    assert tap("owner", "kushal", int(now_ms) + 2)["status"] == "pending"
+    connection.execute(text("DELETE FROM connection_requests"))
 
 
 def _assert_immutable_connection_pair(connection, connection_id) -> None:
