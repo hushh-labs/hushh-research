@@ -228,7 +228,7 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
     expect(screen.getByRole("heading", { name: "Vault & Secrets" })).toBeTruthy();
   });
 
-  it("navigates from Memory 'Vault & Secrets' directly to /one/vault and syncs ?category= URL drill-downs", async () => {
+  it("syncs ?category= URL drill-downs, returns to More, and opens the Vault & Secrets tab", async () => {
     navMock.pathname = "/one/pkm";
     navMock.search = "category=financial";
     window.history.replaceState(null, "", "/one/pkm?category=financial");
@@ -300,14 +300,19 @@ describe("Dedicated /one/vault route, TopBarRouteExtension tabs & Memory categor
       { scroll: false },
     );
 
-    // Unwind back to Memory home and click Vault & Secrets -> router.push("/one/vault")
+    // Back from the category returns to More, where the categories live.
     act(() => {
       navigateTopShellBack({ pathname: "/one/pkm", navigate });
     });
-    const secretsButton = within(
-      await screen.findByTestId("memory-open-secrets"),
-    ).getByRole("button");
-    fireEvent.click(secretsButton);
-    expect(navMock.push).toHaveBeenCalledWith(ROUTES.ONE_VAULT);
+    expect(await screen.findByTestId("memory-more-view")).toBeTruthy();
+
+    // Back again leaves More for the Files home; Vault & Secrets is its second tab.
+    act(() => {
+      navigateTopShellBack({ pathname: "/one/pkm", navigate });
+    });
+    expect(await screen.findByTestId("memory-files-home")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Vault & Secrets" }));
+    expect(await screen.findByTestId("memory-vault-tab")).toBeTruthy();
   });
 });
