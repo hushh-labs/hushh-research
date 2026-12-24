@@ -14322,6 +14322,8 @@ export function AgentChatWorkspace({
     },
   });
   const startedFeedTurn = useRef<typeof feedTurn>(null);
+  const feedTurnRunnerRef = useRef({ enqueueWorkspaceOperation, sendFollowUpTurn });
+  feedTurnRunnerRef.current = { enqueueWorkspaceOperation, sendFollowUpTurn };
   useEffect(() => {
     if (!feedTurn) {
       startedFeedTurn.current = null;
@@ -14341,7 +14343,7 @@ export function AgentChatWorkspace({
       status: "done",
       kind: "selection",
     });
-    enqueueWorkspaceOperation({
+    feedTurnRunnerRef.current.enqueueWorkspaceOperation({
       id: `feed-attention-${itemId}`,
       run: async () => {
         const chatEpoch = chatSessionRef.current.value;
@@ -14353,7 +14355,7 @@ export function AgentChatWorkspace({
             .catch(() => EMPTY_PKM_CONTEXT)
           : EMPTY_PKM_CONTEXT;
         if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-        await sendFollowUpTurn(FEED_ATTENTION_LABEL, {
+        await feedTurnRunnerRef.current.sendFollowUpTurn(FEED_ATTENTION_LABEL, {
           feedAttention: { itemId },
           pkmContext: memory.text || undefined,
           communicationPreferences: memory.communicationPreferences,
@@ -14361,7 +14363,7 @@ export function AgentChatWorkspace({
       },
     });
   }, [applicationOwnerId, feedTurn, pendingFeedTurn, isCanonicalChatActive, mainReady, getVaultOwnerToken,
-    appendMessage, enqueueWorkspaceOperation, sendFollowUpTurn]);
+    appendMessage]);
 
   const enqueueDelegateResult = (result: DelegateResult) => {
     enqueueWorkspaceOperation({
