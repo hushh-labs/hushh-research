@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS one_push_notification_preferences (
 CREATE TABLE IF NOT EXISTS one_user_engagement_state (
   user_id TEXT PRIMARY KEY REFERENCES actor_profiles(user_id) ON DELETE CASCADE,
   first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_active_at TIMESTAMPTZ,
   last_active_local_hour SMALLINT CHECK (
     last_active_local_hour IS NULL OR last_active_local_hour BETWEEN 0 AND 23
   ),
@@ -107,9 +107,12 @@ CREATE TABLE IF NOT EXISTS one_proactive_push_outbox (
   clicked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (user_id, dedup_key),
   CHECK (expires_at > created_at)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_one_proactive_push_outbox_active_dedup
+  ON one_proactive_push_outbox (user_id, dedup_key)
+  WHERE state IN ('pending', 'sending', 'sent', 'suppressed');
 
 CREATE INDEX IF NOT EXISTS idx_one_proactive_push_outbox_pending
   ON one_proactive_push_outbox (due_at ASC, outbox_id)

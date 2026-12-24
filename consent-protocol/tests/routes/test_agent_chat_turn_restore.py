@@ -473,7 +473,7 @@ async def test_detached_answer_push_is_a_bare_signal(monkeypatch) -> None:
     assert set(push["data"]) == {"conversation_id", "message_id"}
     assert push["data"]["conversation_id"] == "thread"
     assert push["include_user_id"] is False
-    assert push["platforms"] == frozenset({"ios", "android", "web"})
+    assert push["platforms"] == frozenset({"ios", "android"})
     for secret in (ANSWER, USER_PROMPT, PRIVATE):
         assert not _carries({k: v for k, v in push.items() if k != "user_id"}, secret)
     # Negative control: the same check does catch a push that carries content.

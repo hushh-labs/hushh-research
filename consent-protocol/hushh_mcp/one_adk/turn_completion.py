@@ -40,8 +40,9 @@ ONE_REPLY_NOTIFICATION_TYPE = "one_reply"
 ONE_REPLY_TITLE = PRODUCT_NAME
 ONE_REPLY_BODY = "One replied"
 ONE_REPLY_CATEGORY = "ONE_CHAT"
-# Full omnichannel parity across native iOS/Android, desktop web, and mobile PWA.
-ONE_REPLY_PLATFORMS = frozenset({"ios", "android", "web"})
+# Native-only outside Dev; web parity widens cleanly behind omnichannel rollout gate.
+ONE_REPLY_PLATFORMS = frozenset({"ios", "android"})
+_ONE_REPLY_WIDENED_PLATFORMS = frozenset({"ios", "android", "web"})
 _PUSH_TIMEOUT_SECONDS = 10.0
 
 
@@ -200,6 +201,15 @@ def newest_turn_pending(events: Sequence[Any], *, now: float | None = None) -> b
 
 def one_reply_push(conversation_id: str) -> dict[str, Any]:
     """The complete push for a settled turn. Nothing here is derived from the turn's content."""
+    from hushh_mcp.services.omnichannel_notification_engine import (
+        omnichannel_platform_widening_enabled,
+    )
+
+    platforms = (
+        _ONE_REPLY_WIDENED_PLATFORMS
+        if omnichannel_platform_widening_enabled()
+        else ONE_REPLY_PLATFORMS
+    )
     return {
         "notification_type": ONE_REPLY_NOTIFICATION_TYPE,
         "title": ONE_REPLY_TITLE,
@@ -213,7 +223,7 @@ def one_reply_push(conversation_id: str) -> dict[str, Any]:
         "show_alert": True,
         # Recipient routing stays server-side; the account id never reaches the device.
         "include_user_id": False,
-        "platforms": ONE_REPLY_PLATFORMS,
+        "platforms": platforms,
     }
 
 

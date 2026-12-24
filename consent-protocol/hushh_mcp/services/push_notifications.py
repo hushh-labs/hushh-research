@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Literal
 from urllib.parse import quote
 
 from hushh_mcp.branding import connection_request_body
@@ -25,7 +26,7 @@ from hushh_mcp.services.push_tokens_service import (
 logger = logging.getLogger(__name__)
 
 
-def send_user_data_push(
+def _send_user_data_push_with_status(
     user_id: str,
     *,
     notification_type: str,
@@ -38,22 +39,24 @@ def send_user_data_push(
     show_alert: bool = True,
     include_user_id: bool = True,
     platforms: frozenset[str] | None = None,
-) -> int:
-    """Send a metadata push to every device registered for ``user_id``.
+) -> tuple[int, str]:
+    """Send a metadata push and return ``(sent_count, status)``.
 
-    Returns the number of devices a send was attempted for. Best-effort:
-    returns 0 (and swallows everything) when the user is empty, Firebase is
-    unconfigured, the user has no tokens, or any send fails. Firebase config is
-    checked FIRST so that unconfigured environments never touch the database.
-    Core source-backed alerts return currently registered installation count
-    while the durable worker owns provider acceptance and retries.
-    ``platforms`` limits delivery to those registered platforms (for example
-    native only); ``None`` keeps every registered device.
+    ``status`` is one of ``"sent"``, ``"suppressed"``,
+    ``"no_registered_devices"``, or ``"failed"`` (transient provider/DB error).
     """
     user_id = (user_id or "").strip()
     if not user_id:
-        return 0
+        return 0, "suppressed"
     try:
+        from hushh_mcp.services.omnichannel_notification_engine import (
+            background_push_disabled,
+            check_transactional_push_allowed_sync,
+        )
+
+        if background_push_disabled():
+            return 0, "suppressed"
+
         from hushh_mcp.services.system_push_delivery import durable_push_receipt
 
         receipt = (
@@ -66,12 +69,20 @@ def send_user_data_push(
             else None
         )
         if receipt is not None:
-            return receipt
+            return receipt, ("sent" if receipt > 0 else "no_registered_devices")
         from api.utils.firebase_admin import ensure_firebase_admin
 
         configured, _ = ensure_firebase_admin()
         if not configured:
-            return 0
+            return 0, "suppressed"
+
+        if not check_transactional_push_allowed_sync(
+            user_id,
+            notification_type=notification_type,
+            data=data,
+            show_alert=show_alert,
+        ):
+            return 0, "suppressed"
 
         from db.db_client import get_db
 
@@ -85,7 +96,7 @@ def send_user_data_push(
             or []
         )
         if not rows:
-            return 0
+            return 0, "no_registered_devices"
 
         from firebase_admin import messaging
 
@@ -107,6 +118,7 @@ def send_user_data_push(
             message_data["user_id"] = user_id
 
         sent = 0
+        transient_failure = False
         seen: set[str] = set()
         batch_entries: list[tuple[str, str, object]] = []
         for row in rows:
@@ -138,6 +150,9 @@ def send_user_data_push(
             )
             batch_entries.append((token, platform, message))
 
+        if not batch_entries:
+            return 0, "no_registered_devices"
+
         unregistered_types = tuple(
             cls
             for cls in (
@@ -167,6 +182,7 @@ def send_user_data_push(
                                     cleanup_exc,
                                 )
                         elif exc is not None:
+                            transient_failure = True
                             logger.warning(
                                 "push.send_failed type=%s error=%s", notification_type, exc
                             )
@@ -194,6 +210,7 @@ def send_user_data_push(
                                 cleanup_exc,
                             )
                     else:
+                        transient_failure = True
                         logger.warning(
                             "push.send_failed type=%s error=%s", notification_type, send_exc
                         )
@@ -238,7 +255,7 @@ def send_user_data_push(
                         subagent_hint = "referrals"
                     else:
                         subagent_hint = "one"
-                tier = (
+                tier: Literal["P0", "P1", "P2", "P3", "P4"] = (
                     "P0"
                     if str((data or {}).get("share_kind", "")).lower() == "sos"
                     else (
@@ -263,10 +280,85 @@ def send_user_data_push(
                 )
             except Exception as ledger_exc:  # noqa: BLE001
                 logger.debug("push.ledger_write_skipped error_type=%s", type(ledger_exc).__name__)
-        return sent
+        if sent > 0:
+            return sent, "sent"
+        if transient_failure:
+            return 0, "failed"
+        return 0, "no_registered_devices"
     except Exception as exc:  # noqa: BLE001
         logger.warning("push.notify_skipped type=%s error=%s", notification_type, exc)
-        return 0
+        return 0, "failed"
+
+
+def send_user_data_push_detailed(
+    user_id: str,
+    *,
+    notification_type: str,
+    title: str,
+    body: str,
+    deep_link: str,
+    notification_tag: str,
+    notification_category: str,
+    data: dict[str, str] | None = None,
+    show_alert: bool = True,
+    include_user_id: bool = True,
+    platforms: frozenset[str] | None = None,
+) -> tuple[int, str]:
+    """Send a metadata push and distinguish ``sent`` / ``suppressed`` / ``no_registered_devices`` / ``failed``."""
+    return _send_user_data_push_with_status(
+        user_id,
+        notification_type=notification_type,
+        title=title,
+        body=body,
+        deep_link=deep_link,
+        notification_tag=notification_tag,
+        notification_category=notification_category,
+        data=data,
+        show_alert=show_alert,
+        include_user_id=include_user_id,
+        platforms=platforms,
+    )
+
+
+def send_user_data_push(
+    user_id: str,
+    *,
+    notification_type: str,
+    title: str,
+    body: str,
+    deep_link: str,
+    notification_tag: str,
+    notification_category: str,
+    data: dict[str, str] | None = None,
+    show_alert: bool = True,
+    include_user_id: bool = True,
+    platforms: frozenset[str] | None = None,
+) -> int:
+    """Send a metadata push to every device registered for ``user_id``.
+
+    Returns the number of devices a send was attempted for. Best-effort:
+    returns 0 (and swallows everything) when the user is empty, Firebase is
+    unconfigured, the user has no tokens, or any send fails. Firebase config is
+    checked FIRST so that unconfigured environments never touch the database.
+    Core source-backed alerts return currently registered installation count
+    while the durable worker owns provider acceptance and retries.
+    ``platforms`` limits delivery to those registered platforms (for example
+    native only); ``None`` keeps every registered device.
+    """
+    sent, _status = _send_user_data_push_with_status(
+        user_id,
+        notification_type=notification_type,
+        title=title,
+        body=body,
+        deep_link=deep_link,
+        notification_tag=notification_tag,
+        notification_category=notification_category,
+        data=data,
+        show_alert=show_alert,
+        include_user_id=include_user_id,
+        platforms=platforms,
+    )
+    return sent
 
 
 _GENERIC_CONNECTION_REQUEST_BODY = connection_request_body()
@@ -1165,6 +1257,10 @@ def send_wallet_activity_push(
     resource_id: str = "",
 ) -> int:
     """Zero-PII push for Wallet card access requests, shares, and revocations."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     clean_type = str(event_type or "wallet_card_request").strip().lower()
     if clean_type == "wallet_card_shared":
         title = "Wallet card shared with you"
@@ -1199,6 +1295,10 @@ def send_finance_activity_push(
     resource_id: str = "",
 ) -> int:
     """Zero-PII push for One Finance analysis completions and statement imports."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     clean_type = str(event_type or "kai_analysis_completed").strip().lower()
     if clean_type == "portfolio_import_ready":
         title = "Portfolio import ready"
@@ -1231,6 +1331,10 @@ def send_world_model_ready_push(
     outcome: str = "ready",
 ) -> int:
     """Zero-PII push when a Personal World Model research draft is ready to review."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     clean_ref = str(draft_id or "").strip()
     deep_link = (
         f"/one/profile/world-model?draft_id={quote(clean_ref, safe='')}"
@@ -1263,6 +1367,10 @@ def send_advisor_review_push(
     role: str = "owner",
 ) -> int:
     """Zero-PII push for Connect RIA advisor review updates."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     clean_ref = str(review_id or "").strip()
     deep_link = (
         f"/one/connect?advisorReviewId={quote(clean_ref, safe='')}" if clean_ref else "/one/connect"
@@ -1292,6 +1400,10 @@ def send_career_activity_push(
     event_type: str = "career_resume_ready",
 ) -> int:
     """Zero-PII push when One Career finishes private resume extraction."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     return send_user_data_push(
         user_id,
         notification_type=str(event_type or "career_resume_ready").strip().lower(),
@@ -1313,6 +1425,10 @@ def send_personal_agent_lifecycle_push(
     operation_id: str = "",
 ) -> int:
     """Zero-PII push for key Personal Agent lifecycle transitions (ready/updated/failed)."""
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        return 0
     clean_type = str(event_type or "").strip().lower()
     if clean_type == "personal_agent_ready":
         title = "Your private One agent is ready"

@@ -217,7 +217,7 @@ def test_feed_push_is_a_bare_wake_up_with_no_personal_content():
     assert push["notification_type"] == "one_feed_attention"
     assert set(push["data"]) == {"feed_item_id", "message_id"}
     assert push["include_user_id"] is False
-    assert push["platforms"] == frozenset({"ios", "android", "web"})
+    assert push["platforms"] == frozenset({"ios", "android"})
     serialized = json.dumps(push, default=sorted)
     for secret in (OWNER, "mail_information_request_detected", ITEM_TEXT):
         assert secret not in serialized

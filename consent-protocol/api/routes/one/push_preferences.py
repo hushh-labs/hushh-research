@@ -18,6 +18,7 @@ from api.routes.account import _verify_account_deletion_cleanup_oidc_token
 from api.utils.firebase_admin import get_firebase_auth_app
 from hushh_mcp.services.marketing_preferences import PreferenceConflict
 from hushh_mcp.services.omnichannel_notification_engine import (
+    background_push_disabled,
     get_push_notification_preferences,
     record_user_presence_heartbeat,
     update_push_notification_preferences,
@@ -240,15 +241,18 @@ async def drain_omnichannel_lifecycle_route(
         winback_counts = {"error": 1}
         failed_drains.append("winback_push")
 
-    try:
-        email_counts = await asyncio.wait_for(
-            drain_lifecycle_reminders(limit=min(limit, 50), app=app),
-            timeout=45,
-        )
-    except Exception:
-        logger.warning("omnichannel_drain.lifecycle_email_failed", exc_info=True)
-        email_counts = {"error": 1}
-        failed_drains.append("lifecycle_email")
+    if background_push_disabled():
+        email_counts = {"disabled": 1}
+    else:
+        try:
+            email_counts = await asyncio.wait_for(
+                drain_lifecycle_reminders(limit=min(limit, 50), app=app),
+                timeout=45,
+            )
+        except Exception:
+            logger.warning("omnichannel_drain.lifecycle_email_failed", exc_info=True)
+            email_counts = {"error": 1}
+            failed_drains.append("lifecycle_email")
 
     payload = {
         "success": len(failed_drains) == 0,
