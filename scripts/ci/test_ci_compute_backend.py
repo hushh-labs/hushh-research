@@ -10,7 +10,10 @@ decision tables, idempotency keys, and lane-runner parity with GitHub runners.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import gzip
+import hashlib
 import io
 import itertools
 import json
@@ -447,6 +450,12 @@ class BackendDecision(unittest.TestCase):
                 self.assertNotIn("planner error", log)
                 self.assertEqual(calls, [])
 
+    def test_facts_that_cannot_be_sent_keep_the_run_on_github(self):
+        with patch.object(cb, "facts_substitutions", side_effect=ValueError("too large")):
+            output, log = self.plan(lambda path, token: {"workflow_runs": []})
+        self.assertEqual(output, "compute=github")
+        self.assertIn("planner error: ValueError: too large", log)
+
     def test_failed_or_malformed_job_page_does_not_offload_partial_inventory(self):
         def get(path, token):
             if "status=" in path:
@@ -804,6 +813,129 @@ class AdoptionTrust(unittest.TestCase):
         self.assertEqual(records, [])
 
 
+class LargeFacts(unittest.TestCase):
+    """A long backend_test_files must reach the worker inside Cloud Build's limits."""
+
+    CONFIG = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+    MAX_ARG_CHARS = 10_000
+    MAX_ENV_CHARS = 65_536
+
+    def payload(self, tests, job="protocol-check"):
+        facts = replace(
+            IdempotencyKey.FACTS,
+            needs={"preflight-gate": {"document": "true", "backend_test_files": tests}},
+        )
+        return facts.lane_payload(
+            cb.Lane(job), WORKFLOW, origin="github", run_id="1", run_attempt="1"
+        )
+
+    def names(self, count):
+        # Hashed names compress far worse than real test paths do.
+        return " ".join(
+            f"tests/services/test_{hashlib.sha256(str(i).encode()).hexdigest()[:42]}.py"
+            for i in range(count)
+        )
+
+    def body(self, payload, config=None):
+        return cb.build_body(POLICY, config or self.CONFIG, payload, ["hussh-ci"], 35)
+
+    def expand(self, text, substitutions):
+        """Substitute the way Cloud Build does, before it checks field lengths."""
+        text = re.sub(r"\$\{(_[A-Z0-9_]+)\}", lambda m: substitutions[m.group(1)], text)
+        return text.replace("$$", "$")
+
+    def received(self, body):
+        """Decode the facts through the lane step's own shell lines."""
+        lane = next(step for step in body["steps"] if step["id"] == "lane")
+        name, _, value = self.expand(lane["env"][0], body["substitutions"]).partition("=")
+        script = self.expand(lane["args"][1], body["substitutions"]).splitlines()
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp, "facts")
+            write = next(line for line in script if line.startswith("printf"))
+            write = write.replace("/workspace/lane-facts.b64", str(target))
+            subprocess.run(["bash", "-c", write], env={**os.environ, name: value}, check=True)
+            return runner.facts_from(Mock(facts_file=str(target)))
+
+    def test_large_selections_fit_every_limit_and_round_trip(self):
+        # The second list is longer than the selector's own ceiling can produce.
+        for count, least in ((470, 30_000), (780, 50_000)):
+            with self.subTest(count=count):
+                tests = self.names(count)
+                self.assertGreater(len(tests), least)
+                payload = self.payload(tests)
+                body = self.body(payload)
+                subs = body["substitutions"]
+                self.assertEqual(set(subs), set(self.CONFIG["substitutions"]))
+                self.assertLessEqual(max(map(len, subs.values())), cb.MAX_SUBSTITUTION_CHARS)
+                self.assertTrue(subs["_FACTS_B64_1"])
+                for step in body["steps"]:
+                    for arg in step["args"]:
+                        self.assertLessEqual(len(self.expand(arg, subs)), self.MAX_ARG_CHARS)
+                    for entry in step.get("env", []):
+                        self.assertLessEqual(len(self.expand(entry, subs)), self.MAX_ENV_CHARS)
+                facts = self.received(body)
+                self.assertEqual(facts, payload)
+                self.assertEqual(facts["needs"]["preflight-gate"]["backend_test_files"], tests)
+
+    def test_small_facts_keep_the_plain_encoding(self):
+        payload = self.payload("tests/test_one.py")
+        body = self.body(payload)
+        plain = base64.b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
+        self.assertEqual(body["substitutions"]["_FACTS_B64"], plain)
+        self.assertEqual(body["substitutions"]["_FACTS_B64_1"], "")
+        self.assertEqual(self.received(body), payload)
+        self.assertEqual(runner.decode_facts(plain), payload)
+
+    def test_lane_step_joins_every_declared_part_in_order(self):
+        keys = cb.facts_keys(self.CONFIG["substitutions"])
+        lane = next(step for step in self.CONFIG["steps"] if step["id"] == "lane")
+        self.assertEqual(lane["env"], ["LANE_FACTS=" + "".join(f"${{{key}}}" for key in keys)])
+        self.assertEqual(
+            cb.facts_keys(["_FACTS_B64_10", "_FACTS_B64_2", "_SHA", "_FACTS_B64"]),
+            ["_FACTS_B64", "_FACTS_B64_2", "_FACTS_B64_10"],
+        )
+
+    def test_large_build_is_trusted_only_with_every_part_intact(self):
+        payload = self.payload(self.names(450))
+        build = {**self.body(payload), "id": "x", "status": "SUCCESS"}
+
+        def problems(subs):
+            return cb.build_trust_problems(
+                {**build, "substitutions": subs},
+                policy=POLICY,
+                config=self.CONFIG,
+                payload=payload,
+            )
+
+        subs = build["substitutions"]
+        self.assertEqual(problems(subs), [])
+        self.assertEqual(problems({**subs, "_FACTS_B64_1": ""}), ["lane facts unreadable"])
+        other = self.body(self.payload(self.names(451)))["substitutions"]
+        self.assertEqual(problems(other), ["lane fact needs does not match"])
+        undeclared = {**subs, "_FACTS_B64": "", "_FACTS_B64_99": subs["_FACTS_B64"]}
+        self.assertEqual(problems(undeclared), ["lane facts unreadable"])
+
+    def test_a_base_without_parts_sends_small_facts_and_refuses_large_ones(self):
+        old = {**self.CONFIG, "substitutions": {"_SHA": "", "_FACTS_B64": ""}}
+        small = self.body(self.payload("tests/test_one.py"), old)["substitutions"]
+        self.assertEqual(cb.facts_keys(small), ["_FACTS_B64"])
+        with self.assertRaisesRegex(ValueError, "lane facts need"):
+            self.body(self.payload(self.names(450)), old)
+
+    def test_malformed_or_oversized_facts_are_value_errors(self):
+        packed = gzip.compress(b'{"job": "x"}')
+        for data in (
+            packed[:-4],
+            packed + b"tail",
+            packed[:10] + b"\xff" * 8,
+            gzip.compress(b" " * (runner.MAX_FACTS_BYTES + 1)),
+            b"[]",
+            b"\xff\xfe",
+        ):
+            with self.subTest(data=data[:12]), self.assertRaises(ValueError):
+                runner.decode_facts(base64.b64encode(data).decode())
+
+
 class LaneRunnerParity(unittest.TestCase):
     """The Cloud Build lane reproduces the GitHub job, not a restatement of it."""
 
@@ -987,7 +1119,7 @@ class LaneRunnerParity(unittest.TestCase):
                 decode.return_value = self.facts(job)
                 # Even a PR-controlled workflow that sets this on every lane cannot opt in.
                 load.return_value = WORKFLOW, {"env": {"CI_PROTOCOL_SHARD": "1"}}
-                runner.cmd_services(Mock())
+                runner.cmd_services(Mock(facts_file=None))
                 self.assertEqual(bound.called, job.startswith("protocol-check"), job)
 
     def test_protocol_limit_only_bounds_its_own_unlimited_container(self):
