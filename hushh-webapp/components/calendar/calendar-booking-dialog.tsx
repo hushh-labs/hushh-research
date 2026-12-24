@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { CalendarFollowupsService, FollowupRequestError } from "@/lib/services/calendar-followups-service";
 import presentationStyles from "./calendar-presentation.module.css";
 import { useEffect, useId, useRef, useState } from "react";
@@ -134,7 +135,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   const schedule = async () => {
     if (busyRef.current || uncertain) return;
     const followup = opening.followupRequest;
-    if ((!followup && !token && !privateOwner) || (followup && !getIdToken)) { setError("Unlock One before scheduling a Calendar event."); return; }
+    if ((!followup && !token && !privateOwner) || (followup && !getIdToken)) { setError(vaultUnlockPrompt("before scheduling a Calendar event.")); return; }
     if (!account?.connected || !account.google_email) { setError("Reconnect the selected Calendar account."); return; }
     if (account.access_level !== "manage") { setError("Allow scheduling on this Calendar account first. Nothing has been created."); return; }
     if (cancelling && (!reason.trim() || /[\r\n]/.test(reason))) { setError("Enter a one-line cancellation reason."); return; }

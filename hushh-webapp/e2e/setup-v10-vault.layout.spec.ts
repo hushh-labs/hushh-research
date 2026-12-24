@@ -179,7 +179,7 @@ for (const scenario of scenarios) {
     const create = page.locator("[data-vault-create-cta]");
     await expect(surface).toBeVisible();
     await expect(page.getByRole("button", { name: "Account actions" })).toBeVisible();
-    await expect(heading).toHaveText("Set a lock");
+    await expect(heading).toHaveText("Create your vault");
     await expect(heading).toHaveCSS("font-family", /Google Sans Flex/);
     await expect(password).toHaveCSS("font-size", "16px");
     const identity = page.getByRole("img", { name: scenario.brand, exact: true });

@@ -1366,12 +1366,36 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
         },
     }
 
+    list_msg = {
+        "id": "m_list",
+        "threadId": "t_trust",
+        "internalDate": "1795280991000",
+        "labelIds": ["INBOX"],
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+                {"name": "Received", "value": "from lists.example.net by mx.google.com with SMTP"},
+                {"name": "Received", "value": "from relay.example by mx.google.com with ESMTPS"},
+                {
+                    "name": "Authentication-Results",
+                    "value": "mx.google.com; dkim=pass header.d=lists.example.net; spf=pass",
+                },
+                {"name": "From", "value": '"editor@lists.example.net" <writer@example.org>'},
+                {"name": "Subject", "value": "Discussion digest"},
+                {"name": "List-Unsubscribe", "value": "<mailto:leave@lists.example.net>"},
+            ],
+            "body": {"data": _b64("Discussion summary.")},
+        },
+    }
+    messages = [forged_msg, legit_msg, list_msg]
+
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/threads/t_trust"):
-            return _json_response({"id": "t_trust", "messages": [forged_msg, legit_msg]})
-        if request.url.path.endswith("/messages/m_legit"):
-            return _json_response(legit_msg)
-        return _json_response(forged_msg)
+            return _json_response({"id": "t_trust", "messages": messages})
+        for message in messages:
+            if request.url.path.endswith(f"/messages/{message['id']}"):
+                return _json_response(message)
+        raise AssertionError("unexpected Gmail request")
 
     transport = httpx.MockTransport(respond)
     monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmail())
@@ -1413,6 +1437,17 @@ async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_h
     assert forged_auth["tls_encrypted_hops"] == 0
     assert forged_auth["trusted_received_hops"] == 1
     assert any("mail.evil.example" in w for w in forged_auth["risk_warnings"])
+
+    list_auth = by_subject["Discussion digest"]
+    assert list_auth["has_list_unsubscribe"] is True
+    assert list_auth["authserv_trusted"] is True
+    assert list_auth["from_domain"] == "example.org"
+    assert list_auth["dkim"] == "pass"
+    assert list_auth["dkim_aligned"] is False
+    assert list_auth["dkim_signing_domains"] == ["lists.example.net"]
+    assert any("third-party domain" in note for note in list_auth["risk_warnings"])
+    assert list_auth["trusted_received_hops"] == 1
+    assert list_auth["tls_encrypted_hops"] == 0
 
     legit_auth = by_subject["Receipt #101"]
     assert (legit_auth["spf"], legit_auth["dkim"], legit_auth["dmarc"]) == ("pass", "pass", "pass")

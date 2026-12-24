@@ -8050,15 +8050,15 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "f6e80a6d636bede3ce171230dac05a98130b3385e885657af763aeb432e14624",
+    "action_gateway": "463068cc6f661989877c581f3876a42a9fa41907f178ce7a35bc9241763e24ef",
     "agent_registry": "f696cd2841841134e5d002b9b552ccdc3c954087759951408d8c683ca530d612",
     "cache_manifest": "581207e54bb816e38dc7b7dd5404a0f27e70226e0cf5601643fcb66c59783b3e",
     "data_plane": "d1624b38e383ff33638794b04d6bd9c08f5bcdba8814154703c78991c33c72a4",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "d1efec2b12b770c23d5e78a28137fc82d6192883e3a6c5e6d56d3c6d5a2552f4",
     "route_index": "5397cfd139695deb35161a45d48fd710e09af4ec0036e2a4ba4ab8c0be2f37e7",
-    "route_layout": "2758aa18376caa8dbed9be84e50ddd7fbe21041b98f14f70a6dc450f60d2c34d",
-    "surface_map": "cd9d4dac00ee6eee63018265dd2083e21aba7c94f8ecfe57664630763f1e7819",
+    "route_layout": "5a97e0b289f6e230dd0a1b2db2d7420d5ce8c4eee378be022ee11076ca60104f",
+    "surface_map": "ffa2ed35e60ee7e19e65542090451ccb074fed21b3478d4f60a9f8e5189c2158",
     "topology_contract": "f308ff6ee829c0b50d16bed353809d0f5a3339854235af4f57794079e1261f69",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },

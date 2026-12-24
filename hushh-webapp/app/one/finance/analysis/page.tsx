@@ -24,6 +24,7 @@ import { AnalysisSummaryView } from "@/components/finance/views/analysis-summary
 import { HistoryDebateReplay } from "@/components/finance/views/history-debate-replay";
 import { HistoryDetailView } from "@/components/finance/views/history-detail-view";
 import { StockComparisonPreview } from "@/components/finance/cards/stock-comparison-preview";
+import { StockHistoryPanel } from "@/components/finance/charts/stock-history-panel";
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { Icon } from "@hushh/morphy/ui";
@@ -57,6 +58,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toInvestorLoading, toInvestorMessage } from "@/lib/copy/investor-language";
 import { useStockPreview } from "@/lib/finance/use-stock-preview";
+import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { CacheService } from "@/lib/services/cache-service";
 import {
@@ -557,11 +559,9 @@ export function KaiAnalysisPageContent() {
         dedupeKey: `growth:investor:activation:${meta.runId || entry.ticker.toUpperCase()}`,
         dedupeWindowMs: 10_000,
       });
-      if (summaryLoadingToastIdRef.current === null) {
-        summaryLoadingToastIdRef.current = toast.info("Saving to history…", {
-          duration: Infinity,
-          
-        });
+      if (summaryLoadingToastIdRef.current !== null) {
+        toast.dismiss(summaryLoadingToastIdRef.current);
+        summaryLoadingToastIdRef.current = null;
       }
       setLiveEntry(entry);
       setAnalysisParams(null);
@@ -598,7 +598,6 @@ export function KaiAnalysisPageContent() {
       toast.dismiss(summaryLoadingToastIdRef.current);
       summaryLoadingToastIdRef.current = null;
     }
-    toast.success("Analysis saved to History on this device.");
   }, [router]);
 
   const hasFocusedRun = Boolean(focusedRunTask && !focusedRunTask.dismissedAt);
@@ -928,6 +927,15 @@ export function KaiAnalysisPageContent() {
     setShowHistoryWhileActive(false);
     router.replace(buildKaiMarketRoute("analysis"), { scroll: false });
   }, [router, setAnalysisParams]);
+  const handleBackToHistory = useCallback(() => {
+    setAnalysisParams(null);
+    setLiveEntry(null);
+    setResolvedEntry(null);
+    setFocusedRunId(null);
+    setFocusedRunTask(null);
+    setShowHistoryWhileActive(true);
+    router.replace(buildKaiMarketRoute("analysis", { view: "history" }), { scroll: false });
+  }, [router, setAnalysisParams]);
   const handleOpenActiveAnalysis = useCallback(() => {
     if (!activeRunTask) return;
     setFocusedRunId(activeRunTask.runId);
@@ -938,11 +946,7 @@ export function KaiAnalysisPageContent() {
     }), { scroll: false });
   }, [activeRunTask, router]);
   useLocalOnboardingActionHandler("analysis.back_to_history", () => {
-    setAnalysisParams(null);
-    setFocusedRunId(null);
-    setFocusedRunTask(null);
-    setShowHistoryWhileActive(true);
-    setDebateIdParam(null);
+    handleBackToHistory();
     return { status: "succeeded", summary: "Analysis history opened." };
   });
   useLocalOnboardingActionHandler("analysis.open_debate_tab", () => {
@@ -984,11 +988,34 @@ export function KaiAnalysisPageContent() {
     showWorkspace && activeTicker && userId
       ? getLatestMarketSnapshotFromCache(userId, activeTicker)
       : null;
-  const headerSnapshot = pickPreferredMarketSnapshot(
-    pickPreferredMarketSnapshot(savedHeaderSnapshot, cachedHeaderSnapshot, activeTicker),
-    headerSnapshotState,
-    activeTicker,
+  const savedQuoteEpoch = savedHeaderSnapshot?.observed_at
+    ? Date.parse(savedHeaderSnapshot.observed_at)
+    : activeEntry?.timestamp
+      ? Date.parse(activeEntry.timestamp)
+      : NaN;
+  const pinToSavedAnalysisQuote =
+    savedHeaderSnapshot !== null &&
+    savedHeaderSnapshot.last_price !== null &&
+    savedHeaderSnapshot.last_price > 0 &&
+    Number.isFinite(savedQuoteEpoch) &&
+    Math.abs(Date.now() - savedQuoteEpoch) <= 10 * 60 * 1000;
+  const headerSnapshot = pinToSavedAnalysisQuote
+    ? savedHeaderSnapshot
+    : pickPreferredMarketSnapshot(
+        pickPreferredMarketSnapshot(savedHeaderSnapshot, cachedHeaderSnapshot, activeTicker),
+        headerSnapshotState,
+        activeTicker,
+      );
+  const loadAnalysisHistory = useStockHistoryLoader(
+    showWorkspace && activeTicker ? userId || null : null,
   );
+  const activeDecisionAction = useMemo<"Buy" | "Hold" | "Sell" | null>(() => {
+    const raw = String(activeEntry?.decision || "").trim().toLowerCase();
+    if (raw === "buy" || raw === "strong_buy") return "Buy";
+    if (raw === "sell" || raw === "reduce") return "Sell";
+    if (raw === "hold") return "Hold";
+    return null;
+  }, [activeEntry?.decision]);
   const activeCompanyName = [
     typeof activeRawCard.company_name === "string" ? activeRawCard.company_name.trim() : "",
     typeof activeSnapshotRaw?.company_name === "string" ? activeSnapshotRaw.company_name.trim() : "",
@@ -1207,7 +1234,7 @@ export function KaiAnalysisPageContent() {
                       variant="none"
                       effect="fade"
                       size="sm"
-                      onClick={handleBrowseRecommendations}
+                      onClick={handleBackToHistory}
                       data-voice-control-id="analysis_back_to_history"
                     >
                       <Icon icon={ArrowLeft} size="xs" className="mr-1" />
@@ -1280,6 +1307,42 @@ export function KaiAnalysisPageContent() {
               </div>
               </SurfaceCardContent>
             </SurfaceCard>
+            {activeTicker ? (
+              <SurfaceCard>
+                <SurfaceCardContent className="px-4 py-3">
+                  <StockHistoryPanel
+                    symbol={activeTicker}
+                    loadHistory={loadAnalysisHistory}
+                    market={inferListingCurrency(activeTicker) === "INR" ? "IN" : "US"}
+                    liveQuote={
+                      hasHeaderPrice && headerSnapshot?.last_price
+                        ? {
+                            symbol: activeTicker,
+                            price: headerSnapshot.last_price,
+                            changePct: headerChangePct,
+                            quotedAt: observedQuoteTime,
+                            source: headerSnapshot.source ?? null,
+                            stale: false,
+                            delayed: false,
+                          }
+                        : null
+                    }
+                    enableLiveIntraday={false}
+                    decision={
+                      activeDecisionAction
+                        ? {
+                            action: activeDecisionAction,
+                            detail:
+                              typeof activeEntry?.final_statement === "string"
+                                ? activeEntry.final_statement
+                                : undefined,
+                          }
+                        : null
+                    }
+                  />
+                </SurfaceCardContent>
+              </SurfaceCard>
+            ) : null}
             <div className="min-w-0 space-y-3">
               <button type="button" data-voice-control-id="analysis_tab_summary" className="min-h-11 text-sm font-semibold" onClick={() => setWorkspaceView("summary")}>Overview</button>
               <div className="min-w-0 max-w-full">
@@ -1421,7 +1484,7 @@ export function KaiAnalysisPageContent() {
                   />
                 ) : activeEntry ? (
                   <Collapsible open={workspaceTab === "debate"} onOpenChange={open => setWorkspaceView(open ? "debate" : "summary")}>
-                    <CollapsibleTrigger asChild><button type="button" data-voice-control-id="analysis_tab_debate" className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-sm font-medium">Full debate and research<ChevronDown className="size-4" /></button></CollapsibleTrigger>
+                    <CollapsibleTrigger asChild><button type="button" data-voice-control-id="analysis_tab_debate" className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-card px-4 text-left text-sm font-medium">Full research breakdown<ChevronDown className="size-4" /></button></CollapsibleTrigger>
                     <CollapsibleContent><HistoryDebateReplay entry={activeEntry} /></CollapsibleContent>
                   </Collapsible>
                 ) : (
@@ -1480,7 +1543,7 @@ export function KaiAnalysisPageContent() {
           <AppPageContentRegion className="min-w-0 max-w-full">
             <SurfaceStack compact className="min-w-0 max-w-full">
           {startingPreviewDebate ? <p role="status" className="py-2 text-sm text-muted-foreground">Preparing analysis…</p> : null}
-          <KaiStocksView savedDecisions={savedStockDecisions} browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => setShowHistoryWhileActive(false)} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
+          <KaiStocksView savedDecisions={savedStockDecisions} browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => { setShowHistoryWhileActive(false); if (searchParams.get("view") === "history") { router.replace(buildKaiMarketRoute("analysis"), { scroll: false }); } }} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
             userId={userId}
             vaultKey={vaultKey}
             vaultOwnerToken={vaultOwnerToken || ""}
@@ -1497,7 +1560,7 @@ export function KaiAnalysisPageContent() {
                   It may have expired, been deleted, or never finished saving to your history.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  <MorphyButton variant="none" effect="fade" onClick={handleBrowseRecommendations}>
+                  <MorphyButton variant="none" effect="fade" onClick={handleBackToHistory}>
                     Back to history
                   </MorphyButton>
                 </div>
@@ -1531,7 +1594,7 @@ export function KaiAnalysisPageContent() {
                   onClick={handleStartDebateFromPreview}
                   disabled={stockPreviewLoading || startingPreviewDebate || !stockPreview}
                 >
-                  {startingPreviewDebate ? "Preparing debate..." : "Start analysis debate"}
+                  {startingPreviewDebate ? "Preparing analysis..." : "Start full analysis"}
                 </Button>
               </div>
             }
