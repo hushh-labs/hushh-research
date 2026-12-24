@@ -161,18 +161,11 @@ class SavedGoalEdits(TypedDict, total=False):
     steps: list[str]
 
 
-def _goal_conversation_flag_enabled() -> bool:
-    override = os.getenv("ONE_GOAL_CONVERSATION_ENABLED", "").strip().lower()
-    if override in ("0", "false", "no", "off"):
-        return False
-    if override in ("1", "true", "yes", "on"):
-        return True
-    deploy_env = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower()
-    return deploy_env not in ("production", "prod")
-
-
 def goal_conversation_enabled(state_get: Callable[..., object]) -> bool:
-    return _goal_conversation_flag_enabled() and state_get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    return (
+        os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+        and state_get(STATE_EXECUTION_SURFACE) == "typed_chat"
+    )
 
 
 def goal_conversation_instruction(state_get: Callable[..., object] | None) -> str:
@@ -733,7 +726,11 @@ def goal_plan_proposal_from_result(result: object, *, workspace: bool = False) -
         zone_id=payload.get("zone_id"),
         mode=payload.get("mode"),
         goal_kind=payload.get("goal_kind"),
-        max_approaches=MAX_CONVERSATIONAL_APPROACHES if _goal_conversation_flag_enabled() else 2,
+        max_approaches=(
+            MAX_CONVERSATIONAL_APPROACHES
+            if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+            else 2
+        ),
     )
     if proposal["status"] != "proposal_ready":
         return None

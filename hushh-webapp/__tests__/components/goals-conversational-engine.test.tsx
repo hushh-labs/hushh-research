@@ -267,8 +267,9 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
 
     expect(screen.getByText("Review your goal")).toBeInTheDocument();
     expect(screen.getByText(/Pick the right model/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Feed \(Sundays 9 AM\)/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Feed \+ Push/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Feed (Sundays 9 AM)" }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
 
     expect(onSave).toHaveBeenCalledTimes(1);
@@ -277,7 +278,7 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
       title: "Buy an iPhone 16 Pro",
       zoneId: "money",
       goalKind: "buying",
-      checkin: expect.objectContaining({ enabled: true, channel: "feed", cadence: "weekly" }),
+      checkin: null,
     });
     expect(saved.outcome).toContain("Budget: $1,000 to $1,500");
     expect(saved.outcome).toContain("Priority: Best value");
