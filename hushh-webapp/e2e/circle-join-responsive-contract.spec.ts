@@ -62,7 +62,19 @@ test("the public root stays reachable and preserves an explicit One invite throu
   await page.goto("/?invite=one", { waitUntil: "domcontentloaded" });
   const preview = page.getByTestId("guest-preview");
   await expect(preview).toHaveAttribute("data-preview-step", "1");
-  await advanceToFinalStory(preview);
+  await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+  for (const [step, heading] of [
+    [2, /One plans\s*your day\./],
+    [3, /One finds\s*your files\./],
+    [4, /One keeps\s*you in touch\./],
+    [5, /One always\s*asks\s*you first\./],
+  ] as const) {
+    await expect(preview).toHaveAttribute("data-preview-step", String(step));
+    await expect(preview.locator("h1[data-intro-v2-active-heading='true']")).toHaveText(heading);
+    if (step < 5) {
+      await preview.getByRole("button", { name: "Next", exact: true }).click();
+    }
+  }
   await preview.getByRole("button", { name: "Get started", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/?invite=one");
   await expect(page.getByTestId("auth-step-primary")).toBeVisible();

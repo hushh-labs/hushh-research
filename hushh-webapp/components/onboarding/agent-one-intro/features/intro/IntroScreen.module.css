@@ -1,0 +1,59 @@
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  width: 390px;
+  height: 416px;
+}
+
+.lettering {
+  position: relative;
+  width: 264px;
+  padding: 20px 24px 32px;
+}
+
+.time {
+  left: 14px;
+  top: 224px;
+}
+
+.mail {
+  right: 14px;
+  top: 290px;
+}
+
+.access {
+  left: 16px;
+  top: 313px;
+}
+
+[data-device='desktop'] .stage {
+  width: 100%;
+  height: 532px;
+}
+
+[data-device='desktop'] .lettering {
+  width: 280.8px;
+  padding: 26px 0 41.6px;
+}
+
+/* On a wide screen the pills are placed from the middle, so they stay near the mascot. */
+[data-device='desktop'] .time {
+  left: auto;
+  right: calc(50% + 96px);
+  top: 286px;
+}
+
+[data-device='desktop'] .mail {
+  left: calc(50% + 92px);
+  right: auto;
+  top: 372px;
+}
+
+[data-device='desktop'] .access {
+  left: auto;
+  right: calc(50% + 84px);
+  top: 445px;
+}
