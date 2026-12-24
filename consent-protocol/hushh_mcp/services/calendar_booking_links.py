@@ -1208,7 +1208,7 @@ class BookingLinks:
                 r.update(
                     guest=guest,
                     snapshot=link,
-                    time_zone=schedule["time_zone"],
+                    time_zone=schedule.time_zone,
                     manage_token=capability(owner, link["id"], r["id"]),
                 )
                 if not booking:
