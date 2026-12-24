@@ -245,9 +245,10 @@ describe("Calendar Insights page", () => {
   });
 
   it("counts recordings and notes only from accounts that already allowed them", async () => {
-    mocks.library.mockImplementation(async (_user: string, accountId: string, day: string) => accountId === "default" && day === "2026-10-13"
-      ? { meeting_file_access: "ready", meetings: [{ ...review, id: "review", calendar_id: "primary", sources: [], artifact_kinds: ["recording", "notes"] }] }
-      : { meeting_file_access: accountId === "default" ? "ready" : "missing", meetings: [] });
+    mocks.library.mockImplementation(async (_user: string, accountId: string, day: string, _zone: string, _token: unknown, _signal: unknown, days = 1) =>
+      accountId === "default" && (day === "2026-10-13" || (day === "2026-10-14" && days >= 2))
+        ? { meeting_file_access: "ready", meetings: [{ ...review, id: "review", calendar_id: "primary", sources: [], artifact_kinds: ["recording", "notes"] }] }
+        : { meeting_file_access: accountId === "default" ? "ready" : "missing", meetings: [] });
     workspace();
     expect(await screen.findByRole("button", { name: "Recordings, 1 meeting" })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Weekly review.*/ })).toBeVisible();

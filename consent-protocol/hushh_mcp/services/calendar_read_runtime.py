@@ -285,6 +285,58 @@ class ReadFlights:
 
 _flights = ReadFlights()
 
+_DIGEST_INDEX_TTL_S = 300.0
+_DIGEST_INDEX_MAX = 2048
+# (user_id, account_id, subject, digest) -> (expires_at, calendar_id, event_id)
+_digest_index: OrderedDict[tuple[str, str, str, str], tuple[float, str, str]] = OrderedDict()
+
+
+def remember_event_digest(
+    *,
+    user_id: str,
+    account_id: str,
+    subject: str,
+    digest: str,
+    calendar_id: str,
+    event_id: str,
+    ttl_s: float = _DIGEST_INDEX_TTL_S,
+) -> None:
+    """Remember the provider (calendar_id, event_id) behind a keyed digest for this owner."""
+    if not (user_id and digest and calendar_id and event_id):
+        return
+    key = (user_id, account_id or "default", subject, digest)
+    _digest_index[key] = (time.monotonic() + ttl_s, calendar_id, event_id)
+    _digest_index.move_to_end(key)
+    while len(_digest_index) > _DIGEST_INDEX_MAX:
+        _digest_index.popitem(last=False)
+
+
+def lookup_event_digest(
+    *,
+    user_id: str,
+    account_id: str,
+    subject: str,
+    digest: str,
+) -> tuple[str, str] | None:
+    """Return cached (calendar_id, event_id) for this owner+subject digest, or None if cold/expired."""
+    key = (user_id, account_id or "default", subject, digest)
+    entry = _digest_index.get(key)
+    if entry is None:
+        return None
+    if entry[0] <= time.monotonic():
+        _digest_index.pop(key, None)
+        return None
+    _digest_index.move_to_end(key)
+    return entry[1], entry[2]
+
+
+def invalidate_event_digests(user_id: str | None = None) -> None:
+    if user_id is None:
+        _digest_index.clear()
+        return
+    for key in [k for k in _digest_index if k[0] == user_id]:
+        _digest_index.pop(key, None)
+
 
 def read_flights() -> ReadFlights:
     return _flights
@@ -293,3 +345,4 @@ def read_flights() -> ReadFlights:
 def invalidate_calendar_reads(user_id: str) -> None:
     """Called around every Calendar write: nothing remembered for this owner outlives it."""
     _flights.invalidate_user(user_id)
+    invalidate_event_digests(user_id)
