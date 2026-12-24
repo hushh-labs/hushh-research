@@ -10,6 +10,7 @@ import * as history from "@/lib/agent/agent-chat-history-cache";
 import * as drive from "@/lib/agent/drive-oauth-chat-recovery";
 import { rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { hasRetainedNewChat, useOneConversationSession } from "@/lib/agent/one-conversation-session";
+import * as keptDraft from "@/lib/chat/kept-email-draft";
 import * as navigation from "next/navigation";
 
 const main = { id: "main", is_main_chat: true, title: "One", status: "active", message_count: 1 };
@@ -151,4 +152,17 @@ it("returns to Main after leaving a manually selected secondary thread", async (
   render(workspace());
   expect(screen.getByText("Saved answer from main")).toBeVisible();
   expect(screen.queryByText("Saved answer from side")).toBeNull();
+});
+
+it("brings an unsent email back when the page loads, for the open chat only", async () => {
+  const draft = { to: "maya@example.test", cc: "", bcc: "", subject: "Lunch", body: "Kept words" };
+  vi.spyOn(keptDraft, "readKeptEmailDraft").mockImplementation(async ({ conversationId }) =>
+    conversationId === "main" ? { draft, instruction: "Ask Maya", options: {} } : null);
+  const view = render(workspace());
+  expect(await screen.findByTestId("one-email-draft-message")).toHaveTextContent("Kept words");
+  view.unmount();
+  rememberInAppChat("owner", "side");
+  render(workspace());
+  await screen.findByText("Saved answer from side");
+  expect(screen.queryByTestId("one-email-draft-message")).toBeNull();
 });

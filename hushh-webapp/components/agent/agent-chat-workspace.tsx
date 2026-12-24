@@ -314,6 +314,7 @@ import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
 import { EmailDraftCard, type GmailDraftSaveState } from "@/components/agent/email-draft-card";
+import { dropKeptEmailDraft, keepEmailDraft, readKeptEmailDraft } from "@/lib/chat/kept-email-draft";
 import { type EmailDraftPrimaryAction, type GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import {
   AgentCalendarProposalCard,
@@ -2876,7 +2877,38 @@ export function AgentChatWorkspace({
   } | null>(null);
   const handleEmailDraftChange = useCallback((draft: EmailDraft) => {
     emailDraftCardValueRef.current = draft;
-  }, []);
+    const conversationId = conversationIdRef.current;
+    // A reply built from consented vault details stays in memory only.
+    if (!applicationOwnerId || !conversationId || gmailKycEmailDraftWorkflowId || draft.sourceWorkflowId) return;
+    keepEmailDraft({ ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId },
+      { draft, instruction: emailDraftInstruction, options: emailDraftOptions,
+        replyTo: (draft.sourceMailRef && mailReplyBindings.source(draft.sourceMailRef)) || undefined });
+  }, [applicationOwnerId, emailDraftInstruction, emailDraftOptions, gmailKycEmailDraftWorkflowId, mailReplyBindings]);
+  const reopenKeptEmailDraft = useCallback(async (conversationId: string) => {
+    if (!applicationOwnerId) return;
+    const kept = await readKeptEmailDraft({ ownerId: applicationOwnerId, vaultKey: vaultKeyRef.current, conversationId });
+    if (!kept || workspaceOwnerIdRef.current !== applicationOwnerId ||
+      conversationIdRef.current !== conversationId || emailDraftCardValueRef.current) return;
+    const { draft, replyTo } = kept;
+    if (replyTo && draft.sourceMailRef) {
+      // Already due, so it is renewed before it can be sent.
+      mailReplyBindings.register({ ownerId: applicationOwnerId, ...replyTo, issuedAtMs: 0,
+        reply: { sourceMailRef: draft.sourceMailRef, to: draft.to, subject: draft.subject, expiresInSeconds: 0 } });
+    }
+    emailDraftCardValueRef.current = draft;
+    setGmailKycReplyRequest(null);
+    setGmailKycEmailDraftWorkflowId(null);
+    setGmailKycEmailDraftEnvelope(null);
+    setEmailDraftGmailSend(null);
+    setEmailDraftInstruction(kept.instruction);
+    setEmailDraftInitialValue(draft);
+    setEmailDraftOptions(kept.options);
+    setEmailDraftRevision((current) => current + 1);
+    setEmailDraftOpen(true);
+  }, [applicationOwnerId, mailReplyBindings]);
+  useEffect(() => {
+    if (conversationId && vaultKey) void reopenKeptEmailDraft(conversationId);
+  }, [conversationId, reopenKeptEmailDraft, vaultKey]);
   const runAgentTurnRef = useRef<(
     text: string,
     options: AgentRunTurnOptions,
@@ -3716,6 +3748,7 @@ export function AgentChatWorkspace({
     }
     clearAgentPkmContext(applicationOwnerId ?? undefined);
     setEmailDraftOpen(false);
+    emailDraftCardValueRef.current = null;
     setEmailDraftInitialValue(null);
     setEmailDraftOptions({});
     setEmailDraftAnchorMessageId(null);
@@ -5419,6 +5452,7 @@ export function AgentChatWorkspace({
   });
 
   const closeEmailDraft = () => {
+    if (applicationOwnerId && conversationIdRef.current) dropKeptEmailDraft(applicationOwnerId, conversationIdRef.current);
     // A retry can start before effects flush. Do not pass the retired draft to it.
     pendingEmailDraftFrameRef.current = null;
     emailDraftCardValueRef.current = null;
@@ -6240,6 +6274,9 @@ export function AgentChatWorkspace({
       if (card.binding) mailReplyBindings.register(card.binding);
       setEmailDraftInstruction(card.instruction);
       setEmailDraftInitialValue(card.draft);
+      emailDraftCardValueRef.current = card.draft;
+      setEmailDraftOptions({});
+      setEmailDraftRevision((current) => current + 1);
       setEmailDraftAutoDraft(false);
       setEmailDraftGmailSend(null);
       setEmailDraftAnchorMessageId(null);
@@ -7462,8 +7499,11 @@ export function AgentChatWorkspace({
       setWalletWidgets([]);
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
+      emailDraftCardValueRef.current = null;
+      await reopenKeptEmailDraft(nextConversationId);
     },
     [
+      reopenKeptEmailDraft,
       clearTranscriptProgrammaticScroll,
       restoreHistoryConversation,
       restorePendingMcpReviews,
@@ -8303,6 +8343,7 @@ export function AgentChatWorkspace({
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
+        dropKeptEmailDraft(owner.userId, targetConversationId);
         if (conversationIdRef.current === targetConversationId) {
           handleHistoryDrawerOpenChange(false);
           handleCreateNewChat({
@@ -16432,7 +16473,7 @@ export function AgentChatWorkspace({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Keep writing</AlertDialogCancel>
-              <AlertDialogAction onClick={() => router.push(ROUTES.GMAIL)}>Leave</AlertDialogAction>
+              <AlertDialogAction onClick={() => { closeEmailDraft(); router.push(ROUTES.GMAIL); }}>Leave</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
