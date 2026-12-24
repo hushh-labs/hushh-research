@@ -1,6 +1,5 @@
 "use client";
 
-import { clearPersistedChatGoalCardsForOwner } from "@/lib/goals/chat-goal-card-persistence";
 import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismissals";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
@@ -95,7 +94,6 @@ export class UserLocalStateService {
     }
 
     OneSetupCompletionHintService.clear(userId);
-    clearPersistedChatGoalCardsForOwner(userId);
     PreVaultSensitiveDraftService.clearForUser(userId);
     KycIdentityProfileDraftService.clear(userId);
     // The sealed last-known coordinate (24h retention) and the remembered
