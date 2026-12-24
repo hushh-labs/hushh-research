@@ -264,52 +264,89 @@ def _clean_ticker_label(raw: Any) -> str | None:
 
 _WATCH_PRICE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:watch|pullback(?:\s+price)?|dip(?:\s+near)?|entry(?:\s+price)?|alert(?:\s+at)?)\s+"
-        r"(?:around\s+|near\s+|at\s+)?\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b"
-        r".{0,80}?\bfor\s+([A-Z]{1,5}(?:[.-][A-Z]{1,2})?)\b",
-        re.IGNORECASE,
+        r"(?i:\b(?:watch|pullback(?:\s+price)?|dip(?:\s+near)?|entry(?:\s+price)?)\s+"
+        r"(?:around\s+|near\s+|at\s+)?)\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b"
+        r".{0,80}?(?i:\bfor\s+)([A-Z]{2,5}(?:[.-][A-Z]{1,2})?)\b"
     ),
     re.compile(
-        r"\b([A-Z]{1,5}(?:[.-][A-Z]{1,2})?)\b.{0,80}?"
-        r"\b(?:watch|pullback|dip|entry|alert)\b.{0,40}?"
-        r"\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b",
-        re.IGNORECASE,
+        r"\b([A-Z]{2,5}(?:[.-][A-Z]{1,2})?)\b.{0,80}?"
+        r"(?i:\b(?:watch|pullback|dip|entry\s+price)\b).{0,40}?"
+        r"\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b"
+    ),
+    re.compile(
+        r"(?i:\b(?:watch|pullback|dip|entry\s+price)\b).{0,24}?"
+        r"\b([A-Z]{2,5}(?:[.-][A-Z]{1,2})?)\b.{0,80}?"
+        r"\$([1-9]\d{0,4}(?:,\d{3})*(?:\.\d{1,2})?)\b"
     ),
 )
 
 _WATCH_PRICE_STOPWORDS = frozenset(
     {
         "A",
+        "I",
+        "AI",
+        "AM",
         "AN",
-        "AT",
         "AS",
+        "AT",
+        "BE",
         "BY",
         "DO",
+        "EU",
+        "GO",
+        "HE",
+        "HR",
         "IF",
         "IN",
         "IS",
         "IT",
+        "ME",
         "MY",
         "NO",
         "OF",
+        "OK",
         "ON",
         "OR",
+        "PM",
+        "PR",
         "SO",
         "TO",
+        "TV",
+        "UK",
         "UP",
         "US",
-        "USD",
+        "WE",
+        "API",
         "BUY",
-        "SELL",
-        "HOLD",
+        "CEO",
+        "CFO",
+        "DIP",
+        "ETF",
+        "EUR",
         "FOR",
-        "THE",
-        "AND",
+        "FYI",
+        "GBP",
+        "INR",
+        "IRA",
+        "IRS",
         "NOT",
-        "PRICE",
-        "WATCH",
+        "RIA",
+        "SEC",
+        "THE",
+        "USD",
+        "AND",
+        "ETFS",
+        "HOLD",
+        "SELL",
+        "WAIT",
         "ALERT",
+        "ENTRY",
+        "PRICE",
+        "SHARE",
         "STOCK",
+        "WATCH",
+        "SHARES",
+        "PULLBACK",
     }
 )
 
@@ -320,24 +357,22 @@ def extract_watch_price_alert_from_text(answer_text: str) -> tuple[str, float] |
     if "$" not in text:
         return None
     lowered = text.casefold()
-    if not any(cue in lowered for cue in ("watch", "pullback", "dip", "alert")):
+    if not any(cue in lowered for cue in ("watch", "pullback", "dip", "entry price")):
         return None
     for idx, pattern in enumerate(_WATCH_PRICE_PATTERNS):
-        match = pattern.search(text)
-        if not match:
-            continue
-        raw_price, raw_ticker = (
-            (match.group(1), match.group(2)) if idx == 0 else (match.group(2), match.group(1))
-        )
-        ticker = _clean_ticker_label(raw_ticker)
-        if not ticker or ticker in _WATCH_PRICE_STOPWORDS or raw_ticker != raw_ticker.upper():
-            continue
-        try:
-            price = round(float(raw_price.replace(",", "")), 2)
-        except ValueError:
-            continue
-        if 0 < price < 1e9:
-            return ticker, price
+        for match in pattern.finditer(text):
+            raw_price, raw_ticker = (
+                (match.group(1), match.group(2)) if idx == 0 else (match.group(2), match.group(1))
+            )
+            ticker = _clean_ticker_label(raw_ticker)
+            if not ticker or ticker in _WATCH_PRICE_STOPWORDS or raw_ticker != raw_ticker.upper():
+                continue
+            try:
+                price = round(float(raw_price.replace(",", "")), 2)
+            except ValueError:
+                continue
+            if 0 < price < 1e9:
+                return ticker, price
     return None
 
 
@@ -347,6 +382,8 @@ def synthesize_finance_follow_ups(
     answer_text: str = "",
 ) -> list[str]:
     """Deterministic, zero-PII 2-chip fallback when a completed Finance turn omits suggest_follow_ups."""
+    if not finance_tools:
+        return []
     text_clean = (answer_text or "").strip()
     if len(text_clean) < 24:
         return []
@@ -354,16 +391,6 @@ def synthesize_finance_follow_ups(
     if any(marker in lowered for marker in _SKIP_FOLLOW_UP_PATTERNS):
         return []
     text_watch = extract_watch_price_alert_from_text(text_clean)
-    if not finance_tools:
-        if text_watch is not None:
-            t1, price = text_watch
-            return normalize_follow_ups(
-                [
-                    f"Set a price alert for {t1} at ${price:,.2f}",
-                    f"Run a full analysis on {t1}",
-                ]
-            )[:2]
-        return []
 
     tool_names = [name for name, _ in finance_tools]
     tickers: list[str] = []
