@@ -103,7 +103,7 @@ function InboxMenu({ value, onChange, counts = {}, unreadIn, snoozed, compact, o
           </DropdownMenuItem>
         ) : null}
         {compact ? (
-          <DropdownMenuCheckboxItem checked={compact.on} onCheckedChange={compact.onChange} className={`${ROW} pl-3 [&>span:first-child]:hidden`}>
+          <DropdownMenuCheckboxItem checked={compact.on} onSelect={(event) => event.preventDefault()} onCheckedChange={compact.onChange} className={`${ROW} pl-3 [&>span:first-child]:hidden`}>
             <ArrowsInLineVertical aria-hidden="true" className="size-[18px]" />
             <span className={`${brief.accountEmail} flex-1`}>Compact view</span>
             <MenuSwitch on={compact.on} />
