@@ -170,8 +170,17 @@ RECURRING = {
 }
 
 
+ADDED_ROW = {
+    **RECURRING_ROW,
+    "last_date": None,
+    "previous_amount": None,
+    "went_up": False,
+    "percent_above_usual": None,
+}
+
+
 def test_recurring_payments_are_admitted():
-    for results in ([RECURRING_ROW], []):
+    for results in ([RECURRING_ROW], [ADDED_ROW], []):
         value = {**RECURRING, "results": results}
         assert validate_inbox_receipt_result("receipt_spending", RECURRING_REQUEST, value) == value
 
@@ -188,6 +197,8 @@ def test_recurring_payments_are_admitted():
         {"percent_above_usual": "25"},
         {"last_date": "2026-12-24"},
         {"next_date": "2026-12-09"},
+        {"last_date": None},
+        {"previous_amount": None},
     ],
 )
 def test_bad_recurring_payment_is_refused(patch):

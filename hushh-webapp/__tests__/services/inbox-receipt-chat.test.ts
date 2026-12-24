@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inboxReceiptChatRunner } from "@/lib/services/inbox-receipt-chat";
+import { newCost } from "@/lib/mail/mail-receipt-added";
 import { type ReceiptMonth, monthStart } from "@/lib/mail/mail-receipt-month";
 
 const mocks = vi.hoisted(() => ({ inventory: vi.fn(), read: vi.fn(), answers: vi.fn(), notes: vi.fn(), guard: vi.fn() }));
@@ -38,6 +39,7 @@ function setup() {
     confirmed: { paid: true, money: { currency: "USD", minor: 1500 }, at: "2026-12-06" },
     excluded: { paid: false, money: null, at: "2026-12-06" },
   });
+  mocks.notes.mockResolvedValue({ hidden: [], filed: [], categories: null, bills: [] });
   return inboxReceiptChatRunner(session, new AbortController().signal);
 }
 
@@ -145,7 +147,7 @@ describe("Inbox receipt chat", () => {
 
   it("lists what repeats as Receipts does, over the past year whatever range was asked, without what the owner took off", async () => {
     const run = setup();
-    mocks.notes.mockResolvedValue({ hidden: ["pattern:notely|USD"], filed: [], categories: null });
+    mocks.notes.mockResolvedValue({ hidden: ["pattern:notely|USD"], filed: [], categories: null, bills: [] });
     const paid = (shop: string, amounts: string[]) => amounts.map((amount, index) => ({ ...row(`${shop}-${index}`, amount), shop, received_at: new Date(2026, 12 - amounts.length + index, 9, 12).toISOString() }));
     const rows = [...paid("Streambox", ["15.99", "15.99", "15.99", "19.99"]), ...paid("Notely", ["9.99", "9.99", "9.99"]), ...paid("Hill Gym", ["30.00", "30.00", "30.00"]), ...paid("Cafe", ["4.00"])];
     mocks.read.mockResolvedValue({ counted: rows.length, not_counted: 0, partial: false, rows, net: [{ currency: "USD", amount: "191.93" }] });
@@ -159,6 +161,14 @@ describe("Inbox receipt chat", () => {
     expect(mocks.read).toHaveBeenCalledWith(expect.anything(), new Date(2026, 0, 1), expect.any(AbortSignal), undefined);
     expect(await run("receipt_spending", { ...recurring, limit: 1 })).toMatchObject({ truncated: true, results: [{ merchant: "Streambox" }] });
     for (const secret of ["secret@example.com", "private email body", "sealed-thread"]) expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it("counts and lists a cost the owner added, as the screen does", async () => {
+    const run = setup();
+    const rent = newCost({ name: "Rent", money: { currency: "USD", minor: 120000 }, every: "monthly", on: "2026-12-01" }, new Date(), "rent");
+    mocks.notes.mockResolvedValue({ hidden: [], filed: [], categories: null, bills: [rent] });
+    expect(await run("receipt_spending", { ...query, limit: 10 })).toMatchObject({ counted: 5, currency_totals: [{ currency: "USD", net_amount: "1305.00" }, { currency: "EUR" }], results: expect.arrayContaining([expect.objectContaining({ merchant: "Rent", paid_amount: "1200.00" })]) });
+    expect(await run("receipt_spending", { ...query, group_by: "recurring", limit: 10 })).toMatchObject({ results: [{ merchant: "Rent", amount: "1200.00", last_date: null, next_date: "2027-01-01", previous_amount: null, went_up: false }] });
   });
 
   it("does not release results after owner authority changes", async () => {

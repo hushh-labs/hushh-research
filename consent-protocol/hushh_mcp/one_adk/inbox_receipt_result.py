@@ -107,8 +107,15 @@ def _recurring(request: dict, value: dict, keys: str) -> dict:
         _merchant(row["merchant"])
         _require(row["every"] in ("weekly", "monthly", "quarterly", "yearly"))
         amount = _amount(row["amount"], row["currency"])
+        _require(amount > 0)
+        _day(row["next_date"])
+        # A cost the owner added has no payments yet, only what they said it costs.
+        if row["last_date"] is None:
+            _require(row["previous_amount"] is None and row["percent_above_usual"] is None)
+            _require(row["went_up"] is False)
+            continue
         previous = _amount(row["previous_amount"], row["currency"])
-        _require(amount > 0 and previous > 0)
+        _require(previous > 0)
         _require(type(row["went_up"]) is bool and row["went_up"] == (amount > previous))
         percent = row["percent_above_usual"]
         _require(
