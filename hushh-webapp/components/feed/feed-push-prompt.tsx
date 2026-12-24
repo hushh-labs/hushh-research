@@ -201,6 +201,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     }
     return browserPermission();
   });
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const alarmPermissionNeeded =
     Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
@@ -213,13 +214,14 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
         ["native_chat_alerts_disabled", "native_chat_sound_disabled"].includes(deliveryDetail ?? "")));
 
   useEffect(() => {
+    setPermissionError(null);
     if (Capacitor.isNativePlatform()) {
       setPermission(deliveryMode === "push_blocked" || quietNative ? "denied" : "default");
       return undefined;
     }
     setPermission(browserPermission());
     return undefined;
-  }, [deliveryMode, quietNative]);
+  }, [deliveryMode, quietNative, alarmPermissionNeeded]);
 
   if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
     return null;
@@ -231,6 +233,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
 
   const enable = async () => {
     if (isRetryingPushRegistration || isRequestingPermission) return;
+    setPermissionError(null);
     setIsRequestingPermission(true);
     try {
       if (Capacitor.isNativePlatform()) {
@@ -243,7 +246,8 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
         }
         if (permission === "denied" || quietNative) {
           const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
-          await NotificationSettingsService.open();
+          const result = await NotificationSettingsService.open();
+          if (!result?.opened) setPermissionError("Couldn’t open notification settings. Try again.");
           return;
         }
         retryPushRegistration();
@@ -261,6 +265,10 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
       }
       setPermission(result);
       if (result === "granted") retryPushRegistration();
+    } catch {
+      setPermissionError(alarmPermissionNeeded && permission !== "denied"
+        ? "Couldn’t request alarm permission. Try again."
+        : "Couldn’t open notification settings. Try again.");
     } finally {
       setIsRequestingPermission(false);
     }
@@ -324,7 +332,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
     permissionUndecidedConfirmed,
     context,
     title,
-    message,
+    message: permissionError ?? message,
     actionLabel,
     reasonKey,
   };

@@ -2529,7 +2529,7 @@ function ProfilePageContent({
           activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -2621,7 +2621,7 @@ function ProfilePageContent({
           ? activePanel === "account"
             ? PROFILE_LABELS.account
             : activePanel === "world-model"
-              ? "Personal World Model"
+              ? PROFILE_LABELS.worldModel
             : activePanel === "payouts"
               ? "Payments and earnings"
               : activePanel === "request-pricing"
@@ -4512,7 +4512,7 @@ function ProfilePageContent({
     // pane reads even though it is mounted beside the provider.
     profileStackEntries.push({
       key: "panel:world-model",
-      title: "Personal World Model",
+      title: PROFILE_LABELS.worldModel,
       content: (
         <div
           className={cn(

@@ -10,6 +10,7 @@ import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
  * Offline vault, consent and authentication retain their Capacitor owners.
  */
 
+import { reportNetworkReachable } from "@/lib/runtime/network-status";
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
 import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
@@ -908,6 +909,7 @@ async function apiFetch(
   const settleAuthenticatedResponse = async (
     response: Response,
   ): Promise<Response> => {
+    reportNetworkReachable();
     if (accountLifecycleOwnsAuthOutcome) {
       recordApiRequestMetric(response.status);
       return response;
