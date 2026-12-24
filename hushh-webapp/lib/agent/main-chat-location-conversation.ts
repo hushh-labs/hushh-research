@@ -3,7 +3,73 @@ import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from ".
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 
 export type LocationEnableAction = "enable_location" | "enable_device_location";
-export type LocationConversationReply = (text: string, displayedQuestion?: string) => boolean;
+export type LocationConversationReplyOutcome =
+  | boolean
+  | {
+      handled: true;
+      /**
+       * Immediate local selection or validation guidance that performs no async
+       * Location execution. The composer records this reply immediately without
+       * holding the pending execution lock so follow-up replies (such as
+       * "30 minutes" -> "yes" or premature "yes" -> select -> "yes") are accepted.
+       */
+      immediateReplyText: string;
+    };
+export type LocationConversationReply = (
+  text: string,
+  displayedQuestion?: string,
+) => LocationConversationReplyOutcome;
+
+export function resolveLocationConversationReplyOutcome(
+  outcome: LocationConversationReplyOutcome,
+): {
+  handled: boolean;
+  immediateReplyText: string | null;
+  pendingLock: boolean;
+} {
+  if (outcome === false) {
+    return { handled: false, immediateReplyText: null, pendingLock: false };
+  }
+  if (outcome === true) {
+    return { handled: true, immediateReplyText: null, pendingLock: true };
+  }
+  return {
+    handled: outcome.handled,
+    immediateReplyText: outcome.immediateReplyText,
+    pendingLock: false,
+  };
+}
+
+export function dispatchLocationComposerReply(params: {
+  proposalId: string;
+  submittedText: string;
+  displayedQuestion?: string;
+  handle: LocationConversationReply;
+  pendingLockRef: { current: string | null };
+}):
+  | { status: "refused" }
+  | { status: "unhandled" }
+  | { status: "handled"; assistantText: string; immediate: boolean } {
+  const { proposalId, submittedText, displayedQuestion, handle, pendingLockRef } = params;
+  if (pendingLockRef.current === proposalId) {
+    return { status: "refused" };
+  }
+  const resolved = resolveLocationConversationReplyOutcome(
+    handle(submittedText, displayedQuestion),
+  );
+  if (!resolved.handled) {
+    return { status: "unhandled" };
+  }
+  if (resolved.pendingLock) {
+    pendingLockRef.current = proposalId;
+    return { status: "handled", assistantText: "Checking Location…", immediate: false };
+  }
+  return {
+    status: "handled",
+    assistantText: resolved.immediateReplyText ?? "",
+    immediate: true,
+  };
+}
 export type LocationConversationScope = { ownerId: string; vaultEpoch: number; conversationId: string };
 
 export function ownsLocationTranscript(scope: LocationConversationScope | undefined, ownerId: string, vaultEpoch: number, conversationId: string) {
@@ -16,7 +82,7 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "checkout_nearby", "invite_to_one", "manage_circles"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "nearby_check_in", "checkout_nearby", "invite_to_one", "manage_circles"].includes(action);
 }
 
 /**

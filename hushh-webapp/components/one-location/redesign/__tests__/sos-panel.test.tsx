@@ -113,13 +113,19 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Ankit Kumar Singh and Meena Shah will get a Save My Soul (SMS) alert with your message.",
-    );
-    expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
-      /text message/i,
+      "Your SMS circle will receive an alert",
     );
     expect(
-      screen.getByText("Your live location is included."),
+      screen.queryByText("Send your location to emergency contacts."),
+    ).toBeNull();
+    expect(
+      screen.queryByText("Your live location is included."),
+    ).toBeNull();
+    expect(
+      screen.getByText("Alert Ankit Kumar Singh and Meena Shah with your live location."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Edit emergency contacts" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -252,23 +258,26 @@ describe("SosPanel", () => {
     expect(onTrigger).not.toHaveBeenCalled();
   });
 
-  it("renders the SMS workflow with clear subtitle, named recipient, and no emergency call control", () => {
+  it("renders the SMS workflow with minimal header, Edit action, named recipient below hold button, and no redundant lines", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
       screen.getByRole("heading", { level: 1, name: "SMS" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Send your location to emergency contacts."),
+      screen.getByRole("button", { name: "Edit emergency contacts" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Send your location to emergency contacts."),
+    ).toBeNull();
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Carol will get a Save My Soul (SMS) alert with your message.",
-    );
-    expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
-      /text message/i,
+      "Your SMS circle will receive an alert",
     );
     expect(
-      screen.getByText("Your live location is included."),
+      screen.queryByText("Your live location is included."),
+    ).toBeNull();
+    expect(
+      screen.getByText("Alert Carol with your live location."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("sos-send-custom-message")).toBeNull();
     expect(screen.queryByText(/Call 112/i)).toBeNull();

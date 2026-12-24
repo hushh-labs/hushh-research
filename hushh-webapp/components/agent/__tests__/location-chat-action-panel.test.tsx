@@ -60,6 +60,9 @@ vi.mock("@/lib/one-location/service", () => ({
     addNamedCircleMembers: vi.fn(async () => ({ added: ["ankit"], invited: [], skipped: [], skippedReasons: {} })),
     updateNamedCircle: vi.fn(async () => ({ id: "family", name: "Core Team" })),
     createGeofence: vi.fn(), listGeofences: vi.fn(async () => ({ rules: [] })),
+    getNearbyPresence: vi.fn(async () => ({ presence: null, attendees: [] })),
+    nearbyPlaces: vi.fn(async () => [{ placeId: "place-airport", name: "Pune Airport", text: "Pune Airport", address: "Lohegaon, Pune", distanceMeters: 40 }]),
+    checkInNearby: vi.fn(async () => ({ active: true })),
     captureCurrentPosition: vi.fn(async () => ({ latitude: 1, longitude: 1, capturedAt: new Date().toISOString(), sourcePlatform: "web" })) },
 }));
 vi.mock("@/lib/one-location/chat-sos", () => ({
@@ -1165,15 +1168,13 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   await waitFor(() => expect(OneLocationService.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "token", name: "Pune Weekend", kind: "other" }));
   expect(await screen.findByText(/added Ankit/i)).toBeTruthy();
 
-  // LOC-046: Conversational check-in actually renders in Main Chat (fixes stage !== "check-in" bug)
-  vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
-  vi.mocked(OneLocationService.listRecipients).mockResolvedValueOnce([
-    { userId: "alka", displayName: "Alka", canReceiveLocation: true, keyId: "k1", publicKeyJwk: { kty: "EC" } } as unknown as Awaited<ReturnType<typeof OneLocationService.listRecipients>>[number],
-  ]);
-  render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "check_in", people: ["Alka"], checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
+  // LOC-046: Conversational check-in actually renders in Main Chat as GPS-grounded Check in nearby
+  updateOneLocationControlState("owner", (current) => ({ ...current, paused: false }));
+  vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise", is_paused: false } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "nearby_check_in", checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
   // Wait for the real lazy module before checking its controls on a cold runner.
   await act(async () => { await import("../location-chat-action/location-chat-check-in"); });
-  expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Check in here" })).toBeVisible();
 });
 
 test("conversational list_shares emits empty share status text via onConversationText", async () => {

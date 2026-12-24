@@ -69,7 +69,11 @@ import {
   decryptLocationEnvelope,
   encryptLocationForRecipient,
 } from "@/lib/one-location/encryption";
-import { buildCheckInHrefFromYourMap, checkInReturnHref } from "@/lib/one-location/check-in-navigation";
+import {
+  buildCheckInHrefFromYourMap,
+  checkInReturnHref,
+  parseRequestedCheckInDurationMinutes,
+} from "@/lib/one-location/check-in-navigation";
 import {
   readLocationWorkspaceMemory,
   writeLocationWorkspaceMemory,
@@ -5104,6 +5108,9 @@ export function LocationImmersiveMap({
         <NearbyCheckInSheet
           portalContainer={frameElement}
           open={nearbyCheckInOpen}
+          initialRequestedDurationMinutes={
+            isCheckInSurface ? parseRequestedCheckInDurationMinutes(searchParams) : null
+          }
           presentationReady={isCheckInSurface ? checkInStartupReady && (mapReady || status === "unavailable") && !rendererPreparationPending && !rendererPreparationError : true}
           onStartupReadyChange={setCheckInStartupReady}
           rendererAccess={!rendererReady && !rendererPreparationPending && !rendererPreparationError && mapReady && status !== "unavailable" ? <MapRendererAccess inline onAccept={() => void acceptRenderer()} /> : undefined}

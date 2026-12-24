@@ -164,8 +164,6 @@ import {
   useExpandedShareLanes,
 } from "./share-lanes";
 import {
-  LOCATION_CONNECT_ACTION_PILL_CLASSNAME,
-  LOCATION_CONNECT_ACTION_TARGET_CLASSNAME,
   LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME,
   LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME,
 } from "./location-action-styles";
@@ -2349,7 +2347,7 @@ function NowHub({
       { key: "share-more", label: "Share with more", tone: "primary", run: onStartShare },
       ...(singleGrant && !share.singleGrantIsSms ? [{ key: "duration", label: endsAt === null ? "Set an end time" : "Change end time", tone: "ghost" as const,
         run: () => vm.onEditLiveShareDurationStart(undefined) }] : []),
-    ] }] : [{ key: "share-intro", label: "You're not sharing", detail: "Share your live location with a circle or a contact. You choose for how long.", artworkId: "location-share-pulse",
+    ] }] : [{ key: "share-intro", label: "You're not sharing", artworkId: "location-share-pulse",
       inlineActions: [{ key: "share", label: "Share location", tone: "primary", run: onStartShare }] }] },
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
@@ -5429,79 +5427,135 @@ export function PublicLinkActionRows({
   };
 
   return (
-    <div className="space-y-2.5 px-4 pb-4 pt-1.5">
-      <div className="flex flex-wrap items-center gap-2" data-testid="public-link-actions">
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={onShare}
-          size="compact"
-          className={LOCATION_CONNECT_ACTION_TARGET_CLASSNAME}
-        >
-          <span data-location-type-role="compact-action" className={LOCATION_CONNECT_ACTION_PILL_CLASSNAME}>
-            <Share2 className="h-4 w-4" />
-            Share
-          </span>
-        </MorphyButton>
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={handleCopy}
-          disabled={copyBusy}
-          aria-busy={copyBusy || undefined}
-          size="compact"
-          className={LOCATION_CONNECT_ACTION_TARGET_CLASSNAME}
-        >
-          <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-[116px]")}>
-            {copyBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Copy className="h-4 w-4" />}
-            {copyBusy ? "Copying…" : copyLabel}
-          </span>
-        </MorphyButton>
-      </div>
-      <div className="pt-1">
-        <button data-location-type-role="compact-action"
-          type="button"
-          onClick={onRevoke}
-          disabled={revokeBusy}
-          className="ui-text-button-label min-h-11 w-full text-left text-[color:var(--app-destructive)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"
-        >
-          {revokeBusy ? "Revoking…" : "Revoke link"}
-        </button>
-      </div>
+    <div
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+      data-testid="public-link-actions"
+    >
+      <button
+        type="button"
+        onClick={onShare}
+        data-location-type-role="compact-action"
+        className={LOCATION_TEXT_CTA_CLASSNAME}
+      >
+        <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>Share</span>
+      </button>
+      <button
+        type="button"
+        onClick={handleCopy}
+        disabled={copyBusy}
+        aria-busy={copyBusy || undefined}
+        data-location-type-role="compact-action"
+        className={LOCATION_TEXT_CTA_CLASSNAME}
+      >
+        {copyBusy ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+        ) : (
+          <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+        )}
+        <span>{copyBusy ? "Copying…" : copyLabel}</span>
+      </button>
+      <button
+        type="button"
+        onClick={onRevoke}
+        disabled={revokeBusy}
+        data-location-type-role="compact-action"
+        className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+      >
+        {revokeBusy ? "Revoking…" : "Revoke link"}
+      </button>
     </div>
   );
 }
 
-/** One active-link row: shared grouped row · title · subtitle · Copy. */
-function ActiveLinkRow({
-  tone,
-  title,
+const LOCATION_TEXT_CTA_CLASSNAME =
+  "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-1 text-[14px] font-medium text-[color:var(--app-accent)] transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:opacity-60";
+
+const LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME =
+  "ui-text-button-label inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg px-1 text-[14px] font-medium text-[color:var(--app-destructive)] transition-opacity hover:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60";
+
+function formatPublicLinkDisplay(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  const viewMatch = trimmed.match(/^(https?:\/\/[^?#]+\/view\/)([^/?#]+)/i);
+  if (viewMatch) {
+    const prefix = viewMatch[1]!;
+    const slug = viewMatch[2]!;
+    const dotIndex = slug.indexOf(".");
+    const visibleSlug = dotIndex > 0 ? slug.slice(0, dotIndex) : slug.slice(0, 10);
+    return `${prefix}${visibleSlug}..`;
+  }
+  return trimmed.length > 56 ? `${trimmed.slice(0, 54)}..` : trimmed;
+}
+
+/** One active-link row: shared grouped row · title · subtitle · unified text CTAs. */
+function ActiveInviteLinkCard({
   subtitle,
+  revokeBusy,
+  onShare,
   onCopy,
+  onManage,
+  onRevoke,
 }: {
-  tone: "accent" | "success";
-  title: string;
   subtitle: string;
+  revokeBusy: boolean;
+  onShare: () => void;
   onCopy: () => void;
+  onManage: () => void;
+  onRevoke: () => void;
 }) {
   return (
-    <SettingsRow
-      density="compact"
-      leading={<LinkIdentityMark tone={tone} />}
-      title={title}
-      description={subtitle}
-      trailing={
-        <MorphyButton
-          type="button"
-          variant="plain"
-          onClick={onCopy}
-          size="compact"
-          className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "shrink-0")}
+    <>
+      <SettingsRow
+        density="compact"
+        leading={<LinkIdentityMark tone="success" />}
+        title={<span data-location-type-role="row-title">Invite link</span>}
+        description={<span data-location-type-role="row-description">{subtitle}</span>}
+      />
+      <div className="w-full border-t border-[color:var(--app-separator)]">
+        <div
+          className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+          data-testid="invite-link-card-actions"
         >
-          <span data-location-type-role="compact-action" className={LOCATION_CONNECT_ACTION_PILL_CLASSNAME}>Copy</span>
-        </MorphyButton>
-      }
-    />
+          <button
+            type="button"
+            onClick={onShare}
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCopy}
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Copy</span>
+          </button>
+          <button
+            type="button"
+            onClick={onManage}
+            data-ui-action-size="action"
+            data-location-type-role="compact-action"
+            className={LOCATION_TEXT_CTA_CLASSNAME}
+          >
+            <span>Invite</span>
+          </button>
+          <button
+            type="button"
+            onClick={onRevoke}
+            disabled={revokeBusy}
+            data-location-type-role="compact-action"
+            className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+          >
+            {revokeBusy ? "Revoking…" : "Revoke"}
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -5556,7 +5610,6 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
     vm.publicLinkDurationHours,
     linksNowMs,
   );
-  const inviteAction = <Button type="button" variant="secondary" size="action" onClick={onInvite}>Invite</Button>;
   const liveLinkCount = Math.max(
     hasLiveLink ? 1 : 0,
     vm.activePublicInviteCount ?? 0,
@@ -5621,15 +5674,16 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                 }
               />
               {vm.publicInviteUrl ? (
-                <div className="px-4 pb-2">
+                <div className="px-4 pb-3">
                   <a
                     href={vm.publicInviteUrl}
+                    title={vm.publicInviteUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="one-location-links-live-url"
-                    className="block break-all rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3 py-2 font-mono text-xs text-[color:var(--app-accent)] underline underline-offset-2"
+                    className="block truncate rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] font-medium text-[color:var(--app-accent)] underline-offset-2 hover:underline"
                   >
-                    {vm.publicInviteUrl}
+                    {formatPublicLinkDisplay(vm.publicInviteUrl)}
                   </a>
                 </div>
               ) : null}
@@ -5701,32 +5755,63 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                     ? "Creating link…"
                     : "Create link"}
                 </Button>
-                {inviteAction}
               </div>
             </div>
           </>
         )}
-        {hasLiveLink ? <div className="px-4 py-3">{inviteAction}</div> : null}
       </SettingsGroup>
 
       {/* A Circle invite is a different object on a different table with a
           different ceiling, and it is not subject to the one-at-a-time rule
           above: it admits one named person to a Circle rather than showing the
-          owner to anyone holding a URL. It keeps its row. */}
+          owner to anyone holding a URL. It lives in its own dedicated section
+          so it never mixes with the live public location link card. */}
       {invite ? (
         <SettingsGroup
-          separatorInset
+          title="Invite link"
+          separatorInset={false}
+          density="compact"
           shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
+          contentClassName="divide-y-0"
           testId="one-location-links-invite-link"
         >
-          <ActiveLinkRow
-            tone="success"
-            title="Invite link"
+          <ActiveInviteLinkCard
             subtitle={`${vm.expiresCountdownLabel(invite.expiresAt)} · one person`}
+            revokeBusy={vm.busy === "circleRevoke"}
+            onShare={vm.onShareCircleInvite}
             onCopy={vm.onCopyCircleInvite}
+            onManage={onInvite}
+            onRevoke={() => vm.onRevokeCircleInvite(invite)}
           />
         </SettingsGroup>
-      ) : null}
+      ) : (
+        <SettingsGroup
+          title="Invite link"
+          separatorInset={false}
+          density="compact"
+          shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
+          contentClassName="divide-y-0"
+          testId="one-location-links-invite-section"
+        >
+          <SettingsRow
+            density="compact"
+            leading={<LinkIdentityMark tone="success" />}
+            title={<span data-location-type-role="row-title">Invite to Circle</span>}
+            description={<span data-location-type-role="row-description">Create a personal one-person invite link.</span>}
+            trailing={
+              <button
+                type="button"
+                onClick={onInvite}
+                data-ui-action-size="action"
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                Invite
+              </button>
+            }
+          />
+        </SettingsGroup>
+      )}
     </div>
     </NativeLocationLayer>
   );
@@ -7742,17 +7827,16 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
     return renderNative(
       <div className="space-y-5">
         <TaskFlowHeader
-          eyebrow="Share invite link"
           title="Invite link created"
           description="They approve first."
         />
-        <SectionCard>
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
+        <SectionCard className="p-0 overflow-hidden">
+          <div className="flex items-center gap-3 px-4 py-4">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]">
               <UserRoundPlus className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p data-location-type-role="row-title" className="text-base font-semibold text-foreground">
+              <p data-location-type-role="row-title" className="truncate text-base font-semibold text-foreground">
                 {inviteScopeLabel}
               </p>
               <p className={MUTED_TEXT}>
@@ -7761,47 +7845,47 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
                   : "Invite expires soon"}
               </p>
             </div>
-            <span data-location-type-role="status" className="rounded-full border border-amber-500/30 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+            <span data-location-type-role="status" className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/12 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
               Pending
             </span>
           </div>
+          <div className="w-full border-t border-[color:var(--app-separator)]">
+            <div
+              className="flex flex-wrap items-center gap-x-5 gap-y-1 px-4 py-1"
+              data-testid="circle-invite-actions"
+            >
+              <button
+                type="button"
+                onClick={vm.onShareCircleInvite}
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Share invite</span>
+              </button>
+              <button
+                type="button"
+                onClick={vm.onCopyCircleInvite}
+                data-location-type-role="compact-action"
+                className={LOCATION_TEXT_CTA_CLASSNAME}
+              >
+                <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Copy link</span>
+              </button>
+              {invite ? (
+                <button
+                  type="button"
+                  onClick={() => vm.onRevokeCircleInvite(invite)}
+                  disabled={vm.busy === "circleRevoke"}
+                  data-location-type-role="compact-action"
+                  className={cn(LOCATION_DESTRUCTIVE_TEXT_CTA_CLASSNAME, "sm:ml-auto")}
+                >
+                  {vm.busy === "circleRevoke" ? "Revoking…" : "Revoke invite"}
+                </button>
+              ) : null}
+            </div>
+          </div>
         </SectionCard>
-        <div className="grid grid-cols-2 gap-2.5" data-testid="circle-invite-actions">
-          <MorphyButton
-            type="button"
-            variant="plain"
-            size="compact"
-            className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "w-full min-w-0")}
-            onClick={vm.onShareCircleInvite}
-          >
-            <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-full min-w-0 px-2")}>
-              <Send className="h-4 w-4" />
-              Share invite
-            </span>
-          </MorphyButton>
-          <MorphyButton
-            type="button"
-            variant="plain"
-            size="compact"
-            className={cn(LOCATION_CONNECT_ACTION_TARGET_CLASSNAME, "w-full min-w-0")}
-            onClick={vm.onCopyCircleInvite}
-          >
-            <span data-location-type-role="compact-action" className={cn(LOCATION_CONNECT_ACTION_PILL_CLASSNAME, "w-full min-w-0 px-2")}>
-              Copy link
-            </span>
-          </MorphyButton>
-        </div>
-        {invite ? (
-          <Button
-            variant="link"
-            disableHoverRipple
-            onClick={() => vm.onRevokeCircleInvite(invite)}
-            isLoading={vm.busy === "circleRevoke"}
-            className="h-11 w-full rounded-full text-sm text-red-600 hover:text-red-700 dark:text-red-300"
-          >
-            Revoke invite
-          </Button>
-        ) : null}
       </div>
     );
   }
