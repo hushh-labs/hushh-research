@@ -482,18 +482,18 @@ def select_attention(
         if any(row.active_emergency for row in case.events):
             result.live.append(case)
             continue
-        if case.needs_you:
-            result.needs_you.append(case)
         if _hidden(case, feedback, now):
             result.suppressed.append(case.id)
             continue
+        subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
+        if not case.protected and subagent_pref == "workspace":
+            result.suppressed.append(case.id)
+            continue
+        if case.needs_you:
+            result.needs_you.append(case)
         if _is_favourite(case, prefs):
             result.following.append(case)
-        subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
         if not case.protected:
-            if subagent_pref == "workspace":
-                result.suppressed.append(case.id)
-                continue
             if subagent_pref == "digest":
                 deferred_digest.append(case)
                 continue

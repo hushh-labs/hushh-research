@@ -111,6 +111,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
         "never redirect to another tab",
         "pluggable connectors",
         "# Rich text and A2UI formatting",
+        "Styling core (owner style overrides base):",
         "aligned GFM tables",
         ":::details Summary",
         "```mermaid",
@@ -189,6 +190,8 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
     assert "Open in Gmail" in gmail
     assert "gmail_read_attachment" in gmail
     assert "account picker" in gmail
+    assert "Outbound Craft and Executive Brief Formatting" in gmail
+    assert "Executive Synthesis" in gmail
 
     # Calendar: TZ label + duration, earliest slot across all calendars, overlaps, Meet, copy parity.
     cal = skills["calendar-scheduling"]
@@ -643,6 +646,56 @@ async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
     await asyncio.wait_for(started.wait(), timeout=0.5)
     cancelled = await pod_chat_memory.cancel_pending_catch_up_reviews()
     assert cancelled >= 1
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_device_ends_the_catch_up_review_it_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.pod_subject_work import end_subject_work
+
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def _review(**_kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _review)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+    context = SimpleNamespace(
+        owner="owner-rev",
+        subject_id="tdv_lost",
+        hushh_id="ha1_owner_rev",
+        claims={},
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, SimpleNamespace(unreviewed_count=lambda: 3))
+    await memory.prepare(
+        SimpleNamespace(thread_id="thr-rev", state={}),
+        model="m",
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        end_subject_work("tdv_lost")
+        await asyncio.wait_for(ended.wait(), 1)
+    finally:
+        await pod_chat_memory.cancel_pending_catch_up_reviews()
 
 
 @pytest.mark.asyncio

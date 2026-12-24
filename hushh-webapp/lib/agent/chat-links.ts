@@ -20,13 +20,14 @@ function normalizeHref(href: string | null | undefined): string {
   return (href ?? "").replace(IGNORED_URL_CHARACTERS, "");
 }
 
-function targetsNativeHttpProxy(href: string): boolean {
+/** The path a browser resolves, then the same path decoded. Null when the href is malformed. */
+function resolvedPaths(href: string): string[] | null {
   try {
-    const path = decodeURIComponent(new URL(href, "https://chat.invalid").pathname);
+    const { pathname } = new URL(href, "https://chat.invalid");
     // Normalize dot segments after decoding, including encoded path separators.
-    return new URL(`https://chat.invalid${path}`).pathname.startsWith("/_capacitor_http_interceptor_");
+    return [pathname, new URL(`https://chat.invalid${decodeURIComponent(pathname)}`).pathname];
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -57,8 +58,12 @@ export function classifyChatHref(href: string | null | undefined): ChatHrefKind 
   const url = normalizeHref(href);
   if (!url) return "unsafe";
   if (url.startsWith("#")) return "anchor";
-  if (targetsNativeHttpProxy(url)) return "unsafe";
-  if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) return "internal";
+  const paths = resolvedPaths(url);
+  if (!paths || paths.some((path) => path.startsWith("/_capacitor_http_interceptor_"))) return "unsafe";
+  if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) {
+    // "/.//host" resolves to "//host", which the router would open as another site.
+    return paths.some((path) => path.startsWith("//")) ? "unsafe" : "internal";
+  }
   if (!ANY_SCHEME.test(url)) return "unsafe";
   if (!ALLOWED_SCHEME.test(url)) return "unsafe";
   const scheme = url.slice(0, url.indexOf(":")).toLowerCase();

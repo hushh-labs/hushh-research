@@ -22,6 +22,7 @@ from hushh_mcp.operons.voice.live_resumption import (
     ResumptionAuthorityContext,
 )
 from hushh_mcp.services.pod_memory_service import _resolve_log
+from hushh_mcp.services.pod_session_authority import ROLE_APP, active_session_authority
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ class PodLiveSession:
     consent_token: str = field(repr=False)
     data_door_grants: dict[str, str] = field(default_factory=dict, repr=False)
     local_floci_direct: bool = False
+    #: The signed-in device that opened a direct voice session. Empty through the hub.
+    subject_id: str = ""
     _log: Any = field(default=None, init=False, repr=False, compare=False)
 
     async def require_access(self) -> None:
@@ -53,6 +56,10 @@ class PodLiveSession:
             claims = await _validate_consent(self.consent_token)
             if claims.get("user_id") != self.user_id:
                 raise HTTPException(status_code=403, detail="private voice owner unavailable")
+        if self.subject_id:
+            authority = active_session_authority()
+            if authority is None or not authority.store.is_trusted(self.subject_id, role=ROLE_APP):
+                raise HTTPException(status_code=403, detail="private voice device unavailable")
         if self._log is None:
             object.__setattr__(self, "_log", await asyncio.to_thread(_resolve_log))
         if self._log is None:

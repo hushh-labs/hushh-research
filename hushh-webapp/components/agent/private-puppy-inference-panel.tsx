@@ -163,7 +163,7 @@ function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: 
  * the conversation, not its settings, fills the screen.
  */
 export function PrivatePuppyInferencePanel({
-  className, pickerHost, saved, initialModel, loadOlder, olderFailed, onBusy,
+  className, pickerHost, onReturnToCloud, saved, initialModel, loadOlder, olderFailed, onBusy,
   conversationId = "puppy-private-relay",
   accessory,
   composerDisabled = false,
@@ -176,6 +176,7 @@ export function PrivatePuppyInferencePanel({
   className?: string;
   conversationId?: string;
   pickerHost?: HTMLDivElement | null;
+  onReturnToCloud?: () => void;
   saved?: SavedPuppyTurn;
   initialModel?: PuppyChatModel;
   olderFailed?: boolean;
@@ -254,14 +255,22 @@ export function PrivatePuppyInferencePanel({
     [pathname, searchParams],
   );
 
-  const trustedDevicesLink = (
-    <Link
-      href={trustedDevicesHref}
-      onClick={openTrustedDevices}
-      className="underline underline-offset-2 hover:text-foreground"
-    >
-      Trusted devices
-    </Link>
+  const pairingLinks = (
+    <>
+      {onReturnToCloud && (
+        <button type="button" onClick={onReturnToCloud}
+          className="min-h-11 font-medium text-primary">
+          Back to One
+        </button>
+      )}
+      <Link
+        href={trustedDevicesHref}
+        onClick={openTrustedDevices}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        Trusted devices
+      </Link>
+    </>
   );
 
   const picker = (
@@ -320,7 +329,7 @@ export function PrivatePuppyInferencePanel({
                   checking={connection.checking}
                   checkNote={connection.note}
                   onCheckConnection={() => void connection.check()}
-                  trustedDevicesLink={trustedDevicesLink}
+                  trustedDevicesLink={pairingLinks}
                   trackSetupTiming={active}
                   timingScopeKey={timingScopeKey}
                   className="max-w-md text-sm text-muted-foreground"
@@ -349,7 +358,7 @@ export function PrivatePuppyInferencePanel({
                 checking={connection.checking}
                 checkNote={connection.note}
                 onCheckConnection={() => void connection.check()}
-                trustedDevicesLink={trustedDevicesLink}
+                trustedDevicesLink={pairingLinks}
                 className="max-w-md text-sm text-muted-foreground"
               />
             </div>

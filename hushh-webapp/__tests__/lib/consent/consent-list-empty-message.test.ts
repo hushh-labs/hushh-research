@@ -15,12 +15,12 @@ describe("consentListEmptyMessage", () => {
   it("never says History is empty while a search is filtering it", () => {
     const message = consentListEmptyMessage({ surface: "history", query: " Sam " });
     expect(message).toBe("No history matches “Sam”.");
-    expect(message).not.toMatch(/recorded yet/);
+    expect(message).not.toMatch(/to show/);
   });
 
   it("keeps the nothing-yet sentence only when there is no search", () => {
     expect(consentListEmptyMessage({ surface: "history", query: "" })).toBe(
-      "No consent activity has been recorded yet.",
+      "No history to show.",
     );
     expect(
       consentListEmptyMessage({ surface: "requests", query: "", sentDocumentRequests: true }),
