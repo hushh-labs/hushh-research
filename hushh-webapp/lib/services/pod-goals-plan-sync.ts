@@ -68,6 +68,7 @@ type SaveQueue = {
   acknowledged?: string;
   itemRevisions?: Map<string, number>;
   revision?: string;
+  v1Only?: boolean;
 };
 
 // Only one signed-in owner can dispatch in this browser context.
@@ -310,7 +311,8 @@ function markConflict(state: SaveQueue) {
 
 async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): Promise<boolean> {
   if (!state.current()) return false;
-  const fingerprint = canonicalPlanFingerprint(payload.goals, payload.tasks);
+  let effectivePayload = state.v1Only ? stripV2GoalFields(payload) : payload;
+  let fingerprint = canonicalPlanFingerprint(effectivePayload.goals, effectivePayload.tasks);
   if (!(await ownerContentIsPrivate()) || !state.current()) return false;
 
   // A local receipt cannot prove the plan still exists on the current pod.
@@ -349,17 +351,19 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
       method: "PUT",
       signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, expected_plan_revision: state.revision }),
+      body: JSON.stringify({ ...effectivePayload, expected_plan_revision: state.revision }),
     }, false, undefined, undefined, state.current);
     if (!state.current()) return false;
     // Rolling-deploy guard: older pods use extra="forbid" and reject optional v2 keys with 422.
-    if (response.status === 422 && hasV2GoalFields(payload.goals)) {
-      const v1Payload = stripV2GoalFields(payload);
+    if (response.status === 422 && !state.v1Only && hasV2GoalFields(effectivePayload.goals)) {
+      state.v1Only = true;
+      effectivePayload = stripV2GoalFields(payload);
+      fingerprint = canonicalPlanFingerprint(effectivePayload.goals, effectivePayload.tasks);
       response = await ApiService.ownerPodRequest("goals-plan", {
         method: "PUT",
         signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...v1Payload, expected_plan_revision: state.revision }),
+        body: JSON.stringify({ ...effectivePayload, expected_plan_revision: state.revision }),
       }, false, undefined, undefined, state.current);
       if (!state.current()) return false;
     }
@@ -422,6 +426,7 @@ export async function syncGoalsPlanToPodCustody(input: {
       current: () => queue === next && current(),
       conflicted: previous?.conflicted ?? false,
       revision: previous?.revision,
+      v1Only: previous?.v1Only,
     };
     queue = next;
   }

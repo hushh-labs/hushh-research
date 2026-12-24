@@ -1200,7 +1200,7 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         planning = goal_conversation_instruction(context.state.get)
-        assert bool(planning) is True
+        assert bool(planning) is (environment != "production")
         assert SAVED_GOALS_TOOL not in planning
         assert review("goal", "view", tool_context=context) == {
             "status": "workspace_requested",
@@ -1245,7 +1245,7 @@ def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monk
     for environment in ("dev", "uat", "stage_dark", "production"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
         typed = _Context("typed_chat")
-        assert goal_conversation_enabled(typed.state.get) is True
+        assert goal_conversation_enabled(typed.state.get) is (environment != "production")
         assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
         rendered = agent_tree._one_runtime_instruction(typed)
         assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1

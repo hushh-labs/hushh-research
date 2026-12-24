@@ -329,19 +329,22 @@ it("canonicalizes unset v2 fields so model_dump() readbacks never trigger confli
   expect(putCount.value).toBe(3);
 });
 
-it("retries with v1-only goal fields when an older pod returns 422 on optional v2 keys", async () => {
+it("retries with v1-only goal fields when an older pod returns 422 and stays conflict-free on later syncs", async () => {
   const bodies: Record<string, unknown>[] = [];
+  let stored = { planRevision: "0", goals: [] as Record<string, unknown>[], tasks: [] as unknown[] };
   request.mockImplementation(async (_path, init) => {
-    if (init.method === "GET") return Response.json({ planRevision: "0", goals: [], tasks: [] });
-    const body = JSON.parse(init.body) as { goals: Record<string, unknown>[] };
+    if (init.method === "GET") return Response.json(stored);
+    const body = JSON.parse(init.body) as { goals: Record<string, unknown>[]; tasks: unknown[] };
     bodies.push(body);
     if (body.goals.some((g) => "zone_id" in g || "mode" in g)) {
       return new Response(null, { status: 422 });
     }
-    return Response.json({ updated: true, planRevision: "v1-ok" });
+    const nextRev = `v1-ok-${bodies.length}`;
+    stored = { planRevision: nextRev, goals: body.goals, tasks: body.tasks };
+    return Response.json({ updated: true, planRevision: nextRev });
   });
 
-  const saved = await syncGoalsPlanToPodCustody({
+  const makePayload = (revision: number) => ({
     userId: session.ownerId,
     domainData: {
       _private: {
@@ -354,7 +357,7 @@ it("retries with v1-only goal fields when an older pod returns 422 on optional v
               outcome: "Safe",
               category: null,
               taskIds: [],
-              revision: 1,
+              revision,
               status: "active",
               createdAt: "2026-01-01T00:00:00Z",
               updatedAt: "2026-01-01T00:00:00Z",
@@ -368,9 +371,22 @@ it("retries with v1-only goal fields when an older pod returns 422 on optional v
       },
     },
   });
-  expect(saved).toBe(true);
+
+  expect(await syncGoalsPlanToPodCustody(makePayload(1))).toBe(true);
   expect(bodies).toHaveLength(2);
   const retryGoal = (bodies[1] as { goals: Record<string, unknown>[] }).goals[0]!;
   expect(retryGoal).not.toHaveProperty("zone_id");
   expect(retryGoal).not.toHaveProperty("mode");
+
+  // Second sync re-reads the older pod's v1-only GET response and must match fingerprint without conflicting.
+  expect(await syncGoalsPlanToPodCustody(makePayload(1))).toBe(true);
+  expect(bodies).toHaveLength(2);
+
+  // Follow-up edit PUTs v1-only directly (no 422 loop) and succeeds cleanly.
+  expect(await syncGoalsPlanToPodCustody(makePayload(2))).toBe(true);
+  expect(bodies).toHaveLength(3);
+  const followUpGoal = (bodies[2] as { goals: Record<string, unknown>[] }).goals[0]!;
+  expect(followUpGoal).not.toHaveProperty("zone_id");
+  expect(followUpGoal).not.toHaveProperty("mode");
+  expect(followUpGoal.revision).toBe(2);
 });
