@@ -1214,7 +1214,7 @@ export function ConnectCirclesTab({
             />
             <Input
               type="search"
-              placeholder="Search your circles"
+              placeholder="Circle name"
               value={circleQuery}
               maxLength={160}
               onChange={(event) => setCircleQuery(event.target.value.slice(0, 160))}
