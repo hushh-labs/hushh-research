@@ -116,6 +116,8 @@ export const DURATION_GRID_CLASS =
 /** Fill the phone card; keep a compact, left-aligned two-column group on desktop. */
 export const DURATION_COMPACT_GRID_CLASS =
   "grid w-full grid-cols-2 gap-2 sm:max-w-[280px]";
+/** Two-column duration options for Share Step 2. */
+export const DURATION_STACKED_GRID_CLASS = "grid w-full grid-cols-2 gap-2";
 export const DURATION_CELL_CLASS =
   "flex min-h-11 items-center justify-center whitespace-nowrap rounded-[14px] border px-2 text-center text-[15px] font-semibold leading-5 transition-colors touch-manipulation sm:px-4";
 export const DURATION_COMPACT_CELL_CLASS = "rounded-full px-3";
@@ -148,6 +150,7 @@ export function DurationPresetPicker({
   allowCustom = true,
   centered = false,
   compact = false,
+  stacked = false,
   labelledBy,
   activeClassName,
 }: {
@@ -183,6 +186,8 @@ export function DurationPresetPicker({
    * instead of stretching them across the full card width.
    */
   compact?: boolean;
+  /** Stacks the duration choices vertically instead of a 2x2 grid. */
+  stacked?: boolean;
   labelledBy?: string;
   activeClassName?: string;
 }) {
@@ -225,8 +230,12 @@ export function DurationPresetPicker({
     <div role="group" aria-labelledby={labelledBy} className="space-y-2">
       <div
         className={cn(
-          compact ? DURATION_COMPACT_GRID_CLASS : DURATION_GRID_CLASS,
-          centered && !compact && "sm:justify-center",
+          stacked
+            ? DURATION_STACKED_GRID_CLASS
+            : compact
+              ? DURATION_COMPACT_GRID_CLASS
+              : DURATION_GRID_CLASS,
+          centered && !compact && !stacked && "sm:justify-center",
         )}
       >
         {rungs.map((rung) => {

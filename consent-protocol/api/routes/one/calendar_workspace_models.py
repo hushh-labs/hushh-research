@@ -24,6 +24,7 @@ class CalendarMeetingPage(CalendarInsightsDay):
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
     query: str = Field(default="", max_length=120)
     kind: str = Field(default="all", pattern="^(all|recording|notes)$")
+    days: int = Field(default=1, ge=1, le=14)
 
 
 class CalendarMeetingOutcome(CalendarInsightsDay):
