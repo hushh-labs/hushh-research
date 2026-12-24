@@ -1,10 +1,11 @@
 'use client';
 
-import type { RefObject } from 'react';
-import { DESKTOP_QUERY } from './device';
+import { useSyncExternalStore, type RefObject } from 'react';
+import { DESKTOP_QUERY, type Device } from './device';
 import { CarouselScreen, type Handover } from './features/carousel/CarouselScreen';
 import { IntroScreen } from './features/intro/IntroScreen';
 import { useMediaQuery } from './lib/useMediaQuery';
+import styles from './OnboardingFlow.module.css';
 
 export type { Handover };
 
@@ -19,8 +20,9 @@ export interface AgentOneOnboardingFlowProps {
 }
 
 const hrefOf = (target: number) => (target === 0 ? '#/' : `#/${target}`);
+const subscribeNoop = () => () => {};
 
-/** Renders the complete 5-screen Confident Light onboarding flow. */
+/** Renders the complete 5-screen Confident Light onboarding flow without a Frame-1 SSR jump. */
 export function AgentOneOnboardingFlow({
   step,
   handover,
@@ -29,34 +31,54 @@ export function AgentOneOnboardingFlow({
   onStep,
   onFinish,
 }: AgentOneOnboardingFlowProps) {
-  const device = useMediaQuery(DESKTOP_QUERY) ? 'desktop' : 'phone';
+  const isHydrated = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const isDesktop = useMediaQuery(DESKTOP_QUERY);
+  const showPhone = !isHydrated || !isDesktop;
+  const showDesktop = !isHydrated || isDesktop;
 
-  if (step === 0) {
+  const renderFor = (device: Device) => {
+    if (step === 0) {
+      return (
+        <IntroScreen
+          device={device}
+          startHref={hrefOf(1)}
+          headingRef={isHydrated ? headingRef : undefined}
+          motionEnabled={motionEnabled}
+          onStart={(event) => {
+            event.preventDefault();
+            onStep(1);
+          }}
+        />
+      );
+    }
+
     return (
-      <IntroScreen
+      <CarouselScreen
+        key={`${device} ${step}`}
         device={device}
-        startHref={hrefOf(1)}
-        headingRef={headingRef}
+        step={step}
+        handover={handover}
+        hrefOf={hrefOf}
         motionEnabled={motionEnabled}
-        onStart={(event) => {
-          event.preventDefault();
-          onStep(1);
-        }}
+        onStep={(target, nextHandover) => onStep(target, nextHandover)}
+        onSkip={onFinish}
+        onFinish={onFinish}
       />
     );
-  }
+  };
 
   return (
-    <CarouselScreen
-      key={`${device} ${step}`}
-      device={device}
-      step={step}
-      handover={handover}
-      hrefOf={hrefOf}
-      motionEnabled={motionEnabled}
-      onStep={(target, nextHandover) => onStep(target, nextHandover)}
-      onSkip={onFinish}
-      onFinish={onFinish}
-    />
+    <div className={styles.responsiveRoot}>
+      {showPhone ? (
+        <div key="phone" className={styles.phoneOnly}>
+          {renderFor('phone')}
+        </div>
+      ) : null}
+      {showDesktop ? (
+        <div key="desktop" className={styles.desktopOnly}>
+          {renderFor('desktop')}
+        </div>
+      ) : null}
+    </div>
   );
 }
