@@ -84,6 +84,7 @@ class EmailAgentA2A:
             receipt_memory=task.receipt_memory,
             receipt_cursor=task.receipt_cursor,
             read_offer=task.mail_read_offer,
+            mail_choices=task.mail_choices,
             require_explicit_latest=True,
             memory_markdown=task.memory_markdown,
             pending_email_draft=task.pending_email_draft,

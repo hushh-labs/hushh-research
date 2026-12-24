@@ -34,7 +34,8 @@ _MAIL_READ_ENABLED = (
 )
 
 _DIRECT_MAIL_TOOLS = (
-    " For standalone mailbox questions, searches and briefs, including up to four "
+    " For standalone mailbox questions, searches and briefs, the owner's follow-ups "
+    '("show my follow-ups" means Mail\'s list, not tasks), including up to four '
     "things to find in one message and explicit searches "
     "for receipt or invoice emails, call ask_email_agent alone first with the request verbatim, "
     "including relative dates and account. When memory lacks something an email could say, "

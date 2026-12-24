@@ -235,13 +235,13 @@ async def test_nothing_found_is_said_only_after_one_wider_search():
     assert len(port.log) == 6  # Two searches in each of three mailboxes, one plan, one answer.
     assert len(seen) == 2
 
-    # Near matches that do not answer the question are not offered as an answer.
+    # Near matches are shown as near matches, never as the answer.
     gene, _ = _gene(plan, {"answer": "Here is something else.", "source_refs": []})
     port = _port()
     result = await ask(port, "bookcase email this week", gene, port.reader)
     assert "did not find any matching mail" in result["response"]
     assert "something else" not in result["response"]
-    assert result["offer"] is None
+    assert result["response"].count("#one-mail-read-") == len(result["offer"]["message_ids"]) == 1
 
 
 @pytest.mark.parametrize(

@@ -1591,7 +1591,7 @@ def test_planner_is_manifest_owned_hands_receipts_to_one_and_briefs_every_catego
     assert "mention receipts or invoices" in instruction
     assert "stays search_inbox" in instruction
     assert "looks for one particular email" in instruction
-    assert "-category:promotions -category:social" in instruction
+    assert "Use mail_brief when the person asks about their mail as a whole" in instruction
     assert "presentation_intent" in instruction
     assert "who sent the latest five" in instruction
     assert "When unsure, set answer_question" in instruction
@@ -1605,6 +1605,45 @@ def test_planner_is_manifest_owned_hands_receipts_to_one_and_briefs_every_catego
     assert not any(
         name.startswith("receipt_") for name in MailReadPlan.model_json_schema()["properties"]
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("asked", "since"), [("", "1789776000"), ("after:2026/09/25", "1790294400")]
+)
+async def test_a_brief_with_nothing_saved_reads_the_window_live(asked, since):
+    reader = _analysis_reader()
+
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": "mail_brief", "query": asked}
+        return {"findings": []}
+
+    await _run(reader, gene, receipt_reads=True, message="What needs my attention?")
+    assert reader.calls[0][1]["query"] == f"-category:promotions -category:social after:{since}"
+
+
+@pytest.mark.asyncio
+async def test_followups_that_cannot_be_read_never_turn_into_a_mailbox_search():
+    reader = _analysis_reader()
+    gene = AsyncMock(return_value={"operation": "list_followups"})
+    result = await _run(reader, gene, receipt_reads=True, message="Show my follow-ups")
+    assert "under Follow-ups" in result["response"]
+    assert reader.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["search_inbox", "read_message"])
+async def test_a_search_whose_results_are_all_something_else_says_it_was_not_found(operation):
+    async def gene(**kwargs):
+        if kwargs["gene_id"] == "agent_email_read_planner":
+            return {"operation": operation, "query": "submarine lease"}
+        return {"answer": "None of these is it.", "source_refs": []}
+
+    result = await _run(_brief_reader(), gene, receipt_reads=True, message="Find the lease email")
+    assert result["structured"]["status"] == "ok"
+    assert "I did not find any matching mail. The closest I found:" in result["response"]
+    assert "continue" not in result["response"]
 
 
 # --- Mail brief: counts are code over model findings; no body or address leaves ---

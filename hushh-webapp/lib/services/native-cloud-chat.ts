@@ -57,7 +57,7 @@ export async function admitsNativeCloudChat(
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
   onCapabilities?: (capabilities: {
-    singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
+    singleMemory: boolean; pendingEmailDraft: boolean; mailChoices: boolean; receiptReads: boolean; accountReads: boolean; messageMaxChars: number;
   }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
@@ -79,13 +79,14 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
+    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; mailChoicesVersion?: unknown; nativeReceiptReadVersion?: unknown; nativeAccountReadVersion?: unknown;
     chatMessageMaxChars?: unknown;
   } | null;
   const maxChars = payload?.chatMessageMaxChars;
   onCapabilities?.({
     singleMemory: payload?.singleMemoryVersion === 1,
     pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
+    mailChoices: payload?.mailChoicesVersion === 1,
     receiptReads: payload?.nativeReceiptReadVersion === 1,
     accountReads: payload?.nativeAccountReadVersion === 1,
     // Agents from before this field refuse a message over 8,000 characters.

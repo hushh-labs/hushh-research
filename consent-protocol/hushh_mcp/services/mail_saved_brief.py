@@ -1,0 +1,311 @@
+"""One's mail brief, written by code from the findings the Mail page shows.
+
+It counts as the Mail page does (`splitAttention` in `mail-followup-model.ts`). The page also folds two
+rows that say one thing in different words (`mail-repeats.ts`), which this does not. The owner's dismissals and follow-ups are encrypted on their device, which
+sends them with the turn. They can only hide a row or list a follow-up. They grant no access.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from hushh_mcp.services.email_mail_brief import _display_name, _mail_text
+from hushh_mcp.services.mail_priority import attention_key, owner_acts
+from hushh_mcp.services.mail_source_identity import open_source_id
+from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
+
+# How much of a quote names a request. The device sends the same length.
+QUOTE_KEY = 80
+_FOLLOWUPS = "[Follow-ups](/one/gmail?workspace=followups)"
+_Source = Field(min_length=1, max_length=2100)
+
+Scope = Literal["brief", "needs_you", "followups"]
+
+
+class _Choice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    connection: str = Field(min_length=1, max_length=256)
+
+
+class HiddenItem(_Choice):
+    """A card or update the owner put away. It returns when its email changes."""
+
+    item: str = Field(min_length=1, max_length=64)
+    stamp: str = _Source
+
+
+class FollowedEmail(_Choice):
+    source: str = _Source
+
+
+class TrackedAsk(FollowedEmail):
+    """A request that is or was a follow-up. `settled` ones are done or put away."""
+
+    quote: str = Field(min_length=1, max_length=QUOTE_KEY)
+    settled: bool
+
+
+class OpenFollowup(FollowedEmail):
+    quotes: list[tuple[str, str]] = Field(min_length=1, max_length=2)
+    title: str = Field(min_length=1, max_length=160)
+    person: str = Field(max_length=160)
+    due: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    # The owner has the next move.
+    owed: bool
+    # A file or a draft that only the follow-up holds.
+    holds: bool
+
+
+class OwnerChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    hidden: list[HiddenItem] = Field(max_length=200)
+    followed: list[FollowedEmail] = Field(max_length=200)
+    tracked: list[TrackedAsk] = Field(max_length=200)
+    followups: list[OpenFollowup] = Field(max_length=200)
+
+
+def owner_choices(raw: Any) -> OwnerChoices | None:
+    """The device's choices. None when it sent none, or sent something that is not them."""
+    try:
+        return OwnerChoices.model_validate_json(raw) if raw else None
+    except ValidationError:
+        return None
+
+
+@dataclass(frozen=True)
+class SavedAnswer:
+    text: str
+    # The numbered emails, in the order shown, and the mailbox of each.
+    message_ids: list[str]
+    slots: list[str]
+    complete: bool
+
+
+@dataclass(frozen=True)
+class _Row:
+    box: SavedMailbox
+    source: str
+    title: Any
+    person: Any
+    detail: Any
+    due: date | None
+    reply: bool = False
+
+
+def _source(card: dict[str, Any]) -> str:
+    proof = (card.get("evidence") or [{}])[0]
+    return str((card.get("action") or proof).get("source_id") or "")
+
+
+def _day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
+def _day_label(day: date, today: date) -> str:
+    return f"{day.strftime('%b')} {day.day}" + ("" if day.year == today.year else f", {day.year}")
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
+
+
+def _open_asks(box: SavedMailbox, card: dict[str, Any]) -> set[tuple[str, str, str]]:
+    proofs = [
+        (ask.get("evidence") or [{}])[0]
+        for ask in card.get("obligations") or ()
+        if ask.get("status") == "open"
+    ]
+    return {
+        (box.connection, str(p.get("source_id")), str(p.get("quote"))[:QUOTE_KEY]) for p in proofs
+    }
+
+
+def _followup_asks(item: OpenFollowup) -> set[tuple[str, str, str]]:
+    return {(item.connection, source, quote) for source, quote in item.quotes}
+
+
+def _rows(
+    boxes: dict[str, SavedMailbox], choices: OwnerChoices, today: date, since: date | None
+) -> tuple[list[_Row], list[_Row], list[_Row]]:
+    """What needs the owner, what waits on somebody else, and what is only news."""
+
+    def row(box: SavedMailbox, card: dict[str, Any], detail: str, reply: bool = False) -> _Row:
+        due = _day((card.get("due") or {}).get("date"))
+        person, title = card.get("person"), card.get("title")
+        return _Row(box, _source(card), title, person, card.get(detail), due, reply)
+
+    def followup(item: OpenFollowup) -> _Row:
+        box = boxes[item.connection]
+        return _Row(box, item.source, item.title, item.person, "", _day(item.due), item.owed)
+
+    hidden = {(item.connection, item.item, item.stamp) for item in choices.hidden}
+    followed = {(item.connection, item.source) for item in choices.followed}
+    tracked = {(item.connection, item.source, item.quote) for item in choices.tracked}
+    settled = {
+        (item.connection, item.source, item.quote) for item in choices.tracked if item.settled
+    }
+
+    def shown(kind: str) -> list[tuple[SavedMailbox, dict[str, Any]]]:
+        return [
+            (box, card)
+            for box in boxes.values()
+            for card in box.picture[kind]
+            if (box.connection, str(card.get("id")), _source(card)) not in hidden
+        ]
+
+    cards = [
+        (box, card, asks)
+        for box, card in shown("attention")
+        if (box.connection, _source(card)) not in followed
+        and not ((asks := _open_asks(box, card)) and asks <= settled)
+    ]
+    if len(boxes) > 1:
+        cards.sort(key=lambda found: attention_key(found[1], today))
+    board = [item for item in choices.followups if item.connection in boxes]
+    owed = [item for item in board if item.owed]
+    held = {ask for item in owed if item.holds for ask in _followup_asks(item)}
+    replies = {ask for item in owed for ask in _followup_asks(item)}
+    mine = [
+        (box, card, asks)
+        for box, card, asks in cards
+        if owner_acts(card)
+        and not asks & held
+        and (not asks or not asks <= tracked or asks & replies)
+    ]
+    listed = {ask for _, _, asks in mine for ask in asks}
+    needs = [followup(i) for i in owed if i.holds or not _followup_asks(i) & listed]
+    needs += [row(box, card, "reason", reply=True) for box, card, _ in mine]
+    waiting = [followup(item) for item in board if not item.owed]
+    waiting += [
+        row(box, card, "reason")
+        for box, card, asks in cards
+        if not owner_acts(card) and not (asks and asks <= tracked)
+    ]
+    news = [
+        row(box, card, "line")
+        for box, card in shown("updates")
+        if since is None or (_day(card.get("on")) or today) >= since
+    ]
+    return needs, waiting, news
+
+
+def _notes(
+    boxes: list[SavedMailbox], choices: OwnerChoices | None, now: datetime
+) -> tuple[list[str], bool]:
+    """What the answer could not cover, and whether it covered everything."""
+    notes: list[str] = []
+    read = [box for box in boxes if box.picture]
+    first = [box for box in read if not box.picture["coverage"]["initial_bootstrap_completed"]]
+    if first:
+        notes.append("I'm still going through your mail, so there may be more.")
+    late = [box.picture["last_synced_at"] for box in read if not box.current and box not in first]
+    if late:
+        moment = datetime.fromtimestamp(min(at or 0 for at in late), now.tzinfo)
+        clock = moment.strftime("%I:%M %p").lstrip("0")
+        day = "" if moment.date() == now.date() else f" on {_day_label(moment.date(), now.date())}"
+        notes.append(
+            f"I haven't read mail that came in after {clock}{day} yet."
+            if all(late)
+            else "I haven't read your newest mail yet."
+        )
+    unsure = any(box.picture["coverage"]["unverified"] for box in read)
+    if unsure:
+        notes.append("Some emails are still being checked.")
+    for box in boxes:
+        name = box.address or "One mailbox"
+        if box.needs_reconnect:
+            notes.append(f"{name} is not included. Reconnect it in Connections.")
+        elif not box.picture:
+            notes.append(f"{name} is not included. Open Mail to start checking it.")
+    if choices is None:
+        notes.append("I couldn't check what you already put away, so some of this may be done.")
+    return notes, not (first or late or unsure) and len(read) == len(boxes)
+
+
+def saved_brief(
+    boxes: list[SavedMailbox],
+    *,
+    scope: Scope,
+    choices: OwnerChoices | None,
+    since: date | None,
+    owner_user_id: str,
+    key: bytes,
+    now: datetime,
+) -> SavedAnswer:
+    today = now.date()
+    if scope == "followups" and choices is None:
+        text = f"I couldn't get your follow-ups just now. They are in {_FOLLOWUPS}."
+        return SavedAnswer(text, [], [], False)
+    needs, waiting, news = _rows(
+        {box.connection: box for box in boxes if box.picture},
+        choices or OwnerChoices(hidden=[], followed=[], tracked=[], followups=[]),
+        today,
+        since,
+    )
+    notes, complete = _notes(boxes, choices, now)
+    if needs:
+        lead = f"{_count(len(needs), 'thing needs', 'things need')} you."
+    elif complete:
+        lead = "Nothing in your mail needs you right now."
+    else:
+        lead = "Nothing needs you in the mail checked so far."
+    sections = {
+        "brief": [
+            ("Needs your attention", needs, 10),
+            ("Waiting on others", waiting, 3),
+            ("Recent updates", news, 3),
+        ],
+        "needs_you": [("Needs your attention", needs, 25)],
+        "followups": [("Needs your attention", needs, 25), ("Waiting on others", waiting, 25)],
+    }[scope]
+    parts = [lead]
+    numbers: dict[str, int] = {}
+    slots: list[str] = []
+    for title, rows, most in sections:
+        lines: dict[int, list[str]] = {}
+        drawn = 0
+        for row in rows[:most]:
+            try:
+                found = open_source_id(row.source, key=key, owner_user_id=owner_user_id)
+            except ValueError:
+                continue
+            if found.account != row.box.mailbox_id:
+                continue
+            drawn += 1
+            new = found.message_id not in numbers
+            number = numbers.setdefault(found.message_id, len(numbers) + 1)
+            if new:
+                slots.append(row.box.slot)
+            # One number for each email, so "do the first one" can only mean one email.
+            mark = f"{number}." if new else "   -" if number in lines else "-"
+            lines.setdefault(number, []).append(f"{mark} {_line(row, number, today)}")
+        if drawn:
+            more = len(rows) - drawn
+            listed = [line for group in lines.values() for line in group]
+            if more:
+                listed.append(f"\n{more} more in [Mail](/one/gmail).")
+            parts.append("\n".join([f"**{title}**", *listed]))
+    if notes:
+        parts.append(" ".join(notes))
+    return SavedAnswer("\n\n".join(parts), list(numbers), slots, complete)
+
+
+def _line(row: _Row, number: int, today: date) -> str:
+    title = _mail_text(row.title, 160) or "Open email"
+    text = f"[{title}](#one-mail-read-{number})"
+    if name := _display_name(row.person):
+        text = f"**{name}** · {text}"
+    detail = _mail_text(row.detail, 220) or ""
+    if detail:
+        text += f": {detail}" + ("" if detail[-1] in ".!?" else ".")
+    if row.due:
+        when = "today" if row.due == today else _day_label(row.due, today)
+        text += f" {'Was due' if row.due < today else 'Due'} {when}."
+    return f"{text} [Draft reply](#one-mail-reply-{number})" if row.reply else text

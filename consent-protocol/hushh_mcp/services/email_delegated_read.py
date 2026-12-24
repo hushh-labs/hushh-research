@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import timezone as datetime_timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from hushh_mcp.agents.email.runtime import run_email_gene
 from hushh_mcp.services.email_mail_brief import (
+    ANALYSIS_CATEGORIES,
     AnalysisCategory,
     MailAnalysisFinding,
     MailAnalysisWireAnswer,
@@ -121,6 +122,8 @@ _DEADLINE_NOTHING_READ = (
 class MailReadPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation: Literal[
+        "mail_brief",
+        "list_followups",
         "list_needs_reply",
         "list_recent",
         "search_inbox",
@@ -394,6 +397,8 @@ def _epoch_date_terms(query: str, zone: ZoneInfo) -> str:
 _BRACKETS = re.compile(r"[(){}]")
 _EXCLUDED_GROUP = re.compile(r"(?<!\S)-(?:[A-Za-z_]+:)?[({][^(){}]*[)}]")
 _QUERY_TERM = re.compile(r"(-?)(?:([A-Za-z_]+):)?(\"[^\"]*\"|\S+)")
+#: Reads that look for mail the person described.
+_FINDS = frozenset({"search_inbox", "read_message", "read_thread"})
 _DATE_OPERATORS = frozenset({"after", "before", "newer", "older", "newer_than", "older_than"})
 #: Operators whose value is a word the email itself holds.
 _WORD_OPERATORS = frozenset({"", "from", "to", "cc", "subject", "filename", "list"})
@@ -908,6 +913,93 @@ def _partial_read_result(
     )
 
 
+def _brief_start(plan: MailReadPlan) -> date | None:
+    """The first day a brief was asked for, when the person named one."""
+    found = re.search(r"\bafter:(\d{4})[/-](\d{1,2})[/-](\d{1,2})", plan.query)
+    try:
+        return date(*map(int, found.groups())) if found else None
+    except ValueError:
+        return None
+
+
+async def _saved_answer(
+    gmail: Any,
+    plan: MailReadPlan,
+    *,
+    user_id: str,
+    consent_token: str,
+    conversation_id: str,
+    require_access: RequireAccess,
+    mail_choices: str,
+    account: str,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """The answer from what the Mail page already found, or None to read the mailbox live."""
+    from hushh_mcp.services.mail_saved_brief import Scope, owner_choices, saved_brief
+
+    read_saved = getattr(gmail, "saved_mailboxes", None)
+    scopes: dict[str, Scope] = {
+        "mail_brief": "brief",
+        "list_needs_reply": "needs_you",
+        "list_followups": "followups",
+    }
+    if plan.operation not in scopes or not callable(read_saved):
+        return None
+    since = _brief_start(plan)
+    asked = (
+        datetime(since.year, since.month, since.day, tzinfo=now.tzinfo).timestamp()
+        if since
+        else None
+    )
+    with mail_latency("saved") as span:
+        held = await read_saved(
+            user_id=user_id,
+            consent_token=consent_token,
+            require_access=require_access,
+            address=account,
+            since=asked,
+        )
+        if held is None:
+            span.status = "none"
+            return None
+    boxes, key = held
+    read = [box for box in boxes if box.picture]
+    answer = saved_brief(
+        boxes,
+        scope=scopes[plan.operation],
+        choices=owner_choices(mail_choices),
+        since=since,
+        owner_user_id=user_id,
+        key=key,
+        now=now,
+    )
+    await require_access()
+    main = next((box for box in read if box.slot == "default"), read[0])
+    offer: dict[str, Any] = {
+        "message_ids": answer.message_ids,
+        "account": main.subject,
+        "mailbox": "inbox",
+    }
+    if any(slot != "default" for slot in answer.slots):
+        offer["ordinal_accounts"] = answer.slots
+    else:
+        offer["pod_credential_id"] = main.connection
+    result = _result(
+        conversation_id,
+        answer.text,
+        "ok",
+        sources=[
+            {"source_ref": f"mail:{n}", "label": "Mail", "kind": "message"}
+            for n in range(1, len(answer.message_ids) + 1)
+        ],
+        truncated=not answer.complete,
+        metadata_only=False,
+        coverage={"operation": "saved_brief", "may_be_partial": not answer.complete},
+        offer=offer if answer.message_ids else None,
+    )
+    return {**result, "reading_is_all": plan.reading_is_all}
+
+
 async def run_delegated_mail_read(
     *,
     gmail: Any,
@@ -926,6 +1018,7 @@ async def run_delegated_mail_read(
     # True only for typed chat, where One owns receipt functions.
     receipt_reads: bool = False,
     read_offer: dict[str, Any] | None = None,
+    mail_choices: str = "",
     require_explicit_latest: bool = False,
     voice_metadata_listing: bool = False,
     gene_runner: Callable[..., Awaitable[dict[str, Any]]] = run_email_gene,
@@ -1016,9 +1109,40 @@ async def run_delegated_mail_read(
             if plan.operation == "use_receipt_functions":
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
-            operation: str = plan.operation
             if len(addresses) > 1 and plan.account.casefold() in map(str.casefold, addresses):
                 only_mailbox = {"mailbox": plan.account}
+            now = clock().astimezone(zone)
+            if receipt_reads:
+                saved = await _saved_answer(
+                    gmail,
+                    plan,
+                    user_id=user_id,
+                    consent_token=consent_token,
+                    conversation_id=conversation_id,
+                    require_access=require_access,
+                    mail_choices=mail_choices,
+                    account=only_mailbox.get("mailbox", ""),
+                    now=now,
+                )
+                if saved is not None:
+                    return saved
+            if plan.operation == "list_followups":
+                return _result(
+                    conversation_id,
+                    "I couldn't get your follow-ups just now. They are in Mail, under Follow-ups.",
+                    "ok",
+                )
+            if plan.operation == "mail_brief":
+                since = _brief_start(plan) or now.date() - timedelta(days=7)
+                plan = plan.model_copy(
+                    update={
+                        "operation": "analyze_mail",
+                        "categories": list(ANALYSIS_CATEGORIES),
+                        "limit": 25,
+                        "query": f"-category:promotions -category:social after:{since:%Y/%m/%d}",
+                    }
+                )
+            operation: str = plan.operation
             if operation == "read_offered":
                 if plan.ordinal is None and current_offer is not None:
                     # "Open it" with no number means the one email just found or opened.
@@ -1172,7 +1296,7 @@ async def run_delegated_mail_read(
                             used_needs_reply_fallback = True
                     if (
                         not metadata["untrusted_external_content"]
-                        and operation in {"search_inbox", "read_message", "read_thread"}
+                        and operation in _FINDS
                         and (wider := _broader_query(str(arguments.get("query") or "")))
                         and (wider, "anywhere") != (arguments["query"], arguments["mailbox"])
                     ):
@@ -1424,19 +1548,41 @@ async def run_delegated_mail_read(
             await reader.require_current()
             rows = metadata["untrusted_external_content"]
             known_refs = {item["source_ref"] for item in rows}
-            if broadened and not answer.source_refs:
-                # None of the near matches is what they asked for, so nothing was found.
+            looked_for = not read_ids and operation in _FINDS
+            if not answer.source_refs and (broadened or looked_for):
+                # None of these is what they asked for, so it was not found. The nearest are shown.
+                near_ids = list(reader.offered_message_ids()[:3]) if receipt_reads else []
+                near = [email_line(row, n, zone) for n, row in enumerate(rows[: len(near_ids)], 1)]
+                held = list(_ordinal_accounts(reader)[: len(near_ids)])
                 coverage.update(
                     cited=0, summarized=0, plan_source="offer" if read_ids else "planner"
                 )
-                return _result(
+                text = "I did not find any matching mail."
+                if broadened:
+                    text += " I also tried a broader search."
+                if near:
+                    text = "\n\n".join([f"{text} The closest I found:", *near])
+                missing = _result(
                     conversation_id,
-                    "I did not find any matching mail. I also tried a broader search."
-                    + _mailbox_note(coverage),
+                    text + _mailbox_note(coverage),
                     "ok",
+                    sources=[
+                        {"source_ref": f"mail:{n}", "label": "Mail", "kind": "message"}
+                        for n in range(1, len(near) + 1)
+                    ],
                     metadata_only=metadata["metadata_only"],
                     coverage={**coverage, "returned": 0},
+                    offer={
+                        "message_ids": near_ids,
+                        **({"ordinal_accounts": held} if held else {}),
+                        "account": reader.account,
+                        "mailbox": arguments["mailbox"],
+                        **owner_source,
+                    }
+                    if near
+                    else None,
                 )
+                return {**missing, "reading_is_all": bool(near) and plan.reading_is_all}
             if set(answer.source_refs) - known_refs or (known_refs and not answer.source_refs):
                 raise ValueError("invalid_mail_sources")
             # A gist is a claim about what a message says, so it may exist only

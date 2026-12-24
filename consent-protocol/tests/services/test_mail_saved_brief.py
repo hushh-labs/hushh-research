@@ -1,0 +1,177 @@
+"""Chat's mail brief counts and hides what the Mail page does."""
+
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from hushh_mcp.services import pod_mail_saved_findings as findings
+from hushh_mcp.services.mail_saved_brief import owner_choices, saved_brief
+from hushh_mcp.services.mail_source_identity import seal_source_id
+from hushh_mcp.services.pod_mail_saved_findings import SavedMailbox
+
+KEY, OWNER = b"k" * 32, "owner-1"
+NOW = datetime(2026, 12, 24, 15, tzinfo=timezone.utc)
+NONE = {"hidden": [], "followed": [], "tracked": [], "followups": []}
+
+
+def sid(message, account="box-1"):
+    return seal_source_id(key=KEY, owner_user_id=OWNER, account=account, message_id=message)
+
+
+def card(message, title, *, kind="reply", quote="", account="box-1", due=None):
+    source = sid(message, account)
+    ask = {"status": "open", "kind": kind, "evidence": [{"source_id": source, "quote": quote}]}
+    return {
+        "id": f"card-{message}",
+        "title": title,
+        "person": "Dana Reyes",
+        "reason": "Asked for a date",
+        "kind": kind,
+        "due": {"date": due} if due else None,
+        "evidence": [{"source_id": source, "on": "2026-12-23"}],
+        "action": {"source_id": source},
+        "obligations": [ask] if quote else [],
+    }
+
+
+def box(attention=(), updates=(), *, connection="login-1", mailbox="box-1", **changes):
+    coverage = {
+        "initial_bootstrap_completed": True,
+        "unverified": False,
+        "covered_since": None,
+        "window_days": 7,
+    }
+    picture = {
+        "attention": list(attention),
+        "updates": list(updates),
+        "last_synced_at": int(NOW.timestamp()) - 3600,
+        "coverage": coverage,
+    }
+    values = {"picture": picture, "current": True, **changes}
+    return SavedMailbox(
+        connection, "subject", mailbox, f"{mailbox}@example.test", "default", **values
+    )
+
+
+def followup(message, title, *, owed=True, holds=False, quote="send it"):
+    return {
+        "connection": "login-1",
+        "source": sid(message),
+        "quotes": [[sid(message), quote]],
+        "title": title,
+        "person": "Sam Lee",
+        "due": "",
+        "owed": owed,
+        "holds": holds,
+    }
+
+
+def tracked(message, quote, settled=False):
+    return {"connection": "login-1", "source": sid(message), "quote": quote, "settled": settled}
+
+
+def brief(boxes, choices=NONE, scope="brief", since=None):
+    sent = owner_choices(json.dumps(choices)) if choices is not None else None
+    if choices is not None:
+        assert sent is not None
+    return saved_brief(
+        boxes, scope=scope, choices=sent, since=since, owner_user_id=OWNER, key=KEY, now=NOW
+    )
+
+
+def test_numbers_name_the_emails_shown():
+    answer = brief([box([card("m1", "Pick a date", due="2026-12-24"), card("m2", "Sign it")])])
+    assert answer.text.startswith("2 things need you.")
+    assert "1. **Dana Reyes** · [Pick a date](#one-mail-read-1): Asked for a date. Due today." in (
+        answer.text
+    )
+    assert "[Draft reply](#one-mail-reply-2)" in answer.text
+    assert answer.message_ids == ["m1", "m2"] and answer.complete
+
+
+@pytest.mark.parametrize(
+    "choices",
+    [
+        {"hidden": [{"connection": "login-1", "item": "card-m1", "stamp": sid("m1")}]},
+        {"followed": [{"connection": "login-1", "source": sid("m1")}]},
+        {"tracked": [tracked("m1", "sign it", settled=True)]},
+    ],
+)
+def test_what_the_owner_put_away_stays_away(choices):
+    answer = brief([box([card("m1", "Sign it", quote="sign it")])], {**NONE, **choices})
+    assert answer.text == "Nothing in your mail needs you right now."
+
+
+def test_a_put_away_item_returns_with_a_new_email():
+    old = {"connection": "login-1", "item": "card-m1", "stamp": sid("older")}
+    assert "Sign it" in brief([box([card("m1", "Sign it")])], {**NONE, "hidden": [old]}).text
+
+
+def test_a_tracked_request_is_counted_once():
+    choices = {
+        **NONE,
+        "tracked": [tracked("m1", "sign it")],
+        "followups": [followup("m1", "Sign it", quote="sign it")],
+    }
+    boxes = [box([card("m1", "Sign it", quote="sign it")])]
+    assert brief(boxes, choices).text.startswith("1 thing needs you.")
+    choices["followups"][0]["holds"] = True
+    held = brief(boxes, choices)
+    assert held.text.startswith("1 thing needs you.") and "Sam Lee" in held.text
+
+
+def test_followups_show_who_acts():
+    choices = {**NONE, "followups": [followup("m1", "Reply"), followup("m2", "File", owed=False)]}
+    answer = brief([box()], choices, scope="followups")
+    needs, waiting = answer.text.split("**Waiting on others**")
+    assert "Reply" in needs and "File" in waiting and "Draft reply" not in waiting
+
+
+def test_missing_choices_are_said_and_never_read_as_none():
+    assert "I couldn't get your follow-ups" in brief([box()], None, scope="followups").text
+    assert "put away" in brief([box([card("m1", "Sign it")])], None).text
+
+
+def test_an_unfinished_check_never_says_nothing_needs_you():
+    lost = SavedMailbox("login-2", "s", "box-2", "work@example.test", "w", needs_reconnect=True)
+    late = brief([box(current=False), lost])
+    assert late.text.startswith("Nothing needs you in the mail checked so far.")
+    assert "came in after 2:00 PM" in late.text and "Reconnect it in Connections" in late.text
+    assert not late.complete
+
+
+def test_an_email_of_another_mailbox_or_owner_is_never_offered():
+    answer = brief([box([card("m1", "Sign it", account="someone-else")])])
+    assert answer.message_ids == [] and "#one-mail" not in answer.text
+
+
+def test_mail_cannot_write_links_into_the_answer():
+    answer = brief([box([card("m1", "[Pay](https://bad.test)")])])
+    assert "](https://bad.test)" not in answer.text
+
+
+@pytest.mark.parametrize("raw", ["", "null", "{}", '{"hidden": 1}', "not json"])
+def test_malformed_choices_count_as_not_sent(raw):
+    assert owner_choices(raw) is None
+
+
+async def test_only_the_mailbox_asked_about_is_checked_and_only_if_it_reaches_back(monkeypatch):
+    logins = [SimpleNamespace(account_email=f"box-{n}@example.test") for n in (1, 2)]
+    monkeypatch.setattr(findings.store, "read_login", AsyncMock(return_value=logins))
+    opened = AsyncMock(side_effect=lambda owner, held: box(mailbox=held.account_email[:5]))
+    refreshed = AsyncMock()
+    monkeypatch.setattr(findings, "_open", opened)
+    monkeypatch.setattr(findings, "_refresh", refreshed)
+
+    async def read(**asked):
+        grant = "fixture"
+        return await findings.saved_mailboxes(
+            OWNER, check=AsyncMock(), consent_token=grant, model_factory=object, **asked
+        )
+
+    assert [found.mailbox_id for found in await read(address="BOX-2@example.test")] == ["box-2"]
+    assert opened.await_count == refreshed.await_count == 1
+    assert await read(since=0.0) is None and refreshed.await_count == 1

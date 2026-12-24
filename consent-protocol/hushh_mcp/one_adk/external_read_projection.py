@@ -97,6 +97,7 @@ _EPHEMERAL = frozenset(
         "temp:hussh:gmail_information_request_workflow_id",
         "temp:hussh:gmail_information_request_context",
         "temp:hussh:pending_email_draft",
+        "temp:hussh:mail_choices",
         "temp:hussh:waiting_card",
         "temp:hussh:card_answer",
         "hussh:pending_directive:chat.answer_card",
