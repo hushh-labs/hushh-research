@@ -24,7 +24,7 @@ import binascii
 import logging
 import re
 import time
-from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
+from typing import Annotated, Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import (
@@ -59,6 +59,12 @@ class GmailMessageSelection(BaseModel):
     source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
 
 
+class GmailDraftSelection(GmailMessageSelection):
+    """A draft to open: by the message a list showed, or by its own handle once it was opened."""
+
+    draft: str | None = Field(default=None, pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+
+
 class GmailReplySelection(GmailMessageSelection):
     reply_all: bool = False
     # The owner answers the person waiting after someone handed the conversation over to them.
@@ -74,10 +80,29 @@ class MailSender(BaseModel):
     address: str = Field(min_length=3, max_length=320)
 
 
+class GmailSavedDraft(BaseModel):
+    """The Gmail draft the mail window was opened from. Empty when it has none yet."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    draft: str | None = Field(default=None, pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+    source: str | None = Field(default=None, pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+    # What earlier saves of this window held, when their answers were lost.
+    tried: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] = Field(
+        default_factory=list, max_length=5
+    )
+
+    @model_validator(mode="after")
+    def _both_or_neither(self) -> GmailSavedDraft:
+        if bool(self.draft) != bool(self.source):
+            raise ValueError("a saved draft needs its handle and its source")
+        return self
+
+
 class GmailProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["save_draft", "send_email", "trash"]
+    action: Literal["save_draft", "send_email", "trash", "delete_draft"]
     draft: dict[str, Any]
     reply: GmailReplySelection | None = None
     mailbox: MailSender | None = None
@@ -85,6 +110,7 @@ class GmailProposalRequest(BaseModel):
     # The chat draft this card shows, so a typed confirmation of it cannot send a second copy.
     draft_key: str | None = Field(default=None, pattern=r"^gmod_[A-Za-z0-9_-]{16,64}$")
     message: GmailMessageSelection | None = None
+    saved: GmailSavedDraft | None = None
 
 
 class GmailAttachmentUpload(BaseModel):
@@ -346,6 +372,23 @@ async def run_gmail_proposal(
     owner = str((await require_access())["user_id"])
     service: _GmailProposalPort = mailbox if mailbox is not None else PodGmailMailboxActions(owner)
     try:
+        if payload.action == "delete_draft":
+            if not payload.mailbox or not payload.saved or not payload.saved.draft:
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            if payload.model_fields_set - {"action", "draft", "mailbox", "saved"} or payload.draft:
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+
+            async def require_deletion_access() -> None:
+                await _require_reply_runtime()
+                await require_access()
+
+            await _require_reply_runtime()
+            deletion: dict[str, Any] = await PodGmailMailboxActions(owner).propose_draft_deletion(
+                mailbox=payload.mailbox.model_dump(),
+                saved=payload.saved.model_dump(exclude_none=True),
+                require_access=require_deletion_access,
+            )
+            return deletion
         if payload.mailbox or payload.source_mail_ref:
             if (
                 mailbox is not None
@@ -361,6 +404,27 @@ async def run_gmail_proposal(
                 != (payload.mailbox.account, payload.mailbox.connection)
             ):
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            if payload.saved:
+
+                async def require_draft_access() -> None:
+                    await _require_reply_runtime()
+                    await require_access()
+
+                if not payload.mailbox or payload.draft_key or payload.source_mail_ref:
+                    raise _refused(422, "GMAIL_DELIVERY_INVALID")
+                if payload.saved.draft and payload.reply:
+                    raise _refused(422, "GMAIL_DELIVERY_INVALID")
+                saved_proposal: dict[str, Any] = await PodGmailMailboxActions(
+                    owner
+                ).propose_saved_draft(
+                    action=payload.action,
+                    draft_payload=payload.draft,
+                    mailbox=payload.mailbox.model_dump(),
+                    saved=payload.saved.model_dump(exclude_none=True),
+                    reply=payload.reply,
+                    require_access=require_draft_access,
+                )
+                return saved_proposal
             if not payload.reply:
                 email_proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_email(
                     user_id=owner,
@@ -405,7 +469,7 @@ async def run_gmail_proposal(
             if not isinstance(files, list) or len(files) > MAX_MESSAGE_FILES:
                 raise _refused(422, "GMAIL_ATTACHMENT_INVALID")
             body = payload.draft["body"]
-            if not isinstance(body, str) or not body.strip() or len(body) > 12000:
+            if not isinstance(body, str) or len(body) > 12000:
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
             extras: dict[str, list[str]] = {}
             for field in ("cc", "bcc"):
@@ -470,9 +534,49 @@ async def pod_gmail_proposal_route(
     return await run_gmail_proposal(payload, **door)
 
 
-async def _admit_attachment_owner(
-    x_consent_token: Optional[str], authorization: Optional[str]
-) -> str:
+@router.post("/actions/gmail/mailbox")
+async def pod_gmail_mailbox_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    """Prepare one reversible change to 1 to 50 conversations: the owner's tap in the Inbox.
+
+    Nothing changes in Gmail here. The single-use confirmation applies it.
+    """
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+    from hushh_mcp.services.pod_mail_followups import ConversationChange
+
+    owner = await _admit_acting_owner(x_consent_token, authorization)
+
+    async def require_access() -> None:
+        await _require_reply_runtime()
+        if await _admit_acting_owner(x_consent_token, authorization) != owner:
+            raise _refused(403, "OWNER_MISMATCH")
+
+    raw = await _bounded_body(request, 128 * 1024, "GMAIL_MAILBOX_INVALID")
+    try:
+        change = ConversationChange.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "GMAIL_MAILBOX_INVALID") from None
+    try:
+        prepared: dict[str, Any] = await PodGmailMailboxActions(owner).propose_conversations(
+            change=change, require_access=require_access
+        )
+        return prepared
+    except HTTPException:
+        raise
+    except GmailMetadataError as exc:
+        # Nothing was changed: only reading which conversations these are can fail here.
+        if exc.code in {"connect_required", "reconnect_required", "connection_changed"}:
+            raise _refused(409, "MAIL_" + exc.code.upper()) from None
+        raise _refused(503, "GMAIL_MAILBOX_UNAVAILABLE") from None
+    except Exception as exc:  # noqa: BLE001 - no provider or email content in failures
+        raise _explain(exc) from None
+
+
+async def _admit_acting_owner(x_consent_token: Optional[str], authorization: Optional[str]) -> str:
     from hushh_mcp.services.pod_owner_cloud import (
         personal_sandbox_workspace_runtime,
         pod_owner_user_id,
@@ -497,6 +601,38 @@ async def _bounded_body(request: Request, limit: int, code: str) -> bytes:
     return bytes(raw)
 
 
+@router.post("/actions/gmail/draft")
+async def pod_gmail_draft_route(
+    request: Request,
+    x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    """One Gmail draft for the owner's mail window. Its files stay in this pod's memory."""
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+
+    owner = await _admit_acting_owner(x_consent_token, authorization)
+
+    async def require_access() -> None:
+        await _require_reply_runtime()
+        if await _admit_acting_owner(x_consent_token, authorization) != owner:
+            raise _refused(403, "OWNER_MISMATCH")
+
+    raw = await _bounded_body(request, 8192, "GMAIL_DELIVERY_INVALID")
+    try:
+        selection = GmailDraftSelection.model_validate_json(raw)
+    except ValidationError:
+        raise _refused(422, "GMAIL_DELIVERY_INVALID") from None
+    try:
+        opened: dict[str, Any] = await PodGmailMailboxActions(owner).open_saved_draft(
+            selection=selection, require_access=require_access
+        )
+        return opened
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no provider or email content in failures
+        raise _explain(exc) from None
+
+
 @router.post("/actions/gmail/attachments")
 async def pod_gmail_attachment_route(
     request: Request,
@@ -510,7 +646,7 @@ async def pod_gmail_attachment_route(
         attachment_staging,
     )
 
-    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    owner = await _admit_acting_owner(x_consent_token, authorization)
     # The file travels as base64 inside a JSON body, so the cap is the encoded size plus the frame.
     raw = await _bounded_body(request, MAX_FILE_BYTES * 4 // 3 + 4096, "GMAIL_ATTACHMENT_TOO_LARGE")
     try:
@@ -536,7 +672,7 @@ async def pod_gmail_attachment_discard_route(
     """Let go of files the owner removed or no longer needs. Unknown ids are not an error."""
     from hushh_mcp.services.mail_attachment_staging import attachment_staging
 
-    owner = await _admit_attachment_owner(x_consent_token, authorization)
+    owner = await _admit_acting_owner(x_consent_token, authorization)
     raw = await _bounded_body(request, 4096, "GMAIL_ATTACHMENT_INVALID")
     try:
         payload = GmailAttachmentDiscard.model_validate_json(raw)

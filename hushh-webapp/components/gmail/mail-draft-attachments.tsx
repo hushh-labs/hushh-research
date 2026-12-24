@@ -22,7 +22,7 @@ let counter = 0;
 const nextKey = () => `a${(counter += 1)}`;
 
 /**
- * Files on a reply. Choosing, dropping or picking a file hands it to the owner's own pod, which
+ * Files on an email. Choosing, dropping or picking a file hands it to the owner's own pod, which
  * holds it until the email is sent; this shows each one as a compact row (name, type, size, state)
  * with Preview where the browser can show it, and Remove. A file that cannot be attached says why
  * and is never skipped silently. The files themselves are never kept here after the page closes.
@@ -37,12 +37,13 @@ export function MailDraftAttachments({
   onAdd,
   onRemove,
   onBusyChange,
+  tools,
   children,
 }: {
   attachments: MailAttachment[];
   /** Nothing can change now (saving or sending). */
   disabled?: boolean;
-  /** Files cannot be added here, but those already on the reply can still be removed. */
+  /** Files cannot be added here, but those already on the email can still be removed. */
   addDisabled?: boolean;
   /** Shown beside the paperclip, for example why files cannot be added now. */
   notice?: string;
@@ -51,6 +52,8 @@ export function MailDraftAttachments({
   onAdd: (attachment: MailAttachment) => void;
   onRemove: (id: string) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** Shown before Attach, on the same line. */
+  tools?: ReactNode;
   /** The message area. Files dropped anywhere on it are attached. */
   children?: ReactNode;
 }) {
@@ -213,6 +216,7 @@ export function MailDraftAttachments({
         </p>
       ))}
       <div className={styles.bar}>
+        {tools}
         <button
           type="button"
           className={styles.attach}
@@ -223,7 +227,7 @@ export function MailDraftAttachments({
           <Paperclip size={18} aria-hidden="true" />
           <span>Attach</span>
         </button>
-        <span className={styles.hint}>{notice || (attachments.length || pending.length ? "" : `Up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)} in all`)}</span>
+        <span className={styles.hint}>{notice || (tools || attachments.length || pending.length ? "" : `Up to ${formatBytes(MAX_ATTACHMENT_TOTAL_BYTES)} in all`)}</span>
         <input
           ref={input}
           type="file"

@@ -19,6 +19,7 @@ import {
   visibleUpdates,
   type MailReminder,
 } from "@/lib/mail/mail-reminder-model";
+import { mailboxTasks, needsOwner, splitAttention } from "@/lib/mail/mail-followup-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 const box = { account: "acct", connection: "cred" };
@@ -388,5 +389,74 @@ describe("keeping decisions true to the mail", () => {
     const mine = task({ subject: "reminder", item: "own_1", state: "set", manual: true }, { date: "2026-12-15" });
     const finished = task({ subject: "attention", item: "a", state: "snoozed", stamp: sid("a") }, { status: "deleted" });
     expect(reconcileMailItems({ attention: [], reminders: [] }, [mine, finished], box, NOW)).toEqual([]);
+  });
+});
+
+describe("Follow-ups and the Overview hold the same open requests", () => {
+  const ask = (id: string) => ({ id, kind: "reply", title: id, reason: id, due: null, term: null, status: "open", resolution: null,
+    evidence: [{ sourceId: sid(id), from: "Maya", on: "2026-12-04", direction: "received", quote: `Please ${id}.` }] });
+  const asking = (...ids: string[]) => card(ids[0]!, { obligations: ids.map(ask) as never });
+  const auto = (id: string, over: Partial<TodoItem> = {}, item: object = {}): TodoItem => ({
+    ...task({ subject: "attention", item: id, state: "set" }), id: `auto-${id}`, mailReminder: undefined,
+    mailFollowup: { account: box.account, connection: box.connection, source_kind: "mail_thread", key: id.padEnd(64, "a"), thread: sid(id), source: sid(id),
+      title: id, participant: "Maya", debtor: "maya@example.test", waiting_on: "owner", fulfilment: id, quote: `Please ${id}.`, document: null,
+      promised_wording: null, automatic: true, ...item } as TodoItem["mailFollowup"], ...over,
+  });
+  const mailbox = { ...box, address: "me@example.test" };
+
+  it("takes a card off the Overview once every request on it was finished, dismissed or snoozed in Follow-ups", () => {
+    const shown = (...tasks: TodoItem[]) => visibleAttention([asking("a", "b"), asking("c")], tasks, box, NOW).map((x) => x.id);
+    expect(shown(auto("a"), auto("b"), auto("c"))).toEqual(["a", "c"]);
+    expect(shown(auto("a", { status: "done" }), auto("b"), auto("c", { status: "deleted" }))).toEqual(["a"]);
+    expect(shown(auto("a", { status: "done" }), auto("b", { status: "deleted" }))).toEqual(["c"]);
+    const later = auto("c", {}, { snoozedUntil: new Date(2026, 11, 6, 9).toISOString() });
+    expect(shown(later)).toEqual(["a"]);
+    expect(visibleAttention([asking("c")], [later], box, new Date(2026, 11, 6, 9, 1))).toHaveLength(1);
+    // The same person asking for something new is a new request.
+    expect(visibleAttention([asking("c", "new")], [auto("c", { status: "done" })], box, NOW)).toHaveLength(1);
+  });
+
+  it("takes a request out of Follow-ups while its card is dismissed or snoozed on the Overview", () => {
+    const rows = (...tasks: TodoItem[]) => mailboxTasks(tasks, [mailbox], undefined, NOW).map((x) => x.item.title);
+    const decided = (state: MailReminder["state"], over: Partial<TodoItem> = {}) => task({ subject: "attention", item: "a", state, stamp: sid("a"), source: sid("a") }, over);
+    expect(rows(auto("a"), auto("b"))).toEqual(["a", "b"]);
+    expect(rows(auto("a"), auto("b"), decided("dismissed", { status: "deleted" }))).toEqual(["b"]);
+    expect(rows(auto("a"), decided("snoozed", { personalReminder: { id: "r", dueAt: new Date(2026, 11, 6, 9).toISOString(), state: "pending" } }))).toEqual([]);
+    // Undo, a newer message, a follow-up the owner tracks, and one with an email on its way all stay.
+    expect(rows(auto("a"), decided("set"))).toEqual(["a"]);
+    const dismissed = decided("dismissed", { status: "deleted" });
+    expect(rows(auto("a", {}, { next: { source: sid("newer"), quote: "And?", waiting_on: "owner", title: "newer" } }), dismissed)).toEqual(["newer"]);
+    expect(rows(auto("a", {}, { automatic: undefined }), dismissed)).toEqual(["a"]);
+    expect(rows(auto("a", {}, { scheduleId: `schedule_${"a".repeat(32)}` }), dismissed)).toEqual(["a"]);
+  });
+
+  it("counts only what the owner owes, tracked or not", () => {
+    const count = (cards: AttentionItem[], ...tasks: TodoItem[]) => needsOwner(cards, tasks, mailbox, NOW);
+    const waits = card("w", { kind: "follow_up", obligations: [{ ...ask("w"), kind: "follow_up" }] as never });
+    const cards = [asking("a"), asking("b"), waits];
+    expect(count(cards)).toBe(2);
+    // Tracking what is already on the Overview changes nothing, whoever owes it.
+    expect(count(cards, auto("a"), auto("w", {}, { waiting_on: "participant" }))).toBe(2);
+    expect(count(cards, auto("a", { status: "done" }))).toBe(1);
+    expect(count(cards, auto("a", {}, { manualColumn: "In Progress" }))).toBe(1);
+    // One conversation where both owe something still needs the owner.
+    expect(count([card("m", { kind: "follow_up", obligations: [{ ...ask("w"), kind: "follow_up" }, ask("m")] as never })])).toBe(1);
+    // A conversation the owner tracks by hand is theirs to answer too.
+    expect(count([waits], auto("mine", {}, { automatic: undefined }))).toBe(1);
+  });
+
+  it("lists each request once: as its card, or as the follow-up when only that holds the file or the draft", () => {
+    const split = (cards: AttentionItem[], ...tasks: TodoItem[]) => {
+      const { mine, owed, waiting, moving } = splitAttention(cards, tasks, mailboxTasks(tasks, [mailbox], undefined, NOW));
+      return [mine.map(({ id }) => id), owed.map(({ task }) => task.id), waiting.map(({ id }) => id), moving.map(({ task }) => task.id)];
+    };
+    const waits = card("w", { kind: "follow_up", obligations: [{ ...ask("w"), kind: "follow_up" }] as never });
+    const a = asking("a"), task = auto("a");
+    expect(split([a, waits], task)).toEqual([[a.id], [], [waits.id], []]);
+    expect(split([a], auto("a", {}, { draft: { subject: "Re", body: "Hello", to: "x@example.test" } }))).toEqual([[], [task.id], [], []]);
+    expect(split([a], auto("a", {}, { arrived: { source: sid("file"), filename: "a.pdf" } }))).toEqual([[], [task.id], [], []]);
+    expect(split([waits], auto("w", {}, { waiting_on: "participant" }))).toEqual([[], [], [], [auto("w").id]]);
+    // A send that is approved is on its way.
+    expect(split([], auto("a", {}, { scheduleId: `schedule_${"a".repeat(32)}` }))).toEqual([[], [], [], [task.id]]);
   });
 });

@@ -9,6 +9,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import os
 import re
 from dataclasses import dataclass
 
@@ -86,3 +87,49 @@ def open_source_id(token: str, *, key: bytes, owner_user_id: str) -> SourceRef:
     ):
         raise invalid
     return SourceRef(account=value["account"], message_id=value["message_id"])
+
+
+_CURSOR_PURPOSE = b"one-mail-inbox-cursor-v1"
+_CURSOR_PREFIX = "mc1."
+_THREAD_PURPOSE = b"one-mail-inbox-thread-v1"
+
+
+def thread_ref(*, key: bytes, owner_user_id: str, account: str, thread_id: str) -> str:
+    """A stable name for one conversation in one mailbox. It never reveals Gmail's own ID."""
+    identity = json.dumps([owner_user_id, account, thread_id]).encode("utf-8")
+    return hmac.new(_derive(_THREAD_PURPOSE, key), identity, hashlib.sha256).hexdigest()[:32]
+
+
+def _cursor_aad(owner_user_id: str, account: str, folder: str, query: str) -> bytes:
+    return (
+        _CURSOR_PURPOSE + b":" + json.dumps([owner_user_id, account, folder, query]).encode("utf-8")
+    )
+
+
+def seal_page_cursor(
+    *, key: bytes, owner_user_id: str, account: str, folder: str, query: str, page_token: str
+) -> str:
+    """Gmail's next-page marker, usable only for this owner, mailbox, folder and query."""
+    nonce = os.urandom(12)
+    sealed = AESGCM(_derive(_CURSOR_PURPOSE, key)).encrypt(
+        nonce, page_token.encode("utf-8"), _cursor_aad(owner_user_id, account, folder, query)
+    )
+    return _CURSOR_PREFIX + base64.urlsafe_b64encode(nonce + sealed).decode("ascii").rstrip("=")
+
+
+def open_page_cursor(
+    cursor: str, *, key: bytes, owner_user_id: str, account: str, folder: str, query: str
+) -> str:
+    """The marker, or ``ValueError`` when it belongs to another list or was altered."""
+    body = cursor.removeprefix(_CURSOR_PREFIX)
+    try:
+        if body == cursor:
+            raise ValueError("prefix")
+        packed = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
+        return (
+            AESGCM(_derive(_CURSOR_PURPOSE, key))
+            .decrypt(packed[:12], packed[12:], _cursor_aad(owner_user_id, account, folder, query))
+            .decode("utf-8")
+        )
+    except (ValueError, binascii.Error, InvalidTag):
+        raise ValueError("invalid_mail_cursor") from None

@@ -37,6 +37,8 @@ export type BriefEvidence = {
   senderAddress?: string;
   /** The day the message was sent, `YYYY-MM-DD`. */
   on: string;
+  /** The moment it was sent. Absent on a finding saved before agents sent it. */
+  at?: string;
   direction: "sent" | "received";
   /** Words copied from that message; the server checked they are really in it. */
   quote: string;
@@ -135,10 +137,14 @@ export type AttentionItem = {
 };
 
 export type UpdateKind = "approval" | "confirmation" | "change" | "received";
+const TOPICS = ["order", "delivery", "payment"];
+/** What a shop's or carrier's own email is about. Left out for any other update. */
+export type UpdateTopic = "order" | "delivery" | "payment";
 
 export type UpdateItem = {
   id: string;
   kind: UpdateKind;
+  topic?: UpdateTopic;
   title: string;
   line: string;
   priority?: BriefPriority;
@@ -219,6 +225,11 @@ export type MailBrief = {
    * says so; only once the attempts are used does it say that something could not be verified.
    */
   verification?: { threads: number; recovering: boolean };
+  /**
+   * Mail One has listed and not read yet. `nextAt` is when it will next be read without being asked,
+   * and `failed` says the last read did not finish. Absent from a source that reads everything.
+   */
+  pending?: { count: number; nextAt: string | null; failed: boolean };
 };
 
 export type CompletedItem = {
@@ -264,6 +275,7 @@ function parseEvidence(value: unknown): BriefEvidence {
     sourceId, from, on, direction: row.direction, quote,
     ...(senderAddress && senderAddress.length <= 254 && { senderAddress }),
     ...(role && { role }),
+    ...(typeof row.at === "string" && !Number.isNaN(Date.parse(row.at)) && { at: row.at }),
   };
 }
 
@@ -461,6 +473,7 @@ function parseUpdate(value: unknown): UpdateItem {
     on,
     action: parsedAction,
     evidence: parseEvidenceList(item.evidence),
+    ...(TOPICS.includes(String(item.topic)) ? { topic: item.topic as UpdateTopic } : {}),
     ...priorityOf(item),
     ...signalsOf(item),
     ...repeatOf(item),
@@ -639,7 +652,15 @@ export function parseMailBrief(body: unknown): MailBrief {
     ),
     ...closedRemindersOf(root),
     ...verificationOf(root),
+    ...pendingOf(root),
   };
+}
+
+function pendingOf(root: Record<string, unknown>): Pick<MailBrief, "pending"> {
+  const row = record(root.pending);
+  if (!row || typeof row.count !== "number" || !Number.isInteger(row.count) || row.count < 0) return {};
+  const nextAt = typeof row.next_at === "string" && !Number.isNaN(Date.parse(row.next_at)) ? row.next_at : null;
+  return { pending: { count: row.count, nextAt, failed: row.failed === true } };
 }
 
 function closedRemindersOf(root: Record<string, unknown>): Pick<MailBrief, "closedReminders"> {

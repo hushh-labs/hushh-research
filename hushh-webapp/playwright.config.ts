@@ -136,6 +136,8 @@ export default defineConfig({
       // covers was reported in the iOS app, which paints with this engine.
       testMatch: [
         /lost-vault-delete\.layout\.spec\.ts/,
+        // The email frame is measured from outside, and iOS reads mail in WebKit.
+        /mail-thread\.layout\.spec\.ts/,
         // Puppy shares One composer geometry and touch machine controls.
         /puppy-chat-controls\.layout\.spec\.ts/,
         /one-location-duration-dialog\.layout\.spec\.ts/,

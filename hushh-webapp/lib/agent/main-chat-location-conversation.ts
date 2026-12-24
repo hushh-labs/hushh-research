@@ -1,10 +1,13 @@
 import type { MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
+import { isBareAffirmativeReviewReply, isBareNegativeReviewReply } from "./mcp-review-typed-reply";
 import type { MainLocationChoice, MainLocationPlan, MainLocationTarget } from "./main-chat-location";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 
-export type LocationEnableAction = "enable_location" | "enable_device_location";
+/** False when the message is not an answer to this card. */
 export type LocationConversationReplyOutcome =
   | boolean
+  /** The message was a yes, but this card is only approved by a tap on the button named here. */
+  | { tap: string }
   | {
       handled: true;
       /**
@@ -15,13 +18,16 @@ export type LocationConversationReplyOutcome =
        */
       immediateReplyText: string;
     };
-export type LocationConversationReply = (
-  text: string,
-  displayedQuestion?: string,
-) => LocationConversationReplyOutcome;
+/** `answer` is what One read in the owner's words for the card in `waiting`; then `text` is unused. */
+export type LocationConversationReply = {
+  (text: string, displayedQuestion?: string, answer?: "confirm" | "cancel"): LocationConversationReplyOutcome;
+  /** The review that can be answered in the owner's own words now. One reads it, not this file. */
+  waiting?: LocationWaitingReview | null;
+};
+export type LocationWaitingReview = { actionId: "location.send_request" | "location.add_emergency_contact"; names: string[] };
 
 export function resolveLocationConversationReplyOutcome(
-  outcome: LocationConversationReplyOutcome,
+  outcome: Exclude<LocationConversationReplyOutcome, { tap: string }>,
 ): {
   handled: boolean;
   immediateReplyText: string | null;
@@ -49,14 +55,17 @@ export function dispatchLocationComposerReply(params: {
 }):
   | { status: "refused" }
   | { status: "unhandled" }
+  | { status: "tap"; button: string }
   | { status: "handled"; assistantText: string; immediate: boolean } {
   const { proposalId, submittedText, displayedQuestion, handle, pendingLockRef } = params;
   if (pendingLockRef.current === proposalId) {
     return { status: "refused" };
   }
-  const resolved = resolveLocationConversationReplyOutcome(
-    handle(submittedText, displayedQuestion),
-  );
+  const outcome = handle(submittedText, displayedQuestion);
+  if (typeof outcome === "object" && "tap" in outcome) {
+    return { status: "tap", button: outcome.tap };
+  }
+  const resolved = resolveLocationConversationReplyOutcome(outcome);
   if (!resolved.handled) {
     return { status: "unhandled" };
   }
@@ -112,24 +121,10 @@ export function formatLocationClockTime(iso: string | null | undefined, nowMs = 
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 
-// This only authorizes the corresponding model proposal from the same fresh
-// composer turn. It cannot route a turn or grant authority to share a position.
-export function typedLocationEnableAuthority(text: string): LocationEnableAction | undefined {
-  const command = normalize(text).replace(/^please /, "").replace(/(?: please)?[.!]*$/, "");
-  if (/^(?:turn on|enable|switch on|activate) (?:my |the )?location(?: sharing)?$/.test(command)) return "enable_location";
-  if (/^(?:enable|allow|grant|request|check|turn on) (?:my |the )?(?:device )?location (?:permission|permissions|access)$/.test(command) ||
-      /^(?:enable|turn on) (?:my |the )?device location$/.test(command)) return "enable_device_location";
-  return undefined;
-}
-
-export function locationReviewDecision(text: string) {
-  const reply = normalize(text).replace(/[.!?]+$/, "");
-  if ([
-    "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
-    "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
-    "sure", "ok", "okay", "do it", "go for it", "let's do it",
-  ].includes(reply)) return "confirm";
-  if (isNaturalCancelReply(text)) return "cancel";
+/** "Share it" is only a yes to a card that shares. */
+export function locationReviewDecision(text: string, sharing = false) {
+  if (isBareAffirmativeReviewReply(text) || sharing && /^(?:yes,? )?share(?: it)?$/.test(normalize(text).replace(/[.!]+$/, ""))) return "confirm";
+  if (isBareNegativeReviewReply(text) || isNaturalCancelReply(text)) return "cancel";
   return null;
 }
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.location_chat_proposal import (
     STATE_LOCATION_CHAT_CONVERSATION,
     LocationChatIntent,
@@ -12,7 +13,11 @@ from hushh_mcp.one_adk.location_chat_proposal import (
 
 
 def _conv_ctx() -> SimpleNamespace:
-    return SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+    """The owner's own typed message, before One has read anything else."""
+    return SimpleNamespace(
+        invocation_id="turn-1",
+        state={STATE_LOCATION_CHAT_CONVERSATION: True, STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
 
 
 def test_invite_to_one_proposal_accepts_multiple_named_invitees() -> None:
@@ -76,7 +81,13 @@ def test_reversible_metadata_actions_mark_auto_execute_in_conversational_chat() 
             kwargs["people"] = ["Neelesh"]
         res = propose_location_action(**kwargs)  # type: ignore[arg-type]
         assert res["status"] == "proposal_ready"
-        assert res.get("autoExecute") is True
+        # Putting someone in a circle shows them more, so only a tap does it.
+        assert res.get("autoExecute") is (True if op in {"rename", "remove"} else None)
+
+    empty = propose_location_action(
+        action="manage_circles", circle_member_op="create", circles=["QA"], tool_context=ctx
+    )
+    assert empty.get("autoExecute") is True
 
 
 def test_high_trust_actions_never_auto_execute() -> None:

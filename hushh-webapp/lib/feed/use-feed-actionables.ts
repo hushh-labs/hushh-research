@@ -77,6 +77,7 @@ import {
   CONSENT_STATE_CHANGED_EVENT,
   dispatchConsentStateChanged,
 } from "@/lib/consent/consent-events";
+import { OwnerFacingConsentError } from "@/lib/consent/consent-owner-copy";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { feedDeviceOnlySosClearStorageKey } from "@/lib/feed/feed-clear-watermark";
 import { FeedService } from "@/lib/services/feed-service";
@@ -174,11 +175,13 @@ export type FeedIcon = ComponentType<{ className?: string }>;
 /** `success` is a decision's green positive answer (Allow beside a red Deny). */
 export type FeedActionTone = "primary" | "ghost" | "danger" | "success";
 
+export type FeedActionOutcome = "settled" | "navigated" | "cancelled" | void;
+
 export interface FeedActionButton {
   key: string;
   label: string;
   tone: FeedActionTone;
-  run: () => Promise<void> | void;
+  run: () => Promise<FeedActionOutcome> | FeedActionOutcome;
   disabled?: boolean;
   /** Irreversible action — the row requires a second confirming tap. */
   confirm?: boolean;
@@ -1007,11 +1010,11 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
   );
 
   const declineDocumentRequest = useCallback(
-    async (entryId: string, decision: OwnerDocumentDecision) => {
+    async (entryId: string, decision: OwnerDocumentDecision): Promise<FeedActionOutcome> => {
       // The token as of the tap, not the render, so a renewal in between is
       // not mistaken for a different session.
       const token = getVaultOwnerToken();
-      if (!token) return;
+      if (!token) return "cancelled";
       try {
         await DriveSharingService.decide(
           token,
@@ -1021,12 +1024,12 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
           documentSessionGuard(token),
         );
       } catch (cause) {
-        toast.error(documentDecisionErrorCopy(decisionErrorCode(cause)));
         // The request may have moved on; show what the server has now.
         await refreshDocumentRequests();
-        return;
+        throw new OwnerFacingConsentError(documentDecisionErrorCopy(decisionErrorCode(cause)));
       }
       settleDocumentRequest(entryId);
+      return "settled";
     },
     [
       documentSessionGuard,
@@ -1045,18 +1048,17 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
    * control that did not show what it was granting.
    */
   const declineAnswerRequest = useCallback(
-    async (requestId: string) => {
+    async (requestId: string): Promise<FeedActionOutcome> => {
       try {
         const token = await AuthService.getIdToken();
-        if (!token) throw new Error("Sign in to decline this question.");
+        if (!token) throw new OwnerFacingConsentError("Sign in to decline this question.");
         await AnswerRequestService.decline(token, requestId);
       } catch (cause) {
-        toast.error(
+        throw new OwnerFacingConsentError(
           cause instanceof Error
             ? cause.message
             : "That could not be declined.",
         );
-        return;
       }
       // The row leaves "Needs you" on the next read: a declined request is
       // terminal, so it moves to history rather than being hidden locally.
@@ -1064,6 +1066,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
         userId: ownerId,
         requestId: `answer_request:${requestId}`,
       });
+      return "settled";
     },
     [ownerId],
   );
@@ -1649,27 +1652,29 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
               run: async () => {
                 const current = currentCheckout(userId, `drive-payment:${payment.requestId}`, "pay",
                   `Pay ${formatDocumentRequestPrice(payment.amountCents)}`);
-                if (!current()) return;
+                if (!current()) return "navigated";
                 try {
                   const idToken = await user?.getIdToken();
-                  if (!current()) return;
+                  if (!current()) return "navigated";
                   if (!idToken) throw new Error("Sign in to continue");
                   const checkoutUrl = await DriveRequestPaymentService.checkout(
                     idToken,
                     payment.requestId,
                   );
-                  if (!current()) return;
-                  if (typeof checkoutUrl === "string") window.location.assign(checkoutUrl);
-                  else {
-                    markConsentSettled(`drive-payment:${payment.requestId}`);
-                    CacheSyncService.onConsentMutated(userId);
-                    notifyFeedActionResolved();
-                    await Promise.all([refreshDocumentRequests(), sentProgressRefresh({ force: true })]);
+                  if (!current()) return "navigated";
+                  if (typeof checkoutUrl === "string") {
+                    window.location.assign(checkoutUrl);
+                    return "navigated";
                   }
+                  markConsentSettled(`drive-payment:${payment.requestId}`);
+                  CacheSyncService.onConsentMutated(userId);
+                  notifyFeedActionResolved();
+                  await Promise.all([refreshDocumentRequests(), sentProgressRefresh({ force: true })]);
+                  return "settled";
                 } catch (cause) {
-                  if (!current()) return;
-                  toast.error(drivePaymentErrorMessage(cause));
+                  if (!current()) return "navigated";
                   void refreshDocumentRequests();
+                  throw new OwnerFacingConsentError(drivePaymentErrorMessage(cause));
                 }
               },
             },
@@ -1821,20 +1826,21 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                     // only to press Pay again is a step with no decision in it.
                     run: async () => {
                       const current = currentCheckout(userId, `consent:${requestId}`, "pay-answer", payLabel!);
-                      if (!current()) return;
+                      if (!current()) return "navigated";
                       try {
                         const token = await AuthService.getIdToken();
-                        if (!current()) return;
-                        if (!token) throw new Error("Sign in to continue");
+                        if (!current()) return "navigated";
+                        if (!token) throw new OwnerFacingConsentError("Sign in to continue");
                         const checkoutUrl = await AnswerRequestService.checkout(token, requestId);
-                        if (!current()) return;
+                        if (!current()) return "navigated";
                         window.location.assign(checkoutUrl);
+                        return "navigated";
                       } catch {
-                        if (!current()) return;
+                        if (!current()) return "navigated";
                         // Paying is its own rollout gate: the request and its
                         // price stand even when checkout cannot open, and
                         // nothing has been charged.
-                        toast.error("Checkout couldn't open. You weren't charged.");
+                        throw new OwnerFacingConsentError("Checkout couldn't open. You weren't charged.");
                       }
                     },
                   },
@@ -2183,13 +2189,13 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                       confirm: true,
                       run: async () => {
                         const idToken = await user?.getIdToken();
-                        if (!idToken || getAuthSessionGeneration() !== authGeneration) return;
+                        if (!idToken || getAuthSessionGeneration() !== authGeneration) return "cancelled";
                         await ConnectionsService.report({
                           idToken,
                           requestId: request.id,
                           reason: "inappropriate",
                         });
-                        if (getAuthSessionGeneration() !== authGeneration) return;
+                        if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
                         markConsentSettled(`connection:${request.id}`);
                         toast.success(
                           "Reported. This person can't send you another request.",
@@ -2197,6 +2203,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                         CacheSyncService.onConnectionCapabilityMutated(userId);
                         notifyFeedActionResolved();
                         await connectionsRefresh({ force: true });
+                        return "settled";
                       },
                     },
                   ]
@@ -2209,16 +2216,17 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                 confirm: true,
                 run: async () => {
                   const idToken = await user?.getIdToken();
-                  if (!idToken || getAuthSessionGeneration() !== authGeneration) return;
+                  if (!idToken || getAuthSessionGeneration() !== authGeneration) return "cancelled";
                   await ConnectionsService.reject({
                     idToken,
                     requestId: request.id,
                   });
-                  if (getAuthSessionGeneration() !== authGeneration) return;
+                  if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
                   markConsentSettled(`connection:${request.id}`);
                   CacheSyncService.onConnectionCapabilityMutated(userId);
                   notifyFeedActionResolved();
                   await connectionsRefresh({ force: true });
+                  return "settled";
                 },
               },
               {
@@ -2228,7 +2236,7 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                 disabled: !userId,
                 run: async () => {
                   const idToken = await user?.getIdToken();
-                  if (!idToken || getAuthSessionGeneration() !== authGeneration) return;
+                  if (!idToken || getAuthSessionGeneration() !== authGeneration) return "cancelled";
                   try {
                     await ConnectionsService.accept({
                       idToken,
@@ -2236,20 +2244,21 @@ export function useFeedActionables({ enabled = true, allPending = false, taskSou
                     });
                   } catch (error) {
                     if (error instanceof ConnectionsServiceRequestError && error.status === 410) {
-                      if (getAuthSessionGeneration() !== authGeneration) return;
+                      if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
                       markConsentSettled(`connection:${request.id}`);
                       toast.info("That account is no longer active.");
                       notifyFeedActionResolved();
                       await connectionsRefresh({ force: true });
-                      return;
+                      return "settled";
                     }
                     throw error;
                   }
-                  if (getAuthSessionGeneration() !== authGeneration) return;
+                  if (getAuthSessionGeneration() !== authGeneration) return "cancelled";
                   markConsentSettled(`connection:${request.id}`);
                   CacheSyncService.onConnectionGraphMutated(userId);
                   notifyFeedActionResolved();
                   await connectionsRefresh({ force: true });
+                  return "settled";
                 },
               },
             ],

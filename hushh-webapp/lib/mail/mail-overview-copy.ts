@@ -89,9 +89,14 @@ export function mailReplyFailureCopy(error: MailOverviewError): MailFailureCopy 
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Mail that just arrived can look slightly ahead of a device whose clock is behind. */
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+
 /**
- * A received time for a row: the clock time today, a short date this year,
- * and the year after that. Local to the device; the source instant is unchanged.
+ * A received time for a row: the clock time when it is under 24 hours old, then a
+ * short date, with the year once it is a different one. A later date, such as a wrong
+ * sender clock, shows as a date. Local to the device; the source instant is unchanged.
  */
 export function formatMailTime(
   iso: string | null,
@@ -101,8 +106,8 @@ export function formatMailTime(
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  const sameDay = date.toDateString() === now.toDateString();
-  if (sameDay) {
+  const age = now.getTime() - date.getTime();
+  if (age >= -CLOCK_SKEW_MS && age < DAY_MS) {
     return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
   }
   if (date.getFullYear() === now.getFullYear()) {
@@ -134,6 +139,9 @@ export function formatUpdatedTime(fetchedAtMs: number, locale?: string): string 
   return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(new Date(fetchedAtMs));
 }
 
+export const NO_AI_CREDIT =
+  "Your AI key has no credit left. Add credit with your AI provider, then try again.";
+
 /** Reading the brief. A failed or slow check is never worded as "nothing needs you". */
 export function mailBriefFailureCopy(
   error: MailOverviewError,
@@ -147,6 +155,8 @@ export function mailBriefFailureCopy(
           : "One couldn't check your mail just now. Try again.",
         action: "retry",
       };
+    case "no_credit":
+      return { message: NO_AI_CREDIT, action: "retry" };
     case "brief_busy":
       return {
         message: "One is already checking your mail. Try again in a moment.",

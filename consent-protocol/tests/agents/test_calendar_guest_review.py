@@ -151,6 +151,21 @@ async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     assert len(chat.invited()) == 3
 
 
+async def test_only_an_event_with_no_guests_is_added_without_a_question(chat):
+    def runs():
+        return chat.state[CARD]["payload"].get("autoExecute", False)
+
+    alone = await chat.say("block 5 PM for planning")
+    assert runs() and chat.state[CARD]["payload"]["sendUpdates"] is False
+    # Nothing has been added yet when One replies, so it may not say so.
+    assert "Do not say it is done" in alone["message"]
+    await chat.say("meet Ari at 5", attendee_names=["Ari"])
+    assert not runs()
+    chat.state["hussh:voice_context"] = {"voice_settings": {"require_tap_confirmation": True}}
+    await chat.say("block 6 PM for planning", hour=18)
+    assert not runs()
+
+
 async def test_an_address_without_a_name_is_not_guessed_onto_waiting_guests(chat):
     await chat.say("meet Drew and Ros", attendee_names=["Drew", "Ros"])
     result = await chat.say("it is sam@example.net", attendees=["sam@example.net"])

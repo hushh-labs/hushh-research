@@ -1,5 +1,6 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
+import type { AlwaysAllowCategory } from "@/lib/agent/approval-policy";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
@@ -84,6 +85,8 @@ export type AgentMessage = {
   locationChatProposal?: MainLocationProposal;
   locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
+  /** What the Location card is still asking, when this message says something else about it. */
+  locationQuestion?: string;
   locationTextScope?: LocationConversationScope;
   locationReplyFor?: string;
   locationComposerProposal?: boolean;
@@ -137,6 +140,8 @@ export type AgentMessage = {
   actionReceipt?: "completed";
   /** What kind of action it was; see `lib/agent/action-lifecycle.ts`. */
   actionArea?: string;
+  /** Sent without asking because of this "Always allow" choice. Shown with a way to turn it off. */
+  autoAllowed?: AlwaysAllowCategory;
   streamEvents?: AgentVisibleStreamEvent[];
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
@@ -459,6 +464,11 @@ export type AgentWalletWidget =
 export type AgentTurnSource = "typed";
 export type AgentRunTurnOptions = {
   source: AgentTurnSource;
+  /**
+   * When the owner sent this. Only set for text from the message box, so a suggestion, a
+   * quoted message or a turn the app started can never answer a card.
+   */
+  typedAtMs?: number;
   directLocationComposer?: boolean;
   locationShareSubmission?: symbol;
   calendarMeeting?: MeetingSelection;

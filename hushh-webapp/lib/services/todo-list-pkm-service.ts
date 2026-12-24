@@ -609,6 +609,52 @@ function mailTask(item: MailFollowup) {
     title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
 }
 
+type MailItemDecision = {
+  meta: MailReminder;
+  title: string;
+  /** `YYYY-MM-DD` the item is about. */
+  date?: string | null;
+  time?: string | null;
+  notes?: string | null;
+  remindAt?: string | null;
+  status: "pending" | "deleted";
+};
+
+/** One checked decision: the Task it belongs to, and that Task as it will be saved. */
+function mailItemDecision(input: MailItemDecision, now: string) {
+  const meta = mailReminderSchema.parse(input.meta);
+  const title = text(input.title, 240);
+  if (!title) throw new Error("Give the reminder a title.");
+  const remindAt = input.remindAt ?? null;
+  if (remindAt !== null && (!isReminderInstant(remindAt) || Date.parse(remindAt) <= Date.now()))
+    throw new Error("Choose a future reminder time.");
+  const id = mailItemTaskId(meta);
+  return {
+    id,
+    task(existing: TodoItem | undefined): TodoItem {
+      const built = buildTodo({
+        id, title, type: meta.manual ? "manual" : "automatic", source: "gmail",
+        sourceId: `mail_item:${meta.subject}:${meta.item}`.slice(0, 240),
+        date: input.date ?? null, time: input.time ?? null, notes: input.notes ?? null,
+      }, now);
+      // A new time replaces the reminder. Without one the earlier reminder is carried on as it is,
+      // so a dismissal reaches the shared write below, which cancels it; leaving it out would let
+      // the merge with the saved record keep it pending.
+      const reminder = remindAt && input.status === "pending"
+        ? { id: crypto.randomUUID(), dueAt: remindAt, state: "pending" as const }
+        : existing?.personalReminder;
+      return {
+        ...built,
+        createdAt: existing?.createdAt ?? now,
+        status: input.status,
+        deletedAt: input.status === "deleted" ? now : null,
+        mailReminder: meta,
+        ...(reminder ? { personalReminder: reminder } : {}),
+      };
+    },
+  };
+}
+
 export const TodoListPkmService = {
   promoteMail(persistence: TodoWriteParams, box: Pick<MailFollowup, "account" | "connection">,
     findings: MailFollowup[], isCurrent: () => boolean, verifyAuthority: () => Promise<void>,
@@ -643,6 +689,22 @@ export const TodoListPkmService = {
           mailFollowup: { ...row.mailFollowup!, manualColumn: column, snoozedUntil: undefined,
             ...(row.status === "done" && { received: undefined, watching: false }) },
         });
+      }, undefined, isCurrent);
+  },
+
+  /**
+   * Undo of the owner's last change to a follow-up: the row goes back as it was. One change is one revision,
+   * so a row that anything else has touched since is left alone.
+   */
+  restoreMail(persistence: TodoWriteParams, before: TodoItem, isCurrent: () => boolean) {
+    return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:restore:${crypto.randomUUID()}`,
+      current => {
+        const row = current.tasks.find(value => value.id === before.id);
+        if (!row?.mailFollowup || row.mailFollowup.key !== before.mailFollowup?.key || row.revision !== (before.revision ?? 0) + 1)
+          throw new Error("This follow-up changed since, so it was left as it is.");
+        // Named even when absent, so a reminder the change added is taken away again.
+        return current.tasks.map(candidate => candidate !== row ? candidate
+          : { ...before, personalReminder: before.personalReminder, updatedAt: new Date().toISOString() });
       }, undefined, isCurrent);
   },
 
@@ -728,7 +790,8 @@ export const TodoListPkmService = {
     | { confirmArrived: true }
     | { due: { due: string; source: string } }
     | { sent: NonNullable<MailFollowup["sent"]>; keepOpen?: boolean }
-    | { draft: NonNullable<MailFollowup["draft"]> }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
+    /** Undefined removes the draft. */
+    | { draft: MailFollowup["draft"] }, isCurrent?: () => boolean, verifyAuthority?: () => Promise<void>) {
     const expected = task.mailFollowup;
     if (!expected) throw new Error("Missing mail obligation.");
     const now = new Date().toISOString();
@@ -851,52 +914,23 @@ export const TodoListPkmService = {
    * decision keeps a private tombstone so a dismissal stays dismissed. Nothing here touches the
    * email it is about.
    */
-  decideMailItem(
-    persistence: TodoWriteParams,
-    input: {
-      meta: MailReminder;
-      title: string;
-      /** `YYYY-MM-DD` the item is about. */
-      date?: string | null;
-      time?: string | null;
-      notes?: string | null;
-      remindAt?: string | null;
-      status: "pending" | "deleted";
-    },
-    isCurrent?: () => boolean,
-  ) {
-    const meta = mailReminderSchema.parse(input.meta);
-    const title = text(input.title, 240);
-    if (!title) throw new Error("Give the reminder a title.");
-    const remindAt = input.remindAt ?? null;
-    if (remindAt !== null && (!isReminderInstant(remindAt) || Date.parse(remindAt) <= Date.now()))
-      throw new Error("Choose a future reminder time.");
-    const id = mailItemTaskId(meta);
+  decideMailItem(persistence: TodoWriteParams, input: MailItemDecision, isCurrent?: () => boolean) {
+    return TodoListPkmService.decideMailItems(persistence, [input], isCurrent);
+  },
+
+  /** The same for several items in one save, so they are all recorded or none is. */
+  decideMailItems(persistence: TodoWriteParams, inputs: readonly MailItemDecision[], isCurrent?: () => boolean) {
     const now = new Date().toISOString();
-    return write(persistence, "one_todo_list_owner_confirmed_add", `one_todo_list:mail_item:${id}:${input.status}:${now}`,
-      current => {
-        const existing = current.tasks.find(item => item.id === id);
-        const built = buildTodo({
-          id, title, type: meta.manual ? "manual" : "automatic", source: "gmail",
-          sourceId: `mail_item:${meta.subject}:${meta.item}`.slice(0, 240),
-          date: input.date ?? null, time: input.time ?? null, notes: input.notes ?? null,
-        }, now);
-        // A new time replaces the reminder. Without one the earlier reminder is carried on as it is,
-        // so a dismissal reaches the shared write below, which cancels it; leaving it out would let
-        // the merge with the saved record keep it pending.
-        const reminder = remindAt && input.status === "pending"
-          ? { id: crypto.randomUUID(), dueAt: remindAt, state: "pending" as const }
-          : existing?.personalReminder;
-        const task: TodoItem = {
-          ...built,
-          createdAt: existing?.createdAt ?? now,
-          status: input.status,
-          deletedAt: input.status === "deleted" ? now : null,
-          mailReminder: meta,
-          ...(reminder ? { personalReminder: reminder } : {}),
-        };
-        return existing ? current.tasks.map(item => item.id === id ? task : item) : [task, ...current.tasks];
-      }, undefined, isCurrent);
+    const decisions = inputs.map(input => mailItemDecision(input, now));
+    const [first] = decisions;
+    if (!first) throw new Error("Choose something to save.");
+    return write(persistence, "one_todo_list_owner_confirmed_add",
+      `one_todo_list:mail_item:${first.id}:${inputs[0]!.status}:${now}${decisions.length > 1 ? `:${decisions.length}` : ""}`,
+      current => decisions.reduce((tasks, decision) => {
+        const existing = tasks.find(item => item.id === decision.id);
+        const task = decision.task(existing);
+        return existing ? tasks.map(item => item.id === decision.id ? task : item) : [task, ...tasks];
+      }, current.tasks), undefined, isCurrent);
   },
 
   saveSourceChoices(params: TodoWriteParams & { selectedCapabilities: TaskCapability[] }) {
