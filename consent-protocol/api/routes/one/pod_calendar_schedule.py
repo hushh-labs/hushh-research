@@ -373,7 +373,8 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
         if matched_item is not None and matched_shaped is not None:
             item = matched_item
             shaped = matched_shaped
-            organizer = item.get("organizer") if isinstance(item.get("organizer"), dict) else {}
+            raw_organizer = item.get("organizer")
+            organizer: dict[str, Any] = raw_organizer if isinstance(raw_organizer, dict) else {}
             description = item.get("description")
             location = item.get("location")
             return {
