@@ -22,6 +22,7 @@ from api.consent_listener import (
 from api.middleware import require_vault_owner_token
 from api.middlewares.rate_limit import limiter
 from hushh_mcp.services.circle_chat_service import MAX_SEQUENCE, CircleChatError, CircleChatService
+from hushh_mcp.services.message_safety import MessageSafetyAction, ReportDeliveryError
 from hushh_mcp.services.one_location_circle_service import (
     OneLocationCircleError,
     OneLocationCircleService,
@@ -385,6 +386,21 @@ def chat_send(
     owner: dict = Depends(require_vault_owner_token),
 ):
     return _call(response, "send", owner, circle, payload.model_dump(mode="json"))
+
+
+@router.post("/{circle}/chat/safety")
+@limiter.limit("10/minute")
+def circle_message_safety(
+    request: Request,
+    response: Response,
+    circle: UUID,
+    payload: MessageSafetyAction,
+    owner: dict = Depends(require_vault_owner_token),
+):
+    try:
+        return _call(response, "message_safety", owner, circle, payload)
+    except ReportDeliveryError as exc:
+        raise HTTPException(504 if exc.uncertain else 503, detail=str(exc)) from None
 
 
 @router.post("/{circle}/chat/messages/resolve")

@@ -1,5 +1,7 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { vi, test, expect, beforeEach } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MessageSafetyService } from "@/lib/services/message-safety-service";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { vi, test, expect, beforeEach, onTestFinished } from "vitest";
 import { CircleChatMessage, type OpenChatMessage } from "../circle-chat-message";
 import { ChatSharedFile } from "../circle-chat-media";
 import { CircleMembershipEventPill } from "../circle-chat-system-event";
@@ -17,11 +19,30 @@ const message: OpenChatMessage = {
 };
 beforeEach(() => { api.react.mockReset(); api.image.mockReset(); api.copy.mockReset().mockResolvedValue(true); api.copied.mockReset(); api.copyFailed.mockReset(); window.localStorage.clear(); });
 
+test.each(["report", "block"] as const)("submits a received Circle message %s with the current vault session", async action => {
+  publishValidatedAuthSessionOwner(session.userId);
+  const submit = vi.spyOn(MessageSafetyService, "submit").mockResolvedValue(undefined);
+  onTestFinished(() => { submit.mockRestore(); publishValidatedAuthSessionOwner(null); });
+  const props = { message, session, messagesLane: action === "report", visible: true, layoutBlocked: false,
+    scrollRoot: { current: null }, onMediaError: vi.fn(), onViewerChange: vi.fn(), onAction: vi.fn() };
+  render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  fireEvent.click(screen.getByRole("menuitem", { name: action === "report" ? "Report message" : "Block user" }));
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: action === "report" ? "Submit report" : "Block" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith({
+    kind: "circle", threadId: session.circleId, messageId: message.id, action, token: session.vaultOwnerToken,
+    ...(action === "report" ? { reason: "spam" } : {}),
+  }));
+});
+
 test("Circle message info shows live aggregate receipts and retires on session or visibility changes", async () => {
   const props = { message: { ...message, senderUserId: "alice", receipt: { recipientCount: 3, readCount: 1 } }, session,
     messagesLane: true, visible: true, layoutBlocked: false, scrollRoot: { current: null }, onMediaError: () => {}, onViewerChange: () => {}, onAction: vi.fn() };
   const view = render(<CircleChatMessage {...props} />);
   fireEvent.contextMenu(screen.getByText("Hello"));
+  expect(screen.queryByRole("menuitem", { name: "Report message" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Block user" })).toBeNull();
   fireEvent.click(screen.getByRole("menuitem", { name: "Message info" }));
   expect(screen.getByRole("dialog", { name: "Message info" })).toHaveTextContent("1 of 3");
   expect(props.onAction).not.toHaveBeenCalled();
