@@ -1,5 +1,6 @@
 """Full owner history search, source identity and stable ranked cursors."""
 
+import json
 import uuid
 
 import pytest
@@ -206,3 +207,58 @@ def test_verified_person_filter_matches_counterpart_before_pagination_without_re
     with feed_db.begin() as conn:
         conn.execute(text("UPDATE connections SET status='revoked'"))
     assert reader.search_activity(OWNER, person_ref="person-one")["items"] == []
+
+
+def test_search_ignores_internal_event_type_words_and_midword_substrings_while_matching_sos(
+    feed_db,
+):
+    share_grant = str(uuid.uuid4())
+    sos_grant = str(uuid.uuid4())
+    with feed_db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO feed_events(user_id,source_domain,event_type,actor_label,source_row_id,metadata,created_at)
+            VALUES
+              (:owner,'location','location_share_created','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T10:00:00Z'),
+              (:owner,'location','location_share_expired','Neelesh Meena',:share,'{}'::jsonb,'2026-12-18T12:00:00Z'),
+              (:owner,'location','location_share_created','Ankit Kumar Singh',:sos,CAST(:sos_created_meta AS jsonb),'2026-11-20T10:00:00Z'),
+              (:owner,'location','location_share_expired','Ankit Kumar Singh',:sos,CAST(:sos_expired_meta AS jsonb),'2026-11-20T12:00:00Z'),
+              (:owner,'consent','consent_granted','Consent Partner',:consent,'{}'::jsonb,'2026-12-23T12:00:00Z')"""),
+            {
+                "owner": OWNER,
+                "share": share_grant,
+                "sos": sos_grant,
+                "sos_created_meta": json.dumps(
+                    {
+                        "share_kind": "sos",
+                        "feed_audience": "recipient",
+                        "feed_sms_confirmed": True,
+                    }
+                ),
+                "sos_expired_meta": json.dumps(
+                    {
+                        "share_kind": "sos",
+                        "feed_audience": "recipient",
+                    }
+                ),
+                "consent": str(uuid.uuid4()),
+            },
+        )
+    reader = session(feed_db)
+    # Typing "crea" must not match hidden internal "location_share_created" milestones.
+    assert reader.search_activity(OWNER, query="crea")["items"] == []
+    # Mid-word substrings ("at" inside "location", "ea" inside "created") must not match.
+    assert reader.search_activity(OWNER, query="at")["items"] == []
+    assert reader.search_activity(OWNER, query="ea")["items"] == []
+    # Punctuation-only person filter must not return all activity.
+    assert reader.search_activity(OWNER, person="---")["items"] == []
+    # Visible SOS, consent ("Sharing started"), and location labels remain searchable by word prefix.
+    sos_hits = reader.search_activity(OWNER, query="emergency")["items"]
+    assert len(sos_hits) == 1
+    assert sos_hits[0]["actor_label"] == "Ankit Kumar Singh"
+    sharing_hits = reader.search_activity(OWNER, query="Sharing")["items"]
+    assert "consent_granted" in {item["event_type"] for item in sharing_hits}
+    started_hits = reader.search_activity(OWNER, query="Sharing started")["items"]
+    assert len(started_hits) == 1
+    assert started_hits[0]["event_type"] == "consent_granted"
+    expired_hits = reader.search_activity(OWNER, query="expired")["items"]
+    assert len(expired_hits) == 2
