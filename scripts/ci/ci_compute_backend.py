@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -73,6 +74,7 @@ class Policy:
     lane_image: str
     queued_jobs_threshold: int
     oldest_queued_seconds_threshold: int
+    running_plus_planned_threshold: int
     runner_label_prefix: str
     max_runs_inspected: int
     max_ongoing_builds: int
@@ -104,6 +106,7 @@ class Policy:
             lane_image=raw["lane_image"],
             queued_jobs_threshold=int(auto["queued_jobs_threshold"]),
             oldest_queued_seconds_threshold=int(auto["oldest_queued_seconds_threshold"]),
+            running_plus_planned_threshold=int(auto["running_plus_planned_threshold"]),
             runner_label_prefix=auto["runner_label_prefix"],
             max_runs_inspected=int(auto["max_runs_inspected"]),
             max_ongoing_builds=int(raw["quota"]["max_ongoing_builds"]),
@@ -287,6 +290,7 @@ def lane_tags(lane: Lane, payload: Mapping[str, Any], key: str) -> list[str]:
 class QueueStats:
     queued_jobs: int
     oldest_queued_seconds: float
+    in_progress_jobs: int = 0
 
 
 @dataclass(frozen=True)
@@ -340,9 +344,15 @@ def decide_backend(
             "cloudbuild",
             f"auto: {queue.queued_jobs} queued Linux jobs >= {policy.queued_jobs_threshold}",
         )
-    if queue.oldest_queued_seconds > policy.oldest_queued_seconds_threshold:
+    if queue.oldest_queued_seconds >= policy.oldest_queued_seconds_threshold:
         return Decision(
             "cloudbuild", f"auto: oldest queued job waited {int(queue.oldest_queued_seconds)}s"
+        )
+    projected = queue.in_progress_jobs + queue.queued_jobs + lanes_needed
+    if projected > policy.running_plus_planned_threshold:
+        return Decision(
+            "cloudbuild",
+            f"auto: projected Linux jobs {projected} > {policy.running_plus_planned_threshold}",
         )
     return Decision(
         "github",
@@ -670,7 +680,7 @@ def github_get(path: str, token: str) -> Any:
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=8) as response:
         return json.loads(response.read())
 
 
@@ -679,29 +689,43 @@ def _parse_time(value: str) -> dt.datetime:
 
 
 def queue_stats(jobs: Iterable[Mapping[str, Any]], prefix: str, now: dt.datetime) -> QueueStats:
-    queued = [
-        job
-        for job in jobs
-        if job.get("status") == "queued"
-        and any(str(label).startswith(prefix) for label in job.get("labels", []))
-    ]
-    oldest = max(
-        ((now - _parse_time(job["created_at"])).total_seconds() for job in queued), default=0.0
-    )
-    return QueueStats(len(queued), oldest)
+    queued = running = 0
+    oldest = 0.0
+    for job in jobs:
+        if job["status"] not in ("queued", "in_progress"):
+            continue
+        if not any(label.startswith(prefix) for label in job["labels"]):
+            continue
+        if job["status"] == "in_progress":
+            running += 1
+        else:
+            queued += 1
+            oldest = max(oldest, (now - _parse_time(job["created_at"])).total_seconds())
+    return QueueStats(queued, oldest, running)
 
 
 def read_queue(repository: str, token: str, policy: Policy) -> QueueStats:
-    runs: list[Mapping[str, Any]] = []
-    for status in ("queued", "in_progress"):
-        runs += github_get(
-            f"repos/{repository}/actions/runs?status={status}&per_page=50", token
-        ).get("workflow_runs", [])
-    jobs: list[Mapping[str, Any]] = []
-    for run in runs[: policy.max_runs_inspected]:
-        jobs += github_get(
-            f"repos/{repository}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", token
-        ).get("jobs", [])
+    """Bound requests and preserve API order. Any failed read aborts the sample."""
+    root = f"repos/{repository}/actions/runs"
+
+    def fetch(path: str, key: str) -> list[Mapping[str, Any]]:
+        records = github_get(root + path, token)[key]
+        if not isinstance(records, list):
+            raise ValueError(f"invalid GitHub {key} response")
+        return records
+
+    def active_runs(status: str) -> list[Mapping[str, Any]]:
+        return fetch(f"?status={status}&per_page=50", "workflow_runs")
+
+    def latest_jobs(run_id: int) -> list[Mapping[str, Any]]:
+        return fetch(f"/{run_id}/jobs?filter=latest&per_page=100", "jobs")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        runs = pool.map(active_runs, ("queued", "in_progress"))
+        # A run can transition between the two reads. Count it only once.
+        ids = dict.fromkeys(run["id"] for page in runs for run in page)
+        pages = pool.map(latest_jobs, list(ids)[: policy.max_runs_inspected])
+        jobs = [job for page in pages for job in page]
     return queue_stats(jobs, policy.runner_label_prefix, dt.datetime.now(dt.timezone.utc))
 
 
@@ -920,25 +944,37 @@ def is_fork(env: Mapping[str, str]) -> bool:
 def cmd_plan(_: argparse.Namespace) -> int:
     """GitHub step: decide github | cloudbuild | shadow. Never fails the job."""
     env = os.environ
-    decision = Decision("github", "planner error")
+    queue = None
     try:
         policy = load_policy()
         workflow = tested_workflow()
         facts = facts_from_github(env, workflow)
         lanes = select_lanes(workflow, policy, facts.needs, facts.event)
-        mode = env.get("CI_COMPUTE_BACKEND", "github")
+        mode = env.get("CI_COMPUTE_BACKEND", "github").strip().lower()
         auth_ok = env.get("CI_COMPUTE_AUTH_OUTCOME") == "success"
         ongoing = None
-        if auth_ok and mode in ("cloudbuild", "auto", "shadow"):
+        fork = is_fork(env)
+        exact_source = bool(env.get("CI_COMPUTE_EXACT_SOURCE"))
+        if (
+            auth_ok
+            and mode in ("cloudbuild", "auto", "shadow")
+            and facts.event in OFFLOAD_EVENTS
+            and lanes
+            and not fork
+            and not exact_source
+        ):
             ongoing = CloudBuildApi(policy.project, policy.region, gcloud_token(False)).ongoing()
-        queue = None
-        if mode == "auto":
+        if (
+            mode == "auto"
+            and ongoing is not None
+            and ongoing + len(lanes) <= policy.max_ongoing_builds
+        ):
             queue = read_queue(env["GITHUB_REPOSITORY"], env.get("GH_TOKEN", ""), policy)
         decision = decide_backend(
             mode,
             event=facts.event,
-            fork=is_fork(env),
-            exact_source=bool(env.get("CI_COMPUTE_EXACT_SOURCE")),
+            fork=fork,
+            exact_source=exact_source,
             lanes_needed=len(lanes),
             auth_ok=auth_ok,
             ongoing_builds=ongoing,
@@ -952,7 +988,14 @@ def cmd_plan(_: argparse.Namespace) -> int:
         "GITHUB_STEP_SUMMARY",
         f"### Linux lane compute\n\n**{decision.backend}**: {decision.reason}\n",
     )
-    print(f"compute={decision.backend} ({decision.reason})")
+    if queue is not None:
+        print(
+            f"in_progress={queue.in_progress_jobs} queued={queue.queued_jobs} "
+            f"planned={len(lanes)} oldest={int(queue.oldest_queued_seconds)}s "
+            f"-> compute={decision.backend}"
+        )
+    else:
+        print(f"compute={decision.backend} ({decision.reason})")
     return 0
 
 
