@@ -1268,3 +1268,255 @@ async def test_consent_approve_non_bundle_emits_zero_pii_push_and_uuid_defers(mo
         metadata={"bundle_id": "11111111-2222-4333-8444-555555555555"},
     )
     assert pushed == []
+
+
+@pytest.mark.asyncio
+async def test_stage_dark_short_circuits_background_workers_before_leasing_shared_db(monkeypatch):
+    from hushh_mcp.services import circle_chat_notifications as circle_mod
+    from hushh_mcp.services import direct_message_notifications as dm_mod
+    from hushh_mcp.services import feed_attention_push as feed_mod
+    from hushh_mcp.services import omnichannel_notification_engine as engine_mod
+    from hushh_mcp.services import system_push_delivery as sys_mod
+
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.setenv("ONE_FEED_ATTENTION_PUSH_ENABLED", "true")
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+
+    assert engine_mod.background_push_disabled() is True
+    assert feed_mod.feed_attention_enabled() is False
+
+    # None of the dispatchers or workers may touch get_db() on stage_dark.
+    boom_db = MagicMock(side_effect=AssertionError("dark-stage must not lease shared DB rows"))
+    monkeypatch.setattr(sys_mod, "get_db", boom_db)
+    monkeypatch.setattr(circle_mod, "get_db", boom_db)
+    monkeypatch.setattr(dm_mod, "get_db", boom_db)
+
+    assert sys_mod.dispatch_system_pushes() == 0
+    assert circle_mod.dispatch_circle_chat_pushes() == 0
+    assert dm_mod.dispatch_direct_message_pushes() == 0
+    await sys_mod.run_system_push_worker()
+    await circle_mod.run_circle_chat_push_worker()
+    await dm_mod.run_direct_message_push_worker()
+    assert boom_db.call_count == 0
+
+
+def test_direct_fcm_paths_enforce_messages_and_requests_and_stage_dark(monkeypatch):
+    from contextlib import contextmanager
+
+    from api import consent_listener
+    from hushh_mcp.services import chat_push_delivery as chat_mod
+    from hushh_mcp.services import one_location_agent_service as loc_mod
+
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.delenv("HUSHH_DARK_STAGE_REVISION", raising=False)
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "live")
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "hushh_mcp.services.system_push_delivery.durable_push_receipt",
+        lambda *_a, **_kw: None,
+    )
+
+    fcm_calls: list[str] = []
+    fake_messaging = SimpleNamespace(
+        send=lambda msg: fcm_calls.append(getattr(msg, "notification_type", "sent")) or "ok",
+        UnregisteredError=type("Unregistered", (Exception,), {}),
+        SenderIdMismatchError=type("SenderMismatch", (Exception,), {}),
+    )
+    fake_admin = ModuleType("firebase_admin")
+    fake_admin.messaging = fake_messaging
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_admin)
+    monkeypatch.setattr(
+        "api.utils.fcm_messages.build_push_message",
+        lambda *_a, **kw: SimpleNamespace(
+            token=kw["token"], notification_type=kw["data"].get("type", "unknown")
+        ),
+    )
+
+    # 1. Direct Messages / Circle Chat (`deliver_chat_push`) enforces messages_and_requests_enabled.
+    class _PrefConn:
+        @contextmanager
+        def begin_nested(self):
+            yield
+
+        def execute(self, stmt, *_a, **_kw):
+            sql_text = str(stmt)
+            if "one_push_notification_preferences" in sql_text:
+                row = {
+                    "messages_and_requests_enabled": False,
+                    "agent_activity_enabled": True,
+                    "muted_subagents": [],
+                }
+                return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: row))
+            raise AssertionError(f"Unexpected DB write after preference suppression: {sql_text}")
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield _PrefConn()
+
+    fake_chat_db = SimpleNamespace(engine=_FakeEngine())
+    monkeypatch.setattr(
+        "hushh_mcp.services.chat_notification_state.chat_notification_counts",
+        lambda *_a, **_kw: {"chat_unread_count": "1"},
+    )
+    assert (
+        chat_mod.deliver_chat_push(
+            fake_chat_db,
+            "user-chat-muted",
+            event_id="direct-message:1",
+            kind="direct_message",
+            link="/one/messages",
+            tag="dm:1",
+            context="ctx",
+            data={"conversation_id": "conv-1"},
+            preview_for=lambda _d: None,
+        )
+        is True
+    )
+    assert fcm_calls == []
+
+    # 2. Consent listener (`_send_fcm_for_user_sync`) enforces messages_and_requests_enabled.
+    def _fake_pref_or_tokens(sql_text: str, *_a, **_kw):
+        if "one_push_notification_preferences" in sql_text:
+            return SimpleNamespace(
+                error=None,
+                data=[
+                    {
+                        "messages_and_requests_enabled": False,
+                        "agent_activity_enabled": True,
+                        "muted_subagents": [],
+                    }
+                ],
+            )
+        return SimpleNamespace(error=None, data=[{"token": "tok-consent-1", "platform": "ios"}])
+
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(execute_raw=_fake_pref_or_tokens),
+    )
+    monkeypatch.setattr(
+        consent_listener,
+        "build_push_message",
+        lambda *_a, **kw: SimpleNamespace(
+            token=kw["token"], notification_type=kw["data"].get("type", "consent")
+        ),
+    )
+    consent_listener._send_fcm_for_user_sync(
+        "user-consent-muted",
+        {"type": "consent_request", "request_id": "req-1", "developer": "agent_test"},
+    )
+    consent_listener._send_fcm_for_user_sync(
+        "user-consent-muted",
+        {
+            "type": "information_request_updated",
+            "action": "CONSENT_GRANTED",
+            "request_id": "req-2",
+            "bundle_id": "11111111-2222-4333-8444-555555555555",
+            "outcome": "approved",
+        },
+    )
+    assert fcm_calls == []
+
+    # 3. Non-durable Location (`_send_metadata_notification`) enforces messages_and_requests_enabled
+    #    while ALWAYS delivering P0 SOS and silent syncs.
+    monkeypatch.setattr(
+        loc_mod, "get_db", lambda: SimpleNamespace(execute_raw=_fake_pref_or_tokens)
+    )
+    monkeypatch.setattr(loc_mod, "ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        loc_mod,
+        "build_push_message",
+        lambda *_a, **kw: SimpleNamespace(
+            token=kw["token"], notification_type=kw["data"].get("type", "loc")
+        ),
+    )
+    monkeypatch.setattr(
+        loc_mod,
+        "_submit_notification_batch",
+        lambda *, items, notification_type, **_kw: fcm_calls.append(notification_type) or True,
+    )
+    loc_svc = loc_mod.OneLocationAgentService()
+    # Normal visible location share is suppressed when messages_and_requests_enabled=False.
+    assert (
+        loc_svc._send_metadata_notification(
+            user_id="user-loc-muted",
+            notification_type="location_share_created",
+            title="Location shared",
+            body="Someone shared location",
+            notification_tag="loc:1",
+            request_url="/one/location",
+            data={"grant_id": "grant-1"},
+            show_alert=True,
+        )
+        is False
+    )
+    assert fcm_calls == []
+
+    # P0 SOS MUST still deliver even with messages_and_requests_enabled=False.
+    assert (
+        loc_svc._send_metadata_notification(
+            user_id="user-loc-muted",
+            notification_type="location_share_created",
+            title="Emergency SOS",
+            body="Emergency SOS alert",
+            notification_tag="sos:1",
+            request_url="/one/location",
+            data={"grant_id": "grant-sos", "share_kind": "sos"},
+            show_alert=True,
+        )
+        is True
+    )
+    assert fcm_calls == ["location_share_created"]
+
+    # Silent sync notification MUST still deliver even with messages_and_requests_enabled=False.
+    assert (
+        loc_svc._send_metadata_notification(
+            user_id="user-loc-muted",
+            notification_type="location_settings_changed",
+            title="",
+            body="",
+            notification_tag="sync:1",
+            request_url="/one/location",
+            data={"sync_only": "true"},
+            show_alert=False,
+        )
+        is True
+    )
+    assert fcm_calls == ["location_share_created", "location_settings_changed"]
+
+    # stage_dark blocks direct chat, consent listener, and non-durable location sends completely.
+    fcm_calls.clear()
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    assert (
+        chat_mod.deliver_chat_push(
+            fake_chat_db,
+            "user-chat-muted",
+            event_id="direct-message:2",
+            kind="direct_message",
+            link="/one/messages",
+            tag="dm:2",
+            context="ctx",
+            data={"conversation_id": "conv-1"},
+            preview_for=lambda _d: None,
+        )
+        is False
+    )
+    consent_listener._send_fcm_for_user_sync(
+        "user-consent-muted",
+        {"type": "consent_request", "request_id": "req-3", "developer": "agent_test"},
+    )
+    assert (
+        loc_svc._send_metadata_notification(
+            user_id="user-loc-muted",
+            notification_type="location_share_created",
+            title="Emergency SOS",
+            body="Emergency SOS alert",
+            notification_tag="sos:2",
+            request_url="/one/location",
+            data={"grant_id": "grant-sos2", "share_kind": "sos"},
+            show_alert=True,
+        )
+        is False
+    )
+    assert fcm_calls == []

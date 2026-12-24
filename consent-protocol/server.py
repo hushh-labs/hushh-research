@@ -1758,6 +1758,11 @@ async def startup_feed_attention_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_circle_chat_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.circle_chat_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.circle_chat_notifications import run_circle_chat_push_worker
 
     _track_startup_background_task(
@@ -1767,6 +1772,11 @@ async def startup_circle_chat_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_direct_message_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.direct_message_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.direct_message_notifications import run_direct_message_push_worker
 
     _track_startup_background_task(
@@ -1776,6 +1786,11 @@ async def startup_direct_message_push_worker() -> None:
 
 @app.on_event("startup")
 async def startup_system_push_worker() -> None:
+    from hushh_mcp.services.omnichannel_notification_engine import background_push_disabled
+
+    if background_push_disabled():
+        logger.info("startup.system_push_worker_disabled dark_stage_or_disabled=true")
+        return
     from hushh_mcp.services.system_push_delivery import run_system_push_worker
 
     _track_startup_background_task(

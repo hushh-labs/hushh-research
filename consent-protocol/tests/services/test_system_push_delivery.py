@@ -460,8 +460,10 @@ def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_b
     assert pushes.dispatch_system_pushes(db) == 1
     assert {message.token for message in db.sent} == {"iphone", "android", "browser"}
 
-    # Dark-stage guard suppresses NOTICE_KIND without calling FCM.
+    # Dark-stage guard short-circuits dispatch_system_pushes BEFORE leasing so shared-DB
+    # production outbox rows stay pending untouched (never mutated to suppressed).
     db.sent.clear()
+    sql(db, "DELETE FROM system_push_outbox")
     notice_dark = ScheduledRunNotice(
         schedule_id="schedule_" + "d" * 32,
         occurrence_id="1" * 32,
@@ -471,10 +473,16 @@ def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_b
     )
     monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "true")
     enqueue_scheduled_run_notice(notice_dark, user_id=owner, pod_id=pod, key_id=key, db=db)
-    assert pushes.dispatch_system_pushes(db) == 1
+    assert pushes.dispatch_system_pushes(db) == 0
     assert db.sent == []
-    statuses = [row["status"] for row in sql(db, "SELECT status FROM system_push_outbox")]
-    assert "suppressed" in statuses
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "pending"}]
+
+    # HUSHH_TRAFFIC_POSTURE=stage_dark also short-circuits before leasing.
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    assert pushes.dispatch_system_pushes(db) == 0
+    assert db.sent == []
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "pending"}]
 
 
 def test_system_push_enforces_messages_and_agent_activity_while_always_delivering_sos(push_db):
