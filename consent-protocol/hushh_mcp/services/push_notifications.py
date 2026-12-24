@@ -147,7 +147,8 @@ def send_user_data_push(
             if isinstance(cls, type) and issubclass(cls, BaseException)
         )
 
-        if len(batch_entries) > 1 and hasattr(messaging, "send_each"):
+        use_per_device_send = not (len(batch_entries) > 1 and hasattr(messaging, "send_each"))
+        if not use_per_device_send:
             try:
                 batch_response = messaging.send_each([entry[2] for entry in batch_entries])
                 responses = getattr(batch_response, "responses", [])
@@ -171,9 +172,13 @@ def send_user_data_push(
                             )
             except Exception as batch_exc:  # noqa: BLE001
                 logger.warning(
-                    "push.send_each_failed type=%s error=%s", notification_type, batch_exc
+                    "push.send_each_failed type=%s error=%s; falling back to per-device send",
+                    notification_type,
+                    batch_exc,
                 )
-        else:
+                use_per_device_send = True
+
+        if use_per_device_send:
             for token, _platform, message in batch_entries:
                 try:
                     messaging.send(message)

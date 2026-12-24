@@ -405,3 +405,54 @@ def test_send_user_data_push_uses_send_each_for_multi_device_and_cleans_stale(mo
     assert send_each.call_count == 1
     assert fake_messaging.send.call_count == 0
     assert cleaned == ["tok-stale"]
+
+
+def test_send_user_data_push_falls_back_to_send_when_send_each_raises(monkeypatch):
+    from hushh_mcp.services import push_notifications as push_module
+
+    delivered_tokens: list[str] = []
+    monkeypatch.setattr("api.utils.firebase_admin.ensure_firebase_admin", lambda: (True, None))
+    monkeypatch.setattr(
+        "db.db_client.get_db",
+        lambda: SimpleNamespace(
+            execute_raw=lambda *_args, **_kwargs: SimpleNamespace(
+                data=[
+                    {"token": "tok-ios-1", "platform": "ios"},
+                    {"token": "tok-ios-2", "platform": "ios"},
+                ]
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.omnichannel_notification_engine.log_push_delivery_ledger_sync",
+        lambda **_kwargs: None,
+    )
+    send_each = MagicMock(side_effect=RuntimeError("batch transport unavailable"))
+    send_single = MagicMock(side_effect=lambda msg: delivered_tokens.append(msg.token) or "ok")
+    fake_messaging = SimpleNamespace(
+        send=send_single,
+        send_each=send_each,
+        UnregisteredError=type("Unregistered", (Exception,), {}),
+        SenderIdMismatchError=type("SenderMismatch", (Exception,), {}),
+    )
+    fake_admin = ModuleType("firebase_admin")
+    fake_admin.messaging = fake_messaging
+    monkeypatch.setitem(sys.modules, "firebase_admin", fake_admin)
+    monkeypatch.setattr(
+        "api.utils.fcm_messages.build_push_message",
+        lambda *_a, **kw: SimpleNamespace(token=kw["token"]),
+    )
+
+    sent = push_module.send_user_data_push(
+        "user-1",
+        notification_type="connection_request",
+        title="Request",
+        body="Fixture",
+        deep_link="/one/connect",
+        notification_tag="fixture",
+        notification_category="CONSENT_REQUEST",
+    )
+    assert sent == 2
+    assert send_each.call_count == 1
+    assert send_single.call_count == 2
+    assert delivered_tokens == ["tok-ios-1", "tok-ios-2"]
