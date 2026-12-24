@@ -113,6 +113,20 @@ def clean_mime(declared: str, name: str) -> str:
     return guessed or "application/octet-stream"
 
 
+def admissible(name: str, content: bytes) -> str:
+    """The clean name of a file One can send, or why it cannot."""
+    clean = clean_name(name)
+    if not clean:
+        raise AttachmentRefused("GMAIL_ATTACHMENT_INVALID")
+    if any(ext in BLOCKED_EXTENSIONS for ext in _extensions(clean)):
+        raise AttachmentRefused("GMAIL_ATTACHMENT_TYPE_REFUSED")
+    if not content:
+        raise AttachmentRefused("GMAIL_ATTACHMENT_EMPTY")
+    if len(content) > MAX_FILE_BYTES:
+        raise AttachmentRefused("GMAIL_ATTACHMENT_TOO_LARGE", 413)
+    return clean
+
+
 class AttachmentStaging:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
@@ -127,15 +141,7 @@ class AttachmentStaging:
     def stage(
         self, *, owner: str, name: str, declared_mime: str, content: bytes
     ) -> StagedAttachment:
-        clean = clean_name(name)
-        if not clean:
-            raise AttachmentRefused("GMAIL_ATTACHMENT_INVALID")
-        if any(ext in BLOCKED_EXTENSIONS for ext in _extensions(clean)):
-            raise AttachmentRefused("GMAIL_ATTACHMENT_TYPE_REFUSED")
-        if not content:
-            raise AttachmentRefused("GMAIL_ATTACHMENT_EMPTY")
-        if len(content) > MAX_FILE_BYTES:
-            raise AttachmentRefused("GMAIL_ATTACHMENT_TOO_LARGE", 413)
+        clean = admissible(name, content)
         meta = StagedAttachment(
             id="att_" + secrets.token_urlsafe(18),
             name=clean,
@@ -230,6 +236,7 @@ __all__ = [
     "MAX_MESSAGE_BYTES",
     "MAX_MESSAGE_FILES",
     "StagedAttachment",
+    "admissible",
     "attachment_staging",
     "clean_mime",
     "clean_name",

@@ -25,6 +25,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_PARAMETERS,
     ACCOUNT_CONTEXT_TOOL,
 )
+from hushh_mcp.one_adk.inbox_receipt_result import SCHEMA, validate_inbox_receipt_result
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import (
     RECEIPT_TOOL_NAMES,
@@ -121,7 +122,12 @@ class NativeReceiptContext:
             _pending[request_id] = (self, read)
             self._expiries.append(loop.call_later(RECEIPT_READ_TIMEOUT, _expire, request_id))
             payload = json.dumps(
-                {"requestId": request_id, "tool": call.name, "request": request},
+                {
+                    "requestId": request_id,
+                    "tool": call.name,
+                    "request": request,
+                    **({"inboxReceipts": True} if call.name in RECEIPT_TOOL_NAMES else {}),
+                },
                 separators=(",", ":"),
             )
             frames.append(f"event: receipt_context\ndata: {payload}\n\n".encode())
@@ -193,6 +199,7 @@ class NativeReceiptTool(BaseTool):
             ACCOUNT_CONTEXT_DESCRIPTION
             if name == ACCOUNT_CONTEXT_TOOL
             else RECEIPT_FUNCTION_DESCRIPTIONS[name]
+            + " Updated clients use the Inbox receipt calculation for dates within the last 12 months, including owner-confirmed amounts and refunds. Use merchant grouping for totals and request the entire range in one call. Say when coverage is partial. If still_reading is true, older receipts are still being read: say the total is not complete yet and to ask again in a while. Category, product and attention details may be unavailable."
         )
         super().__init__(name=name, description=description)
         self._context = context
@@ -234,7 +241,14 @@ def resolve_native_receipt(
     ):
         return False
     try:
-        validated = validate_result(read.name, read.request, result)
+        if (
+            read.name in RECEIPT_TOOL_NAMES
+            and isinstance(result, dict)
+            and result.get("schema") == SCHEMA
+        ):
+            validated = validate_inbox_receipt_result(read.name, read.request, result)
+        else:
+            validated = validate_result(read.name, read.request, result)
     except (ValueError, KeyError, TypeError):
         # The device sends one result. Answer now rather than wait out the limit.
         _expire(request_id)

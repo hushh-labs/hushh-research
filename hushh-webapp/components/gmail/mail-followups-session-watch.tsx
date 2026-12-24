@@ -148,6 +148,7 @@ export async function checkMailFollowup(
   scheduler: PodScheduledTasksClient,
   signal: AbortSignal,
   client: typeof mail = mail,
+  askedNow = false,
 ) {
   const item = task.mailFollowup;
   if (!item || task.status !== "pending") return false;
@@ -158,7 +159,7 @@ export async function checkMailFollowup(
 
   const { current, ensureCurrent, ensureGrant } = sessionGuards(box, signal);
   ensureCurrent();
-  const found = await client.check(box, item, signal);
+  const found = await (askedNow ? client.check(box, item, signal, true) : client.check(box, item, signal));
   ensureCurrent();
   if ((found.next || found.asks?.length) && (item.watching || item.draftPlan)) {
     if (!found.source && !found.asks?.length && found.next?.source === item.lastReplySource) return false;

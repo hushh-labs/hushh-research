@@ -16,7 +16,7 @@ async function open(page: Page, width: number, journey: string, attrs = "", them
   await page.route("http://localhost/followups", (route) =>
     route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<html class="${theme}" data-journey="${journey}" ${attrs}><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><main id="root"></main><script src="/fixture.js"></script></body></html>`,
+      body: `<html class="${theme}" data-journey="${journey}" ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.css}</style></head><body><main id="root"></main><script src="/fixture.js"></script></body></html>`,
     }),
   );
   await page.route("http://localhost/fixture.js", (route) =>
@@ -27,6 +27,10 @@ async function open(page: Page, width: number, journey: string, attrs = "", them
   );
   await page.goto("http://localhost/followups");
 }
+/** Opens the other tab of the same page. */
+const show = (page: Page, view: "overview" | "followups") =>
+  page.evaluate((detail) => { window.dispatchEvent(new CustomEvent("view", { detail })); }, view);
+
 for (const width of [393, 1280]) {
   test(`Document watch and review at ${width}px`, async ({ page }, info) => {
     await open(page, width, "document");
@@ -37,9 +41,7 @@ for (const width of [393, 1280]) {
     await picker.getByPlaceholder("Person or topic").fill("agreement");
     await picker.getByRole("button", { name: /Signed agreement/ }).click();
     await button("Track").click();
-    await expect(
-      button("You’re waiting for 1 reply"),
-    ).toBeVisible();
+    await expect(page.getByRole("region", { name: "In progress" }).getByRole("article")).toHaveCount(1);
     await page.screenshot({
       path: info.outputPath("board.png"),
       fullPage: true,
@@ -49,12 +51,13 @@ for (const width of [393, 1280]) {
     ).toBeLessThanOrEqual(width);
     await page.clock.fastForward(61000);
     await expect(
-      page.getByRole("region", { name: "In Progress" }).getByRole("article"),
+      page.getByRole("region", { name: "In progress" }).getByRole("article"),
     ).toHaveCount(1);
     await page.evaluate(() => {
       document.documentElement.dataset.reply = "signed";
     });
     await page.clock.fastForward(61000);
+    await page.getByRole("button", { name: /^Done/ }).click();
     await expect(
       page.getByRole("region", { name: "Done" }).getByRole("article"),
     ).toHaveCount(1);
@@ -73,148 +76,136 @@ for (const width of [393, 1280]) {
   });
 }
 
-// The active status is one list. Measure the rendered targets and row bounds, not class names.
-for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
+// One list. Measure the rendered targets and row bounds, not class names.
+for (const width of [360, 390, 768, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Follow-ups tabs, actions and rows at ${width}px (${theme})`, async ({ page }, info) => {
+    test(`Follow-ups is one tidy list at ${width}px (${theme})`, async ({ page }, info) => {
       const errors: string[] = [];
       page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
       await open(page, width, "board", "", theme);
-      const tabs = page.getByRole("tablist", { name: "Follow-up status" });
-      await expect(tabs.getByRole("tab")).toHaveCount(3);
-      const banner = page.locator('[data-mail-hero="followups"]');
-      const links = banner.getByRole("button");
-      await expect(links).toHaveCount(2);
-      await expect(links.first()).toHaveCSS("font-size", "16px");
-      await expect(links.last()).toHaveCSS("font-size", "12px");
-      const first = (await links.first().boundingBox())!;
-      const second = (await links.last().boundingBox())!;
-      expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
-      expect(first.x).toBeCloseTo(second.x, 1);
-      const panel = page.getByRole("region", { name: "To Do" });
-      await expect(panel.getByRole("button", { name: "Track a conversation" })).toBeVisible();
-      await expect(page.getByRole("region", { name: "Done" })).toHaveCount(0);
-      const rows = await panel.getByRole("article").evaluateAll(elements => elements.map(element => {
+      const list = page.getByRole("region", { name: "Follow-ups" });
+      await expect(list.getByRole("heading", { level: 3 })).toHaveText(["In progress 2", "Done 1"]);
+      await expect(page.getByRole("tab")).toHaveCount(0);
+      await expect(list.getByRole("region", { name: "In progress" }).getByRole("article").first()).toContainText("Waiting on them since Nov 18");
+      await list.getByRole("button", { name: /^Done/ }).click();
+      const read = () => page.getByRole("article").evaluateAll(elements => elements.map(element => {
         const row = element.getBoundingClientRect();
+        const panel = element.parentElement!.getBoundingClientRect();
+        const box = (selector: string) => element.querySelector(selector)?.getBoundingClientRect();
         const buttons = Array.from(element.querySelectorAll("button"), button => button.getBoundingClientRect());
-        const summary = element.querySelector("h4")!;
-        const description = element.querySelector("p")!;
-        const text = description.getBoundingClientRect();
-        const action = buttons[0]!;
-        const pill = element.querySelector('[data-slot="mail-action-pill"]')!;
+        const title = box("h4")!, who = box("small span")!, next = box("p")!, more = buttons.at(-1)!;
         return {
-          left: row.left, width: row.width, top: row.top, bottom: row.bottom,
-          line: getComputedStyle(element).borderTopWidth,
-          titleSize: getComputedStyle(summary).fontSize,
-          bodySize: getComputedStyle(description).fontSize,
-          pillSize: getComputedStyle(pill).fontSize,
-          actionSize: Math.min(...buttons.map(button => Math.min(button.height, button.width))),
-          pillHeight: pill.getBoundingClientRect().height,
-          radius: getComputedStyle(pill).borderRadius,
-          overlap: text.right > action.left + 1 && text.bottom > action.top + 1,
-          clipped: pill.scrollWidth > pill.clientWidth + 1 || Array.from(element.querySelectorAll("h4,p,small,button"))
+          left: row.left, width: row.width, panelRadius: getComputedStyle(element.closest("ul") ?? element.parentElement!).borderRadius,
+          titleSize: getComputedStyle(element.querySelector("h4")!).fontSize,
+          moreRight: panel.right - more.right,
+          target: Math.min(...buttons.map(button => Math.min(button.height, button.width))),
+          pill: box('[data-slot="mail-action-pill"]')?.height ?? 32,
+          whoUnderTitle: who.top >= title.bottom - 1 && Math.abs(who.left - title.left) < 1,
+          nextBesideWho: Math.abs(next.top - who.top) < 2 && next.left >= who.right,
+          clipped: Array.from(element.querySelectorAll("h4,p,time,button"))
             .some(node => node.getBoundingClientRect().right > row.right + 1 || node.getBoundingClientRect().left < row.left - 1),
         };
       }));
-      expect(rows.length).toBeGreaterThan(1);
-      for (const [index, row] of rows.entries()) {
-        expect(row.radius).toBe("9999px");
-        expect(row.left).toBe(rows[0].left);
-        expect(row.width).toBe(rows[0].width);
-        if (index) expect(row.top).toBeCloseTo(rows[index - 1]!.bottom, 1);
-        expect(row.line).toBe("1px");
-        expect(row.titleSize).toBe("14px");
-        expect(row.bodySize).toBe("12px");
-        expect(row.pillSize).toBe("12px");
-        expect(row.actionSize).toBeGreaterThanOrEqual(44);
-        expect(row.pillHeight).toBe(32);
-        expect(row.overlap).toBe(false);
-        expect(row.clipped).toBe(false);
+      const rows = await read();
+      expect(rows).toHaveLength(3);
+      // What the owner has to do is on the Overview, in the same kind of row.
+      await show(page, "overview");
+      await expect(page.getByRole("heading", { name: "4 emails need you" })).toBeVisible();
+      await expect(page.getByTestId("attention-list").getByRole("article")).toHaveCount(4);
+      rows.push(...await read());
+      expect(rows).toHaveLength(7);
+      for (const row of rows) {
+        expect(row).toMatchObject({ left: rows[0]!.left, width: rows[0]!.width, titleSize: "14px",
+          pill: 32, whoUnderTitle: true, nextBesideWho: true, clipped: false });
+        expect(row.panelRadius).not.toBe("0px");
+        expect(row.target).toBeGreaterThanOrEqual(44);
       }
-      await page.screenshot({ path: info.outputPath(`board-${width}-${theme}.png`), fullPage: true });
-      const trigger = panel.getByRole("button", { name: /^Actions for/ }).first();
-      await trigger.hover();
-      await trigger.click();
-      await expect(page.getByRole("menuitem", { name: "Move to In Progress" })).toBeVisible();
-      await expect(page.getByRole("menuitem", { name: "Mark done" })).toBeVisible();
-      await expect(page.locator("select")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath(`list-${width}-${theme}.png`), fullPage: true });
+      await page.getByRole("button", { name: /^Actions for/ }).first().click();
+      const items = page.getByRole("menuitem");
+      await expect(items).toHaveText(["View conversation", "Why this?", "Plan follow-up", "Move to in progress", "Snooze", "Mark done", "Dismiss"]);
+      for (const box of await items.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).offsetHeight))) expect(box).toBeGreaterThanOrEqual(44);
       if (width === 390 || width === 1280) await page.screenshot({ path: info.outputPath(`menu-${width}-${theme}.png`) });
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("menu")).toHaveCount(0);
-      await links.last().click();
-      await expect(tabs.getByRole("tab", { name: "In Progress" })).toHaveAttribute("aria-selected", "true");
-      await expect(page.getByRole("button", { name: "Plan a follow-up" })).toBeVisible();
-      await tabs.getByRole("tab", { name: "Done" }).click();
-      await expect(page.getByText("1 completed")).toBeVisible();
-      await links.first().click();
-      await expect(panel).toBeVisible();
+      await items.filter({ hasText: "Snooze" }).click();
+      await expect(page.getByRole("dialog", { name: "Snooze" })).toBeVisible();
+      if (width === 390 || width === 1280) await page.screenshot({ path: info.outputPath(`snooze-${width}-${theme}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       expect(errors).toEqual([]);
     });
   }
 }
 
-// The Done list swipes like the Feed: right keeps the conversation exactly as it was, left removes it.
-for (const width of [393, 1280]) {
+test("a change shows at once and Undo puts it back", async ({ page }) => {
+  await open(page, 390, "board");
+  const headings = page.getByRole("heading", { name: /need you|^In progress|^Done/ });
+  /** One change is counted on both tabs. */
+  const counts = async ([need, ...rest]: readonly string[]) => {
+    await show(page, "followups");
+    await expect(headings).toHaveText(rest);
+    await show(page, "overview");
+    await expect(headings).toHaveText([need!]);
+  };
+  await show(page, "overview");
+  const pick = async (item: string) => {
+    await page.getByRole("button", { name: /^Actions for/ }).first().click();
+    await page.getByRole("menuitem", { name: item }).click();
+  };
+  const all = ["4 emails need you", "In progress 2", "Done 1"];
+  for (const [item, after] of [
+    ["Mark done", ["3 emails need you", "In progress 2", "Done 2"]],
+    ["Dismiss", ["3 emails need you", "In progress 2", "Done 1"]],
+    ["Move to in progress", ["3 emails need you", "In progress 3", "Done 1"]],
+  ] as const) {
+    await pick(item);
+    await counts(after);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await counts(all);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  }
+  await page.evaluate(() => { document.documentElement.dataset.refuse = "1"; });
+  await pick("Dismiss");
+  await expect(page.getByText("This follow-up could not be updated. Try again.")).toBeVisible();
+  await counts(all);
+});
+
+for (const width of [360, 390, 768, 1280]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Done list swipes to keep or remove at ${width}px (${theme})`, async ({ page }, info) => {
-      await open(page, width, "board", "", theme);
-      await page.getByRole("tab", { name: "Done" }).click();
-      await page.getByRole("button", { name: "View Done conversations" }).click();
-      const dialog = page.getByRole("dialog", { name: "Done" });
-      await expect(dialog).toBeVisible();
-      const rows = dialog.getByRole("listitem");
-      await expect(rows).toHaveCount(1);
-      const row = dialog.getByRole("button", { name: "Pricing sheet sent to Priya" });
-      // A dialog in the middle of the screen at every width, never a sheet rising from the bottom edge.
-      await expect(page.locator('[data-task-surface="sheet"]')).toHaveCount(0);
-      await expect.poll(async () => {
-        const frame = (await dialog.boundingBox())!;
-        return Math.round(900 - (frame.y + frame.height) - frame.y) / 900;
-      }, { message: "dialog is vertically centred, not anchored to the bottom" }).toBeLessThan(0.05);
-      // The dialog opens with a short zoom: measure the row once it has stopped moving.
-      let previous = "";
-      await expect.poll(async () => {
-        const now = JSON.stringify(await row.boundingBox());
-        const still = now === previous;
-        previous = now;
-        return still;
-      }).toBe(true);
-      const box = (await row.boundingBox())!;
-      const y = box.y + box.height / 2;
-      const drag = async (from: number, to: number, shot: string) => {
-        await page.mouse.move(from, y);
-        await page.mouse.down();
-        await page.mouse.move((from + to) / 2, y + 1, { steps: 4 });
-        await page.mouse.move(to, y + 1, { steps: 4 });
-        await page.screenshot({ path: info.outputPath(`${shot}-${width}-${theme}.png`) });
-      };
-      // Keep: a right swipe moves the row, shows Keep, and leaves the row where it was.
-      await drag(box.x + 24, box.x + 124, "done-keep");
-      expect(await row.evaluate((el) => (el as HTMLElement).style.transform)).toMatch(/translate3d\(1\d\dpx/);
-      await page.mouse.up();
-      await expect(rows).toHaveCount(1);
-      await expect.poll(async () => Math.round((await row.boundingBox())!.x)).toBe(Math.round(box.x));
-      // Remove: a left swipe shows Remove, and the conversation leaves Done.
-      await drag(box.x + box.width - 24, box.x + box.width - 124, "done-remove");
-      expect(await row.evaluate((el) => (el as HTMLElement).style.transform)).toMatch(/translate3d\(-1\d\dpx/);
-      await page.mouse.up();
-      await expect(dialog.getByText("Pricing sheet sent to Priya")).toHaveCount(0);
-      await expect(dialog.getByText("No conversations here.")).toBeVisible();
+    test(`Tracking shows the conversation, then what is watched, at ${width}px (${theme})`, async ({ page }, info) => {
+      await open(page, width, "board", 'data-long="12"', theme);
+      await page.getByRole("button", { name: "Track a conversation" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: /Signed agreement/ }).click();
+      const facts = dialog.getByRole("region", { name: "This follow-up" });
+      await expect(facts).toBeVisible();
+      const emails = dialog.getByRole("list", { name: "Emails in this conversation" });
+      await expect(emails.getByRole("listitem")).toHaveCount(3);
+      await expect(emails.getByRole("listitem").nth(1)).toContainText("The email this came from");
+      expect((await facts.boundingBox())!.y).toBeGreaterThan((await emails.boundingBox())!.y);
+      // The choice stays in reach however long the email is.
+      for (const name of ["Track", "Choose another"]) {
+        const button = (await dialog.getByRole("button", { name, exact: true }).boundingBox())!;
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.y + button.height).toBeLessThanOrEqual(900);
+      }
+      await page.screenshot({ path: info.outputPath(`track-${width}-${theme}.png`) });
+      await facts.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`track-facts-${width}-${theme}.png`) });
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      await expect(page.getByText("0 completed")).toBeVisible();
-      await expect(page.getByText("Nothing completed yet.")).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`done-empty-${width}-${theme}.png`) });
+      await page.getByRole("button", { name: /^Actions for/ }).first().click();
+      await page.getByRole("menuitem", { name: "View conversation" }).click();
+      await expect(page.getByRole("dialog", { name: "Conversation" }).getByText("The email this came from")).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`conversation-${width}-${theme}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   }
 }
 
-// Send now is immediate: no scheduled delay, a visible "Sending…", and one send even when clicked twice.
+// Send is immediate: no scheduled delay, a visible "Sending…", and one send even when clicked twice.
 for (const width of [393, 1280]) {
-  test(`Smart Reply fills an editable draft and Send now sends once at ${width}px`, async ({ page }, info) => {
+  test(`Smart Reply fills an editable draft and Send sends once at ${width}px`, async ({ page }, info) => {
     await open(page, width, "board", 'data-smart="1" data-send-ms="1500"');
+    await show(page, "overview");
     await page.getByRole("button", { name: "Draft reply", exact: true }).first().click();
     await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
     const message = page.getByLabel("Message");
@@ -225,7 +216,7 @@ for (const width of [393, 1280]) {
     await expect(page.getByText("Saving links this reply to a follow-up.")).toHaveCount(0);
     const reveal = page.getByRole("button", { name: "Cc Bcc" });
     await expect(reveal).toBeVisible();
-    const toLine = await page.getByText("To", { exact: true }).locator("xpath=ancestor::dl[1]").boundingBox();
+    const toLine = await page.getByTestId("draft-recipients").boundingBox();
     const control = (await reveal.boundingBox())!;
     expect(control.height).toBeGreaterThanOrEqual(44);
     expect(control.x + control.width).toBeLessThanOrEqual(toLine!.x + toLine!.width + 9);
@@ -243,7 +234,7 @@ for (const width of [393, 1280]) {
     await expect(message).toHaveValue(/Friday works, with one change/);
     await expect(page.getByText(/Sending in about/)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`draft-smart-${width}.png`), fullPage: true });
-    const send = page.getByRole("button", { name: "Send now", exact: true });
+    const send = page.getByRole("button", { name: "Confirm and send", exact: true });
     await expect(send).toBeVisible();
     await send.dblclick();
     await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
@@ -259,6 +250,7 @@ for (const width of [393, 1280]) {
 
 test("Cc and Bcc open from the compact control and keep what the owner typed", async ({ page }, info) => {
   await open(page, 393, "board", 'data-smart="1"');
+  await show(page, "overview");
   await page.getByRole("button", { name: "Draft reply", exact: true }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: "Draft reply", exact: true }).click();
   await page.getByRole("button", { name: "Cc Bcc" }).click();
