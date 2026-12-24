@@ -782,9 +782,10 @@ async def test_fresh_ace_owner_parity_browser_terminal_pkm_and_goals(
     ctx = pod_agui_context.PodChatContext.__new__(pod_agui_context.PodChatContext)
     ctx.owner = "owner-ace"
     ctx.hushh_id = "ha1_ace"
-    ctx.claims = {"scopes": list(APP_SCOPES), "exp": 9999999999}
+    ctx.claims = {"scopes": list(APP_SCOPES), "exp": 9999999999, "subject_id": "tdv_1"}
     with ctx._terminal_scope():
         assert terminal_tools.terminal_hand_available() is True
+        assert terminal_tools._invocation.get()[1].subject_id == "tdv_1"
         roster = agent_tree._one_roster_tools(specialist_model="test-model")
         assert terminal_tools.terminal_start in roster
 
