@@ -579,7 +579,7 @@ function PuppyTurnView({
             {turn.activity.join(" · ")}
           </p>
         ) : null}
-        {turn.text ? <AgentMarkdown text={turn.text} /> : null}
+        {turn.text ? <AgentMarkdown text={turn.text} isStreaming={streaming} /> : null}
         {sending && !turn.text ? (
           <Loader2 className="size-4 animate-spin text-muted-foreground" />
         ) : null}

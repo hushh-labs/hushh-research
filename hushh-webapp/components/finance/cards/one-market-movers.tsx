@@ -190,15 +190,18 @@ export function OneMarketMovers({
         <div
           role="tablist"
           aria-label="Mover category"
+          data-no-route-swipe="true"
           className="mb-2 flex items-center gap-1.5 px-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={effectiveMode === "directional"}
+            data-state={effectiveMode === "directional" ? "active" : "inactive"}
             onClick={() => setViewMode("directional")}
             className={cn(
-              "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              marketBriefingStyles.moverTab,
+              "rounded-full px-3 py-1 text-xs font-semibold",
               effectiveMode === "directional"
                 ? "bg-foreground text-background"
                 : "bg-muted/70 text-muted-foreground hover:text-foreground",
@@ -210,9 +213,11 @@ export function OneMarketMovers({
             type="button"
             role="tab"
             aria-selected={effectiveMode === "active"}
+            data-state={effectiveMode === "active" ? "active" : "inactive"}
             onClick={() => setViewMode("active")}
             className={cn(
-              "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+              marketBriefingStyles.moverTab,
+              "inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold",
               effectiveMode === "active"
                 ? "bg-foreground text-background"
                 : "bg-muted/70 text-muted-foreground hover:text-foreground",

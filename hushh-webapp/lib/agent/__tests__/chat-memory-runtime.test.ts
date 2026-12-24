@@ -495,6 +495,72 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toBe(emptyMemoryV2());
   });
 
+  describe("while a request to forget is carried out", () => {
+    const ask = source("a", "Forget my address");
+    function watched(rewrite: Rewrite, options = {}) {
+      memory.markdown = emptyMemoryV2();
+      const events: string[] = [];
+      const onV2RemovalStarted = (chat: string) => { events.push(`start ${chat}`); return () => { events.push(`end ${chat}`); }; };
+      const onV2Removal = async () => { events.push("told"); };
+      return { events, ...paged(rewrite, { onV2RemovalStarted, onV2Removal, ...options }) };
+    }
+    const same: Rewrite = vi.fn(async input => ({ markdown: input.currentMarkdown }));
+
+    it("runs until the owner is told", async () => {
+      const { runtime, events } = watched(same);
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "told", "end chat"]));
+    });
+
+    it("ends after a failure, and a later retry does not start it again", async () => {
+      const { runtime, events } = watched(vi.fn(async () => { throw new Error("offline"); }));
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "told", "end chat"]));
+      await runtime.trigger("remember").catch(() => undefined);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(events).toHaveLength(3);
+    });
+
+    it("ends when telling the owner fails", async () => {
+      const { runtime, events } = watched(same, { onV2Removal: async () => { throw new Error("no toast"); } });
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "end chat"]));
+    });
+
+    it("ends at once on lock, during the rewrite or while the result is awaited", async () => {
+      const never = () => new Promise<never>(() => undefined);
+      for (const [rewrite, options] of [[vi.fn(never), {}], [same, { onV2Removal: never }]] as const) {
+        const { runtime, events } = watched(rewrite as Rewrite, options);
+        await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+        await vi.waitFor(() => expect(events).toEqual(["start chat"]));
+        runtime.clear();
+        expect(events).toEqual(["start chat", "end chat"]);
+        memory.chatMemoryCheckpoint.conversations = {}; durable = null;
+      }
+    });
+
+    it("ends when the chat is deleted during the rewrite", async () => {
+      const { runtime, events } = watched(vi.fn(input => new Promise((_resolve, reject) => {
+        input.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      })));
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(events).toEqual(["start chat"]));
+      await runtime.withdrawConversation("chat");
+      await vi.waitFor(() => expect(events).toEqual(["start chat", "end chat"]));
+    });
+
+    it("does not start for a request that may not be about memory, or in the old format", async () => {
+      const { runtime, events } = watched(same);
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [source("b", "Delete my subscription")] });
+      await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("b"));
+      expect(events).not.toContain("start chat");
+      const old = watched(same, { memoryFormat: async () => "v1" });
+      await old.runtime.registerSnapshot({ conversationId: "chat", messages: [ask] });
+      await vi.waitFor(() => expect(memory.chatMemoryCheckpoint.conversations.chat).toContain("a"));
+      expect(old.events).toEqual([]);
+    });
+  });
+
   it("waits instead of writing to the old document while the hosting is unknown", async () => {
     const memoryFormat = vi.fn(async (): Promise<"v2" | null> => null);
     const { runtime, rewrite } = create(undefined, { memoryFormat });

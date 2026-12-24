@@ -40,7 +40,7 @@ export function RoundTabsCard({ roundNumber, title, description, isCollapsed, on
               {expanded[agent.id] ? <ChevronUp className="size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}
             </button>
           </CollapsibleTrigger>
-          <CollapsibleContent><AgentAnalysisCard agentName={agent.name + " Agent"} icon={null} color="text-primary" state={state} disableStreaming={false} compactMode /></CollapsibleContent>
+          <CollapsibleContent><AgentAnalysisCard agentName={agent.name} icon={null} color="text-primary" state={state} disableStreaming={false} compactMode /></CollapsibleContent>
         </Collapsible>;
       })}
     </div> : null}

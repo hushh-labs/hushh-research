@@ -43,6 +43,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_mail_brief_surface,
+    build_mail_fact_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
     build_payment_preparation_surface,
@@ -1252,6 +1253,27 @@ def _format_change_pct(raw_change: Any) -> str | None:
 _INTERNAL_CARD_TIERS = frozenset({"ACE", "KING", "QUEEN", "JACK", "CORE"})
 
 
+_COMPANY_NAME_FIXES: dict[str, str] = {
+    "exxonmobil holdings corporation": "Exxon Mobil Corp",
+    "exxon mobil holdings corporation": "Exxon Mobil Corp",
+}
+
+
+def _canonical_company_name(ticker: str, *candidates: Any) -> str | None:
+    clean_ticker = str(ticker or "").strip().upper()
+    fallback: str | None = None
+    for raw in candidates:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        fixed = _COMPANY_NAME_FIXES.get(text.lower(), text)
+        if fixed.upper() != clean_ticker:
+            return fixed[:120]
+        if fallback is None:
+            fallback = fixed[:120]
+    return fallback
+
+
 def _finance_tool_a2ui_surfaces(
     tool_name: str, payload: dict[str, Any], status: str
 ) -> list[dict[str, Any]]:
@@ -1273,6 +1295,19 @@ def _finance_tool_a2ui_surfaces(
             staged_opt = pop_ephemeral_optimizer_surface(opt_call_id)
             if staged_opt is not None:
                 surfaces.append(staged_opt)
+        if not surfaces and isinstance(payload.get("optimizer_history_meta"), dict):
+            meta = payload["optimizer_history_meta"]
+            surfaces.append(
+                build_portfolio_optimizer_surface(
+                    overall_score=int(meta.get("overall_score") or 0),
+                    risk_profile=str(meta.get("risk_profile") or "balanced"),
+                    currency=str(meta.get("currency") or "USD"),
+                    observation_date=str(meta.get("observation_date") or "") or None,
+                    health_radar=(),
+                    losers=(),
+                    plans=(),
+                )
+            )
         if not surfaces:
             raw_section = str(payload.get("section") or "holdings").strip().lower()
             section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
@@ -1313,11 +1348,12 @@ def _finance_tool_a2ui_surfaces(
                 surfaces.append(
                     build_stock_preview_surface(
                         ticker=str(row["ticker"]),
-                        company_name=str(row.get("name") or "") or None,
+                        company_name=_canonical_company_name(str(row["ticker"]), row.get("name")),
                         price_label=_format_spot_price(raw_price),
                         change_label=_format_change_pct(raw_chg),
                         as_of_label=f"As of {as_of}" if as_of else None,
                         price_points=price_points,
+                        currency=str(row.get("currency") or "") or None,
                     )
                 )
             elif len(valid) > 1:
@@ -1432,31 +1468,59 @@ def _finance_tool_a2ui_surfaces(
             elif verdict:
                 quality_badge = verdict.replace("_", " ").title()
             price_label = _format_spot_price(quote.get("price") or payload.get("price"))
-            if tool_name == "run_stock_debate" and status == "partial":
-                if price_label is None:
-                    price_label = "Unavailable"
-                if quote.get("is_stale"):
-                    quality_badge = "Stale quote"
-                elif quote and not screening:
-                    quality_badge = "Screening unavailable"
-                elif quote:
-                    quality_badge = "Quote details incomplete"
-            as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
-            surfaces.append(
-                build_stock_preview_surface(
-                    ticker=ticker,
-                    company_name=str(quote.get("name") or payload.get("company_name") or "")
-                    or None,
-                    price_label=price_label,
-                    change_label=_format_change_pct(
-                        quote.get("change_percent_today")
-                        if "change_percent_today" in quote
-                        else payload.get("change_percent_today")
-                    ),
-                    as_of_label=f"As of {as_of}" if as_of else None,
-                    quality_badge=quality_badge,
-                )
+            has_rated_screening = bool(screening.get("is_investable")) or bool(
+                screening.get("is_avoid")
             )
+            if (
+                tool_name in _FINANCE_VERDICT_TOOLS
+                and price_label is None
+                and not has_rated_screening
+            ):
+                pass
+            else:
+                if tool_name == "run_stock_debate" and status == "partial":
+                    if price_label is None:
+                        price_label = "Unavailable"
+                    if quote.get("is_stale"):
+                        quality_badge = "Stale quote"
+                    elif quote and not screening:
+                        quality_badge = "Screening unavailable"
+                    elif quote:
+                        quality_badge = "Quote details incomplete"
+                raw_watch = (
+                    raw_prelim.get("pullback_entry_price") if isinstance(raw_prelim, dict) else None
+                )
+                watch_price = (
+                    float(raw_watch)
+                    if isinstance(raw_watch, (int, float))
+                    and not isinstance(raw_watch, bool)
+                    and math.isfinite(float(raw_watch))
+                    and float(raw_watch) > 0
+                    else None
+                )
+                as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
+                surfaces.append(
+                    build_stock_preview_surface(
+                        ticker=ticker,
+                        company_name=_canonical_company_name(
+                            ticker,
+                            quote.get("name"),
+                            screening.get("company_name"),
+                            payload.get("company_name"),
+                        ),
+                        price_label=price_label,
+                        change_label=_format_change_pct(
+                            quote.get("change_percent_today")
+                            if "change_percent_today" in quote
+                            else payload.get("change_percent_today")
+                        ),
+                        as_of_label=f"As of {as_of}" if as_of else None,
+                        quality_badge=quality_badge,
+                        currency=str(quote.get("currency") or payload.get("currency") or "")
+                        or None,
+                        watch_price=watch_price,
+                    )
+                )
 
     elif tool_name in _FINANCE_UPLOAD_TOOLS and status in {
         "ok",
@@ -1550,9 +1614,23 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
         "sync_plaid_connector",
         "read_portfolio_context",
         "read_portfolio_snapshot",
+        "run_portfolio_optimizer",
         "record_compact_activity_receipt",
     }
 )
+
+
+def _mail_surfaces(result: Any) -> list[dict[str, Any]]:
+    """The cards an ask_email_agent result carries: its brief, or the facts it found."""
+    brief = _mail_brief_surface(result)
+    if brief:
+        return [brief]
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        return []
+    try:
+        return [build_mail_fact_surface(card) for card in result.get("mail_cards") or ()]
+    except (KeyError, TypeError, ValueError):
+        return []
 
 
 def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
@@ -1560,9 +1638,9 @@ def project_post_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[d
     if not tool_name or tool_name == A2UI_TOOL_NAME:
         return []
     if tool_name == "ask_email_agent":
-        surface = _mail_brief_surface(raw_response)
-        if surface:
-            return [surface]
+        surfaces = _mail_surfaces(raw_response)
+        if surfaces:
+            return surfaces
     return _enriched_tool_a2ui_surfaces(tool_name, raw_response)
 
 
@@ -1587,6 +1665,19 @@ def project_durable_post_tool_a2ui_surfaces(
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_payload)
     if tool_name in {"read_plaid_mirror", "read_plaid_financial_posture", "sync_plaid_connector"}:
+        # Once redacted by an earlier history save, never re-synthesize a Connect Bank card.
+        if payload.get("content_redacted") is True:
+            return []
+        plaid_status = str(payload.get("status") or "").strip().lower()
+        if (
+            tool_name == "read_plaid_financial_posture"
+            and plaid_status == "not_connected"
+            and (
+                payload.get("explicit_connect_prompt") is False
+                or isinstance(payload.get("first_step"), dict)
+            )
+        ):
+            return []
         redacted_plaid = {
             "status": payload.get("status"),
             "connected": payload.get("connected", True),
@@ -1599,11 +1690,35 @@ def project_durable_post_tool_a2ui_surfaces(
             "explicit_connect_prompt": payload.get("explicit_connect_prompt") is True,
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
+    if tool_name == "run_portfolio_optimizer":
+        if payload.get("content_redacted") is True:
+            return []
+        if str(payload.get("status") or "").strip().lower() != "ok":
+            return []
+        return [
+            build_portfolio_optimizer_surface(
+                overall_score=int(payload.get("overall_score") or 0),
+                risk_profile=str(payload.get("risk_profile") or "balanced"),
+                currency=str(payload.get("currency") or "USD"),
+                observation_date=str(payload.get("observation_date") or "") or None,
+                health_radar=(),
+                losers=(),
+                plans=(),
+            )
+        ]
     if tool_name in _FINANCE_PORTFOLIO_TOOLS:
-        redacted_portfolio = {
+        redacted_portfolio: dict[str, Any] = {
             "status": payload.get("status"),
             "section": payload.get("section") or "holdings",
         }
+        raw_opt_meta = payload.get("optimizer_history_meta")
+        if isinstance(raw_opt_meta, dict):
+            redacted_portfolio["optimizer_history_meta"] = {
+                "overall_score": int(raw_opt_meta.get("overall_score") or 0),
+                "risk_profile": str(raw_opt_meta.get("risk_profile") or "balanced"),
+                "currency": str(raw_opt_meta.get("currency") or "USD"),
+                "observation_date": str(raw_opt_meta.get("observation_date") or "") or None,
+            }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_portfolio)
     if tool_name == "get_my_location":
         return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
@@ -1866,13 +1981,13 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
             continue
         if response.name == "ask_email_agent":
-            surface = _mail_brief_surface(response.response)
-            if surface:
+            surfaces = _mail_surfaces(response.response)
+            if surfaces:
                 parts.append(
                     {
                         "functionResponse": {
                             "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": [surface]},
+                            "response": {"validated_a2ui_json": surfaces},
                         }
                     }
                 )

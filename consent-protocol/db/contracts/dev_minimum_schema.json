@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 500,
-  "expected_schema_head": 500,
+  "expected_migration_version": 503,
+  "expected_schema_head": 503,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -528,6 +528,7 @@
     ],
     "actor_profiles": [
       "connection_list_shared",
+      "consent_history_cleared_at",
       "contact_discoverable",
       "contact_sync_consent_contract_version",
       "contact_sync_consent_enabled_at",

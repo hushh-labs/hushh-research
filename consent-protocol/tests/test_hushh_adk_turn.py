@@ -598,3 +598,36 @@ async def test_a_watcher_that_fails_never_breaks_the_turn():
 
     result = await run(agent(model), on_partial_text=broken)
     assert result.final_text == "ab"
+
+
+@pytest.mark.parametrize("started_in", ["task", "thread"])
+async def test_a_helper_runs_no_further_step_once_its_device_is_removed(monkeypatch, started_in):
+    """Nothing is cancelled here, so only the check in front of each tool can refuse."""
+    from hushh_mcp.services import pod_subject_work
+
+    removed: set[str] = set()
+    ran: list[str] = []
+    monkeypatch.setattr(pod_subject_work, "subject_revoked", lambda device: device in removed)
+
+    async def first() -> dict:
+        ran.append("first")
+        removed.add("tdv_lost")
+        return {"ok": True}
+
+    async def second() -> dict:
+        ran.append("second")
+        return {"ok": True}
+
+    async def helper() -> str:
+        steps = [response(call="first"), response(call="second"), response(text="Done")]
+        built = agent(ScriptedLlm(steps), tools=[first, second])
+        if started_in == "thread":
+            return (await asyncio.to_thread(lambda: asyncio.run(run(built)))).final_text
+        return (await asyncio.create_task(run(built))).final_text
+
+    assert await pod_subject_work.run_until_revoked("tdv_other", helper()) == "Done"
+    assert ran == ["first", "second"]
+    removed.clear()
+    ran.clear()
+    assert await pod_subject_work.run_until_revoked("tdv_lost", helper()) == "Done"
+    assert ran == ["first"]

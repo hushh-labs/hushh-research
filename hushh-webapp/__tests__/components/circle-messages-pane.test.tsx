@@ -606,15 +606,15 @@ describe("CircleMessagesPane saved selection", () => {
   });
 
 
-  it("offers an Unlock One CTA when vault credentials are locked", async () => {
+  it("offers an Unlock your vault CTA when vault credentials are locked", async () => {
     const { VaultContext } = await import("@/lib/vault/vault-context");
     render(
       <VaultContext.Provider value={{ vaultOwnerToken: null, vaultKey: null } as never}>
         <CircleMessagesPane active />
       </VaultContext.Provider>,
     );
-    expect(screen.getByText("Unlock One to view your circles.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlock One" })).toBeEnabled();
+    expect(screen.getByText("Unlock your vault to view your circles.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlock your vault" })).toBeEnabled();
   });
 
 

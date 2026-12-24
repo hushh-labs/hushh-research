@@ -33,6 +33,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,8 @@ def _run(tmp_path: Path, **overrides: str) -> list[str]:
     stub = bin_dir / "gcloud"
     stub.write_text(_GCLOUD_STUB, encoding="utf-8")
     stub.chmod(0o755)
+    # The deploy script invokes python3, which can be older than pytest's interpreter on PATH.
+    (bin_dir / "python3").symlink_to(sys.executable)
 
     image, encoded = _existing_release_environment()
     (run_dir / "pod-image-reference").write_text(image)
