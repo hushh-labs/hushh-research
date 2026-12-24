@@ -15,7 +15,6 @@ import {
   buildCsvFromStructuredExport,
   escapeCsvCell,
   extractStructuredChatExport,
-  isExportExplicitlyRequested,
 } from "@/components/agent/workspace/chat-list-export-bar";
 import { AgentBubble } from "@/components/agent/workspace/agent-bubble";
 
@@ -200,51 +199,27 @@ describe("ChatListExportBar and AgentBubble integration", () => {
     );
   });
 
-  it("hides export bar on scope answers and when previousUserPrompt did not ask to export (BUG-005)", () => {
-    expect(isExportExplicitlyRequested("Where can you help me?")).toBe(false);
-    expect(isExportExplicitlyRequested("Find my PDF receipts")).toBe(false);
-    expect(isExportExplicitlyRequested("Export this list as PDF")).toBe(true);
-    expect(isExportExplicitlyRequested("Give me a CSV sheet of these")).toBe(true);
-    expect(isExportExplicitlyRequested("Download as CSV")).toBe(true);
+  it("does not attach an export bar to compact 4-theme capability overviews without regex gating", () => {
+    const groupedScopeAnswer = `I am One, your personal assistant. Everything below is included in your subscription.
 
-    const scopeAnswer = `I am One, your personal assistant. Everything below is included in your subscription.
+- **Daily tools**: Mail, Calendar, and Messages.
+- **Money and records**: Finance, Advisor, and Wallet.
+- **Private life**: Memory, Files, and Goals.
+- **Trust and safety**: Access, Location, and KYC.`;
 
-Here is where I can help:
-1. Mail: read, search, and draft replies.
-2. Calendar: check your schedule and find free time.
-3. Tasks: add, review, and finish tasks.
-4. Notes: capture notes and find them later.
-5. Files: store and search your private files.
-6. Goals: break a goal into steps and track progress.`;
+    expect(extractStructuredChatExport(groupedScopeAnswer)).toBeNull();
 
-    expect(extractStructuredChatExport(scopeAnswer)).toBeNull();
-
-    const { rerender } = render(
+    render(
       <AgentBubble
         message={{
-          id: "list-no-export",
+          id: "table-auto-export",
           role: "assistant",
-          text: SIX_ITEM_LIST,
+          text: THREE_ROW_TABLE,
           timestamp: "10:00",
           status: "done",
         }}
-        previousUserPrompt="Where can you help me?"
       />,
     );
-    expect(screen.queryByTestId("chat-list-export-bar")).toBeNull();
-
-    rerender(
-      <AgentBubble
-        message={{
-          id: "list-explicit-export",
-          role: "assistant",
-          text: SIX_ITEM_LIST,
-          timestamp: "10:00",
-          status: "done",
-        }}
-        previousUserPrompt="Export this as a CSV sheet"
-      />,
-    );
-    expect(screen.getByTestId("chat-list-export-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-list-export-bar")).toHaveAttribute("data-export-kind", "table");
   });
 });

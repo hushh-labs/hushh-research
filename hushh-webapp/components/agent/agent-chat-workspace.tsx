@@ -15602,9 +15602,8 @@ export function AgentChatWorkspace({
       return;
     }
     if (
-      conversationId &&
       goalPlanReview.conversationId &&
-      goalPlanReview.conversationId !== conversationId
+      (!conversationId || goalPlanReview.conversationId !== conversationId)
     ) {
       setGoalPlanReview(null);
     }
@@ -15803,20 +15802,40 @@ export function AgentChatWorkspace({
   // Keep the active connector card interactive while an OAuth sign-in is open
   // so the person always sees Signing in / Cancel (and immediately gets Connect / Retry back).
   const activeConnectorActionId = !hasActiveReview && !connectorCardBusy ? connectorActionId ?? null : null;
-  const activeConnectingProvider: WorkspaceConnectorProvider | null = useMemo(() => {
+  const activeConnectingProvider: WorkspaceConnectorProvider | "contacts" | null = useMemo(() => {
     const pendingKey = directiveConnect.pending?.key;
     if (!pendingKey) return null;
     if (pendingKey.startsWith("gmail")) return "gmail";
     if (pendingKey === "calendar") return "calendar";
     if (pendingKey === "drive") return "drive";
+    if (pendingKey === "contacts") return "contacts";
     return null;
   }, [directiveConnect.pending?.key]);
+  const directiveConnectCancellable = directiveConnect.pending?.cancellable !== false;
+  const latestVisibleMessageId = latestVisibleMessage?.id ?? null;
+  const latestVisibleServerMessageId = latestVisibleMessage?.serverMessageId;
   const connectorConnectingContextValue = useMemo(
     () => ({
       connectingProvider: activeConnectingProvider,
-      cancelConnect: () => directiveConnect.cancel(),
+      cancelConnect: directiveConnectCancellable
+        ? () => directiveConnect.cancel()
+        : undefined,
+      onDismissConnect: latestVisibleMessageId
+        ? () => {
+            setSettledConnectorMessage({
+              localId: latestVisibleMessageId,
+              serverId: latestVisibleServerMessageId,
+            });
+          }
+        : undefined,
     }),
-    [activeConnectingProvider, directiveConnect],
+    [
+      activeConnectingProvider,
+      directiveConnect,
+      directiveConnectCancellable,
+      latestVisibleMessageId,
+      latestVisibleServerMessageId,
+    ],
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -18165,20 +18184,8 @@ export function AgentChatWorkspace({
     });
   }
 
-  const hasLockedGoalPlanReview = Boolean(
-    goalsInChat &&
-      goalPlanReview &&
-      !planningCredentials &&
-      goalPlanReview.ownerId === applicationOwnerId &&
-      goalPlanReview.epoch === vaultSessionEpoch &&
-      visibleMessages.some(
-        (message) =>
-          message.id === goalPlanReview.assistantId && visibleGoalTurn(message),
-      ),
-  );
   const canRenderGoalPlanReview = Boolean(
-    (showGoalReview && goalPlanReview && planningCredentials) ||
-      hasLockedGoalPlanReview,
+    showGoalReview && goalPlanReview && planningCredentials,
   );
   const goalPlanIsAnchored = Boolean(
     canRenderGoalPlanReview &&
@@ -18186,34 +18193,6 @@ export function AgentChatWorkspace({
       visibleMessageIdSet.has(goalPlanReview.assistantId),
   );
   const renderGoalPlanCardItem = () => {
-    if (hasLockedGoalPlanReview && goalPlanReview) {
-      return (
-        <div
-          data-testid="chat-goal-card-locked-fallback"
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/70 bg-card/85 px-3.5 py-2.5 text-sm"
-        >
-          <span className="text-foreground/90">
-            Unlock your vault to save this goal plan.
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setVaultDialogOpen(true)}
-              className="rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-            >
-              Unlock to save goal
-            </button>
-            <button
-              type="button"
-              onClick={() => router.push("/one/goals")}
-              className="rounded-full border border-[color:var(--app-separator)] px-3 py-1.5 text-xs font-medium text-foreground/85 transition-colors hover:bg-muted/60"
-            >
-              Open Goals
-            </button>
-          </div>
-        </div>
-      );
-    }
     return canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
       "workspace" in goalPlanReview.proposal ? (
         <ChatSavedGoalsCard
@@ -18969,17 +18948,7 @@ export function AgentChatWorkspace({
                 onActivityReceipt={syncBrowserActivity}
                 onStagedDownloads={emitBrowserStagedDeliverables}
               >
-              {visibleMessages.map((message, messageIndex) => {
-                let previousUserPrompt = "";
-                if (message.role === "assistant") {
-                  for (let idx = messageIndex - 1; idx >= 0; idx -= 1) {
-                    const candidate = visibleMessages[idx];
-                    if (candidate?.role === "user" && typeof candidate.text === "string" && candidate.text.trim()) {
-                      previousUserPrompt = candidate.text.trim();
-                      break;
-                    }
-                  }
-                }
+              {visibleMessages.map((message) => {
                 const locationAction = message.locationChatProposal?.action;
                 const locationConversation = locationChatReviewEnabled && Boolean(locationAction &&
                   (usesLocationConversation(locationAction) || usesLocationChildConversation(locationAction)) &&
@@ -19084,7 +19053,6 @@ export function AgentChatWorkspace({
                           ? { ...message, status: "done", isThinkingStreaming: false }
                           : message
                       }
-                      previousUserPrompt={previousUserPrompt}
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
                       pendingPhase={message.id === latestVisibleMessage?.id ? pendingReplyPhase : undefined}
