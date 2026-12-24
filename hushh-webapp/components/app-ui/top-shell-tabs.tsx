@@ -321,7 +321,7 @@ function TopShellTabsBody({
                 usesModuleSegmentedTabs ? "h-11 self-center" : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
-                tabSet.id === "calendar" && "px-1 sm:px-3",
+                (tabSet.id === "calendar" || tabSet.id === "gmail-workspace") && "px-1 sm:px-3",
                 tabSet.id === "connect-views" && "px-1 text-[12px] tracking-[-0.01em] [--type-agent-tab-label-size:12px] sm:px-3 sm:text-[14px] sm:tracking-normal sm:[--type-agent-tab-label-size:14px]",
               )}
               onPointerDown={(event) => {

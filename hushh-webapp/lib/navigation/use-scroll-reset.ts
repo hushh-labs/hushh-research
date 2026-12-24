@@ -9,6 +9,23 @@ export function getAppScrollRoot(): HTMLElement | null {
   return document.querySelector<HTMLElement>(APP_SCROLL_ROOT_SELECTOR);
 }
 
+/**
+ * Puts the page back at a place it was, once the content is tall enough to reach it. A panel that has
+ * just been shown takes its full height a frame or two later.
+ */
+export function restoreAppScroll(top: number): () => void {
+  const root = getAppScrollRoot();
+  if (!root) return () => undefined;
+  let tries = 12;
+  let frame = 0;
+  const go = () => {
+    root.scrollTop = top;
+    if (Math.abs(root.scrollTop - top) > 1 && tries-- > 0) frame = requestAnimationFrame(go);
+  };
+  go();
+  return () => cancelAnimationFrame(frame);
+}
+
 export function scrollAppToTop(behavior: ScrollBehavior = "auto"): void {
   const root = getAppScrollRoot();
   if (root) {

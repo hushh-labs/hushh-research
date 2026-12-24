@@ -1864,6 +1864,82 @@ GROUP_MAX_OUTPUT_TOKENS = 32_768
 GROUP_TIMEOUT_SECONDS = 240.0
 
 
+# The three requests of one read, each over the same mail. Added to the trusted instructions, never to
+# the mail. Links and settled statements name an item by its place in the same answer, so each has one
+# owner: attention answers for requests and earlier findings, reminders for its own dates.
+SECTION_TASKS: dict[str, tuple[tuple[str, ...], str]] = {
+    "attention": (
+        ("attention", "links", "settled"),
+        "Answer only attention, links and settled. Other requests read the same mail for updates and "
+        "reminders. A link may target an item of others or an attention item of this answer.",
+    ),
+    "reminders": (
+        ("reminders", "links"),
+        "Answer only reminders and the links that target a reminder of this answer (r0, r1 ...). "
+        "Another request reads the same mail for everything else. Leave out a date that is only the "
+        "due date of something the owner was asked to do.",
+    ),
+    "updates": (
+        ("updates",),
+        "Answer only updates. Other requests read the same mail for what the owner must do and for "
+        "upcoming dates. Leave out a conversation that still has an open obligation.",
+    ),
+}
+_SECTION_VERDICTS = (
+    " Still list every conversation once in threads. There, needs_owner means it has an open or "
+    "settled obligation, update means it has an update, and nothing means you read it and it has "
+    "neither."
+)
+
+
+def _section_schema(section: str) -> dict[str, Any]:
+    keys = {*SECTION_TASKS[section][0], "threads", "none_reason"}
+    schema = EMAIL_OVERVIEW_BRIEF_SCHEMA
+    return {
+        **schema,
+        "properties": {key: value for key, value in schema["properties"].items() if key in keys},
+        "required": [key for key in schema["required"] if key in keys],
+    }
+
+
+def merge_sections(answers: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The three section answers as the one answer `verify_items` checks.
+
+    Each part comes only from the request that was asked for it. A conversation counts as read only
+    when all three say so.
+    """
+    links = [
+        link
+        for section in ("attention", "reminders")
+        for link in _items(answers[section], "links")
+        if isinstance(link, dict)
+        and str(link.get("target") or "").startswith("r") == (section == "reminders")
+    ]
+    verdicts: dict[str, list[str]] = {}
+    for answer in answers.values():
+        own = {
+            row["thread"]: row["verdict"]
+            for row in _items(answer, "threads")
+            if isinstance(row, dict)
+            and isinstance(row.get("thread"), str)
+            and row.get("verdict") in VERDICTS
+        }
+        for thread, verdict in own.items():
+            verdicts.setdefault(thread, []).append(verdict)
+    order = ("need_earlier_messages", "needs_owner", "update", "nothing")
+    return {
+        **{key: _items(answers[key], key) for key in SECTION_TASKS},
+        "links": links,
+        "settled": _items(answers["attention"], "settled"),
+        "threads": [
+            {"thread": thread, "verdict": min(said, key=order.index)}
+            for thread, said in verdicts.items()
+            if len(said) == len(SECTION_TASKS)
+        ],
+        "none_reason": "",
+    }
+
+
 async def run_group_gene(
     prompt: str,
     user_id: str,
@@ -1871,16 +1947,24 @@ async def run_group_gene(
     *,
     model: Any | None = None,
     usage: dict[str, int] | None = None,
+    section: str | None = None,
 ) -> dict[str, Any]:
-    """One request, never repeated, for many conversations. `usage` collects the token counts."""
+    """One request, never repeated, for many conversations. `usage` collects the token counts.
+
+    With `section`, the answer holds only that Overview section (see `SECTION_TASKS`).
+    """
     gene = load_email_gene(_GENE_ID)
+    task = f"\n\nThis request. {SECTION_TASKS[section][1]}{_SECTION_VERDICTS}" if section else ""
     gene = gene.model_copy(
         update={
+            "system_instruction": gene.system_instruction + task,
             "performance": gene.performance.model_copy(
                 update={"max_output_tokens": GROUP_MAX_OUTPUT_TOKENS}
-            )
+            ),
         }
     )
+
+    wanted = (section, "threads") if section else ("attention", "updates")
 
     def count(callback_context: Any, llm_response: Any) -> None:
         meta = getattr(llm_response, "usage_metadata", None)
@@ -1894,7 +1978,7 @@ async def run_group_gene(
     try:
         agent = build_single_turn_agent(
             gene,
-            output_schema=EMAIL_OVERVIEW_BRIEF_SCHEMA,
+            output_schema=_section_schema(section) if section else EMAIL_OVERVIEW_BRIEF_SCHEMA,
             **({"model": model} if model is not None else {}),
         )
         agent.after_model_callback = count
@@ -1906,7 +1990,7 @@ async def run_group_gene(
             timeout_seconds=GROUP_TIMEOUT_SECONDS,
         )
         answer = answer.model_dump(mode="json") if hasattr(answer, "model_dump") else answer
-        if not all(isinstance(answer.get(key), list) for key in ("attention", "updates")):
+        if not all(isinstance(answer.get(key), list) for key in wanted):
             raise ValueError("Invalid brief sections")
         normalized: dict[str, Any] = json.loads(json.dumps(answer))
         return normalized

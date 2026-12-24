@@ -7,10 +7,29 @@ import styles from "./mail-brief.module.css";
 
 type Identity = { label: string; initials: string; hue: number; seed?: string | null; photoUrl?: string | null };
 
-function PersonAvatar({ identity, testId, onOpen }: {
+function Face({ identity, testId, className = "" }: { identity: Identity; testId?: string; className?: string }) {
+  return (
+    <FaceAvatar
+      className={`${styles.person} ${className}`}
+      data-testid={testId}
+      style={{ "--mail-avatar-hue": identity.hue } as CSSProperties}
+      name={identity.label}
+      seed={identity.seed}
+      initials={identity.initials}
+      photoUrl={identity.photoUrl}
+      decorative
+    />
+  );
+}
+
+/** Who a row is about, at its start. The name is written beside it, so this is only a picture. */
+export function MailRowFace({ identity }: { identity: Identity }) {
+  return <Face identity={identity} testId="attention-sender-avatar" className={styles.rowFace} />;
+}
+
+function PersonAvatar({ identity, testId }: {
   identity: Identity;
   testId: string;
-  onOpen?: (trigger: HTMLButtonElement) => void;
 }) {
   const [show, setShow] = useState(false);
   const press = useLongPress(false, true, 500);
@@ -32,8 +51,7 @@ function PersonAvatar({ identity, testId, onOpen }: {
         onClick={event => {
           press.consumeClick(event);
           if (event.defaultPrevented) return;
-          if (onOpen) onOpen(event.currentTarget);
-          else setShow(value => !value);
+          setShow(value => !value);
         }}
         onKeyDown={event => {
           if (event.key === "Escape" && show) {
@@ -42,31 +60,19 @@ function PersonAvatar({ identity, testId, onOpen }: {
           }
         }}
       >
-        <FaceAvatar
-          className={styles.person}
-          data-testid={testId}
-          style={{ "--mail-avatar-hue": identity.hue } as CSSProperties}
-          name={identity.label}
-          seed={identity.seed}
-          initials={identity.initials}
-          photoUrl={identity.photoUrl}
-          decorative
-        />
+        <Face identity={identity} testId={testId} />
       </button>
       {show ? <span className={styles.avatarIdentity} aria-hidden="true">{identity.label}</span> : null}
     </span>
   );
 }
 
-export function MailCardAvatars({ sender, receiver, onOpen }: {
-  sender: Identity;
-  receiver: Identity;
-  onOpen?: (trigger: HTMLButtonElement) => void;
-}) {
+/** The sender and the mailbox it came to, in the details of a card. */
+export function MailCardAvatars({ sender, receiver }: { sender: Identity; receiver: Identity }) {
   return (
     <div className={styles.people} data-testid="attention-people">
-      <PersonAvatar identity={sender} testId="attention-sender-avatar" onOpen={onOpen} />
-      <PersonAvatar identity={receiver} testId="attention-mailbox-avatar" onOpen={onOpen} />
+      <PersonAvatar identity={sender} testId="attention-sender-avatar" />
+      <PersonAvatar identity={receiver} testId="attention-mailbox-avatar" />
     </div>
   );
 }

@@ -35,7 +35,7 @@ export function MailActionsGroup({
         description="Re-check your Gmail connection and inbox details."
         disabled={busy} chevron onClick={onRefresh} />
       <SettingsRow icon={GmailAgentIcon} iconTone="capability" title="Open Mail"
-        description="See your overview and follow-ups."
+        description="See your overview, inbox and follow-ups."
         chevron onClick={onOpenMail} />
       {connected ? (
         <SettingsRow icon={DisconnectRowIcon} iconTone="capability" title="Disconnect Gmail"

@@ -1642,6 +1642,8 @@ async def _selected_mail_sender(
     message_id = offer.message_id_at(ordinal) if offer else None
     if offer is None or not offer.pod_credential_id or not message_id:
         return None
+    if (offer.account_id_at(ordinal) or "default") != "default":
+        return None  # The credential is the main mailbox's, and this email is in another.
 
     async def require_access() -> None:
         if await pod_tool_owner(tool_context, "gmail") != owner:

@@ -7404,6 +7404,10 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   );
   --ambient-chrome-tail-wash: 0%;
   background-color: var(--background);
+  /* The solid part ends with the bar and its tabs. The fade skirt below stays clear, so it
+     never cuts the top off a page that starts there. */
+  padding-block-end: var(--top-fade-active);
+  background-clip: content-box;
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

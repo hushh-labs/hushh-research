@@ -228,6 +228,9 @@ async def list_tasks(
             and "pkm.read" in claims.get("scopes", ()),
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
+            # Any approved email, not only a tracked follow-up reply.
+            "mail_send_later": code is None
+            and "agent_email.send_followup.v1" in runtime.capabilities,
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
             "recurrence_controls_available": recurrence_available,
