@@ -97,9 +97,16 @@ const sentences = (text: string) =>
 const asks = (sentence: string) =>
   sentence.endsWith("?") || QUESTION_LEAD_RE.test(sentence) || ASKS_RE.test(sentence);
 
+const FORGETS_RE = new RegExp(
+  `^${LEAD}(?:forget|drop|remove|delete|erase|clear|purge|wipe|get rid of|take|stop|quit|never|do not|don['’]?t)\\b|\\b(?:hata|mita)\\s+do\\b`, "i");
+/** "Drop my address from what you know" is for memory itself, so no answer can turn it into a draft. */
+const asksOnlyToForget = (sentence: string) =>
+  FORGETS_RE.test(sentence) && forgetRequest(sentence) === "clear";
+
 /** Whether the message also asks One for something, so all of it is not a fact to keep. */
 export function asksForSomething(text: string): boolean {
-  return sentences(text).some(sentence => asks(sentence) || THEN_ASKS_RE.test(sentence));
+  return sentences(text).some(sentence =>
+    (asks(sentence) && !asksOnlyToForget(sentence)) || THEN_ASKS_RE.test(sentence));
 }
 
 /** What the owner said about themselves, or asked to remember, without the request beside it. */
