@@ -11,13 +11,20 @@ decision tables, idempotency keys, and lane-runner parity with GitHub runners.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import itertools
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_compute_backend as cb  # noqa: E402
@@ -330,32 +337,184 @@ class BackendDecision(unittest.TestCase):
             dict(ongoing_builds=POLICY.max_ongoing_builds),
         ):
             self.assertEqual(self.decide("cloudbuild", **override), "github", override)
+            self.assertEqual(
+                self.decide("auto", queue=cb.QueueStats(6, 120, 14), **override), "github", override
+            )
 
     def test_auto_threshold_table(self):
         jobs, seconds = POLICY.queued_jobs_threshold, POLICY.oldest_queued_seconds_threshold
         table = [
-            (cb.QueueStats(jobs - 1, seconds), "github"),
+            (cb.QueueStats(jobs - 1, seconds - 1), "github"),
             (cb.QueueStats(jobs, 0), "cloudbuild"),
-            (cb.QueueStats(0, seconds + 1), "cloudbuild"),
+            (cb.QueueStats(1, seconds), "cloudbuild"),
+            (cb.QueueStats(1, seconds + 1), "cloudbuild"),
+            (cb.QueueStats(0, 0, 10), "github"),
+            (cb.QueueStats(1, 0, 10), "cloudbuild"),
+            (cb.QueueStats(0, 0, 11), "cloudbuild"),
             (cb.QueueStats(0, 0), "github"),
             (None, "github"),
         ]
         for queue, expected in table:
             self.assertEqual(self.decide("auto", queue=queue), expected, queue)
 
-    def test_queue_stats_count_only_queued_ubuntu_jobs(self):
+    def test_queue_stats_count_active_ubuntu_jobs_and_only_age_queued_jobs(self):
         now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
         jobs = [
             {"status": "queued", "labels": ["ubuntu-24.04"], "created_at": "2026-12-18T11:50:00Z"},
             {"status": "queued", "labels": ["xcode-27"], "created_at": "2026-12-18T11:00:00Z"},
             {
                 "status": "in_progress",
-                "labels": ["ubuntu-24.04"],
+                "labels": ["linux", "ubuntu-24.04", "ubuntu"],
                 "created_at": "2026-12-18T11:00:00Z",
             },
         ]
-        stats = cb.queue_stats(jobs, "ubuntu", now)
-        self.assertEqual((stats.queued_jobs, stats.oldest_queued_seconds), (1, 600.0))
+        jobs.extend(
+            [
+                {"status": "in_progress", "labels": ["macos-15"]},
+                {"status": "completed", "labels": ["ubuntu-latest"]},
+            ]
+        )
+        self.assertEqual(cb.queue_stats(jobs, "ubuntu", now), cb.QueueStats(1, 600.0, 1))
+
+    def test_queue_parallel_reads_deduplicate_transitioning_runs_and_obey_cap(self):
+        pair = Barrier(2, timeout=5)
+
+        def get(path, token):
+            pair.wait()  # Both status requests, then both job requests must overlap.
+            if "status=queued" in path:
+                return {"workflow_runs": [{"id": 1}]}
+            if "status=in_progress" in path:
+                return {"workflow_runs": [{"id": 1}, {"id": 2}, {"id": 3}]}
+            count = int(path.split("/runs/")[1].split("/")[0])
+            return {"jobs": [{"status": "in_progress", "labels": ["ubuntu-latest"]}] * count}
+
+        with patch.object(cb, "github_get", side_effect=get) as api:
+            stats = cb.read_queue("owner/repo", "", replace(POLICY, max_runs_inspected=2))
+        self.assertEqual(api.call_count, 4)
+        self.assertEqual(stats, cb.QueueStats(0, 0, 3))
+
+    def plan(self, get, **overrides):
+        # Select real frontend, backend (without DB) and Android lanes including the matrix.
+        outputs = preflight(frontend="true", backend="true", database="false", android="true")
+        with tempfile.TemporaryDirectory() as tmp:
+            event = Path(tmp) / "event"
+            event.write_text("{}")
+            output = Path(tmp) / "output"
+            env = {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_REPOSITORY": POLICY.repository,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_SHA": "a" * 40,
+                "CI_COMPUTE_NEEDS_JSON": json.dumps(
+                    {job: {"outputs": data} for job, data in needs(outputs).items()}
+                ),
+                "CI_COMPUTE_BACKEND": "auto",
+                "CI_COMPUTE_AUTH_OUTCOME": "success",
+                **overrides,
+            }
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(cb, "gcloud_token", return_value=""),
+                patch.object(cb.CloudBuildApi, "ongoing", return_value=0),
+                patch.object(cb, "github_get", side_effect=get),
+                redirect_stdout(io.StringIO()) as log,
+            ):
+                self.assertEqual(cb.cmd_plan(None), 0)
+            return output.read_text().strip(), log.getvalue().strip()
+
+    def test_auto_predicts_saturation_before_any_job_queues(self):
+        def get(path, token):
+            if "status=" in path:
+                return {"workflow_runs": [] if "status=queued" in path else [{"id": 1}]}
+            return {"jobs": [{"status": "in_progress", "labels": ["ubuntu-24.04"]}] * 14}
+
+        output, log = self.plan(get)
+        self.assertEqual(output, "compute=cloudbuild")
+        self.assertEqual(log, "in_progress=14 queued=0 planned=11 oldest=0s -> compute=cloudbuild")
+
+    def test_auto_does_not_probe_queue_when_offload_is_forbidden(self):
+        for override in (
+            {"CI_COMPUTE_AUTH_OUTCOME": "failure"},
+            {"CI_COMPUTE_EXACT_SOURCE": "a" * 40},
+            {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+        ):
+            with self.subTest(override=override):
+                calls = []
+                output, log = self.plan(lambda *args: calls.append(args), **override)
+                self.assertEqual(output, "compute=github")
+                self.assertNotIn("planner error", log)
+                self.assertEqual(calls, [])
+
+    def test_failed_or_malformed_job_page_does_not_offload_partial_inventory(self):
+        def get(path, token):
+            if "status=" in path:
+                return {"workflow_runs": [{"id": 1}, {"id": 2}]}
+            if "/runs/1/" in path:
+                return {"jobs": [{"status": "in_progress", "labels": ["ubuntu-24.04"]}] * 14}
+            if bad_page is None:
+                raise TimeoutError
+            return bad_page
+
+        for bad_page in (None, {}, {"jobs": {}}):
+            with self.subTest(page=bad_page):
+                output, log = self.plan(get)
+                self.assertEqual(output, "compute=github")
+                self.assertIn("planner error", log)
+                self.assertNotIn("in_progress=", log)
+
+
+class BaseImage(unittest.TestCase):
+    def test_build_exports_the_same_regional_image_and_checks_the_runner_environment(self):
+        build = gha.load_yaml(ROOT / "deploy/ci-base-image.cloudbuild.yaml")
+        image = f"{POLICY.region}-docker.pkg.dev/{POLICY.project}/ci/ci-base:$BUILD_ID"
+        self.assertEqual(build["images"], [image])
+        args = build["steps"][0]["args"]
+        self.assertEqual(args[args.index("-t") + 1], image)
+        dockerfile = (ROOT / "deploy" / args[args.index("-f") + 1]).read_text()
+        self.assertIn(
+            "FROM ghcr.io/astral-sh/uv:" + POLICY.raw["toolchain"]["uv_bootstrap_version"],
+            dockerfile,
+        )
+        self.assertRegex(
+            dockerfile,
+            r"(?s)USER runner\n.*RUN bash /usr/local/bin/ci-bootstrap --verify\nUSER root",
+        )
+        self.assertTrue(
+            POLICY.lane_image == "mirror.gcr.io/library/ubuntu:24.04"
+            or re.fullmatch(
+                re.escape(image.split(":")[0]) + r"@sha256:[a-f0-9]{64}", POLICY.lane_image
+            )
+        )
+
+    def test_verified_base_skips_install_and_stale_or_missing_base_falls_back(self):
+        # Exercise the real branch without running a single privileged command.
+        script = (ROOT / "scripts/ci/cloudbuild-lane-bootstrap.sh").read_text()
+        branch = script[
+            script.index("if [[ -f /etc/ci-base-packages") : script.index("git config --system")
+        ]
+        body = branch.replace("/etc/ci-base-packages", "manifest").replace("/home/runner", "runner")
+        for present, result, installs in ((False, 0, True), (True, 1, True), (True, 0, False)):
+            with self.subTest(present=present, verify=result), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if present:
+                    (root / "manifest").touch()
+                cache = root / "runner/hostedtoolcache"
+                cache.mkdir(parents=True)
+                probe = (
+                    "set -eu\n"
+                    'sudo() { [[ $* == *" --verify" ]] || exit 2; return "$VERIFY"; }\n'
+                    "install_base() { echo INSTALL; }\n"
+                )
+                log = subprocess.check_output(
+                    ["bash", "-c", probe + body],
+                    cwd=root,
+                    text=True,
+                    env=dict(os.environ, VERIFY=str(result)),
+                )
+                self.assertEqual("INSTALL" in log, installs)
+                self.assertEqual(cache.is_dir(), not installs)
+                self.assertEqual(cache.with_suffix(".rejected").is_dir(), installs)
 
 
 class AdoptionDecision(unittest.TestCase):
