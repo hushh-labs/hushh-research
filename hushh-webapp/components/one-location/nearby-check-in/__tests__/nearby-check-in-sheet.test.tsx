@@ -222,7 +222,7 @@ describe("NearbyCheckInSheet", () => {
     const view = render(<NearbyCheckInSheet {...props} presentationReady={false} />);
     await waitFor(() => expect(service.nearbyPlaces).toHaveBeenCalled());
     expect(ready).toHaveBeenLastCalledWith(false);
-    expect(screen.queryByRole("heading", { name: "Check in" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Check in nearby" })).toBeNull();
     await act(async () => finishPlaces([{ placeId: "stanford-main", text: "Stanford University", latitude: point.latitude, longitude: point.longitude, distanceMeters: 20 }]));
     await waitFor(() => expect(ready).toHaveBeenLastCalledWith(true));
     view.rerender(<NearbyCheckInSheet {...props} presentationReady />);
@@ -276,13 +276,13 @@ describe("NearbyCheckInSheet", () => {
     );
 
     expect(
-      screen.getByRole("heading", { name: "Check in" }),
+      screen.getByRole("heading", { name: "Check in nearby" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Check in to let people nearby know you are here."),
-    ).toBeInTheDocument();
-    // Single back control on map — no duplicate sheet close X button.
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+      screen.getByText("Let people checked in nearby know you're here."),
+    ).toHaveClass("sr-only");
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.queryByTestId("one-location-check-in-mode-tabs")).toBeNull();
     // The build-stage badge is gone: it reported how finished the feature is,
     // which is a fact about the roadmap, not about the person's decision.
     expect(screen.queryByText("Preview")).not.toBeInTheDocument();
@@ -438,7 +438,7 @@ describe("NearbyCheckInSheet", () => {
     // `!important`; a local text utility cannot protect this hierarchy.
     const drawerTitle = screen.getByRole("heading", {
       level: 1,
-      name: "Check in",
+      name: "Check in nearby",
     });
     expect(drawerTitle).toHaveClass(CHECK_IN_DRAWER_TITLE_CLASSNAME);
 
@@ -546,8 +546,8 @@ describe("NearbyCheckInSheet", () => {
       screen.getByText("People checked in nearby will see your name and photo."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Check in to let people nearby know you are here."),
-    ).not.toHaveClass("sr-only");
+      screen.getByText("Let people checked in nearby know you're here."),
+    ).toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Nearby places" })).toHaveClass("sr-only");
     expect(screen.getByRole("heading", { name: "Visibility" })).toHaveClass("sr-only");
     expect(
@@ -3042,6 +3042,56 @@ describe("NearbyCheckInSheet", () => {
       expect(
         screen.getByText("Restroom · Terminal 2, Food Court"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("bare route duration handoff", () => {
+    it("preserves a supported requested duration (30 minutes) instead of defaulting to 60", async () => {
+      render(
+        <NearbyCheckInSheet
+          open
+          initialRequestedDurationMinutes={30}
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      await screen.findByRole("radio", { name: /Stanford University/ });
+      expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
+        /Visible for 30 min/i,
+      );
+      fireEvent.click(screen.getByRole("radio", { name: /Stanford University/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Check in" }));
+
+      await waitFor(() => expect(service.checkInNearby).toHaveBeenCalledTimes(1));
+      expect(service.checkInNearby).toHaveBeenCalledWith(
+        expect.objectContaining({
+          durationMinutes: 30,
+        }),
+      );
+    });
+
+    it("requires explicit duration reselection when handed an unsupported duration (15 minutes)", async () => {
+      render(
+        <NearbyCheckInSheet
+          open
+          initialRequestedDurationMinutes={15}
+          ownerId="user-1"
+          vaultOwnerToken="owner-token"
+          captureCurrentPosition={vi.fn().mockResolvedValue(point)}
+          onOpenChange={vi.fn()}
+        />,
+      );
+
+      await screen.findByRole("radio", { name: /Stanford University/ });
+      expect(screen.getByTestId("nearby-visible-until")).toHaveTextContent(
+        /15 minutes isn’t available/i,
+      );
+      fireEvent.click(screen.getByRole("radio", { name: /Stanford University/ }));
+      expect(screen.getByRole("button", { name: "Check in" })).toBeDisabled();
+      expect(service.checkInNearby).not.toHaveBeenCalled();
     });
   });
 });

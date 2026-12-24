@@ -452,25 +452,18 @@ export function SosPanel({
         <h1 className="ui-text-page-title">
           SMS
         </h1>
-        <PageSubtitle data-location-type-role="row-description">
-          Send your location to emergency contacts.
-        </PageSubtitle>
+        {noContacts ? (
+          <PageSubtitle data-location-type-role="row-description">
+            Send your location to emergency contacts.
+          </PageSubtitle>
+        ) : null}
         {recipientsLoading && noContacts ? (
           <HelperText as="p" className="text-[color:var(--sos-label)]">Checking emergency contacts…</HelperText>
         ) : noContacts ? null : (
-          <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
-                {formattedRecipientNames
-                  ? `${formattedRecipientNames} will get a Save My Soul (SMS) alert with your message.`
-                  : `${recipientCountLabel} will get a Save My Soul (SMS) alert with your message.`}
-              </RowDescription>
-              {!locationBlocked ? (
-                <HelperText as="p" className="text-[color:var(--sos-label)]">
-                  {locationInclusionDetail}
-                </HelperText>
-              ) : null}
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <RowDescription data-testid="sos-recipient-summary" className="min-w-0 flex-1 text-[color:var(--app-label)]">
+              Your SMS circle will receive an alert
+            </RowDescription>
             <button
               type="button"
               onClick={onEditContacts}

@@ -110,14 +110,23 @@ def test_high_trust_actions_never_auto_execute() -> None:
     assert del_circle_res.get("autoExecute") is None
 
     check_in_res = propose_location_action(
-        action="check_in",
-        circles=["Trusted"],
+        action="nearby_check_in",
         check_in_place="Office",
         terms_check="as_requested",
         tool_context=ctx,
     )
     assert check_in_res["status"] == "proposal_ready"
     assert check_in_res.get("autoExecute") is None
+
+    targeted_check_in_res = propose_location_action(
+        action="check_in",
+        circles=["Trusted"],
+        check_in_place="Office",
+        terms_check="as_requested",
+        tool_context=ctx,
+    )
+    assert targeted_check_in_res["status"] == "invalid_proposal"
+    assert "share_live" in str(targeted_check_in_res.get("message", ""))
 
 
 def test_invite_to_one_intent_validates_strictly() -> None:
