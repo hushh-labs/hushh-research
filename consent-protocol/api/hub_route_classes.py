@@ -387,6 +387,7 @@ POST /api/one/circles/{circle}/chat/messages/resolve
 POST /api/one/circles/{circle}/chat/messages/updates
 GET /api/one/circles/{circle}/chat/messages/{message}/image
 PUT /api/one/circles/{circle}/chat/preferences
+POST /api/one/circles/{circle}/chat/safety
 POST /api/one/circles/{circle}/chat/read
 GET /api/one/circles/{circle}/chat/wait
 PUT /api/one/circles/{circle}/photo
