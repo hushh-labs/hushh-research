@@ -760,7 +760,7 @@ test("mobile Portfolio keeps a single downside slide compact and fully visible",
 for (const width of [320, 393, 768]) {
   test(`consensus summary fits at ${width}px`, async ({ page }) => {
     await mount(page, width);
-    await page.getByRole("button", { name: "Debate evidence & sources" }).click();
+    await page.getByRole("button", { name: "Research evidence & sources" }).click();
     const summary = page.locator("[data-consensus-summary]");
     await expect(summary).toBeVisible();
     const geometry = await summary.evaluate(el => {

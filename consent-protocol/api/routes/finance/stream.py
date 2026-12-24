@@ -1205,8 +1205,8 @@ def _reconcile_validated_portfolio_counts_and_allocation(
     if not isinstance(portfolio_snapshot_dict, dict):
         portfolio_snapshot_dict = {
             "holdings_count": int(full_user_context.get("holdings_count") or 0),
-            "non_cash_holdings_count": int(full_user_context.get("holdings_count") or 0),
-            "cash_positions_count": 0,
+            "non_cash_holdings_count": int(full_user_context.get("non_cash_holdings_count") or 0),
+            "cash_positions_count": int(full_user_context.get("cash_positions_count") or 0),
         }
         full_user_context["portfolio_snapshot"] = portfolio_snapshot_dict
 
@@ -1268,12 +1268,11 @@ def _reconcile_validated_portfolio_counts_and_allocation(
         full_user_context["cash_balance"] = validated_cash_val
 
     # Keep validated full-portfolio counts consistent across total, non-cash, cash, and sample.
+    # request_context["holdings_count"] is cash-inclusive across the finance routes, so keep it
+    # strictly as a floor on effective_total_count rather than inflating non-cash holdings.
     effective_non_cash_count = max(
         sample_non_cash_count,
         validated_non_cash if validated_non_cash is not None and validated_non_cash > 0 else 0,
-        requested_holdings_count
-        if requested_holdings_count is not None and requested_holdings_count > 0
-        else 0,
     )
     effective_cash_count = max(
         sample_cash_count,
@@ -1285,6 +1284,9 @@ def _reconcile_validated_portfolio_counts_and_allocation(
         sample_total_count,
         validated_total_holdings
         if validated_total_holdings is not None and validated_total_holdings > 0
+        else 0,
+        requested_holdings_count
+        if requested_holdings_count is not None and requested_holdings_count > 0
         else 0,
         effective_non_cash_count + effective_cash_count,
     )
