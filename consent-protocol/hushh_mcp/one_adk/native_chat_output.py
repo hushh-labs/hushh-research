@@ -1911,7 +1911,8 @@ _FINANCE_CHAT_JARGON_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bP/B\s+Ratio\b", re.IGNORECASE), "Price vs book value"),
     (re.compile(r"(?<=\d)\s+P/E\b", re.IGNORECASE), " price vs earnings"),
     (re.compile(r"(?<=\d)\s+P/B\b", re.IGNORECASE), " price vs book value"),
-    (re.compile(r"\blook[- ]through\b", re.IGNORECASE), "total exposure including ETFs"),
+    (re.compile(r"\blook-through\s+exposure\b", re.IGNORECASE), "total exposure including ETFs"),
+    (re.compile(r"\blook-through\b", re.IGNORECASE), "including underlying ETF holdings"),
     (re.compile(r"\bDrawdown\s+control\b", re.IGNORECASE), "Downside protection"),
 )
 
@@ -1927,7 +1928,6 @@ def _scrub_finance_chat_jargon(text: str) -> str:
             "p/b",
             "Price-to-Book",
             "look-through",
-            "look through",
             "Look-through",
             "Drawdown",
             "drawdown",

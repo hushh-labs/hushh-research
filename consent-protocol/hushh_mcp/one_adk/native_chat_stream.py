@@ -401,11 +401,6 @@ async def native_chat_frames(
                     location_meta=location_follow_up_meta,
                     multi_domain_turn=saw_non_location_domain_tool,
                 )
-            elif final_answer_text:
-                fallback_chips = synthesize_finance_follow_ups(
-                    (),
-                    answer_text=final_answer_text,
-                )
             if fallback_chips and (
                 fallback_frame := encode_follow_up_suggestions_frame(fallback_chips)
             ):

@@ -867,8 +867,14 @@ async def test_dev_qa_polish_jargon_scrub_invalid_debate_and_watch_price_text_fa
     assert "Price-to-Book (P/B)" not in chat_out
     assert "Forward P/E" not in chat_out
     assert "look-through" not in chat_out
+    assert "exposure exposure" not in chat_out.lower()
     assert "Price vs earnings" in chat_out
     assert "Price vs book value" in chat_out
+    assert "with total exposure including ETFs." in chat_out
+    # Non-Finance plain English 'look through' must remain verbatim.
+    assert _scrub_finance_chat_jargon("I'll look through your emails.") == (
+        "I'll look through your emails."
+    )
 
     # BUG-14: run_stock_debate preview_only/partial without price or rated screening emits NO card.
     assert (
@@ -902,8 +908,69 @@ async def test_dev_qa_polish_jargon_scrub_invalid_debate_and_watch_price_text_fa
     res = await market_tools.get_cached_stock_verdict("INVALIDXYZ123")
     assert res["status"] == "unavailable"
 
-    # BUG-15: pure follow-up watch-price prose generates a one-tap alert chip even without tool calls.
+    # BUG-15 & Ankit PR #11867 review: watch-price extraction handles pronouns safely and rejects non-stock prose.
     watch_prose = "Watch $132.71 as a plain pullback price for NVDA before adding more shares."
     assert extract_watch_price_alert_from_text(watch_prose) == ("NVDA", 132.71)
-    chips = synthesize_finance_follow_ups((), answer_text=watch_prose)
+    assert extract_watch_price_alert_from_text("I'd watch AAPL for a pullback near $180.") == (
+        "AAPL",
+        180.0,
+    )
+    assert (
+        extract_watch_price_alert_from_text("I'll send an alert if the flight drops below $300.")
+        is None
+    )
+    assert (
+        extract_watch_price_alert_from_text("I'll set an alert if the hotel drops below $250.")
+        is None
+    )
+    chips = synthesize_finance_follow_ups(
+        [("get_market_quotes", {"ticker": "NVDA"})],
+        answer_text=watch_prose,
+    )
     assert chips[0] == "Set a price alert for NVDA at $132.71"
+    # Unscoped empty finance_tools must NEVER emit Finance chips.
+    assert synthesize_finance_follow_ups((), answer_text=watch_prose) == []
+
+
+@pytest.mark.asyncio
+async def test_ankit_pr11867_non_finance_turn_emits_no_finance_alert_chips() -> None:
+    """PR #11867 blocker #2: non-Finance turns in native_chat_frames never emit Finance follow-up chips."""
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+    async def _source():
+        yield Event(
+            author="one",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(
+                        text="I'll set an alert if the hotel drops below $250. Let me know if you want to check dates."
+                    )
+                ],
+            ),
+        )
+
+    async def _noop() -> None:
+        return None
+
+    frames: list[bytes] = []
+    async for frame in native_chat_frames(
+        open_source=_source,
+        require_access=_noop,
+        settle=_noop,
+        admission=PodUpgradeAdmission(),
+        owner_id="owner-non-finance",
+        conversation_id="conv-non-finance-1",
+        incarnation="inc-test",
+    ):
+        frames.append(frame)
+
+    joined = b"".join(frames).decode("utf-8", errors="replace")
+    assert "suggest_follow_ups" not in joined
+    assert "Set a price alert" not in joined
+    assert "Run a full analysis" not in joined
+    assert "event: done" in joined
