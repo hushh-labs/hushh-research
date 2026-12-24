@@ -147,6 +147,7 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/validation-results.sh",
         "scripts/ci/check-dco-signoff.sh",
         "scripts/ci/verify-pr-base-policy.py",
+        "scripts/ci/test_verify_pr_base_policy.py",
         "scripts/ci/runtime-contract-check.sh",
         "scripts/ci/secret-scan.sh",
         "scripts/ci/test_secret_scan_ranges.py",

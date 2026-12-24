@@ -244,7 +244,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ inputs.uat_candidate_sha && '0' || '1' }}
+          # A UAT promotion is compared with Dev, so it needs every branch's history.
+          fetch-depth: ${{ (inputs.uat_candidate_sha || github.base_ref == 'uat') && '0' || '1' }}
           persist-credentials: ${{ inputs.uat_candidate_sha == '' }}
       - *prepare_isolated
 
@@ -256,11 +257,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
             --head-ref "$PR_HEAD_REF" \
+            --head-sha "$PR_HEAD_SHA" \
             --actor "$PR_AUTHOR"
 
   repo-governance:
