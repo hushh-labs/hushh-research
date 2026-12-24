@@ -1,4 +1,8 @@
-"""Payload-blind SDK observation plugin. No callback alters agent execution."""
+"""The plugins every agent runner shares.
+
+ProductActivityPlugin is a payload-blind observer: no callback of it alters execution.
+RevokedDevicePlugin refuses the tools of a device that was removed.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ from types import SimpleNamespace
 from google.adk.plugins.base_plugin import BasePlugin
 
 from hushh_mcp.hushh_adk.context import HushhContext
+from hushh_mcp.services import pod_subject_work
 from hushh_mcp.services import product_activity as sink
 from hushh_mcp.services.plg_catalog import action_descriptor, runtime_descriptor
 
@@ -241,9 +246,27 @@ class ProductActivityPlugin(BasePlugin):
         return None
 
 
+class RevokedDevicePlugin(BasePlugin):
+    """Refuse the next tool once the device this work is for was removed.
+
+    Revoking also cancels the work. This holds when that cancel is dropped or ignored.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(name="revoked_device")
+
+    async def before_tool_callback(self, *, tool, tool_args, tool_context):
+        if pod_subject_work.subject_revoked(pod_subject_work.CURRENT_SUBJECT.get()):
+            return {"error": "device_access_ended"}
+        return None
+
+
 def product_activity_plugins(
     owner_agent_id: str | None = None,
     *,
     default_surface: str | None = None,
 ) -> list[BasePlugin]:
-    return [ProductActivityPlugin(owner_agent_id, default_surface=default_surface)]
+    return [
+        RevokedDevicePlugin(),
+        ProductActivityPlugin(owner_agent_id, default_surface=default_surface),
+    ]

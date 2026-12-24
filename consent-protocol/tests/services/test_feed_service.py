@@ -1631,3 +1631,92 @@ def test_search_sql_collation_falls_back_cleanly_on_postgres_15() -> None:
     assert 'COLLATE "pg_c_utf8"' in search_sql(
         "WHERE f.user_id = :user_id", label_collation="pg_c_utf8"
     )
+
+
+def test_owner_payout_projection_includes_document_share_files_sent() -> None:
+    from hushh_mcp.services.feed_payment_projection import _owner_and_refund
+
+    projection: dict = {}
+    _owner_and_refund(
+        {"event_type": "document_share_files_sent"},
+        {
+            "viewer_is_owner": True,
+            "owner_payout_status": "awaiting_account",
+            "owner_payout_account_ready": False,
+            "owner_earning_cents": 2910,
+        },
+        projection,
+    )
+    assert projection == {
+        "owner_payout_status": "awaiting_account",
+        "owner_payout_account_ready": False,
+        "owner_earning_cents": 2910,
+    }
+
+
+def test_grouped_page_cursor_and_clear_snapshot_sql_contracts() -> None:
+    from hushh_mcp.services.feed_group_queries import _GROUPED_FEED_PAGE_SELECT
+    from hushh_mcp.services.feed_read_snapshot import guarded_acknowledgment_sql
+
+    assert "FROM feed_events a WHERE a.user_id=:user_id AND a.id=CAST(:cursor AS bigint)" in (
+        _GROUPED_FEED_PAGE_SELECT
+    )
+    assert "ELSE id < CAST(:cursor AS bigint)" in _GROUPED_FEED_PAGE_SELECT
+
+    clear_sql = guarded_acknowledgment_sql(clear=True)
+    assert "OR item.id=ANY(CAST(:surfacing_ids AS BIGINT[]))" in clear_sql
+
+
+def test_operation_detail_allows_exhausted_valid_before_id_and_rejects_foreign_anchor() -> None:
+    from hushh_mcp.services.feed_activity_reader import FeedActivityReader
+
+    class _FakeDb:
+        def __init__(self, responses):
+            self.responses = list(responses)
+            self.queries = []
+
+        def execute_raw(self, sql, params):
+            self.queries.append((sql, params))
+            return SimpleNamespace(data=self.responses.pop(0))
+
+    shown_row = {"id": 10, "thread_key": "t:1"}
+    # Valid anchor with zero older milestones returns milestones=[] (not None/404).
+    db_ok = _FakeDb([[shown_row], [{"id": 5}], []])
+    reader_ok = FeedActivityReader(
+        cte="WITH x AS (SELECT 1)",
+        db=db_ok,
+        present=lambda _u, rows: rows,
+        photos=lambda _u, rows: rows,
+        item=lambda row, _u: {"id": str(row["id"])},
+        max_limit=50,
+    )
+    detail = reader_ok.operation_detail("owner", item_id=10, before_id=5)
+    assert detail is not None
+    assert detail["item"] == {"id": "10"}
+    assert detail["milestones"] == []
+    assert detail["more_milestones"] is False
+
+    # Invalid / foreign anchor still fails closed with None.
+    db_bad = _FakeDb([[shown_row], []])
+    reader_bad = FeedActivityReader(
+        cte="WITH x AS (SELECT 1)",
+        db=db_bad,
+        present=lambda _u, rows: rows,
+        photos=lambda _u, rows: rows,
+        item=lambda row, _u: {"id": str(row["id"])},
+        max_limit=50,
+    )
+    assert reader_bad.operation_detail("owner", item_id=10, before_id=999) is None
+
+    # Grouped dismissal expands up to shown.thread_revision when dismissing the displayed row.
+    db_dismiss = _FakeDb([[{"id": 10}, {"id": 11}]])
+    reader_dismiss = FeedActivityReader(
+        cte="WITH x AS (SELECT 1)",
+        db=db_dismiss,
+        present=lambda _u, rows: rows,
+        photos=lambda _u, rows: rows,
+        item=lambda row, _u: {"id": str(row["id"])},
+        max_limit=50,
+    )
+    assert reader_dismiss._operation_rows_for_dismissal("owner", 10) == [10, 11]
+    assert "THEN shown.thread_revision ELSE :item_id END" in db_dismiss.queries[0][0]

@@ -4,7 +4,7 @@ import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { FEED_SEARCH_OPEN_EVENT } from "@/lib/feed/feed-search-events";
 import { clearFeedSearch, consumeFeedSearchReturn, recallFeedSearch } from "@/lib/feed/feed-search-memory";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { bumpFeedInvalidationEpoch } from "@/lib/cache/feed-invalidation-epoch";
+import { bumpFeedInvalidationEpoch, bumpFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
 import { armFeedSearchReturn, retainFeedSearch } from "@/lib/feed/feed-search-memory";
 import { searchFeed, clearFeedSearchCache } from "@/lib/feed/search-cache";
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: () => { } }));
@@ -161,6 +161,47 @@ describe("Server-backed Feed search", () => {
         const popover = document.querySelector('[data-slot="morphy-combobox-content"]');
         expect(popover?.className).toContain("w-max");
         expect(popover?.className).toContain("min-w-[max(13.5rem,var(--radix-popover-trigger-width))]");
+    });
+
+    it("renders only one Clear search button on empty results and offers Back to Feed when cleared", async () => {
+        mocks.search.mockResolvedValue({ items: [], next_cursor: null });
+        render(<FeedActivitySearch {...props}/>);
+        open();
+        fireEvent.change(screen.getByRole("textbox", { name: "Search Feed" }), { target: { value: "Sharing" } });
+        expect(await screen.findByText("No activity for “Sharing”")).toBeInTheDocument();
+        expect(screen.getAllByRole("button", { name: "Clear search" })).toHaveLength(1);
+        fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+        expect(await screen.findByText("No activity yet")).toBeInTheDocument();
+        const backBtn = screen.getByRole("button", { name: "Back to Feed" });
+        fireEvent.click(backBtn);
+        expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
+    });
+
+    it("restarts search from page 1 automatically when Load more receives FEED_SEARCH_RESTART", async () => {
+        mocks.search
+            .mockResolvedValueOnce({ items: [result], next_cursor: "stale-cursor" })
+            .mockRejectedValueOnce(Object.assign(new Error("restart"), { code: "FEED_SEARCH_RESTART", status: 409 }))
+            .mockResolvedValueOnce({ items: [{ ...result, id: "9007199254740999", activity_group_id: "location-grant:fresh", actor_label: "FreshHit" }], next_cursor: null });
+        render(<FeedActivitySearch {...props}/>);
+        open();
+        await screen.findByRole("button", { name: "Ankit" });
+        fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+        expect(await screen.findByRole("button", { name: "FreshHit" })).toBeInTheDocument();
+        expect(mocks.search).toHaveBeenCalledTimes(3);
+        expect(mocks.search.mock.calls[2][0].query.cursor).toBeNull();
+        expect(screen.queryByRole("button", { name: "Retry search" })).toBeNull();
+    });
+
+    it("refreshes open search in place when feed presentation revision bumps instead of closing search", async () => {
+        mocks.search
+            .mockResolvedValueOnce({ items: [result], next_cursor: null })
+            .mockResolvedValueOnce({ items: [{ ...result, id: "9007199254741000", activity_group_id: "location-grant:updated", actor_label: "UpdatedHit" }], next_cursor: null });
+        render(<FeedActivitySearch {...props}/>);
+        open();
+        await screen.findByRole("button", { name: "Ankit" });
+        act(() => bumpFeedPresentationRevision(props.ownerId));
+        expect(await screen.findByRole("button", { name: "UpdatedHit" })).toBeInTheDocument();
+        expect(screen.getByRole("combobox", { name: "Agent scope" })).toBeInTheDocument();
     });
 
 });
