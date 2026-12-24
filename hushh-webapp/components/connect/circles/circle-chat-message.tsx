@@ -9,6 +9,7 @@ import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
+import { MessageSafetyDialog, MessageSafetyMenuItems, type SafetyAction } from "@/components/direct-messages/message-safety-dialog";
 import { MessageInfoDialog } from "@/components/direct-messages/message-info-dialog";
 import { OneChatTimeSeparator } from "@/components/agent/chat-message-styles";
 import { conversationDayLabel, messagesFormGroup } from "@/components/app-ui/conversation-message";
@@ -76,8 +77,8 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const [reactionError, setReactionError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [infoSelection, setInfoSelection] = useState<{ session: CircleChatSession; id: string } | null>(null);
-  const infoReturnFocus = useRef<{ session: CircleChatSession; id: string } | null>(null);
+  const [messageDialogSelection, setMessageDialogSelection] = useState<{ session: CircleChatSession; id: string; action: "info" | SafetyAction } | null>(null);
+  const messageDialogReturnFocus = useRef<{ session: CircleChatSession; id: string } | null>(null);
   const optionsRef = useRef<HTMLButtonElement | null>(null);
   const longPress = useLongPress(!confirmed || !visible || layoutBlocked, false, messagesLane ? 500 : 1_000);
   const selecting = useRef(false);
@@ -88,6 +89,22 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   copyScope.current = { session, visible, layoutBlocked, messagesLane };
   const copyLifetime = useRef(true);
   useEffect(() => { copyLifetime.current = true; return () => { copyLifetime.current = false; }; }, []);
+  const dialogAction = messageDialogSelection?.session === session && messageDialogSelection.id === message.id &&
+    confirmed && visible && !layoutBlocked && !deleted ? messageDialogSelection.action : null;
+  const openMessageDialog = (action: "info" | SafetyAction) => {
+    if (!confirmed || !visible || layoutBlocked || deleted) return;
+    selecting.current = true;
+    const selection = { session, id: message.id, action };
+    messageDialogReturnFocus.current = selection;
+    setMessageDialogSelection(selection);
+  };
+  const restoreMessageFocus = (event: Event) => {
+    event.preventDefault();
+    const focus = messageDialogReturnFocus.current;
+    messageDialogReturnFocus.current = null;
+    if (focus && copyLifetime.current && focus.session === copyScope.current.session && focus.id === current.current.id &&
+        copyScope.current.visible && !copyScope.current.layoutBlocked) optionsRef.current?.focus();
+  };
   const copyText = async () => {
     const text = message.content?.text;
     if (!messagesLane || !confirmed || deleted || message.failed || !visible || layoutBlocked || !text?.trim()) return;
@@ -102,9 +119,9 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
     }
   };
   useEffect(() => {
-    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); setInfoSelection(null); }
+    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); setMessageDialogSelection(null); }
   }, [visible, layoutBlocked, deleted]);
-  useEffect(() => setInfoSelection(null), [session, message.id, messagesLane]);
+  useEffect(() => setMessageDialogSelection(null), [session, message.id, messagesLane]);
   useLayoutEffect(() => {
     const visit = {};
     reactionVisit.current = visit;
@@ -222,13 +239,10 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
                 </DropdownMenuItem>
               ) : null}
               {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
-              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => {
-                if (!visible || layoutBlocked) return;
-                selecting.current = true;
-                const selection = { session, id: message.id };
-                infoReturnFocus.current = selection;
-                setInfoSelection(selection);
-              }}><Info aria-hidden="true" />Message info</DropdownMenuItem> : null}
+              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => openMessageDialog("info")}>
+                <Info aria-hidden="true" />Message info
+              </DropdownMenuItem> : null}
+              {!own && !deleted && visible && !layoutBlocked ? <MessageSafetyMenuItems onSelect={openMessageDialog} /> : null}
               <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
               {own && !deleted ? <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>
@@ -239,16 +253,14 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
           disabled={busy || !visible || layoutBlocked} onClick={() => void react(reaction.emoji)}><span className={styles.badge}><span aria-hidden="true">{reaction.emoji}</span><span>{reaction.count}</span></span></button>)}
         </div> : null}
         {messagesLane ? <MessageInfoDialog
-          open={Boolean(infoSelection?.session === session && infoSelection.id === message.id && confirmed && visible && !layoutBlocked && !deleted)}
-          onOpenChange={open => { if (!open) setInfoSelection(null); }} sentAt={message.createdAt} editedAt={confirmed ? message.editedAt : undefined}
+          open={dialogAction === "info"}
+          onOpenChange={open => { if (!open) setMessageDialogSelection(null); }} sentAt={message.createdAt} editedAt={confirmed ? message.editedAt : undefined}
           receipt={own && confirmed ? { kind: "circle", recipientCount: receipt?.recipientCount ?? null, readCount: receipt?.readCount ?? 0 } : undefined}
-          onCloseAutoFocus={event => {
-            event.preventDefault();
-            const focus = infoReturnFocus.current;
-            infoReturnFocus.current = null;
-            if (focus && copyLifetime.current && focus.session === copyScope.current.session && focus.id === current.current.id &&
-                copyScope.current.messagesLane && copyScope.current.visible && !copyScope.current.layoutBlocked) optionsRef.current?.focus();
-          }} /> : null}
+          onCloseAutoFocus={restoreMessageFocus} /> : null}
+        {dialogAction && dialogAction !== "info" && !own ? <MessageSafetyDialog
+          kind="circle" ownerId={session.userId} threadId={session.circleId} messageId={message.id} action={dialogAction}
+          getToken={async () => session.vaultOwnerToken} onClose={() => setMessageDialogSelection(null)}
+          onCloseAutoFocus={restoreMessageFocus} /> : null}
         {reactionError ? <p data-connect-role="description" role="alert" className={styles.reactionError}>Reaction could not be saved. Try again.</p> : null}
       </div>
     </div>

@@ -11,7 +11,9 @@ from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.services.account_deletion_lifecycle_service import AccountDeletionLifecycleService
+from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.message_reactions import REACTION_EMOJIS
+from hushh_mcp.services.message_safety import MessageSafetyAction, report_message
 from hushh_mcp.services.requester_identity import label_from_identity_row
 
 MAX_SEQUENCE = 9_007_199_254_740_991
@@ -762,6 +764,49 @@ class CircleChatService:
             {"id": str(row["id"]), "user": row["sender_user_id"]},
         ).scalar()
 
+    def message_safety(self, user: str, circle: str, payload: MessageSafetyAction) -> dict:
+        params = {"user": user, "circle": circle, "message": str(payload.message_id)}
+        with self.db.engine.begin() as conn:
+            # Discover the sender only through this recipient's current membership epoch.
+            query = _visible_sql(
+                "SELECT m.sender_user_id FROM circle_chat_messages m ",
+                " AND m.id = CAST(:message AS uuid) AND m.sender_user_id <> :user "
+                "AND m.deleted_for_everyone_at IS NULL",
+            )
+            rows = _rows(conn, query, params)
+            if not rows:
+                raise CircleChatError("MESSAGE_UNAVAILABLE", "Message unavailable.", 404)
+            sender = rows[0]["sender_user_id"]
+            if payload.action == "block":
+                AccountDeletionLifecycleService.lock_user_writes_in_transaction(
+                    conn, user_ids=[user, sender]
+                )
+                lock_connection_graph_users(conn, user_ids=[user, sender])
+            self._circle(conn, user, circle, for_update=False)
+            if _rows(conn, query, params) != rows:
+                raise CircleChatError("MESSAGE_UNAVAILABLE", "Message unavailable.", 404)
+            if payload.action == "block":
+                pair = {"owner": user, "sender": sender}
+                conn.execute(
+                    text("""
+                    INSERT INTO direct_message_blocks (blocker_user_id, blocked_user_id)
+                    VALUES (:owner, :sender)
+                    ON CONFLICT (blocker_user_id, blocked_user_id) DO NOTHING
+                """),
+                    pair,
+                )
+                if not _rows(
+                    conn,
+                    """
+                    SELECT 1 FROM direct_message_blocks
+                    WHERE blocker_user_id = :owner AND blocked_user_id = :sender
+                """,
+                    pair,
+                ):
+                    raise CircleChatError("BLOCK_FAILED", "Block could not be verified.", 503)
+                return {"blocked": True}
+        return report_message("circle", user, sender, circle, payload)
+
     def send(self, user: str, circle: str, payload: dict) -> dict:
         # Preserve retry digests written before optional reply metadata existed.
         if payload.get("replyToMessageId") is None:
@@ -823,6 +868,33 @@ class CircleChatService:
                 raise CircleChatError(
                     "CIRCLE_CHAT_ROSTER_CHANGED", "Circle members changed. Review and send again."
                 )
+            # Validate the complete signed-in roster first. Exclude blocked pairs before
+            # creating an envelope, feed item, push job or notification for any recipient.
+            blocked = _rows(
+                conn,
+                """
+                SELECT blocked_user_id AS peer FROM direct_message_blocks
+                WHERE blocker_user_id = :user AND blocked_user_id = ANY(CAST(:peers AS text[]))
+                UNION ALL
+                SELECT blocker_user_id AS peer FROM direct_message_blocks
+                WHERE blocked_user_id = :user AND blocker_user_id = ANY(CAST(:peers AS text[]))
+            """,
+                {"user": user, "peers": [r["user_id"] for r in roster]},
+            )
+            excluded = {r["peer"] for r in blocked}
+            roster = [r for r in roster if r["user_id"] not in excluded]
+            previews = payload.get("notificationPreviews") or {}
+            if excluded and previews:
+                # Keep previews for unaffected members, never store a blocked recipient's copy.
+                keys = _rows(
+                    conn,
+                    """
+                    SELECT preview_key_id::text AS key FROM user_push_installations
+                    WHERE user_id = ANY(CAST(:allowed AS text[])) AND preview_key_id IS NOT NULL
+                """,
+                    {"allowed": [r["user_id"] for r in roster if r["user_id"] != user]},
+                )
+                previews = {r["key"]: previews[r["key"]] for r in keys if r["key"] in previews}
             message = str(uuid.uuid4())
             reply = payload.get("replyToMessageId")
             targets = self._resolve(conn, user, circle, [reply]) if reply else []
@@ -843,7 +915,7 @@ class CircleChatService:
                 "image": payload.get("imageCiphertext"),
                 "image_iv": payload.get("imageIv"),
                 "recipient_count": len(roster) - 1,
-                "previews": json.dumps(payload.get("notificationPreviews") or {}),
+                "previews": json.dumps(previews),
                 "reply": reply,
             }
             row = _rows(
