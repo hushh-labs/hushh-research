@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * Allow / Don't allow for one owner request, from any surface.
+ * Allow / Decline for one owner request, from any surface.
  *
- * The Feed, the Consent Center rows and the owner's own chat card all decide
- * inline. They go through this hook, which goes through `useConsentActions`,
- * so there is exactly one approve path (the on-device encrypted export, then
- * the server call) and one deny path, whichever button was tapped.
+ * The Feed, the Consent request sheet, the Consent Center rows and the owner's
+ * own chat card all decide through the same approve path (the on-device
+ * encrypted export, then the server call) and the same five-second Undo
+ * decline path, whichever button was tapped.
  *
  * The vault is the one thing an inline button cannot assume. Allowing builds
  * the export from the owner's encrypted memory on this device, so it needs the
@@ -26,6 +26,10 @@ import {
   type OwnerConsentRequest,
 } from "@/lib/consent/owner-consent-request";
 import { joinInformationLabels } from "@/lib/consent/consent-owner-copy";
+import {
+  formatConsentAllowFeedback,
+  formatConsentDeclineUndoMessage,
+} from "@/lib/consent/consent-decision-contract";
 import { useDeferredConsentDeclines } from "@/lib/consent/deferred-consent-decline";
 
 export type OwnerConsentDecisionKind = "allow" | "deny";
@@ -68,12 +72,15 @@ export interface DeclineWithUndoHooks {
 const DECLINE_FAILED = "Could not decline this request. Try again.";
 
 export function allowSuccessMessage(request: OwnerConsentRequest): string {
-  return `${request.requesterShortName} can now see your ${joinInformationLabels(request.labels)}.`;
+  return formatConsentAllowFeedback(request.requesterShortName, request.labels);
 }
 
 /** The Undo toast's line. Nothing has been sent while it shows. */
 export function declineUndoMessage(request: OwnerConsentRequest): string {
-  return `Declined ${request.requesterShortName}'s request.`;
+  return formatConsentDeclineUndoMessage(
+    request.requesterLabel,
+    request.isPerson,
+  );
 }
 
 export function useOwnerConsentDecision(options: {
@@ -224,7 +231,7 @@ export function useOwnerConsentDecisionWith(
   );
 
   /**
-   * Don't allow with a five-second Undo (see deferred-consent-decline.ts).
+   * Decline with a five-second Undo (see deferred-consent-decline.ts).
    *
    * The unlock comes first, so the Undo window never ends in a prompt: once
    * the vault is open the row leaves, the toast offers Undo, and the deny goes

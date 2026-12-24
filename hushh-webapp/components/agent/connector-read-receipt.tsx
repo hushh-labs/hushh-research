@@ -6,6 +6,7 @@ import { Button } from "@hushh/morphy/ui/button";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
+import { calendarConnection } from "@/lib/calendar/calendar-account-status";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";
 import { ApiService } from "@/lib/services/api-service";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
@@ -225,7 +226,7 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
         </>
       ) : null}
       {needsConnection && onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections(drive ? "drive" : "gmail", event.currentTarget)}>
           {experience.status === "connect_required"
             ? `Connect ${drive ? "Drive" : "Gmail"}`
             : `Review ${drive ? "Drive" : "Gmail"} access`}
@@ -539,8 +540,9 @@ function useLiveConnection(provider: WorkspaceConnectorProvider): LiveConnection
   if (provider === "calendar") {
     if (!calendar.loaded) return user ? "checking" : "unknown";
     if (calendar.error || !calendar.status) return "unknown";
-    if (calendar.connected) return "connected";
-    return calendar.status.status === "needs_reauth" ? "reconnect" : "not_connected";
+    const connection = calendarConnection(calendar.status);
+    if (connection.connected) return "connected";
+    return connection.needsReconnect ? "reconnect" : "not_connected";
   }
   if (provider === "drive") {
     if (!vaultOwnerToken) return "unknown";
@@ -656,7 +658,7 @@ function CustomConnectorsCard({
       title="Your connectors"
       detail={experience.saved?.length ? undefined : "No custom connectors saved."}
       action={onOpenConnections ? (
-        <Button type="button" variant="muted" size="compact" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
+        <Button type="button" variant="muted" size="compact" className="[@media(pointer:coarse)]:min-h-11" onClick={(event) => onOpenConnections("custom", event.currentTarget)}>
           Open connectors
         </Button>
       ) : null}

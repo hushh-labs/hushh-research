@@ -54,6 +54,7 @@ import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./pr
 import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { scheduleConsentStop } from "@/lib/consent/deferred-consent-revoke";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
@@ -1325,7 +1326,18 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
+    revoke: async grant => {
+      const generation = nativePrivacyObservation().state?.generation;
+      stopProfileSharing({
+        scope: grant.scope,
+        requestId: grant.requestId ?? null,
+        counterpartId: grant.counterpartUserId ?? null,
+        counterpartLabel: selectedConnection?.requesterLabel || "this person",
+      }, () => {
+        const state = nativePrivacyObservation().state;
+        return Boolean(state?.appIsActive && !state.shielded && state.generation === generation);
+      });
+    },
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -1633,6 +1645,27 @@ function ProfilePageContent({
       void refreshConsentCenter(true);
     },
   });
+
+  useEffect(() => { setPendingAccessStop(null); }, [applicationOwnerId]);
+
+  function stopProfileSharing(
+    stop: Pick<NonNullable<typeof pendingAccessStop>, "scope" | "requestId" | "counterpartId" | "counterpartLabel">,
+    current = () => true,
+  ) {
+    scheduleConsentStop({
+      userId: applicationOwnerId,
+      name: stop.counterpartLabel,
+      canSend: () => current() && Boolean(getVaultOwnerToken()),
+      grants: [{
+        key: stop.requestId || stop.scope,
+        send: () => handleRevoke(stop.scope, stop.requestId, {
+          quiet: true,
+          counterpartId: stop.counterpartId,
+        }),
+      }],
+      success: "Stopped sharing with " + stop.counterpartLabel + ".",
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -2151,36 +2184,13 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Gmail disconnected. Receipts deleted.");
+      morphyToast.success("Gmail disconnected.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:
           "We couldn't disconnect Gmail right now. Please try again in a moment.",
       });
       console.error("[ProfilePage] Failed to disconnect Gmail:", error);
-      morphyToast.error(message);
-    } finally {
-      setGmailActionBusy(null);
-    }
-  }
-
-  async function handleSyncGmailNow() {
-    if (!applicationOwnerId) return;
-    try {
-      setGmailActionBusy("sync");
-      const payload = await gmail.syncNow();
-      if (!payload?.run?.run_id) {
-        morphyToast.custom("We're already syncing your receipts.");
-        return;
-      }
-      morphyToast.custom("Syncing your receipts now.");
-    } catch (error) {
-      const message = sanitizeGmailUserMessage(error, {
-        fallback:
-          "We couldn't sync your receipts. Please try again in a moment.",
-        authFallback: "Reconnect Gmail to continue syncing your receipts.",
-      });
-      console.error("[ProfilePage] Failed to start Gmail sync:", error);
       morphyToast.error(message);
     } finally {
       setGmailActionBusy(null);
@@ -2371,7 +2381,7 @@ function ProfilePageContent({
       },
       {
         id: "profile_access",
-        label: "Access & sharing",
+        label: PROFILE_LABELS.consent,
         purpose: "opens consent-backed access and sharing controls.",
         actionId: "route.profile_access_panel",
         role: "card",
@@ -2429,11 +2439,11 @@ function ProfilePageContent({
       },
       {
         id: "profile_gmail",
-        label: "Mail receipts",
-        purpose: "opens Mail receipt sync and receipt-memory management.",
+        label: "Mail",
+        purpose: "opens the Mail connection.",
         actionId: "route.profile_receipts",
         role: "card",
-        voiceAliases: ["gmail receipts", "receipts"],
+        voiceAliases: ["gmail", "mail"],
       },
       {
         id: "profile_referrals",
@@ -2533,7 +2543,7 @@ function ProfilePageContent({
                       : activePanel === "security"
                         ? PROFILE_LABELS.security
                         : activePanel === "gmail"
-                          ? "Mail receipts"
+                          ? "Mail"
                           : PROFILE_LABELS.support,
           ...(activeDetail ? [activeDetail] : []),
         ]
@@ -2544,9 +2554,9 @@ function ProfilePageContent({
           "Agent updates",
           "Payments and earnings",
           "Request pricing",
-          "Access & sharing",
+          PROFILE_LABELS.consent,
           ...(localCrmEnabled ? ["Connected Systems"] : []),
-          "Mail receipts",
+          "Mail",
           PROFILE_LABELS.security,
           "Trusted devices",
           PROFILE_LABELS.referrals,
@@ -2558,12 +2568,9 @@ function ProfilePageContent({
         ? []
         : activePanel === "gmail"
           ? [
-              gmailPresentation.isConnected
-                ? "Sync Mail receipts"
-                : gmailPresentation.state === "needs_reauthentication"
-                  ? "Reconnect Gmail"
-                  : "Connect Gmail",
-              "Open receipts",
+              ...(gmailPresentation.isConnected ? []
+                : [gmailPresentation.state === "needs_reauthentication" ? "Reconnect Gmail" : "Connect Gmail"]),
+              "Open Mail",
               ...(gmailPresentation.isConnected ? ["Disconnect Gmail"] : []),
             ]
           : activePanel === "support"
@@ -2628,7 +2635,7 @@ function ProfilePageContent({
                   : activePanel === "security"
                     ? PROFILE_LABELS.security
                     : activePanel === "gmail"
-                      ? "Mail receipts"
+                      ? "Mail"
                       : activePanel === "hosting"
                         ? "Hosting"
                         : activePanel === "software-updates"
@@ -3646,7 +3653,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.review}
           iconTone="capability"
-          title="Consent Center"
+          title={PROFILE_LABELS.consent}
           description="Review sharing."
           trailing={<Badge variant="secondary">Manage</Badge>}
           chevron
@@ -4142,7 +4149,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.refresh}
           iconTone="capability"
           title="Actions"
-          description="Sync, receipts, or disconnect."
+          description="Open, refresh or disconnect."
           chevron
           onClick={() =>
             updateProfileView(
@@ -4269,20 +4276,6 @@ function ProfilePageContent({
                 : "No Mail inbox connected yet."
           }
         />
-        <SettingsRow
-          icon={PROFILE_ICONS.refresh}
-          iconTone="capability"
-          title="Latest sync"
-          description={gmailLastSyncText}
-          trailing={
-            gmail.syncRun?.status || gmailPresentation.latestSyncBadge ? (
-              <Badge variant="secondary">
-                {gmail.syncRun?.status || gmailPresentation.latestSyncBadge}
-              </Badge>
-            ) : undefined
-          }
-          stackTrailingOnMobile
-        />
       </SettingsGroup>
       {gmail.statusError ? (
         <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
@@ -4302,10 +4295,9 @@ function ProfilePageContent({
       needsReauthentication={gmailPresentation.state === "needs_reauthentication"}
       configured={gmail.status?.configured !== false}
       busy={gmailActionsBusy}
-      onSync={() => void handleSyncGmailNow()}
       onConnect={() => router.push(ROUTES.GMAIL)}
       onRefresh={() => void gmail.refreshStatus({ force: true })}
-      onOpenReceipts={() => router.push(ROUTES.GMAIL)}
+      onOpenMail={() => router.push(ROUTES.GMAIL)}
       onDisconnect={() => void handleDisconnectGmail()}
     />
   );
@@ -4645,7 +4637,7 @@ function ProfilePageContent({
     if (activeDetail === "sharing") {
       profileStackEntries.push({
         key: "detail:sharing",
-        title: "Access & sharing",
+        title: PROFILE_LABELS.consent,
         description: "Review live access.",
         content: accessContent,
       });
@@ -4694,9 +4686,7 @@ function ProfilePageContent({
                 const stop = pendingAccessStop;
                 setPendingAccessStop(null);
                 if (stop) {
-                  void handleRevoke(stop.scope, stop.requestId, {
-                    counterpartId: stop.counterpartId,
-                  });
+                  stopProfileSharing(stop);
                 }
               }}
             />
@@ -4835,22 +4825,22 @@ function ProfilePageContent({
   } else if (!routeBlockedByVault && activePanel === "gmail") {
     profileStackEntries.push({
       key: "panel:gmail",
-      title: "Mail receipts",
-      description: "Receipts and sync.",
+      title: "Mail",
+      description: "Connection and actions.",
       content: gmailContent,
     });
     if (activeDetail === "gmail-connection") {
       profileStackEntries.push({
         key: "detail:gmail-connection",
         title: "Connection",
-        description: "Inbox and sync.",
+        description: "Status and inbox.",
         content: gmailConnectionContent,
       });
     } else if (activeDetail === "gmail-actions") {
       profileStackEntries.push({
         key: "detail:gmail-actions",
         title: "Actions",
-        description: "Sync, receipts, or disconnect.",
+        description: "Open, refresh or disconnect.",
         content: gmailActionsContent,
       });
     }
@@ -4870,7 +4860,7 @@ function ProfilePageContent({
     });
   }
 
-  const menuGroups = profileMenuGroups(canShowPkmAgentLab);
+  const menuGroups = profileMenuGroups(canShowPkmAgentLab, pendingConsents);
   const menuActions: ProfileMenuActions = {
     hosting: () => updateProfileView({ panel: "hosting", detail: null }, "push"),
     "software-updates": () => updateProfileView({ panel: "software-updates", detail: null }, "push"),
@@ -4957,7 +4947,7 @@ function ProfilePageContent({
                   title={entry.label}
                   chevron
                   tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
-                  trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
+                  trailing={entry.trailing ? <Badge variant="secondary">{entry.trailing}</Badge> : undefined}
                   testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
                   voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
                   voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
