@@ -744,3 +744,166 @@ def test_kushal_review4_goldman_not_gold_and_mutual_fund_classification() -> Non
     assert (
         classify_holding_asset_bucket({"symbol": "MYSTERY99", "name": "Private LP Fund"}) == "Other"
     )
+
+
+def test_ankit_review_holdings_count_no_cash_double_counting_and_prompt_contract() -> None:
+    """PR #11851 review blockers: cash-inclusive holdings_count must not inflate non-cash count."""
+    import inspect
+
+    from api.routes.finance.stream import _reconcile_validated_portfolio_counts_and_allocation
+    from hushh_mcp.agents.finance.stock_committee_adk import build_kai_stock_committee_agent
+
+    sample_12 = [
+        {"symbol": f"EQ{i}", "name": f"Equity {i}", "market_value": 1000.0, "asset_type": "equity"}
+        for i in range(10)
+    ] + [
+        {
+            "symbol": "CASH",
+            "name": "U S Dollar",
+            "market_value": 500.0,
+            "asset_type": "cash_equivalent",
+            "is_cash_equivalent": True,
+        },
+        {
+            "symbol": "SPAXX",
+            "name": "Fidelity Government Money Market",
+            "market_value": 500.0,
+            "asset_type": "cash_equivalent",
+            "is_cash_equivalent": True,
+        },
+    ]
+    canonical = _build_canonical_portfolio_context(sample_12, target_ticker="SPY")
+    full_user_context: dict = {
+        "holdings_count": canonical["holdings_count"],
+        "portfolio_snapshot": {
+            "holdings_count": canonical["holdings_count"],
+            "non_cash_holdings_count": canonical["non_cash_holdings_count"],
+            "cash_positions_count": canonical["cash_positions_count"],
+        },
+        "portfolio_allocation": canonical["asset_allocation_pct"],
+    }
+    request_context = {
+        "holdings_count": 12,
+        "total_value": 11_000.0,
+        "cash_balance": 1_000.0,
+        "debate_context": {
+            "portfolio_snapshot": {
+                "holdings_count": 12,
+                "non_cash_holdings_count": 10,
+                "cash_positions_count": 2,
+                "total_value": 11_000.0,
+                "cash_balance": 1_000.0,
+                "equity_allocation_pct": 90.91,
+                "cash_allocation_pct": 9.09,
+            }
+        },
+    }
+    _reconcile_validated_portfolio_counts_and_allocation(
+        full_user_context=full_user_context,
+        request_context=request_context,
+        request_holdings=sample_12,
+    )
+
+    assert full_user_context["portfolio_snapshot"]["non_cash_holdings_count"] == 10
+    assert full_user_context["portfolio_snapshot"]["cash_positions_count"] == 2
+    assert full_user_context["portfolio_snapshot"]["holdings_count"] == 12
+    assert full_user_context["portfolio_facts"]["non_cash_holdings_count"] == 10
+    assert full_user_context["portfolio_facts"]["cash_positions_count"] == 2
+    assert full_user_context["portfolio_facts"]["total_holdings_count"] == 12
+    # Must not falsely mark a full 12-of-12 sample as truncated.
+    assert full_user_context["portfolio_facts"]["sample_holdings_count"] == 12
+    assert (
+        full_user_context["portfolio_facts"]["total_holdings_count"]
+        == full_user_context["portfolio_facts"]["sample_holdings_count"]
+    )
+
+    # Also verify missing-snapshot fallback does not conflate holdings_count with non_cash count.
+    no_snap_ctx: dict = {
+        "holdings_count": 12,
+        "non_cash_holdings_count": 10,
+        "cash_positions_count": 2,
+    }
+    _reconcile_validated_portfolio_counts_and_allocation(
+        full_user_context=no_snap_ctx,
+        request_context={"holdings_count": 12},
+        request_holdings=sample_12,
+    )
+    assert no_snap_ctx["portfolio_facts"]["non_cash_holdings_count"] == 10
+    assert no_snap_ctx["portfolio_facts"]["cash_positions_count"] == 2
+    assert no_snap_ctx["portfolio_facts"]["total_holdings_count"] == 12
+
+    # Fundamental specialist instruction must reference non_cash_holdings_count explicitly.
+    source = inspect.getsource(build_kai_stock_committee_agent)
+    assert "portfolio_facts.non_cash_holdings_count" in source
+    assert "portfolio_facts.cash_positions_count" in source
+    assert "cite ONLY portfolio_facts.total_holdings_count" not in source
+
+
+@pytest.mark.asyncio
+async def test_dev_qa_polish_jargon_scrub_invalid_debate_and_watch_price_text_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
+    from hushh_mcp.one_adk.follow_up_suggestions import extract_watch_price_alert_from_text
+    from hushh_mcp.one_adk.native_chat_output import _scrub_finance_chat_jargon
+
+    # BUG-08: _scrub_user_prose removes 'are insufficient data', 'unavailable (null)', 'dossier'.
+    scrubbed = _scrub_user_prose(
+        "Moat metrics are insufficient data in the supplied dossier; fair value is unavailable (null)."
+    )
+    assert "insufficient data" not in scrubbed.lower()
+    assert "dossier" not in scrubbed.lower()
+    assert "null" not in scrubbed.lower()
+
+    # BUG-21: chat jargon normalizer replaces P/E Ratio, P/B Ratio, Forward P/E, look-through.
+    chat_out = _scrub_finance_chat_jargon(
+        "| Metric | SPY | QQQ |\n"
+        "| P/E Ratio | 22.28 | 25.44 |\n"
+        "| P/B Ratio | 1.71 | 1.89 |\n"
+        "P/E / Forward P/E is 8.58 / 8.09 and Price-to-Book (P/B) is 1.01 with look-through exposure."
+    )
+    assert "P/E Ratio" not in chat_out
+    assert "P/B Ratio" not in chat_out
+    assert "Price-to-Book (P/B)" not in chat_out
+    assert "Forward P/E" not in chat_out
+    assert "look-through" not in chat_out
+    assert "Price vs earnings" in chat_out
+    assert "Price vs book value" in chat_out
+
+    # BUG-14: run_stock_debate preview_only/partial without price or rated screening emits NO card.
+    assert (
+        _finance_tool_a2ui_surfaces(
+            "run_stock_debate",
+            {
+                "status": "preview_only",
+                "ticker": "INVALIDXYZ123",
+                "decision": "HOLD",
+                "quote": {"ticker": "INVALIDXYZ123", "price": None},
+                "screening": {"quality_verdict": "unrated_public_equity", "is_investable": False},
+            },
+            "preview_only",
+        )
+        == []
+    )
+
+    # BUG-14: get_cached_stock_verdict rejects quote dict with price=None and unrated screening.
+    async def _null_price_quote(symbol: str):
+        return {"ticker": symbol, "price": None, "source": "finnhub"}
+
+    async def _unrated_screen(symbol: str):
+        return {
+            "quality_verdict": "unrated_public_equity",
+            "is_investable": False,
+            "is_avoid": False,
+        }
+
+    monkeypatch.setattr(market_tools, "_fetch_quote", _null_price_quote)
+    monkeypatch.setattr(market_tools, "_fetch_screening_verdict", _unrated_screen)
+    res = await market_tools.get_cached_stock_verdict("INVALIDXYZ123")
+    assert res["status"] == "unavailable"
+
+    # BUG-15: pure follow-up watch-price prose generates a one-tap alert chip even without tool calls.
+    watch_prose = "Watch $132.71 as a plain pullback price for NVDA before adding more shares."
+    assert extract_watch_price_alert_from_text(watch_prose) == ("NVDA", 132.71)
+    chips = synthesize_finance_follow_ups((), answer_text=watch_prose)
+    assert chips[0] == "Set a price alert for NVDA at $132.71"

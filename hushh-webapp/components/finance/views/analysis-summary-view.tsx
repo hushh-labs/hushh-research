@@ -530,11 +530,16 @@ export function AnalysisSummaryView({
   const marketTrendScore = readNumber(rawCard.market_trend_score);
   const marketTrendLabel = String(rawCard.market_trend_label || "Trend unavailable");
   const savedPrice = rawCardSnapshot?.last_price ?? null;
-  const savedSnapEpoch = rawCardSnapshot?.observed_at
+  const quoteObservedEpoch = rawCardSnapshot?.observed_at
     ? Date.parse(rawCardSnapshot.observed_at)
-    : entry.timestamp
-      ? Date.parse(entry.timestamp)
-      : NaN;
+    : NaN;
+  const analysisRunEpoch = entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+  const savedSnapEpoch =
+    Number.isFinite(analysisRunEpoch) && Number.isFinite(quoteObservedEpoch)
+      ? Math.max(analysisRunEpoch, quoteObservedEpoch)
+      : Number.isFinite(analysisRunEpoch)
+        ? analysisRunEpoch
+        : quoteObservedEpoch;
   const pinSummaryQuote =
     rawCardSnapshot !== null &&
     savedPrice !== null &&
