@@ -772,18 +772,27 @@ describe("@feature_account_deletion @trace_loop banks sealed in the vault are re
     ).rejects.toThrow("cancelled before submission");
   });
 
-  it("bounds Plaid cleanup so a hung request never stalls deletion", async () => {
+  it("bounds Plaid cleanup and fences late worker writes after deadline expiry", async () => {
     vi.useFakeTimers();
     try {
-      mockRevokeAllVaultPlaid.mockImplementationOnce(() => new Promise(() => undefined));
+      let workerIsCurrent: (() => boolean) | undefined;
+      mockRevokeAllVaultPlaid.mockImplementationOnce(({ isCurrent }) => {
+        workerIsCurrent = isCurrent;
+        return new Promise(() => undefined);
+      });
       const pending = revokeVaultBanksBeforeErasure({
         userId: "user_123",
         vaultKey: "vault-key",
         vaultOwnerToken: "vault-owner-token",
+        isCurrent: () => true,
       });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workerIsCurrent?.()).toBe(true);
 
       await vi.advanceTimersByTimeAsync(BANK_REVOCATION_BEFORE_ERASURE_DEADLINE_MS + 1);
       await expect(pending).resolves.toMatchObject({ skipped: true, reason: "timeout" });
+      expect(workerIsCurrent?.()).toBe(false);
     } finally {
       vi.useRealTimers();
     }
