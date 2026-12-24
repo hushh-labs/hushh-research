@@ -254,11 +254,13 @@ def test_actual_host_exit_trap_preserves_test_failure_and_requires_cleanup(
         step = next(
             s
             for s in workflow["jobs"]["ios-native-check"]["steps"]
-            if s.get("name") == "Compile app and run native iOS unit tests"
+            if s.get("name") == "Run native iOS tests"
         )
         source = step["run"]
         fragment = source[
-            source.index("cleanup_native_test_app() {") : source.index("xcodebuild test")
+            source.index("cleanup_native_test_app() {") : source.index(
+                "xcodebuild test-without-building"
+            )
         ]
     else:
         source = (ROOT / "hushh-webapp/scripts/native/ios-test.sh").read_text()
