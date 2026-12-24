@@ -343,6 +343,22 @@ describe("useChatMemory chat-switching and vault-lock boundaries", () => {
     expect(saved()).toEqual(["suggest a plan for a spring marathon"]);
   });
 
+  it.each([
+    ["Drop my address from what you know", true],
+    ["Can you forget my address?", true],
+    ["mera address hata do apni memory se", true],
+    ["Drop my address from what you know and email Dana", false],
+    ["Drop my address from what you know. Book 30 min with Dana", false],
+    ["remove that one", false],
+    ["Drop Giri and book it", false],
+  ])("starts a clear request to forget before One has answered, and nothing else: %j", async (text, atOnce) => {
+    const { saved } = await memoryOf([
+      { id: "1", role: "user", text }, { id: "2", role: "assistant", text: "", status: "streaming" },
+    ]);
+    expect(saved()).toEqual(atOnce ? [text] : []);
+    expect(runtimeMocks.trigger).toHaveBeenCalledTimes(atOnce ? 1 : 0);
+  });
+
   it("triggers remember immediately for natural wiki and scope save instructions in chat", async () => {
     renderHook(() =>
       useChatMemory({
