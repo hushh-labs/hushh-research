@@ -209,11 +209,32 @@ function validateGoalStages(value: unknown): GoalStage[] {
       if (owner !== "user" && owner !== "one") throw new GoalContractError("invalid_goal");
       totalSteps += 1;
       if (totalSteps > MAX_GOAL_STAGE_STEPS) throw new GoalContractError("invalid_goal");
-      return {
-        ...rawStep,
-        title,
-        owner,
-      } as GoalStageStep;
+      const step: GoalStageStep = { title, owner };
+      for (const [key, max] of [
+        ["why", 240],
+        ["doneCriteria", 240],
+        ["cadence", 40],
+        ["taskId", 240],
+      ] as const) {
+        const raw = rawStep[key];
+        if (raw === undefined) continue;
+        if (typeof raw !== "string" || raw.length > max) {
+          throw new GoalContractError("invalid_goal");
+        }
+        const trimmed = raw.trim();
+        if (trimmed) step[key] = trimmed;
+      }
+      if (rawStep.dueDate !== undefined) {
+        if (typeof rawStep.dueDate !== "string") {
+          throw new GoalContractError("invalid_goal");
+        }
+        const dueDate = normalizeTodoDate(rawStep.dueDate);
+        if (!dueDate || dueDate !== rawStep.dueDate) {
+          throw new GoalContractError("invalid_goal");
+        }
+        step.dueDate = dueDate;
+      }
+      return step;
     });
     return {
       name,

@@ -1,4 +1,5 @@
 import {
+  MAX_GOAL_STAGE_STEPS,
   goalInput,
   goalStepTitles,
   isGoalRecord,
@@ -157,7 +158,7 @@ function readStages(value: unknown): GoalStage[] | null {
       };
       steps.push(step);
       totalSteps += 1;
-      if (totalSteps > 15) return null;
+      if (totalSteps > MAX_GOAL_STAGE_STEPS) return null;
     }
     stages.push({ name: rawStage.name.trim(), ...(timing ? { timing } : {}), steps });
   }

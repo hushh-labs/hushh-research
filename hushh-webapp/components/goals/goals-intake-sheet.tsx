@@ -33,6 +33,7 @@ export function GoalsIntakeSheet({
   onVerifyDraftStatus,
   onRetryReadback,
   onCloseReadback,
+  onCloseUncertain,
   onSave,
   onClose,
 }: {
@@ -45,6 +46,7 @@ export function GoalsIntakeSheet({
   onVerifyDraftStatus?: () => void;
   onRetryReadback?: () => void;
   onCloseReadback?: () => void;
+  onCloseUncertain?: () => void;
   onSave: (plan: GoalPlanInput) => void;
   onClose: () => void;
 }) {
@@ -78,6 +80,10 @@ export function GoalsIntakeSheet({
       onCloseReadback();
       return;
     }
+    if (saveUncertain && onCloseUncertain) {
+      onCloseUncertain();
+      return;
+    }
     onClose();
   }
 
@@ -88,6 +94,7 @@ export function GoalsIntakeSheet({
       else onClose();
       return true;
     }
+    if (saveUncertain) return true;
     if (phase === "preview") {
       setQuestionIndex(Math.max(0, questions.length - 1));
       setPhase("questions");
@@ -332,6 +339,7 @@ export function GoalsIntakeSheet({
                     id="guided-goal-date"
                     type="date"
                     className="mt-1 h-9 max-w-[200px]"
+                    disabled={saving || readbackPending || saveUncertain}
                     value={targetDate}
                     onChange={(event) => setTargetDate(event.target.value)}
                   />

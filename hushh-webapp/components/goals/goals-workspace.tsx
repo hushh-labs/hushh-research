@@ -605,6 +605,14 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     }
   }
 
+  function closeUncertainIntake() {
+    if (inFlight.current) return;
+    setIntakeSaveUncertain(false);
+    setIntakeOpen(false);
+    setError(null);
+    void reload();
+  }
+
   function logGoalEntry(
     goal: Goal,
     entry: { kind: GoalEntryKind; note: string; value?: number; unit?: string },
@@ -954,6 +962,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           onVerifyDraftStatus={() => void verifyIntakeDraftStatus()}
           onRetryReadback={() => void retryReadback()}
           onCloseReadback={closeReadback}
+          onCloseUncertain={closeUncertainIntake}
           onSave={saveGuidedPlan}
           onClose={() => { if (!saving) setIntakeOpen(false); }}
         />

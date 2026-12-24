@@ -22,6 +22,20 @@ const MAX_PROJECTED_GOALS = 32;
 const MAX_PROJECTED_TASKS = 64;
 const MAX_TASK_LINKS_PER_GOAL = 32;
 const POD_GOALS_SYNC_TIMEOUT_MS = 6_000;
+const SAFE_GOAL_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const CANONICAL_ZONE_IDS = new Set([
+  "health",
+  "career",
+  "money",
+  "learning",
+  "relationships",
+  "family",
+  "travel",
+  "home",
+  "creativity",
+  "mind",
+]);
+const CANONICAL_GOAL_MODES = new Set(["achieve", "track", "habit", "project"]);
 
 export interface ProjectedGoalWire {
   id: string;
@@ -100,7 +114,19 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
         .map((stage) =>
           `${stage.name} (${stage.steps.length} steps)`.replace(/\s+/g, " ").trim().slice(0, 160),
         )
+        .filter((entry) => entry.length > 0)
+    : [];
+  const rawZoneId = typeof goal.zoneId === "string" ? goal.zoneId.trim().toLowerCase() : "";
+  const zoneId = CANONICAL_ZONE_IDS.has(rawZoneId)
+    ? (rawZoneId as ProjectedGoalWire["zone_id"])
     : undefined;
+  const kind = goal.kind === "goal" || goal.kind === "zone" ? goal.kind : undefined;
+  const rawParentGoalId = typeof goal.parentGoalId === "string" ? goal.parentGoalId.trim() : "";
+  const parentGoalId = SAFE_GOAL_ID_RE.test(rawParentGoalId) ? rawParentGoalId : undefined;
+  const mode =
+    typeof goal.mode === "string" && CANONICAL_GOAL_MODES.has(goal.mode)
+      ? goal.mode
+      : undefined;
   return {
     id: goal.id,
     title,
@@ -110,11 +136,11 @@ function mapGoal(goal: Goal): ProjectedGoalWire | null {
     task_ids: (goal.taskIds ?? []).slice(0, MAX_TASK_LINKS_PER_GOAL),
     revision: Math.max(1, Math.trunc(goal.revision || 1)),
     updated_at: (goal.updatedAt ?? "").slice(0, 64),
-    ...(goal.zoneId ? { zone_id: goal.zoneId } : {}),
-    ...(goal.kind ? { kind: goal.kind } : {}),
-    ...(goal.parentGoalId ? { parent_goal_id: goal.parentGoalId } : {}),
-    ...(goal.mode ? { mode: goal.mode } : {}),
-    ...(stagesSummary ? { stages_summary: stagesSummary } : {}),
+    ...(zoneId ? { zone_id: zoneId } : {}),
+    ...(kind ? { kind } : {}),
+    ...(parentGoalId ? { parent_goal_id: parentGoalId } : {}),
+    ...(mode ? { mode } : {}),
+    ...(stagesSummary.length > 0 ? { stages_summary: stagesSummary } : {}),
   };
 }
 
@@ -193,8 +219,8 @@ function projectPlan(domainData: Record<string, unknown> | null | undefined) {
 function canonicalizeGoalWire(raw: unknown): ProjectedGoalWire | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const g = raw as Record<string, unknown>;
-  const id = typeof g.id === "string" ? g.id : "";
-  const title = typeof g.title === "string" ? g.title : "";
+  const id = typeof g.id === "string" ? g.id.trim() : "";
+  const title = typeof g.title === "string" ? g.title.trim() : "";
   if (!id || !title) return null;
   const stages = Array.isArray(g.stages_summary)
     ? g.stages_summary
@@ -204,7 +230,7 @@ function canonicalizeGoalWire(raw: unknown): ProjectedGoalWire | null {
   const normalized: ProjectedGoalWire = {
     id,
     title,
-    outcome: typeof g.outcome === "string" ? g.outcome : "",
+    outcome: typeof g.outcome === "string" ? g.outcome.trim() : "",
     status: (typeof g.status === "string" ? g.status : "active") as ProjectedGoalWire["status"],
     target_date: typeof g.target_date === "string" && g.target_date ? g.target_date : null,
     task_ids: Array.isArray(g.task_ids)
@@ -213,10 +239,12 @@ function canonicalizeGoalWire(raw: unknown): ProjectedGoalWire | null {
     revision: Math.max(1, Math.trunc(Number(g.revision) || 1)),
     updated_at: typeof g.updated_at === "string" ? g.updated_at : "",
   };
-  if (typeof g.zone_id === "string" && g.zone_id) normalized.zone_id = g.zone_id;
+  const rawZoneId = typeof g.zone_id === "string" ? g.zone_id.trim().toLowerCase() : "";
+  if (CANONICAL_ZONE_IDS.has(rawZoneId)) normalized.zone_id = rawZoneId;
   if (g.kind === "goal" || g.kind === "zone") normalized.kind = g.kind;
-  if (typeof g.parent_goal_id === "string" && g.parent_goal_id) {
-    normalized.parent_goal_id = g.parent_goal_id;
+  const rawParentGoalId = typeof g.parent_goal_id === "string" ? g.parent_goal_id.trim() : "";
+  if (rawParentGoalId) {
+    normalized.parent_goal_id = rawParentGoalId;
   }
   if (
     g.mode === "achieve" ||
@@ -272,6 +300,26 @@ async function isUnknownFieldSchemaError(response: Response): Promise<boolean> {
   try {
     const text = await response.clone().text();
     if (!text) return false;
+    try {
+      const parsed = JSON.parse(text) as {
+        code?: unknown;
+        detail?: { code?: unknown } | unknown;
+      };
+      const code =
+        typeof parsed?.code === "string"
+          ? parsed.code
+          : parsed?.detail &&
+              typeof parsed.detail === "object" &&
+              !Array.isArray(parsed.detail) &&
+              typeof (parsed.detail as { code?: unknown }).code === "string"
+            ? (parsed.detail as { code: string }).code
+            : undefined;
+      if (code === "GOALS_PROJECTION_SECRET_REFUSED") return false;
+      if (code === "GOALS_PROJECTION_INVALID") return true;
+      if (code !== undefined) return false;
+    } catch {
+      // Fall through to text check for non-JSON FastAPI validation responses.
+    }
     return /extra_forbidden|Extra inputs are not permitted/i.test(text);
   } catch {
     return false;

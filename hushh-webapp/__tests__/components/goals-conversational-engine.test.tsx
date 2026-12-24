@@ -431,4 +431,41 @@ describe("Goals conversational engine, staged cards, editor, and intake sheet", 
     expect(handled).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("blocks Back navigation, Edit, and Target date edits while saveUncertain is true", () => {
+    const onVerifyDraftStatus = vi.fn();
+    render(
+      <GoalsIntakeSheet
+        open
+        existingGoals={[]}
+        saving={false}
+        saveUncertain
+        error="Couldn’t save this goal."
+        onVerifyDraftStatus={onVerifyDraftStatus}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("What do you want to work toward?"), {
+      target: { value: "Run a 10k" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Health/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Save now" }));
+    expect(screen.getByText("Review your goal")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(screen.getByLabelText("Target date (optional)")).toBeDisabled();
+
+    let handled = false;
+    act(() => {
+      handled = unwindBackLayer(ROUTES.ONE_GOALS);
+    });
+    expect(handled).toBe(true);
+    // Must stay on preview rather than stepping back to questions.
+    expect(screen.getByText("Review your goal")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check save status" }));
+    expect(onVerifyDraftStatus).toHaveBeenCalledTimes(1);
+  });
 });
