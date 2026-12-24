@@ -135,9 +135,17 @@ async def _ask(monkeypatch, **window):
 
 
 async def test_chat_does_not_name_finished_meetings_as_conflicts(monkeypatch):
-    result, events = await _ask(monkeypatch, **DAY)
+    result, events = await _ask(monkeypatch, as_soon_as_possible=True, **DAY)
     assert result["openings"][0]["start_at"] == "2026-12-16T23:35:00Z"
     assert "blocking_events" not in result and result["rolls_to_next_day"] is False
+    events.assert_not_awaited()
+
+
+async def test_chat_offers_nine_in_the_morning_when_asked_for_the_day_before_dawn(monkeypatch):
+    # It is 5:04 AM in India. Only "as soon as possible" would offer 5:05.
+    result, events = await _ask(monkeypatch, **DAY)
+    assert result["openings"][0]["local_window"] == "9:00 AM - 9:30 AM IST"
+    assert "blocking_events" not in result and "requested_start_free" not in result
     events.assert_not_awaited()
 
 
