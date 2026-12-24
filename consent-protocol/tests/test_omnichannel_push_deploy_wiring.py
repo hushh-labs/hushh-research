@@ -107,6 +107,144 @@ def test_backend_deploy_script_reads_gates_blocks_dark_stage_and_binds_push_oidc
         assert f'append_optional_env "{env_name}" "${{{var_name}}}"' in script
 
 
+def _extract_dev_push_scheduler_block() -> str:
+    script = _read("scripts/deploy/backend-deploy.sh")
+    return script.split("# BEGIN DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE\n", 1)[1].split(
+        "# END DEV OMNICHANNEL PUSH SCHEDULER AUDIENCE", 1
+    )[0]
+
+
+def _run_dev_push_scheduler_block(
+    tmp_path: Path,
+    *,
+    deploy_env: str = "dev",
+    public_origin: str = "",
+    describe_url: str = "https://consent-protocol-621416509462.us-central1.run.app",
+    describe_exit: int = 0,
+    commerce_prefix: str = "",
+    background_disabled: str = "",
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    block = _extract_dev_push_scheduler_block()
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    calls_file = tmp_path / "gcloud-calls.txt"
+    calls_posix = calls_file.as_posix()
+    harness = f"""
+set -euo pipefail
+_DEPLOY_ENV="{deploy_env}"
+_BACKEND_SERVICE="consent-protocol"
+_REGION="us-central1"
+PROJECT_ID="hushh-pda-dev"
+_CONSENT_API_PUBLIC_ORIGIN="{public_origin}"
+commerce_preview_prefix="{commerce_prefix}"
+one_background_push_disabled="{background_disabled}"
+one_push_scheduler_sa=""
+one_push_scheduler_audience=""
+GCLOUD_CALLS="{calls_posix}"
+gcloud() {{
+  printf '%s\\n' "$*" >> "$GCLOUD_CALLS"
+  if [[ "{describe_exit}" -ne 0 ]]; then
+    return {describe_exit}
+  fi
+  printf '%s' "{describe_url}"
+}}
+{block}
+printf 'sa=%s|audience=%s\\n' "${{one_push_scheduler_sa}}" "${{one_push_scheduler_audience}}"
+"""
+    result = subprocess.run(  # noqa: S603 - runs authored deploy snippet with synthetic gcloud stub
+        ["bash", "-c", harness],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = calls_file.read_text(encoding="utf-8").splitlines() if calls_file.exists() else []
+    return result, calls
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs POSIX bash")
+def test_dev_push_scheduler_audience_falls_back_to_cloud_run_url_when_public_origin_empty(
+    tmp_path: Path,
+) -> None:
+    resolved, calls = _run_dev_push_scheduler_block(
+        tmp_path / "fallback",
+        deploy_env="dev",
+        public_origin="",
+        describe_url="https://consent-protocol-621416509462.us-central1.run.app/",
+    )
+    assert resolved.returncode == 0, resolved.stderr
+    assert resolved.stdout.strip() == (
+        "sa=one-push-lifecycle-sched@hushh-pda-dev.iam.gserviceaccount.com"
+        "|audience=https://consent-protocol-621416509462.us-central1.run.app"
+    )
+    assert calls == [
+        "run services describe consent-protocol --region=us-central1"
+        " --project=hushh-pda-dev --format=value(status.url)"
+    ]
+
+    explicit, explicit_calls = _run_dev_push_scheduler_block(
+        tmp_path / "explicit",
+        deploy_env="dev",
+        public_origin="https://dev-api.hushh.ai/",
+    )
+    assert explicit.returncode == 0, explicit.stderr
+    assert explicit.stdout.strip() == (
+        "sa=one-push-lifecycle-sched@hushh-pda-dev.iam.gserviceaccount.com"
+        "|audience=https://dev-api.hushh.ai"
+    )
+    assert explicit_calls == []
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs POSIX bash")
+@pytest.mark.parametrize(
+    ("public_origin", "describe_url", "describe_exit"),
+    [
+        ("", "", 0),
+        ("", "", 1),
+        ("", "http://consent-protocol-621416509462.us-central1.run.app", 0),
+        ("http://insecure.example.com", "", 0),
+    ],
+)
+def test_dev_push_scheduler_audience_fails_closed_when_unresolvable_or_non_https(
+    tmp_path: Path, public_origin: str, describe_url: str, describe_exit: int
+) -> None:
+    failed, _ = _run_dev_push_scheduler_block(
+        tmp_path,
+        deploy_env="dev",
+        public_origin=public_origin,
+        describe_url=describe_url,
+        describe_exit=describe_exit,
+    )
+    assert failed.returncode != 0
+    assert "ONE_PUSH_LIFECYCLE_SCHEDULER_AUDIENCE" in failed.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs POSIX bash")
+@pytest.mark.parametrize(
+    ("deploy_env", "commerce_prefix", "background_disabled"),
+    [
+        ("uat", "", ""),
+        ("production", "", ""),
+        ("manual", "", ""),
+        ("dev", "SCOPE_COMMERCE_SANDBOX_", ""),
+        ("dev", "", "true"),
+    ],
+)
+def test_non_shared_dev_lanes_skip_push_scheduler_oidc_binding(
+    tmp_path: Path, deploy_env: str, commerce_prefix: str, background_disabled: str
+) -> None:
+    skipped, calls = _run_dev_push_scheduler_block(
+        tmp_path,
+        deploy_env=deploy_env,
+        public_origin="",
+        describe_url="",
+        describe_exit=1,
+        commerce_prefix=commerce_prefix,
+        background_disabled=background_disabled,
+    )
+    assert skipped.returncode == 0, skipped.stderr
+    assert skipped.stdout.strip() == "sa=|audience="
+    assert calls == []
+
+
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs POSIX bash")
 def test_scheduler_script_dry_run_validates_and_rejects_over_200_limit() -> None:
     script = str(REPO_ROOT / "deploy/notifications/setup_omnichannel_lifecycle_scheduler.sh")
