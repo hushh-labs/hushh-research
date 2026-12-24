@@ -111,6 +111,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
         "never redirect to another tab",
         "pluggable connectors",
         "# Rich text and A2UI formatting",
+        "Styling core (owner style overrides base):",
         "aligned GFM tables",
         ":::details Summary",
         "```mermaid",
@@ -189,6 +190,8 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
     assert "Open in Gmail" in gmail
     assert "gmail_read_attachment" in gmail
     assert "account picker" in gmail
+    assert "Outbound Craft and Executive Brief Formatting" in gmail
+    assert "Executive Synthesis" in gmail
 
     # Calendar: TZ label + duration, earliest slot across all calendars, overlaps, Meet, copy parity.
     cal = skills["calendar-scheduling"]

@@ -16,7 +16,9 @@
 #   _BASE_SHA        trusted base commit; the lane runner is taken from here,
 #                    the job definition (ci.yml) from _SHA, as GitHub does
 #   _PR              pull request number, empty for merge-queue SHAs
-#   _FACTS_B64       base64 JSON event facts for cloudbuild_lane_runner.py
+#   _FACTS_B64       base64 JSON event facts for cloudbuild_lane_runner.py, gzipped
+#                    when they do not fit; _FACTS_B64_1.._7 carry the overflow
+#                    (each value is capped at 4,000 characters) and are else empty
 #   _LANE_IMAGE      ubuntu-24.04 image matching GitHub's ubuntu-24.04 runner
 #   _RESULTS_BUCKET  CI log bucket; results land in results/<build id>.json
 #
@@ -47,15 +49,20 @@ steps:
   - name: "${_LANE_IMAGE}"
     id: "lane"
     entrypoint: "bash"
+    # An env value may hold 65,536 characters after substitution, an arg 10,000.
+    env:
+      - "LANE_FACTS=${_FACTS_B64}${_FACTS_B64_1}${_FACTS_B64_2}${_FACTS_B64_3}${_FACTS_B64_4}${_FACTS_B64_5}${_FACTS_B64_6}${_FACTS_B64_7}"
     args:
       - "-c"
       - |
         set -euo pipefail
         cd /workspace/repo
         bash /workspace/trusted/scripts/ci/cloudbuild-lane-bootstrap.sh
-        python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py services --facts-b64 "${_FACTS_B64}"
+        printf '%s' "$$LANE_FACTS" > /workspace/lane-facts.b64
+        unset LANE_FACTS
+        python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py services --facts-file /workspace/lane-facts.b64
         sudo -u runner -H python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py run \
-          --facts-b64 "${_FACTS_B64}" --result /workspace/lane-result.json
+          --facts-file /workspace/lane-facts.b64 --result /workspace/lane-result.json
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     id: "verdict"
@@ -81,6 +88,13 @@ substitutions:
   _BASE_SHA: ""
   _PR: ""
   _FACTS_B64: ""
+  _FACTS_B64_1: ""
+  _FACTS_B64_2: ""
+  _FACTS_B64_3: ""
+  _FACTS_B64_4: ""
+  _FACTS_B64_5: ""
+  _FACTS_B64_6: ""
+  _FACTS_B64_7: ""
   _LANE_IMAGE: "mirror.gcr.io/library/ubuntu:24.04"
   _RESULTS_BUCKET: ""
 

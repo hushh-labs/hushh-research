@@ -166,19 +166,19 @@ describe("completion signals", () => {
 
 describe("typed yes on a waiting card", () => {
   const handler = source.slice(
-    source.indexOf("const handleSpecialistOrAppActionBareReply ="),
+    source.indexOf("const answerWaitingCards ="),
     source.indexOf("const interceptBareReviewReply ="),
   );
 
   it("confirms through the same path as the tap", () => {
-    expect(handler).toContain("confirmAppActionCard(appAction)");
+    expect(handler).toContain("confirmAppActionCard(appCard)");
     expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
     const tap = source.slice(source.indexOf('{pendingReview === "app" && pendingAppAction ? ('));
     expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
   });
 
   it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {
-    expect(handler).toContain("typedYesDecision(cards)");
+    expect(handler).toContain("typedYesDecision(cards, {");
     expect(handler).toContain('decision.kind === "ask_which"');
     expect(handler).toContain("typedYesAllowed(");
     expect(handler).toContain("readVoicePreferences(applicationOwnerId).requireTapConfirmation");
@@ -200,5 +200,43 @@ describe("the repeat window for a typed yes", () => {
     expect(source).toContain('useEffect(() => { forgetTypedConfirmationOn({ kind: "chat" }); }, [conversationId]);');
     expect(source).toContain('forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId })');
     expect(source).toContain('forgetTypedConfirmationOn({ kind: "card" })');
+  });
+});
+
+describe("the connection card for someone on Hussh", () => {
+  const between = (from: string, to: string) =>
+    source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
+
+  it("answers only for people still waiting, through the same function as the tap", () => {
+    const reply = between("const answerWaitingCards =", "const interceptBareReviewReply =");
+    expect(reply).toContain('answerConnectCard(connectCard.pending, connectCard.unanswered, { kind: "declined" })');
+    // A word list can turn a card down, never approve it. One's reading approves, by the tap's own path.
+    expect(reply).not.toContain("sendAllFromConnectCard(");
+    expect(between("const cardForWords = (", "standingAskNoteRef.current =")).toContain("sendAllFromConnectCard(connect.pending,");
+    expect(source).toContain("onSend={(people) => sendAllFromConnectCard(pendingAppAction, people)}");
+  });
+
+  it("has one route for a typed answer, with no second listener on a card", () => {
+    expect(source).not.toContain("confirm-active-ask-proposal");
+    const askCard = readFileSync(join(process.cwd(), "components/agent/consent/ask-proposal-card.tsx"), "utf8");
+    expect(askCard).not.toMatch(/window\.addEventListener|CustomEvent/);
+  });
+
+  it("stays only for the owner's own words, and never for a turn the app started", () => {
+    const start = between("const runAgentTurn = async (", "setPendingMcpReviews([]);");
+    expect(start).toContain("if (!plainWords || !connectCardStays()) retireConnectCard();");
+    expect(start).toContain("const plainWords = options.typedAtMs !== undefined");
+    // Only the message box counts, not a suggestion, a quote or text another screen handed over.
+    expect(source).toContain("typedAtMs: options.ownWords ? current.createdAtMs : undefined");
+    expect(source.match(/ownWords: /g)).toHaveLength(2);
+    expect(source).toContain("ownWords: !activeReply && !attachment");
+  });
+
+  it("records a receipt only for a sent request and resumes only a waiting task", () => {
+    const receipt = between("const showConnectReceipt = (", "const answerConnectCard = (");
+    expect(receipt.indexOf("if (!sent.length) return")).toBeLessThan(receipt.indexOf('actionReceipt: "completed"'));
+    const settle = between("const settleConnectCard = (", "const sendFromConnectCard");
+    expect(settle.indexOf("if (!settled) return")).toBeLessThan(settle.indexOf("showConnectReceipt(sent, id.proposalId)"));
+    expect(settle.indexOf("open.card.resume")).toBeLessThan(settle.indexOf("enqueuePromptRef.current"));
   });
 });

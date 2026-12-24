@@ -603,7 +603,13 @@ async def test_send_prepared_single_active_fallback_and_direct_send_email_receip
     )
     assert created["proposal_id"].startswith("gmod_")
 
+    # A draft is never sent in the turn that prepared it: the owner has not answered yet.
+    same_turn = await workspace_tools.gmail_manage_drafts(ctx, action="send_prepared")
+    assert same_turn["status"] == "confirmation_required"
+    assert not any(path.endswith("/send") for _, path, _ in calls)
+
     # Omitting proposal_id falls back to the single server-stored prepared proposal
+    ctx.invocation_id = "inv-clean-single-reply"
     sent = await workspace_tools.gmail_manage_drafts(ctx, action="send_prepared")
     assert sent["status"] == "sent"
     assert sent["sent"] is True

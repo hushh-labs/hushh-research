@@ -136,6 +136,8 @@ export default defineConfig({
       // covers was reported in the iOS app, which paints with this engine.
       testMatch: [
         /lost-vault-delete\.layout\.spec\.ts/,
+        // The email frame is measured from outside, and iOS reads mail in WebKit.
+        /mail-thread\.layout\.spec\.ts/,
         // Puppy shares One composer geometry and touch machine controls.
         /puppy-chat-controls\.layout\.spec\.ts/,
         /one-location-duration-dialog\.layout\.spec\.ts/,
@@ -151,6 +153,8 @@ export default defineConfig({
         /mobile-overlay-safe-area\.layout\.spec\.ts/,
         // The shared voice/text dock and keyboard clearance ship in WKWebView.
         /bottom-chrome-width\.layout\.spec\.ts/,
+        // workspace-column: header, page and dock edges on every One screen.
+        /workspace-column\.layout\.spec\.ts/,
         /connect-page-grid\.layout\.spec\.ts/,
         /first-connect-insights\.layout\.spec\.ts/,
         /chat-onboarding\.layout\.spec\.ts/,
@@ -158,6 +162,7 @@ export default defineConfig({
         // and table scroll boxes, 24px link targets and chip baselines are
         // measured in the engine the app ships in. Own document.
         /agent-markdown\.layout\.spec\.ts/,
+        /agent-markdown-streaming\.layout\.spec\.ts/,
         /finance-interactions\.layout\.spec\.ts/,
         // press-ripple: the md-ripple on pointerdown, no press scale, and the
         // reduced-motion layer are felt on an iPhone first; own document.

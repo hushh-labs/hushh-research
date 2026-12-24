@@ -1,3 +1,4 @@
+import { VAULT_UNLOCK_TITLE, vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import type {
   FollowupConversation,
   FollowupPreviewRequest,
@@ -113,7 +114,7 @@ export type CoverageNotice = { tone: "quiet" | "action"; text: string; action: "
  */
 export function coverageNotice(coverage: FollowupCoverage | null | undefined, vaultUnlocked = true): CoverageNotice | null {
   if (!coverage || coverage.coverage === "complete") return null;
-  if (!vaultUnlocked) return { tone: "quiet", text: "Unlock One to check your email.", action: null };
+  if (!vaultUnlocked) return { tone: "quiet", text: vaultUnlockPrompt("to check your email."), action: null };
   if (coverage.coverage === "catching_up") return { tone: "quiet", text: "Updating follow-ups…", action: null };
   if (coverage.attention === "provider_unavailable") return { tone: "quiet", text: "Email sync paused. Retrying automatically.", action: null };
   if (coverage.attention === "retry_needed") return { tone: "quiet", text: "Checking remaining email in the background.", action: null };
@@ -156,7 +157,7 @@ export function rememberSyncedNotice(userId: string, accountId: string, seen: bo
  */
 export function followupErrorText(error: unknown): string {
   if (error instanceof Error && error.message === "FOLLOWUPS_SESSION_UNAVAILABLE") return "Your secure connection could not be restored. Try again.";
-  if (error instanceof Error && error.message.startsWith("Unlock One")) return error.message;
+  if (error instanceof Error && error.message.startsWith(VAULT_UNLOCK_TITLE)) return error.message;
   if (error instanceof Error && error.message === "FOLLOWUPS_DISABLED") return "Follow-ups are not available yet. Try again later.";
   if (error instanceof Error && error.message === "selected_mail_permission_required") return "Reconnect Gmail for this account.";
   return "Follow-ups could not be checked. Try again.";

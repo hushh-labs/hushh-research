@@ -1,5 +1,6 @@
 "use client";
 
+import { vaultUnlockPrompt } from "@/lib/vault/vault-copy";
 import { createNativeWorkspaceHandles } from "@/lib/capacitor/use-native-workspace-handoff";
 
 
@@ -687,11 +688,11 @@ export function ConnectCirclesTab({
       currentUserId, options, () => listSessionRef.current === listSession,
     ),
     onLoadPeople: async (circleId, options) => {
-      if (!actions) throw new Error("Unlock One to load your connections.");
+      if (!actions) throw new Error(vaultUnlockPrompt("to load your connections."));
       return actions.loadEligibleConnectionsPage(circleId, options);
     },
     onAddPeople: async (circleId, userIds) => {
-      if (!actions) throw new Error("Unlock One to add people.");
+      if (!actions) throw new Error(vaultUnlockPrompt("to add people."));
       const addedIds = await withBusy(() => actions.inviteConnections(circleId, userIds, false));
       if (addedIds.length > 0) {
         announceCircleMutation("location_circle_member_added", circleId);
@@ -699,7 +700,7 @@ export function ConnectCirclesTab({
       return addedIds;
     },
     onSubmit: async (name, kind, existingCircleId, customTypeLabel) => {
-      if (!actions) throw new Error("Unlock One to create a Circle.");
+      if (!actions) throw new Error(vaultUnlockPrompt("to create a Circle."));
       const circle = await withBusy(() => actions.createCircle(name, kind, existingCircleId, customTypeLabel));
       if (!existingCircleId) trackEvent("one_location_circle_created", { route_id: "connect", result: "success", circle_kind: kind });
       announceCircleMutation(existingCircleId ? "location_circle_renamed" : "location_circle_created", circle.id);
@@ -905,7 +906,7 @@ export function ConnectCirclesTab({
       <CreateCircleFlowBody model={creation} />
     ) : (
       <p className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
-        Unlock One to create a Circle.
+        {vaultUnlockPrompt("to create a Circle.")}
       </p>
     );
     const presentation = createDialogOpen ? (
@@ -1375,7 +1376,7 @@ export function ConnectCirclesTab({
             onClick={() => go({ action: "join-circle" })}
             data-testid="connect-circle-join"
           >
-            <KeyRound aria-hidden="true" className="mr-1.5 size-4" />
+            <KeyRound inheritColor aria-hidden="true" className="mr-1.5 size-4 text-current" />
             <span>Join with code</span>
           </Button>
         </div>

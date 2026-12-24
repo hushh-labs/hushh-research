@@ -12,6 +12,7 @@ import {
   Check,
   CreditCard,
   FileText,
+  MapPin,
   MessageCircle,
   Search,
 } from "@/components/icons";
@@ -27,13 +28,14 @@ import { cn } from "@/lib/utils";
 
 import styles from "./illustrated-request-dialog.module.css";
 
-type RequestIntent = "files" | "drive" | "question" | "card";
+type RequestIntent = "files" | "drive" | "question" | "card" | "location";
 
 const ARTWORK = {
   files: { poster: "working", icon: FileText },
   drive: { poster: "thinking", icon: Search },
   question: { poster: "answering", icon: MessageCircle },
   card: { poster: "answering", icon: CreditCard },
+  location: { poster: "working", icon: MapPin },
 } as const;
 
 /** Decorative composition of the existing, unchanged One onboarding posters. */
@@ -117,7 +119,7 @@ export function IllustratedRequestContent({
       {...props}
       aria-describedby={props["aria-describedby"] ?? descriptionId}
       data-request-dialog={intent}
-      size={intent === "files" || intent === "card" ? "form" : props.size}
+      size={intent === "files" || intent === "card" || intent === "location" ? "form" : props.size}
       data-request-success={success || undefined}
       className={cn(
         styles.frame,

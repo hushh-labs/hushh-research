@@ -688,6 +688,9 @@ def _merge_account_auth_metadata(
             checked_keys.add(cleaned.casefold())
             dedup_checked.append(cleaned)
 
+    if len(dedup_checked) + len(reauth_accounts) + len(unchecked_accounts or []) > 1:
+        payload["accounts_checked"] = dedup_checked
+
     filtered_reauth: list[dict[str, Any]] = []
     seen_reauth: set[str] = set()
     for entry in reauth_accounts:
@@ -939,8 +942,8 @@ async def gmail_search_mail(
     Use this directly (never call list_app_actions first) for mail lookups:
     recent emails, unread mail, sent mail, searching by sender/topic/concept,
     finding a specific ticket/PNR/OTP/confirmation email, or summarizing what
-    recent emails say. Use ``gmail_scan_receipts`` first for receipt, invoice,
-    refund, or spending totals.
+    recent emails say. Use the receipt functions for spending, and
+    ``gmail_scan_receipts`` only for totals they cannot cover.
 
     Args:
         intent: Natural-language description of what the owner is looking for
@@ -970,6 +973,8 @@ async def gmail_search_mail(
             via a 1-tap ephemeral reveal card.
         timezone: Optional IANA timezone override (e.g. ``"Asia/Kolkata"``)
             for date-window boundaries and local display timestamps.
+        account: Leave empty to search every connected mailbox. Pass one address
+            only when the owner names that mailbox.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -1621,6 +1626,10 @@ async def gmail_scan_receipts(
         max_messages: Maximum matching messages to scan (10 to 300, default 250).
         only_with_attachments: Set True only if user asked exclusively for
             receipts/invoices with attachments (e.g. PDFs).
+        account: Leave empty to scan every connected mailbox. Pass one address
+            only when the owner names that mailbox.
+
+    Each item names its mailbox in ``account_email`` when there are several.
     """
     owner = await _admitted_owner(tool_context)
     if owner is None:
@@ -1758,6 +1767,12 @@ async def gmail_scan_receipts(
             primary_error_code = "internal_error"
 
     raw_messages = list(scanned.get("messages") or [])
+    if checked_emails and (extra_accounts or account):
+        # The main mailbox is named like the others, so no receipt's origin is a guess.
+        raw_messages = [
+            {"account_email": checked_emails[0], **m} if isinstance(m, dict) else m
+            for m in raw_messages
+        ]
     raw_msg_ids = list(scanned.get("message_ids") or [])
     raw_thread_ids = list(scanned.get("thread_ids") or [])
     raw_msg_accounts = ["default"] * len(raw_messages)
@@ -1932,6 +1947,7 @@ async def gmail_scan_receipts(
                 "subject": r.get("subject") or "",
                 "sender": r.get("merchant") or r.get("sender") or "",
                 "received_at": r.get("received_at"),
+                "account_email": r.get("account_email"),
                 "unread": False,
                 "attachments": [
                     a["filename"] if isinstance(a, dict) else str(a)
@@ -3452,6 +3468,15 @@ async def open_gmail_forward_draft(
             "envelope": envelope,
         },
     }
+    # The draft's id. Sending it from the card or by typing leaves a receipt under it.
+    from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+        _attach_prepared_draft_proposal,
+    )
+
+    prepared = await _attach_prepared_draft_proposal(
+        tool_context=tool_context, user_id=user_id, draft_result={}, **envelope
+    )
+    draft_id = {"proposal_id": prepared["proposal_id"]} if prepared.get("proposal_id") else {}
     attachments = orig.get("attachments") or []
     att_note = (
         f" Note: original attachments ({', '.join(attachments)}) are not re-attached automatically."
@@ -3460,10 +3485,12 @@ async def open_gmail_forward_draft(
     )
     return {
         "status": "draft_opened",
+        **draft_id,
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
         "draft": {
             "instruction": f"Forward: {fwd_subject}",
             **envelope,
+            **({"proposalId": draft_id["proposal_id"]} if draft_id else {}),
         },
         "attachments_omitted": list(attachments),
         "message": (

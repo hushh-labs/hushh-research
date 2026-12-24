@@ -131,7 +131,6 @@ import { cn } from "@/lib/utils";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { CreateCirclePeopleBody, useCreateCirclePeopleModel, type CirclePeoplePageLoader } from "./create-circle-people-step";
 import {
-  CIRCLE_INVITE_BATCH_LIMIT,
   circleInviteSelectionLimit,
 } from "@/lib/one-location/circle-invite-contract";
 import { withLocationTypography } from "../location-typography";
@@ -157,7 +156,7 @@ const CIRCLE_CREATE_FIELD_CLASSNAME = "h-[52px] w-full rounded-[14px] border bor
  * which is what this does.
  */
 const CIRCLE_DESTRUCTIVE_ACTION =
-  "ui-text-button-label h-11 min-h-11 w-full rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive";
+  "ui-text-button-label h-11 min-h-11 w-auto rounded-full px-5 text-destructive hover:bg-destructive/10 hover:text-destructive";
 
 /**
  * A circle is a group of trusted people, so its glyph carries the PEOPLE role
@@ -1879,6 +1878,7 @@ export function CircleDetailFlow({
   const [renameSheetOpen, setRenameSheetOpenState] = useState(false);
   const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
   const [inviteCodeSheetOpen, setInviteCodeSheetOpen] = useState(false);
+  const [generatingInviteCode, setGeneratingInviteCode] = useState(false);
   const [replaceCodeConfirmOpen, setReplaceCodeConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingCircle, setDeletingCircle] = useState(false);
@@ -2085,6 +2085,9 @@ export function CircleDetailFlow({
   const canInviteMembers =
     circle?.viewerCapabilities?.canInviteMembers ?? Boolean(isOwner);
   const isSmsCircle = Boolean(circle && isSmsSystemCircle(circle));
+  const canRenameCircle = Boolean(
+    circle && isOwner && circle.systemKind !== "trusted" && !isSmsCircle,
+  );
   const canViewInviteCode =
     circle?.viewerCapabilities?.canViewInviteCode ?? Boolean(isOwner);
   const canRotateInviteCode =
@@ -2556,6 +2559,7 @@ export function CircleDetailFlow({
     if (!circle || !canViewInviteCode || (rotate && !canRotateInviteCode)) {
       return;
     }
+    setGeneratingInviteCode(true);
     try {
       setInviteCode(await onGenerateCode(circle.id, rotate));
       setReplaceCodeConfirmOpen(false);
@@ -2563,6 +2567,16 @@ export function CircleDetailFlow({
       toast.error(
         circleFlowErrorMessage(error, "Could not create an invite code."), { className: connectTypography.toast },
       );
+    } finally {
+      setGeneratingInviteCode(false);
+    }
+  };
+
+  const openInviteCodeSheet = () => {
+    setCodeCopied(false);
+    setInviteCodeSheetOpen(true);
+    if (!inviteCode && !inviteCodeNeedsOwnerRotation && canViewInviteCode) {
+      void generateCode(false);
     }
   };
 
@@ -2580,6 +2594,7 @@ export function CircleDetailFlow({
     const nextName = normalizeCircleName(circleName);
     if (
       !circle ||
+      !canRenameCircle ||
       renameInFlightRef.current ||
       !canSaveCircleName ||
       nextName.length < 1 ||
@@ -2683,9 +2698,9 @@ export function CircleDetailFlow({
   ] }];
   if (circle && !nativeChild) {
     nativeSections.push({ key: "manage", rows: [
-      ...(isOwner && circle.systemKind !== "trusted" ? [{ key: "rename", label: "Rename Circle", enabled: !busy, run: () => { setCircleName(circle.name); setRenameSheetOpen(true); } }] : []),
+      ...(canRenameCircle ? [{ key: "rename", label: "Rename Circle", enabled: !busy, run: () => { setCircleName(circle.name); setRenameSheetOpen(true); } }] : []),
       ...(canInviteMembers ? [{ key: "add", label: "Add people", enabled: !busy, run: openPeopleSheet }] : []),
-      ...(canViewInviteCode ? [{ key: "invite-code", label: "Invite code", detail: inviteCode ? "Ready" : "Create", enabled: !busy, run: () => { setCodeCopied(false); setInviteCodeSheetOpen(true); } }] : []),
+      ...(canViewInviteCode ? [{ key: "invite-code", label: "Invite code", detail: inviteCode ? "Ready" : "Create", enabled: !busy, run: openInviteCodeSheet }] : []),
     ] });
     nativeSections.push({ key: "members", title: `Members · ${memberCountLabel}`, rows: filteredMembers.map(member => {
       const self = member.userId === currentUserId;
@@ -2762,7 +2777,7 @@ export function CircleDetailFlow({
   const renderNative = (children: ReactNode) => <NativeLocationLayer flow="circle-detail" title={circle?.name ?? summary?.name ?? "Circle"} navigationDepth={nativeChild ? 4 : 3}
     viewKey={`circle:${circleId}:${renameSheetOpen ? "rename" : peopleSheetOpen ? "people" : inviteCodeSheetOpen ? "code" : "members"}`} sections={nativeSections}
     search={peopleSheetOpen ? { label: "Search people", query: peopleSearch, change: setPeopleSearch } : !nativeChild && showMemberSearch ? { label: "Search members", query: memberSearch, change: setMemberSearch } : undefined}
-    textEditor={renameSheetOpen ? { key: `rename:${circleId}`, label: "Circle name", placeholder: "Name", maximum: 80, value: circleName, change: value => { renameDraftRef.current.dirty = true; setCircleName(value); }, enabled: canSaveCircleName, busy: savingName, submitLabel: "Save", submit: renameCircle, cancel: closeNativeChild } : undefined}
+    textEditor={canRenameCircle && renameSheetOpen ? { key: `rename:${circleId}`, label: "Circle name", placeholder: "Name", maximum: 80, value: circleName, change: value => { renameDraftRef.current.dirty = true; setCircleName(value); }, enabled: canSaveCircleName, busy: savingName, submitLabel: "Save", submit: renameCircle, cancel: closeNativeChild } : undefined}
     confirmation={nativeConfirm}>{children}</NativeLocationLayer>;
 
   return renderNative(
@@ -2824,7 +2839,7 @@ export function CircleDetailFlow({
                 description={hasChat ? `${visibleMemberCount} ${visibleMemberCount === 1 ? "member" : "members"}` : visibleMemberSummary}
               />
             </div>
-            {isOwner && circle.systemKind !== "trusted" ? (
+            {canRenameCircle ? (
               <Button
                 type="button"
                 variant="text"
@@ -2892,7 +2907,7 @@ export function CircleDetailFlow({
               else { setPeopleSheetOpen(false); peopleRequestRef.current += 1; setPeopleSearch(""); setSelectedConnections(new Map()); }
             }}>
               <AdaptiveSheetContent dragDismiss={false} className={taskSurfaceStyles.people}>
-                <SheetHeader><SheetTitle>Add people</SheetTitle><SheetDescription>Select connections to add to {circle.name}.</SheetDescription></SheetHeader>
+                <SheetHeader><SheetTitle>Add people</SheetTitle></SheetHeader>
             <LivingCirclePanel
               key={circle.id}
               focusOnAdding
@@ -2924,7 +2939,7 @@ export function CircleDetailFlow({
             </Sheet>
           ) : null}
 
-          {isOwner && circle.systemKind !== "trusted" ? (
+          {canRenameCircle ? (
             <Sheet
               modal
               open={renameSheetOpen && !native}
@@ -3037,10 +3052,7 @@ export function CircleDetailFlow({
                   title="Invite code"
                   trailing={inviteCode ? "Ready" : "Create"}
                   chevron
-                  onClick={() => {
-                    setCodeCopied(false);
-                    setInviteCodeSheetOpen(true);
-                  }}
+                  onClick={openInviteCodeSheet}
                   disabled={busy}
                   testId="one-location-circle-invite-code-row"
                 />
@@ -3075,11 +3087,6 @@ export function CircleDetailFlow({
               >
                 <SheetHeader>
                   <SheetTitle>Invite code</SheetTitle>
-                  {!inviteCode && !inviteCodeNeedsOwnerRotation ? (
-                    <SheetDescription>
-                      Create a code to invite someone to {circle.name}.
-                    </SheetDescription>
-                  ) : null}
                 </SheetHeader>
                 {inviteCode ? (
                   <Fragment>
@@ -3093,7 +3100,7 @@ export function CircleDetailFlow({
                       </p>
                     </div>
                   </TaskSurfaceBody>
-                  <TaskSurfaceFooter>
+                  <TaskSurfaceFooter className="!border-t-0">
                     <FlowActionGroup
                       separateSecondary={false}
                       className={taskSurfaceStyles.actionGroup}
@@ -3147,8 +3154,31 @@ export function CircleDetailFlow({
                       Ask the Circle owner for a new code.
                     </p>
                   </TaskSurfaceBody>
+                ) : !inviteCodeNeedsOwnerRotation ? (
+                  <TaskSurfaceBody>
+                    <div
+                      role="status"
+                      className="flex min-h-24 items-center justify-center gap-2 text-[14px] text-[color:var(--app-secondary-label)]"
+                    >
+                      {generatingInviteCode || busy ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          Creating invite code…
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="compact"
+                          disabled={busy}
+                          onClick={() => void generateCode(false)}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </div>
+                  </TaskSurfaceBody>
                 ) : (
-                  <TaskSurfaceFooter>
+                  <TaskSurfaceFooter className="!border-t-0">
                     <FlowActionGroup
                       separateSecondary={false}
                       className={taskSurfaceStyles.actionGroup}
@@ -3287,11 +3317,7 @@ export function CircleDetailFlow({
                           description={
                             isSmsCircle
                               ? undefined
-                              : remainingCapacity > CIRCLE_INVITE_BATCH_LIMIT
-                              ? `Add up to ${CIRCLE_INVITE_BATCH_LIMIT} people at a time. ${peopleTotalCount} available; ${remainingCapacity} Circle slots remain.`
-                              : remainingCapacity === 1
-                                ? "You can add 1 more person right now."
-                                : `You can add ${remainingCapacity} more people right now. ${peopleTotalCount} available.`
+                              : `You can add up to ${selectionLimit} ${selectionLimit === 1 ? "person" : "people"} at a time.`
                           }
                           testId="one-location-circle-eligible-connections"
                         >
@@ -3621,7 +3647,7 @@ export function CircleDetailFlow({
               rename, invite, remove. The API and a database trigger refuse the
               delete too; this only keeps the person from being offered
               something that cannot happen. */}
-          <div className="flex flex-wrap items-center justify-center gap-4" data-circle-member-actions>
+          <div className="flex flex-col items-center gap-3" data-circle-member-actions>
             {canInviteMembers && visibleMemberCount > 1 ? <AddPeopleAction data-connect-role="action" onClick={openPeopleSheet} disabled={busy} className="rounded-full px-2.5" data-testid="one-location-circle-add-people-row" /> : null}
           {canDeleteCircle ? (
             <AlertDialog
@@ -3637,7 +3663,7 @@ export function CircleDetailFlow({
                   data-connect-role="action"
                   className={cn(CARD_SURFACE, CIRCLE_DESTRUCTIVE_ACTION)}
                 >
-                  <Trash2 inheritColor className="mr-2 h-4 w-4" />
+                  <Trash2 inheritColor className="h-4 w-4" />
                   Delete circle
                 </Button>
               </AlertDialogTrigger>
@@ -3685,7 +3711,7 @@ export function CircleDetailFlow({
                     className={cn(CARD_SURFACE, CIRCLE_LEAVE_ACTION_CLASSNAME)}
                   >
                     <LogOut
-                      className="mr-2 h-4 w-4"
+                      className="h-4 w-4"
                       weight="regular"
                       data-testid="one-location-leave-circle-icon"
                     />

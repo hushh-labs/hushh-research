@@ -260,14 +260,14 @@ or mobile downward drag returns to Feed without changing access.
 | State / CTA | Current behavior |
 | --- | --- |
 | Loading files / No files yet | Initial loading or valid empty list. |
-| Unlock One to see these files | Locked explanation, with no local unlock CTA. |
+| Unlock your vault to see these files | Locked explanation, with no local unlock CTA. |
 | Couldn't load files · Retry | Repeats owner-bound list read. |
 | File status | Shared, Kept, Already had access, Removing access, Access removed, Couldn't remove access. Only server-removable Shared rows offer removal. |
 | Load more / Loading | Cursor paging; failure preserves rows and reports Couldn't load more files. Try again. |
 | Tap / keyboard / hold / context menu | Opens **Remove access?**, file name, **Keep**, **Remove access**. |
 | Swipe left | Queues access removal directly; swipe right keeps. Gesture geometry/edge exclusion matches history. |
 | Keep | Per-device request-bound kept-file set, at most 500 references; no server permission change. |
-| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock One to remove access. |
+| Remove access | Optimistic Removing access, then server queue. Access remains until the drain executes. Missing token reports Unlock your vault to remove access. |
 | Undo | Toast and row offer Undo while server permits it; five-second window when returned as undoable. Restore failure says access is being removed and retires Undo. |
 | Remove failure | Restores previous status/removability; Couldn't remove access. Try again. |
 
@@ -411,7 +411,7 @@ consumed by Feed; unrelated response fields do not create extra Feed controls.
 | Pending discovery | GET `/api/consent/center/summary?mode=consents`,F | `{user_id,actor,mode,counts:{pending,active,previous}}`; pending count enables slice/overflow. |
 | Needs you consent | GET `/api/consent/center/list?mode=consents&surface=pending&page=1&limit=20`,F | `{user_id,actor,mode,surface,query,page,limit,total,has_more,items}`→pending rows. |
 | Received documents | Same list pending default received,limit100 | Setup discovery and passive progress independent of ordinary pending count; ordinary incoming decisions are built from the limit20 consent slice. |
-| Sent documents | Same list pending,`request_view=sent`,limit100 | Payment/deadline/progress. UI route query is `requestView`, API is `request_view`. |
+| Sent | Same list pending,`request_view=sent`,limit100 | Payment/deadline/progress. UI route query is `requestView`, API is `request_view`. |
 | Active document work | Same list `surface=active`,limit100 | Active automated work, not a promise already shared. |
 | Incoming connection | GET `/api/one/connections/requests?direction=incoming`,F | `{items:[{id,requesterUserId,addresseeUserId,status,message,counterpartUserId,counterpartDisplayName,counterpartPhotoUrl,scopes}]}`→relationship row; no arrival timestamp supplied in this shape. |
 | Location/Circle/SMS | GET `/api/one/location/state`,V | `requests,circleMemberInvites,receivedGrants`→review/decision/live/ended rows. SMS consumes id,recipientUserId,ownerUserId,shareKind,status,ownerDisplayName,ownerPhotoUrl,createdAt,recipientClearedAt; server-status force-refresh every10s while live. No separate per-row fetch. |
@@ -631,9 +631,9 @@ Sources: [price sheet](../../components/consent/document-request-price-sheet.tsx
 | Bank descriptions | `Bank status unavailable`; `Update your bank`; `Bank needed`; `Bank check unavailable`; `Verification needed`; `{masked bank} · Default for deposits`; `Test payouts`; `US payouts`; `Finish setup to receive payouts.` |
 | Bank failures | `Couldn't check your bank. Try again.`; `Couldn't open bank setup. Try again.`; `Bank setup is unavailable. Hussh needs to turn on payouts.`; `Your payout account needs support.` |
 | Files heading/hint | `One sent {N} file` / `One sent {N} files`, optional ` to {recipient}`; `Swipe left to remove access. Swipe right to keep.` |
-| Files list | `Loading files`; `Unlock One to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
+| Files list | `Loading files`; `Unlock your vault to see these files.`; `Couldn't load files.`; `Retry`; `No files yet.`; `Load more`; busy `Loading`; `Couldn't load more files. Try again.` |
 | File statuses | `Shared`; `Kept`; `Already had access`; `Removing access`; `Access removed`; `Couldn't remove access` |
-| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock One to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
+| File remove | `Remove access?`; filename; `Keep`; `Remove access`; `Undo`; `Unlock your vault to remove access.`; `Couldn't remove access. Try again.`; `Couldn't undo. Access is being removed.` |
 | Files accessibility | `Tap for options. Swipe left to remove access, swipe right to keep.`; `Undo removing access to {filename}`; `Close detail panel`; phone `Drag down to close` |
 
 Price purpose appears in quotation marks. Price sheet hides X; idle Cancel/

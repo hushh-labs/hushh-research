@@ -1,0 +1,822 @@
+"""The Inbox on the owner's own agent: pages of conversations, and changes that can be undone.
+
+Everything runs through the real routes, the real sealed log and ``run_mail``. Only Gmail is
+made up: a small mailbox that answers the same HTTP calls, so what is asserted is what Gmail
+was asked and what the owner is told.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import replace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api.routes.one import (
+    pod_actions,
+    pod_mail_followups,
+    pod_session,
+    pod_turn,
+)
+from hushh_mcp.services import pod_connector_credentials as credentials
+from hushh_mcp.services.gmail_metadata_reader import CONVERSATION_PAGE_SIZE
+from hushh_mcp.services.mail_source_identity import seal_source_id
+from hushh_mcp.services.pod_session_authority import (
+    LOCAL_TOKEN_PREFIX,
+    SCOPE_PKM_READ,
+    SCOPE_POD_ACT,
+)
+from tests import pod_connector_harness as h
+
+SESSION = {"Authorization": "Bearer pod-session-fixture"}
+KEY = b"k" * 32
+ACCOUNT = "b" * 32
+GRANT = "55555555-2222-4333-8444-555555555555"
+INBOX = "/api/one/pod/gmail/followups/inbox"
+CHANGE = "/api/one/pod/actions/gmail/mailbox"
+
+
+class Gmail:
+    """One made-up mailbox behind Gmail's own HTTP calls."""
+
+    def __init__(self) -> None:
+        self.threads: dict[str, list[dict[str, Any]]] = {}
+        self.requests: list[httpx.Request] = []
+        self.broken: dict[tuple[str, str], Any] = {}
+        self.expired_pages = False
+        self.total: Any = 2341
+        self.unread: Any = 12
+        self.sent: list[dict[str, Any]] = []
+
+    def add(self, thread_id: str, *messages: dict[str, Any]) -> None:
+        self.threads[thread_id] = [
+            {
+                "id": f"{thread_id}m{index}",
+                "threadId": thread_id,
+                "internalDate": str(1_765_000_000_000 + index * 1000),
+                "labelIds": ["INBOX"],
+                "snippet": f"Preview {index}",
+                "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                        {"name": "From", "value": f"Ada {index} <ada{index}@example.test>"},
+                        {"name": "Subject", "value": f"Subject {index}"},
+                    ],
+                },
+                **message,
+            }
+            for index, message in enumerate(messages or ({},), 1)
+        ]
+
+    def labels(self, thread_id: str) -> list[set[str]]:
+        return [set(message["labelIds"]) for message in self.threads[thread_id]]
+
+    def writes(self) -> list[str]:
+        return [
+            r.url.path.removeprefix("/gmail/v1/users/me")
+            for r in self.requests
+            if r.method == "POST"
+        ]
+
+    def lists(self) -> list[dict[str, list[str]]]:
+        return [h.query(r) for r in self.requests if r.url.path.endswith("/me/threads")]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = request.url.path.removeprefix("/gmail/v1/users/me")
+        fault = self.broken.get((request.method, path))
+        if isinstance(fault, Exception):
+            raise fault
+        if callable(fault):
+            return fault(request)
+        if isinstance(fault, int):
+            return self._json({"error": {}}, fault)
+        return self._json(*self._answer(request, path))
+
+    @staticmethod
+    def _json(payload: Any, status: int = 200) -> httpx.Response:
+        return httpx.Response(status, stream=httpx.ByteStream(json.dumps(payload).encode()))
+
+    def _answer(self, request: httpx.Request, path: str) -> tuple[Any, int]:
+        asked = h.query(request)
+        if path == "/profile":
+            return {"emailAddress": "b@example.test", "historyId": "1"}, 200
+        if path == "/labels/INBOX":
+            return {"threadsTotal": self.total, "threadsUnread": self.unread}, 200
+        if path == "/messages/send":
+            self.sent.append(h.body(request))
+            return {"id": f"sent{len(self.sent)}", "threadId": self.sent[-1].get("threadId")}, 200
+        if path == "/labels":
+            names = ("INBOX", "STARRED", "TRASH")
+            return {"labels": [{"id": n, "name": n, "type": "system"} for n in names]}, 200
+        if path == "/messages":
+            wanted = asked.get("labelIds")
+            every = [m for messages in self.threads.values() for m in messages]
+            found = [m for m in every if not wanted or wanted[0] in m["labelIds"]]
+            return {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in found]}, 200
+        if path == "/messages/batchModify":
+            change = h.body(request)
+            for message in (m for messages in self.threads.values() for m in messages):
+                if message["id"] in change["ids"]:
+                    kept = set(message["labelIds"]) - set(change.get("removeLabelIds", []))
+                    message["labelIds"] = sorted(kept | set(change.get("addLabelIds", [])))
+            return {}, 200
+        if path == "/threads":
+            start = int(asked.get("pageToken", ["0"])[0])
+            if start and self.expired_pages:
+                return {"error": {"errors": [{"location": "pageToken"}]}}, 400
+            size = int(asked["maxResults"][0])
+            # Every asked label must be on one message, and the search leaves promotions out itself.
+            wanted = set(asked.get("labelIds", []))
+            if "-category:promotions" in asked.get("q", [""])[0]:
+                kept = [
+                    t
+                    for t in self.threads
+                    if not any("CATEGORY_PROMOTIONS" in m for m in self.labels(t))
+                ]
+            else:
+                kept = list(self.threads)
+            ids = [t for t in kept if any(wanted <= labels for labels in self.labels(t))]
+            more = {"nextPageToken": str(start + size)} if start + size < len(ids) else {}
+            return {"threads": [{"id": i} for i in ids[start : start + size]], **more}, 200
+        kind, identity, verb = re.fullmatch(r"/(\w+)/(\w+)(?:/(\w+))?", path).groups()
+        found = [
+            m
+            for messages in self.threads.values()
+            for m in messages
+            if identity in (m["id"], m["threadId"])
+        ]
+        if not found:
+            return {"error": {}}, 404
+        if request.method == "GET":
+            return ({"id": identity, "messages": found} if kind == "threads" else found[0]), 200
+        change = h.body(request) or {}
+        if verb == "trash":
+            change = {"addLabelIds": ["TRASH"], "removeLabelIds": ["INBOX"]}
+        if verb == "untrash":
+            change = {"removeLabelIds": ["TRASH"]}
+        for message in found:
+            kept = set(message["labelIds"]) - set(change.get("removeLabelIds", []))
+            message["labelIds"] = sorted(kept | set(change.get("addLabelIds", [])))
+        return {"id": identity}, 200
+
+
+class _Session:
+    def local_token(self, _claims: dict) -> str:
+        return LOCAL_TOKEN_PREFIX + "fixture"
+
+    def local_verifier(self, _claims: dict) -> Any:
+        async def verify(_token: str, *, expected_scope: str) -> Any:
+            from hushh_mcp.services.pod_consent_client import ConsentVerdict
+
+            return ConsentVerdict(True, True, h.OWNER_UID, h.OWNER_HUSHH, expected_scope)
+
+        return verify
+
+    async def require_held(self) -> None:
+        return None
+
+
+def _login(**changes: Any) -> credentials.ConnectorCredential:
+    login = h.credential(
+        "gmail",
+        h.SCOPES["gmail_manage"],
+        account_id=ACCOUNT,
+        subject="google-b",
+        credential_id=GRANT,
+    )
+    return replace(login, account_email="b@example.test", **changes)
+
+
+def _connect(login: credentials.ConnectorCredential) -> None:
+    credentials.set_active_connector_credentials({f"gmail:{ACCOUNT}": login})
+
+
+@pytest.fixture
+def gmail(monkeypatch, tmp_path):
+    h.install(monkeypatch, tmp_path, connectors={})
+    _connect(_login())
+    mailbox = Gmail()
+    monkeypatch.setattr(h.FakeGoogle, "__call__", lambda _self, request: mailbox(request))
+    monkeypatch.setattr(pod_turn, "pod_mode", lambda: True)
+    monkeypatch.setattr(pod_turn, "pod_turn_enabled", lambda: True)
+    monkeypatch.setattr(
+        pod_session,
+        "verified_session",
+        lambda *_args, **_kwargs: (
+            _Session(),
+            {"role": "app", "scopes": [SCOPE_POD_ACT, SCOPE_PKM_READ], "user_id": h.OWNER_UID},
+        ),
+    )
+    for module in (
+        "hushh_mcp.services.byoc_key_custody",
+        "hushh_mcp.services.pod_mail_followups",
+    ):
+        monkeypatch.setattr(f"{module}.resolve_pod_log_key", lambda: KEY)
+    monkeypatch.setattr("hushh_mcp.services.gmail_metadata_reader._RETRY_DELAY_SECONDS", 0)
+    yield mailbox
+    h.uninstall()
+
+
+@pytest.fixture
+def client():
+    app = FastAPI()
+    app.include_router(pod_mail_followups.router)
+    app.include_router(pod_actions.router)
+    with TestClient(app, raise_server_exceptions=False) as opened:
+        yield opened
+
+
+def _source(message_id: str, lineage: str = GRANT) -> str:
+    return seal_source_id(
+        key=KEY, owner_user_id=h.OWNER_UID, account=lineage, message_id=message_id
+    )
+
+
+def _page(client, folder: str = "inbox", **terms: Any) -> httpx.Response:
+    body = {"account": ACCOUNT, "connection": GRANT, "folder": folder, **terms}
+    return client.post(INBOX, headers=SESSION, json=body)
+
+
+def _prepare(client, action: str, *sources: str) -> httpx.Response:
+    body = {"account": ACCOUNT, "connection": GRANT, "action": action, "sources": list(sources)}
+    return client.post(CHANGE, headers=SESSION, json=body)
+
+
+def _confirm(client, prepared: httpx.Response) -> httpx.Response:
+    assert prepared.status_code == 200, prepared.text
+    proposal = prepared.json()["proposal_id"]
+    return client.post(f"/api/one/pod/actions/{proposal}/confirm", headers=SESSION)
+
+
+def _change(client, action: str, *sources: str) -> dict[str, Any]:
+    answer = _confirm(client, _prepare(client, action, *sources))
+    assert answer.status_code == 200, answer.text
+    return answer.json()["result"]
+
+
+def test_a_page_is_fifty_conversations_from_exactly_one_listing(gmail, client):
+    for index in range(CONVERSATION_PAGE_SIZE + 3):
+        gmail.add(f"t{index}")
+
+    first = _page(client)
+    assert first.status_code == 200, first.text
+    page = first.json()
+    assert len(page["items"]) == 50 and page["total"] == 2341
+    (listed,) = gmail.lists()
+    assert listed["maxResults"] == ["50"] and listed["labelIds"] == ["INBOX"]
+    assert listed["includeSpamTrash"] == ["false"]
+    assert page["items"][0]["source"] == _source("t0m1")
+    assert not re.search(r"\bt\d+(m\d)?\b", first.text), "Gmail's own ids never leave the agent"
+
+    second = _page(client, cursor=page["next_cursor"]).json()
+    assert [row["source"] for row in second["items"]] == [_source(f"t{i}m1") for i in (50, 51, 52)]
+    assert second["next_cursor"] is None
+    assert gmail.lists()[1]["pageToken"] == ["50"]
+
+
+def test_a_first_screenful_and_the_rest_are_the_same_page_and_read_nothing_twice(gmail, client):
+    for index in range(CONVERSATION_PAGE_SIZE + 3):
+        gmail.add(f"t{index}")
+
+    first = _page(client, limit=12).json()
+    rest = _page(client, limit=38, cursor=first["next_cursor"]).json()
+    assert [row["source"] for row in first["items"] + rest["items"]] == [
+        _source(f"t{i}m1") for i in range(CONVERSATION_PAGE_SIZE)
+    ]
+    assert first["total"] == 2341
+    assert [listed["maxResults"] for listed in gmail.lists()] == [["12"], ["38"]]
+    after = _page(client, cursor=rest["next_cursor"]).json()
+    assert [row["source"] for row in after["items"]] == [_source(f"t{i}m1") for i in (50, 51, 52)]
+    for wrong in (0, 51):
+        assert _page(client, limit=wrong).status_code == 422
+
+
+def test_a_long_conversation_is_one_row_told_by_its_newest_message(gmail, client):
+    gmail.add("long", {"labelIds": ["INBOX", "UNREAD"]}, {"labelIds": ["STARRED"]}, {}, {})
+    (row,) = _page(client).json()["items"]
+    assert row.pop("thread_ref")
+    assert row == {
+        "source": _source("longm4"),
+        "subject": "Subject 4",
+        "sender": "Ada 4",
+        "sender_address": "ada4@example.test",
+        "preview": "Preview 4",
+        "received_at": "2025-12-06T05:46:44+00:00",
+        "unread": True,
+        "starred": True,
+        "has_attachment": False,
+        "message_count": 4,
+        "inbox_source": _source("longm4"),
+        "to": None,
+        "draft": False,
+    }
+
+
+def _at(minute: int, *labels: str) -> dict[str, Any]:
+    return {"internalDate": str(1_765_000_000_000 + minute * 60_000), "labelIds": list(labels)}
+
+
+def test_the_inbox_tells_a_conversation_by_the_newest_message_that_is_in_it(gmail, client):
+    gmail.add("first", _at(50, "INBOX"))
+    gmail.add("answered", _at(40, "INBOX", "UNREAD"), _at(60, "SENT", "STARRED"))
+    gmail.add("last", _at(30, "INBOX"))
+
+    rows = _page(client).json()["items"]
+    assert [row["source"] for row in rows] == [
+        _source(identity) for identity in ("firstm1", "answeredm1", "lastm1")
+    ]
+    answered = rows[1]
+    assert (answered["sender"], answered["preview"]) == ("Ada 1", "Preview 1")
+    # The count and the marks are still those of the whole conversation, and so is a change.
+    assert (answered["message_count"], answered["starred"], answered["unread"]) == (2, True, True)
+    assert _change(client, "archive", answered["source"])["failed"] == []
+    assert not any("INBOX" in labels for labels in gmail.labels("answered"))
+
+
+def test_important_and_promotions_are_parts_of_the_inbox(gmail, client):
+    gmail.add("plain", _at(50, "INBOX"))
+    gmail.add("bill", _at(40, "INBOX", "IMPORTANT"), _at(60, "SENT"))
+    gmail.add("sale", _at(30, "INBOX", "IMPORTANT", "CATEGORY_PROMOTIONS"))
+    gmail.add("archived", _at(20, "IMPORTANT"))
+
+    pages = {name: _page(client, name).json() for name in ("inbox", "important", "promotions")}
+    assert {name: [row["source"] for row in page["items"]] for name, page in pages.items()} == {
+        # Nothing is ever missing from the Inbox itself.
+        "inbox": [_source("plainm1"), _source("billm1"), _source("salem1")],
+        "important": [_source("billm1")],
+        "promotions": [_source("salem1")],
+    }
+    assert [page["total"] for page in pages.values()] == [2341, None, None]
+    assert [page["unread"] for page in pages.values()] == [12, None, None]
+    assert [sorted(listed["labelIds"]) for listed in gmail.lists()] == [
+        ["INBOX"],
+        ["IMPORTANT", "INBOX"],
+        ["CATEGORY_PROMOTIONS", "INBOX"],
+    ]
+
+
+@pytest.mark.parametrize("folder", ["important", "promotions"])
+def test_a_mailbox_without_the_label_has_an_empty_section(gmail, client, folder):
+    gmail.add("one")
+    gmail.broken[("GET", "/threads")] = lambda _request: gmail._json(
+        {"error": {"code": 400, "message": "Invalid label: IMPORTANT"}}, 400
+    )
+    page = _page(client, folder)
+    assert (page.status_code, page.json()["items"]) == (200, [])
+    # Any other refusal is still a failure, and so is one of the Inbox.
+    gmail.broken[("GET", "/threads")] = 400
+    assert _page(client, folder).status_code == 503
+
+
+def test_receipts_are_a_search_of_all_mail_the_agent_words_itself(gmail, client):
+    from hushh_mcp.services.gmail_metadata_reader import RECEIPTS_QUERY
+
+    gmail.add("archived", _at(20, "IMPORTANT"))
+    page = _page(client, "receipts").json()
+    assert ([row["source"] for row in page["items"]], page["total"]) == ([_source("archivedm1")], None)  # fmt: skip
+    (listed,) = gmail.lists()
+    assert listed["q"] == [RECEIPTS_QUERY] and "labelIds" not in listed
+
+
+def test_sent_and_drafts_are_told_by_what_the_owner_wrote(gmail, client):
+    to = {
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [{"name": "To", "value": "Bo <bo@x.test>"}],
+        }
+    }
+    gmail.add("asked", {**_at(10, "SENT"), **to}, _at(20, "INBOX"))
+    gmail.add("reply", _at(30, "INBOX"), {**_at(40, "DRAFT"), **to})
+
+    (sent,) = _page(client, "sent").json()["items"]
+    assert (sent["source"], sent["to"], sent["draft"]) == (_source("askedm1"), "Bo", False)
+    draft = _page(client, "all", query="in:drafts").json()["items"][0]
+    assert (draft["source"], draft["to"], draft["draft"]) == (_source("replym2"), "Bo", True)
+
+
+def test_a_search_is_told_by_the_newest_message_and_ordered_by_the_time_shown(gmail, client):
+    gmail.add("older", _at(20, "INBOX"))
+    gmail.add("answered", _at(10, "INBOX"), _at(60, "SENT"))
+    gmail.add("archived", _at(30, "IMPORTANT"))
+
+    rows = _page(client, "all", query="ada").json()["items"]
+    assert [row["source"] for row in rows] == [
+        _source(identity) for identity in ("answeredm2", "archivedm1", "olderm1")
+    ]
+    # A snooze made here is about the message the Inbox shows, so both lists agree on it.
+    assert [row["inbox_source"] for row in rows] == [
+        _source("answeredm1"),
+        None,
+        _source("olderm1"),
+    ]
+
+
+def test_an_unsent_draft_or_a_trashed_reply_never_speaks_for_the_conversation(gmail, client):
+    gmail.add("mixed", {}, {"labelIds": ["TRASH", "UNREAD"]}, {"labelIds": ["DRAFT"]})
+    (row,) = _page(client).json()["items"]
+    assert (row["source"], row["unread"], row["message_count"]) == (_source("mixedm1"), False, 1)
+
+
+def test_a_file_counts_as_an_attachment_and_a_picture_in_the_text_does_not(gmail, client):
+    def parts(kind: str, mime: str, name: str) -> dict[str, Any]:
+        child = {"mimeType": mime, "filename": name}
+        return {"payload": {"mimeType": kind, "headers": [], "parts": [child]}}
+
+    gmail.add("file", parts("multipart/mixed", "application/pdf", "plan.pdf"), {})
+    gmail.add("logo", parts("multipart/related", "image/png", "logo.png"))
+    rows = _page(client).json()["items"]
+    assert [row["has_attachment"] for row in rows] == [True, False]
+
+
+@pytest.mark.parametrize("fault", [404, 500, httpx.ReadTimeout("slow")])
+def test_one_unreadable_conversation_does_not_cost_the_page(gmail, client, fault):
+    gmail.add("good")
+    gmail.add("bad")
+    gmail.broken[("GET", "/threads/bad")] = fault
+    page = _page(client)
+    assert page.status_code == 200, page.text
+    assert [row["source"] for row in page.json()["items"]] == [_source("goodm1")]
+
+
+def test_a_page_where_nothing_could_be_read_is_a_failure_not_an_empty_inbox(gmail, client):
+    gmail.add("bad")
+    gmail.broken[("GET", "/threads/bad")] = 500
+    assert _page(client).status_code == 503
+
+
+def test_a_revoked_login_fails_the_page(gmail, client):
+    gmail.add("good")
+    gmail.add("bad")
+    gmail.broken[("GET", "/threads/bad")] = 401
+    page = _page(client)
+    assert (page.status_code, page.json()["detail"]["code"]) == (409, "MAIL_RECONNECT_REQUIRED")
+
+
+@pytest.mark.parametrize(
+    ("query", "everywhere"),
+    [
+        ("from:ada", "false"),
+        ("from:ada -in:trash", "false"),
+        ("plain-in:trash", "false"),
+        ("in:trash from:ada", "true"),
+        ("In:Spam", "true"),
+        ("(in:anywhere ada)", "true"),
+    ],
+)
+def test_spam_and_trash_are_searched_only_when_asked_for(gmail, client, query, everywhere):
+    gmail.add("one")
+    page = _page(client, "all", query=query).json()
+    (listed,) = gmail.lists()
+    assert listed["q"] == [query] and "labelIds" not in listed
+    assert listed["includeSpamTrash"] == [everywhere]
+    assert page["total"] is None, "Gmail only guesses how many a search found"
+
+
+@pytest.mark.parametrize(
+    ("folder", "query", "filters", "asked"),
+    [
+        ("sent", "", {"newer_than_days": 7}, "newer_than:7d"),
+        ("sent", "", {"has_attachment": True, "to": "Bo Li"}, 'has:attachment to:"Bo Li"'),
+        ("sent", "", {"to": " bo@x.test "}, 'to:"bo@x.test"'),
+        ("all", "in:drafts", {"has_attachment": True}, "has:attachment in:drafts"),
+        ("all", "plan OR lease", {"unread": True}, "is:unread plan OR lease"),
+        ("all", "", {"from": "me"}, "from:me -in:drafts"),
+        # What looks like search words stays the name of a person.
+        ("sent", "", {"to": "x OR in:trash (is:spam)"}, 'to:"x OR in:trash (is:spam)"'),
+        ("sent", "", {}, None),
+    ],
+)
+def test_filters_are_put_into_gmails_words_here(gmail, client, folder, query, filters, asked):
+    gmail.add("one", _at(10, "SENT"))
+    page = _page(client, folder, query=query, filters=filters)
+    assert page.status_code == 200, page.text
+    (listed,) = gmail.lists()
+    assert listed.get("q", [None]) == [asked]
+    assert listed["includeSpamTrash"] == ["false"]
+    assert page.json()["total"] is None
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"to": 'bo" OR in:trash'},
+        {"to": "bo\\"},
+        {"from": "bo\nli"},
+        {"from": " "},
+        {"from": "()"},
+        {"to": "b" * 161},
+        {"newer_than_days": 8},
+        {"newer_than_days": "7d OR in:trash"},
+        {"has_attachment": "yes"},
+        {"q": "in:trash"},
+    ],
+)
+def test_a_filter_that_is_not_one_is_refused_before_gmail_is_asked(gmail, client, filters):
+    page = _page(client, "sent", filters=filters)
+    assert (page.status_code, page.json()["detail"]["code"]) == (422, "INVALID_MAIL_REQUEST")
+    assert gmail.lists() == []
+
+
+def test_a_filtered_list_has_its_own_pages(gmail, client):
+    for index in range(CONVERSATION_PAGE_SIZE + 1):
+        gmail.add(f"t{index}", _at(index, "SENT"))
+    week = {"newer_than_days": 7}
+    cursor = _page(client, "sent", filters=week).json()["next_cursor"]
+    second = _page(client, "sent", filters=week, cursor=cursor)
+    assert (second.status_code, len(second.json()["items"])) == (200, 1)
+    for other in ({}, {"newer_than_days": 30}):
+        assert _page(client, "sent", filters=other, cursor=cursor).status_code == 409
+
+
+def test_a_position_works_only_for_the_list_it_came_from(gmail, client):
+    for index in range(CONVERSATION_PAGE_SIZE + 1):
+        gmail.add(f"t{index}")
+    cursor = _page(client, "all", query="from:ada").json()["next_cursor"]
+    others = [
+        _page(client, "all", query="from:bo", cursor=cursor),
+        _page(client, "inbox", query="from:ada", cursor=cursor),
+        _page(client, "all", query="from:ada", cursor=cursor[:-4] + "AAAA"),
+    ]
+    _connect(_login(gmail_mailbox_lineage="another-mailbox"))
+    others.append(_page(client, "all", query="from:ada", cursor=cursor))
+    for refused in others:
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (
+            409,
+            "MAIL_PAGE_TOKEN_EXPIRED",
+        )
+    assert len(gmail.lists()) == 1
+
+
+def test_an_expired_gmail_position_says_so(gmail, client):
+    for index in range(CONVERSATION_PAGE_SIZE + 1):
+        gmail.add(f"t{index}")
+    cursor = _page(client).json()["next_cursor"]
+    gmail.expired_pages = True
+    page = _page(client, cursor=cursor)
+    assert (page.status_code, page.json()["detail"]["code"]) == (409, "MAIL_PAGE_TOKEN_EXPIRED")
+
+
+def test_search_words_and_mail_never_reach_the_logs(gmail, client, caplog):
+    caplog.set_level(logging.DEBUG)
+    gmail.add("good", {"snippet": "secret preview"})
+    gmail.add("bad")
+    gmail.broken[("GET", "/threads/bad")] = 500
+    _page(client, "all", query="secretword", filters={"from": "secretperson"})
+    _page(client, "all", filters={"from": 'secret"person'})
+    _change(client, "archive", _source("goodm1"))
+    ours = " ".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
+    assert "left_out" in ours
+    assert not re.search(r"secret|Ada|goodm1|Subject", ours)
+
+
+@pytest.mark.parametrize(
+    ("action", "undo", "before", "after"),
+    [
+        ("archive", "unarchive", [{"INBOX"}, {"INBOX"}], [set(), set()]),
+        # The owner's own reply was never in the Inbox, and mail archived long ago stays archived.
+        ("archive", "unarchive", [{"INBOX"}, {"SENT"}], [set(), {"SENT"}]),
+        ("trash", "untrash", [{"INBOX"}, {"SENT"}], [{"TRASH"}, {"SENT", "TRASH"}]),
+        ("archive", "unarchive", [set(), {"SENT"}], [set(), {"SENT"}]),
+        ("star", "unstar", [set(), set()], [set(), {"STARRED"}]),
+        ("mark_read", "mark_unread", [{"UNREAD"}, {"UNREAD"}], [set(), set()]),
+        ("trash", "untrash", [{"INBOX"}, {"INBOX"}], [{"TRASH"}, {"TRASH"}]),
+        ("trash", "untrash", [set(), set()], [{"TRASH"}, {"TRASH"}]),
+    ],
+)
+def test_every_change_reaches_the_whole_conversation_and_can_be_undone(
+    gmail, client, action, undo, before, after
+):
+    gmail.add("t", *({"labelIds": sorted(labels)} for labels in before))
+    source = _source("tm2")
+    assert _change(client, action, source) == {
+        "status": "executed",
+        "action": action,
+        "done": [source],
+        "failed": [],
+        "unknown": [],
+    }
+    assert gmail.labels("t") == after
+    assert _change(client, undo, source)["done"] == [source]
+    assert gmail.labels("t") == before
+
+
+@pytest.mark.parametrize("action", ["archive", "trash"])
+def test_doing_it_twice_can_still_be_undone(gmail, client, action):
+    gmail.add("t", {"labelIds": ["INBOX"]})
+    source = _source("tm1")
+    _change(client, action, source)
+    _change(client, action, source)
+    _change(client, f"un{action}", source)
+    assert "INBOX" in gmail.labels("t")[0]
+
+
+def test_unstar_clears_a_star_on_an_older_message(gmail, client):
+    gmail.add("t", {"labelIds": ["STARRED"]}, {})
+    _change(client, "unstar", _source("tm2"))
+    assert gmail.labels("t") == [set(), {"INBOX"}]
+
+
+def test_a_change_waits_for_one_confirmation_and_never_runs_twice(gmail, client):
+    gmail.add("t")
+    prepared = _prepare(client, "trash", _source("tm1"))
+    assert gmail.writes() == []
+    assert _confirm(client, prepared).status_code == 200
+    again = _confirm(client, prepared)
+    assert (again.status_code, again.json()["detail"]["code"]) == (
+        409,
+        "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
+    )
+    assert gmail.writes() == ["/threads/t/trash"]
+
+
+def test_a_partial_failure_names_what_changed_and_what_did_not(gmail, client):
+    for name in ("done", "gone", "refused"):
+        gmail.add(name)
+    del gmail.threads["gone"]
+    gmail.broken[("POST", "/threads/refused/modify")] = 404
+    result = _change(client, "archive", *(_source(f"{n}m1") for n in ("done", "gone", "refused")))
+    assert result["done"] == [_source("donem1")]
+    assert sorted(result["failed"]) == sorted([_source("gonem1"), _source("refusedm1")])
+    assert result["status"] == "executed" and result["unknown"] == []
+
+
+def test_conversations_that_are_all_gone_need_no_confirmation(gmail, client):
+    prepared = _prepare(client, "archive", _source("gonem1"))
+    assert prepared.json() == {"status": "no_match", "action": "archive"}
+
+
+@pytest.mark.parametrize("fault", [500, httpx.ReadTimeout("lost"), httpx.ReadError("lost")])
+def test_a_lost_answer_is_unknown_and_never_sent_again(gmail, client, fault):
+    gmail.add("sure")
+    gmail.add("lost")
+    gmail.broken[("POST", "/threads/lost/modify")] = fault
+    prepared = _prepare(client, "archive", _source("surem1"), _source("lostm1"))
+    result = _confirm(client, prepared).json()["result"]
+    assert result["status"] == "outcome_unknown"
+    assert (result["done"], result["unknown"]) == ([_source("surem1")], [_source("lostm1")])
+    assert _confirm(client, prepared).status_code == 409
+    assert sorted(gmail.writes()) == ["/threads/lost/modify", "/threads/sure/modify"]
+
+
+def test_recovered_but_not_put_back_in_the_inbox_is_unknown(gmail, client):
+    gmail.add("t")
+    _change(client, "trash", _source("tm1"))
+    gmail.broken[("POST", "/messages/batchModify")] = 404
+    assert _change(client, "untrash", _source("tm1"))["status"] == "outcome_unknown"
+
+
+def test_a_connection_that_never_opened_changed_nothing(gmail, client):
+    gmail.add("t")
+    gmail.broken[("POST", "/threads/t/modify")] = httpx.ConnectError("offline")
+    result = _change(client, "archive", _source("tm1"))
+    assert (result["status"], result["failed"]) == ("executed", [_source("tm1")])
+
+
+@pytest.mark.parametrize("when", ["before", "refused_by_gmail"])
+def test_missing_permission_to_change_mail_is_named(gmail, client, when):
+    gmail.add("t")
+    if when == "before":
+        _connect(_login(granted_scopes=("openid", "email", *h.SCOPES["gmail"])))
+        answer = _prepare(client, "archive", _source("tm1"))
+    else:
+        gmail.broken[("POST", "/threads/t/modify")] = 403
+        answer = _confirm(client, _prepare(client, "archive", _source("tm1")))
+    assert (answer.status_code, answer.json()["detail"]["code"]) == (
+        403,
+        "GMAIL_MODIFY_PERMISSION_REQUIRED",
+    )
+    assert gmail.labels("t") == [{"INBOX"}]
+
+
+def test_a_source_from_another_mailbox_is_refused(gmail, client):
+    gmail.add("t")
+    refused = _prepare(client, "archive", _source("tm1"), _source("tm1", "another-mailbox"))
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "MAIL_ACCOUNT_CHANGED")
+    assert gmail.requests == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"credential_id": "66666666-2222-4333-8444-555555555555"}, "CONNECTION_CHANGED"),
+        ({"account_subject": "google-c"}, "CONNECTION_CHANGED"),
+        ({"gmail_mailbox_lineage": "another-mailbox"}, "CONNECTION_CHANGED"),
+        ({"status": credentials.STATUS_NEEDS_REAUTH}, "CONNECTION_CHANGED"),
+    ],
+)
+def test_an_account_changed_before_the_confirmation_changes_nothing(gmail, client, changes, code):
+    gmail.add("t")
+    prepared = _prepare(client, "trash", _source("tm1"))
+    _connect(replace(_login(), **changes))
+    refused = _confirm(client, prepared)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "GMAIL_MAILBOX_" + code)
+    _connect(_login())
+    assert _confirm(client, prepared).status_code == 409, "a refused change is used up"
+    assert gmail.writes() == []
+
+
+def test_a_login_revoked_while_the_token_is_fetched_changes_nothing(gmail, client, monkeypatch):
+    from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+    gmail.add("t")
+    prepared = _prepare(client, "archive", _source("tm1"))
+
+    async def token(*_args: Any, **_kwargs: Any) -> str:
+        _connect(_login(status=credentials.STATUS_NEEDS_REAUTH))
+        return "late"
+
+    monkeypatch.setattr(PodGmailConnection, "get_modify_access_token", token)
+    assert _confirm(client, prepared).status_code == 409
+    assert gmail.writes() == []
+
+
+def test_google_out_of_reach_does_not_ask_for_permission_again(gmail, client, monkeypatch):
+    from hushh_mcp.services import pod_connector_tokens
+
+    gmail.add("t")
+    prepared = _prepare(client, "archive", _source("tm1"))
+    pod_connector_tokens._SOURCE.refuse["gmail"] = pod_connector_tokens.PROVIDER_UNREACHABLE
+    refused = _confirm(client, prepared)
+    assert refused.json()["detail"]["code"] == "GMAIL_MAILBOX_NOT_STARTED"
+    assert gmail.writes() == []
+
+
+def test_fifty_conversations_change_in_one_request_and_fifty_one_do_not(gmail, client):
+    for index in range(51):
+        gmail.add(f"t{index}")
+    sources = [_source(f"t{index}m1") for index in range(51)]
+    assert _prepare(client, "archive", *sources).status_code == 422
+    assert _change(client, "archive", *sources[:50])["done"] == sources[:50]
+
+
+def test_the_page_and_the_change_open_only_for_the_owners_session(gmail, client, monkeypatch):
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_consent_client.verify_consent", AsyncMock(return_value=None)
+    )
+    for path in (INBOX, CHANGE):
+        refused = client.post(path, headers={"X-Consent-Token": "hub-consent"}, json={})
+        assert refused.status_code in {401, 403}
+    assert gmail.requests == []
+
+
+async def _ask_one(client, action: str, **terms: Any) -> dict[str, Any]:
+    """One prepares the change in chat, and the owner confirms the card."""
+    from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+
+    context = h.tool_context()
+    context.state["hussh:mail_read_offer"] = terms.pop("offer", None)
+    answer = await propose_gmail_mailbox_change(context, action=action, **terms)
+    card = context.state.get("hussh:pending_directive:gmail_mailbox")
+    if card is None:
+        return answer
+    proposal = card["payload"]["proposalId"]
+    confirmed = client.post(f"/api/one/pod/actions/{proposal}/confirm", headers=SESSION)
+    assert confirmed.status_code == 200, confirmed.text
+    return confirmed.json()["result"]
+
+
+@pytest.mark.parametrize(
+    ("action", "undo", "before", "after"),
+    [
+        ("archive", "unarchive", {"INBOX"}, set()),
+        ("star", "unstar", {"INBOX"}, {"INBOX", "STARRED"}),
+        ("mark_read", "mark_unread", {"INBOX", "UNREAD"}, {"INBOX"}),
+    ],
+)
+async def test_one_can_make_and_undo_the_same_changes_in_chat(
+    gmail, client, action, undo, before, after
+):
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t", {"labelIds": sorted(before)})
+    assert (await _ask_one(client, action, query="from:ada"))["status"] == "executed"
+    assert gmail.labels("t") == [after]
+    undone = await _ask_one(client, undo, query="from:ada", mailbox="anywhere")
+    assert undone["status"] == "executed"
+    assert gmail.labels("t") == [before]
+
+
+async def test_one_can_move_to_trash_and_recover_in_chat(gmail, client):
+    from hushh_mcp.services.email_delegated_read import make_mail_read_offer
+
+    credentials.set_active_connector_credentials({"gmail": _login(account_id="")})
+    gmail.add("t")
+    assert (await _ask_one(client, "trash", query="from:ada"))["status"] == "executed"
+    assert gmail.labels("t") == [{"TRASH"}]
+    offer = make_mail_read_offer(
+        {"account": "google-b", "mailbox": "anywhere", "message_ids": ["tm1"]},
+        owner_id=h.OWNER_UID,
+        conversation_id="conv-l6",
+    )
+    asked = await _ask_one(client, "untrash", offer=offer, ordinals=[1])
+    assert asked["status"] == "confirmation_required" and gmail.labels("t") == [{"TRASH"}]
+    done = await _ask_one(client, "untrash", offer=offer, ordinals=[1], confirmed=True)
+    assert done == {"status": "untrashed", "count": 1}
+    assert "TRASH" not in gmail.labels("t")[0]

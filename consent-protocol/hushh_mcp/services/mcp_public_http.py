@@ -83,12 +83,14 @@ class _ResponseStream(httpx.AsyncByteStream):
 
 
 class PublicMcpTransport(httpx.AsyncBaseTransport):
-    def __init__(self, *, max_response_bytes: int | None = None) -> None:
+    def __init__(self, *, max_response_bytes: int | None = None, allow_query: bool = False) -> None:
         if max_response_bytes is not None and (
             type(max_response_bytes) is not int or max_response_bytes <= 0
         ):
             raise ValueError("Invalid connector response limit.")
         self._max_response_bytes = max_response_bytes
+        # A connector address has no query, but a picture in an email usually has one.
+        self._allow_query = allow_query
         self._pool = httpcore.AsyncConnectionPool(
             ssl_context=httpcore.default_ssl_context(),
             network_backend=PublicNetworkBackend(),
@@ -98,7 +100,8 @@ class PublicMcpTransport(httpx.AsyncBaseTransport):
         )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        validate_mcp_endpoint(str(request.url))
+        url = request.url.copy_with(query=None) if self._allow_query else request.url
+        validate_mcp_endpoint(str(url))
         headers = request.headers.raw
         if self._max_response_bytes is not None:
             # OAuth metadata/token responses must not expand after this bound.

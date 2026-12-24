@@ -1,0 +1,20 @@
+/* The app's segmented tabs, in the size of a toolbar button: the same track, the same corners, the same raised choice. */
+.toggle { display: inline-flex; flex: none; padding: 2px; border-radius: 10px; background: var(--app-neutral-fill); } /* ui-ok: the segmented tabs' own corner */
+.toggle button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px; /* ui-ok: the segmented tabs' own corner */
+  background: transparent;
+  color: var(--app-secondary-label);
+  cursor: pointer;
+}
+/* The visible button is small; the part a finger can reach is not. */
+.toggle button::after { content: ""; position: absolute; inset: -6px -2px; }
+.toggle button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.toggle svg { width: 16px; height: 16px; }
+.toggle button[aria-pressed="true"] { background: var(--app-card-surface-default-solid); color: var(--app-label); box-shadow: 0 1px 3px rgb(0 0 0 / 0.1); }
+:global(.dark) .toggle button[aria-pressed="true"] { background: rgb(255 255 255 / 0.16); }

@@ -1,34 +1,31 @@
 "use client";
 
-import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { CheckCircle2, ChevronDown, Mail, Plus } from "@/components/icons";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+
+import { ChevronDown, Plus } from "@/components/icons";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
-/** One mailbox the owner can switch to. A lapsed permission is listed, never silently skipped. */
+/** One mailbox the owner can switch on or off. A lapsed permission is listed, never silently skipped. */
 export type MailHeaderAccount = { id: string; email: string; needsReconnect?: boolean };
 
 export type MailHeaderProps = {
-  email: string | null;
-  /** How many items need the owner now; the badge is hidden at zero or unknown. */
-  attentionCount: number;
   busy?: boolean;
-  /** Present when the owner can hold several mailboxes: the menu then lists them. Without it the address is only shown. */
-  accounts?: readonly MailHeaderAccount[];
-  selectedId?: string | null;
-  /** With several readable mailboxes, the menu leads with All Mail (`selectedId` "all"): every mailbox read together. */
-  allMail?: { count?: number };
-  onChoose?: (id: string) => void;
-  /** Add account sits at the bottom of the menu, and only while another mailbox still fits. */
+  /** Every connected mailbox. One alone needs no switch, so nothing is shown for it. */
+  accounts: readonly MailHeaderAccount[];
+  /** The mailboxes switched on. All of Mail shows these together. */
+  shown: readonly string[];
+  onShow?: (ids: readonly string[]) => void;
+  /** Add account sits under the mailboxes, and only while another one still fits. */
   onAddAccount?: () => void;
   /** Choosing a listed mailbox whose permission lapsed signs it in again, with no extra step. */
   onReconnectAccount?: (id: string) => void;
@@ -36,193 +33,158 @@ export type MailHeaderProps = {
   maxAccounts?: number;
   /** What needs the owner in each mailbox One has already read, by mailbox id. */
   counts?: Readonly<Record<string, number>>;
-  /**
-   * `content` draws the product mark and the owner's initial on the page.
-   * `top-bar` puts only the mailbox controls beside the app's own avatar, so the
-   * screen has one header and shows "Mail" once.
-   */
-  placement?: "content" | "top-bar";
 };
 
-const countBadge = (count: number | undefined) =>
-  typeof count === "number" && count > 0 ? (
-    <span className={styles.count} aria-hidden="true" data-testid="mail-attention-count">
-      {count}
-    </span>
-  ) : null;
+/** Unread emails by mailbox id. One that is not known has no number. */
+export type MailboxUnread = Readonly<Record<string, number | null | undefined>>;
+
+const MailboxContext = createContext<MailHeaderProps | null>(null);
+type MailboxMenuState = { open: boolean; at?: { left: number; top: number; width: number; height: number } };
+const MailboxMenuContext = createContext<{ open: boolean; show: (chip: HTMLElement) => void }>({ open: false, show: () => undefined });
 
 /**
- * The selected mailbox with how many things need the owner. For an owner who can
- * hold several mailboxes the menu lists them (the chosen one checked, each with
- * what needs them), then Add account while there is room. Disconnect is not here:
- * with several mailboxes a menu row cannot say which one it would remove, so each
- * mailbox is disconnected by name from Manage mailboxes.
+ * The mailboxes every place in Mail can switch between. It also holds the menu of the line under a heading: a switch
+ * can start that whole place over, and the menu has to stay where it is.
  */
-function MailboxControls({
-  email,
-  attentionCount,
-  busy = false,
-  accounts,
-  selectedId = null,
-  allMail,
-  onChoose,
-  onAddAccount,
-  onReconnectAccount,
-  maxAccounts = 3,
-  counts,
-}: MailHeaderProps) {
-  const multi = accounts !== undefined;
-  const label = email ?? (accounts?.length ? "Choose a mailbox" : "Connected mail");
-  const canAdd = multi && Boolean(onAddAccount) && accounts.length < maxAccounts;
-  const usable = accounts?.filter((account) => !account.needsReconnect) ?? [];
-  const lapsed = accounts?.filter((account) => account.needsReconnect) ?? [];
-
-  // One mailbox and no list to open: the address is shown, and there is nothing to choose.
-  if (!multi) {
-    return (
-      <span className={`${styles.chip} ${styles.chipStatic}`} data-testid="mail-account-chip">
-        <span className={styles.chipEmail}>{label}</span>
-        {countBadge(attentionCount)}
-      </span>
-    );
-  }
-
-  // Nothing is connected yet: there is no list to open, so the one thing to do is offered directly.
-  if (multi && accounts.length === 0) {
-    return onAddAccount ? (
-      <button type="button" className={styles.addAccount} disabled={busy} onClick={onAddAccount} data-testid="mail-add-account">
-        <Plus aria-hidden="true" className="size-4" />
-        <span>Add account</span>
-      </button>
-    ) : null;
-  }
-
+export function MailboxProvider({ value, children }: { value: MailHeaderProps | null; children: ReactNode }) {
+  const [menu, setMenu] = useState<MailboxMenuState>({ open: false });
+  const held = useMemo(() => ({
+    open: menu.open,
+    show: (chip: HTMLElement) => {
+      const { left, top, width, height } = chip.getBoundingClientRect();
+      setMenu({ open: true, at: { left, top, width, height } });
+    },
+  }), [menu.open]);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className={styles.chip}
-          disabled={busy}
-          aria-label={`Mailbox ${label}${attentionCount > 0 ? `, ${attentionCount} need you` : ""}. Manage`}
-          data-testid="mail-account-chip"
-        >
-          <span className={styles.chipEmail}>{label}</span>
-          {countBadge(attentionCount)}
-          <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${styles.chevron}`} />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        data-one-type-scale="16-14-12"
-        align="end"
-        sideOffset={10}
-        collisionPadding={16}
-        className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}
-      >
-        <DropdownMenuRadioGroup aria-label="Mailboxes" value={selectedId ?? ""} onValueChange={(id) => onChoose?.(id)}>
-          {allMail ? (
-            <DropdownMenuRadioItem
-              value="all"
-              disabled={busy}
-              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
-              data-testid="mail-account-all"
-            >
-              <span className={styles.accountEmail}>All Mail</span>
-              <span className={styles.accountMeta}>
-                {selectedId === "all" ? (
-                  <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />
-                ) : null}
-                {countBadge(allMail.count)}
-              </span>
-            </DropdownMenuRadioItem>
-          ) : null}
-          {usable.map((account) => (
-            <DropdownMenuRadioItem
-              key={account.id}
-              value={account.id}
-              disabled={busy}
-              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
-              data-testid="mail-account-option"
-            >
-              <span className={styles.accountEmail}>{account.email}</span>
-              <span className={styles.accountMeta}>
-                {account.id === selectedId ? (
-                  <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />
-                ) : null}
-                {countBadge(counts?.[account.id])}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {/* A mailbox whose permission lapsed still counts toward the three. Choosing it opens Google sign-in directly. */}
-        {lapsed.map((account) => (
-          <DropdownMenuItem
-            key={account.id}
-            disabled={busy}
-            className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 text-sm`}
-            onSelect={() => onReconnectAccount?.(account.id)}
-            data-testid="mail-account-lapsed"
-          >
-            <span className={styles.accountEmail}>{account.email}</span>
-            <span className={styles.accountMeta}>
-              <span className={styles.lapsedDot} aria-hidden="true" />
-              <span className="sr-only">Sign-in needed</span>
-            </span>
-          </DropdownMenuItem>
-        ))}
-        {canAdd ? (
-          <>
-            <DropdownMenuSeparator className={styles.menuRule} />
-            <DropdownMenuItem
-              disabled={busy}
-              className={`${styles.accountRow} ${styles.addRow} min-h-12 rounded-[16px] px-3.5 text-sm`}
-              onSelect={() => onAddAccount?.()}
-              data-testid="mail-add-account"
-            >
-              <span className={styles.addIcon} aria-hidden="true">
-                <Plus className="size-4" />
-              </span>
-              <span>Add account</span>
-            </DropdownMenuItem>
-          </>
-        ) : null}
+    <MailboxContext.Provider value={value}>
+      <MailboxMenuContext.Provider value={held}>{children}</MailboxMenuContext.Provider>
+      <MailboxMenu {...menu} onClose={() => setMenu(({ at }) => ({ open: false, at }))} />
+    </MailboxContext.Provider>
+  );
+}
+
+function MailboxMenu({ open, at, onClose }: MailboxMenuState & { onClose: () => void }) {
+  const mailboxes = useMailboxMenu();
+  if (!mailboxes) return null;
+  return (
+    <DropdownMenu open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      {/* Stands where the pressed line is, so the menu has a place even while that line is drawn again. */}
+      <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none fixed" style={at} /></DropdownMenuTrigger>
+      <DropdownMenuContent data-one-type-scale="16-14-12" aria-labelledby={undefined} aria-label="Mailboxes" align="start" sideOffset={6} collisionPadding={16}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          const chips = [...document.querySelectorAll<HTMLElement>("[data-mailbox-chip]")];
+          (chips.find((chip) => chip.getClientRects().length) ?? chips[0])?.focus({ preventScroll: true });
+        }}
+        className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}>
+        {mailboxes.items}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
+/** An address in one line. A long one is shortened before the @, so two at different companies never look the same. */
+export function MailAddress({ email }: { email: string }) {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return <span className={styles.address}><span>{email}</span></span>;
+  return <span className={styles.address} title={email}><span data-long={at > 8 ? "" : undefined}>{email.slice(0, at)}</span><span>{email.slice(at)}</span></span>;
+}
+
+/** The knob of a menu row that is on or off. The row itself is what is pressed and announced. */
+export const MenuSwitch = ({ on, locked }: { on: boolean; locked?: boolean }) => (
+  <Switch checked={on} disabled={locked} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
+);
+
 /**
- * The Mail header. In `content` placement: the product mark on the left, and on
- * the right the selected mailbox and the owner's initial. In `top-bar` placement
- * the mailbox controls join the app bar's own avatar, so Mail is named once.
+ * The mailboxes as switches in a menu, or null with fewer than two. Any of them can be on together, and one always is.
+ * Mail follows each switch at once, and the menu stays open for the next one.
  */
-export function MailHeader(props: MailHeaderProps) {
-  if (props.placement === "top-bar") {
-    return (
-      <TopBarRouteAccessory>
-        <div className={`${styles.accessory} ${mailStyles.typography}`} data-testid="mail-header" data-placement="top-bar">
-          <MailboxControls {...props} />
-        </div>
-      </TopBarRouteAccessory>
-    );
-  }
-  const initial = (props.email ?? "").trim().charAt(0).toUpperCase() || "M";
+export function useMailboxMenu(unread?: MailboxUnread): {
+  /** Whose mail is on screen. */
+  label: string;
+  /** Whether a mailbox is left out. */
+  narrowed: boolean;
+  busy: boolean;
+  items: ReactNode;
+} | null {
+  const props = useContext(MailboxContext);
+  if (!props || props.accounts.length < 2) return null;
+  const { busy = false, accounts, shown, onShow, onAddAccount, onReconnectAccount, maxAccounts = 3, counts } = props;
+  const usable = accounts.filter((account) => !account.needsReconnect);
+  const lapsed = accounts.filter((account) => account.needsReconnect);
+  const narrowed = usable.some(({ id }) => !shown.includes(id));
+  const label = !shown.length ? "Choose a mailbox" : !narrowed && shown.length > 1 ? "All mailboxes"
+    : shown.length > 1 ? `${shown.length} mailboxes` : usable.find(({ id }) => id === shown[0])?.email ?? "Choose a mailbox";
+  const note = (id: string) => {
+    const count = unread ? unread[id] : counts?.[id];
+    return !count ? null : unread ? `${count.toLocaleString()} unread` : count === 1 ? "1 needs you" : `${count.toLocaleString()} need you`;
+  };
+  const items = (
+    <>
+      <DropdownMenuGroup aria-label="Mailboxes">
+        {usable.map(({ id, email }) => {
+          const checked = shown.includes(id);
+          const last = checked && shown.length === 1;
+          const about = note(id);
+          return (
+            <DropdownMenuCheckboxItem key={id} checked={checked} disabled={busy} aria-disabled={last || undefined} data-testid="mail-account-option" aria-label={about ? `${email}, ${about}` : email}
+              className={`${styles.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 pl-3 text-sm [&>span:first-child]:hidden`}
+              // The menu stays, so several can be switched in one go.
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={(next) => { if (!last || next) onShow?.(usable.map((row) => row.id).filter((row) => (row === id ? next : shown.includes(row)))); }}>
+              <span className={styles.mailboxName}><MailAddress email={email} />{about ? <small>{about}</small> : null}</span>
+              <MenuSwitch on={checked} locked={last} />
+            </DropdownMenuCheckboxItem>
+          );
+        })}
+      </DropdownMenuGroup>
+    {/* A mailbox whose permission lapsed still counts toward the three. Choosing it opens Google sign-in directly. */}
+    {lapsed.map((account) => (
+      <DropdownMenuItem
+        key={account.id}
+        disabled={busy}
+        className={`${styles.accountRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`}
+        onSelect={() => onReconnectAccount?.(account.id)}
+        data-testid="mail-account-lapsed"
+      >
+        <MailAddress email={account.email} />
+        <span className={styles.accountMeta}>
+          <span className={styles.lapsedDot} aria-hidden="true" />
+          <span className="sr-only">Sign-in needed</span>
+        </span>
+      </DropdownMenuItem>
+    ))}
+    {onAddAccount && accounts.length < maxAccounts ? (
+        <DropdownMenuItem
+          disabled={busy}
+          className={`${styles.accountRow} ${styles.addRow} min-h-11 rounded-[var(--mail-radius-inner)] px-3 py-1 text-sm`}
+          onSelect={() => onAddAccount()}
+          data-testid="mail-add-account"
+        >
+          <span className={styles.addIcon} aria-hidden="true">
+            <Plus className="size-4" />
+          </span>
+          <span>Add account</span>
+        </DropdownMenuItem>
+    ) : null}
+    </>
+  );
+  return { label, narrowed, busy, items };
+}
+
+/**
+ * Whose mail this is, as a quiet line under a heading, for an owner with several mailboxes. Its menu has a switch for
+ * each, then Add account while there is room. Disconnect is not here: each is disconnected by name from Manage mailboxes.
+ */
+export function MailboxSwitch() {
+  const menu = useContext(MailboxMenuContext);
+  const mailboxes = useMailboxMenu();
+  if (!mailboxes) return null;
   return (
-    <header className={styles.header} data-testid="mail-header" data-placement="content">
-      <div className={styles.brand}>
-        <span aria-hidden="true" data-testid="mail-connected-account-icon" className={styles.brandIcon}>
-          <Mail className="size-6" />
-        </span>
-        <p className={styles.brandName} aria-hidden="true">
-          Mail
-        </p>
-      </div>
-      <div className={styles.who}>
-        <MailboxControls {...props} />
-        <span aria-hidden="true" className={styles.avatar}>
-          {initial}
-        </span>
-      </div>
-    </header>
+    <button type="button" className={styles.mailbox} disabled={mailboxes.busy} aria-haspopup="menu" aria-expanded={menu.open} aria-label={`Mailbox ${mailboxes.label}. Change`}
+      data-mailbox-chip="" data-testid="mail-account-chip" onClick={(event) => menu.show(event.currentTarget)}>
+      <span>{mailboxes.label}</span>
+      <ChevronDown aria-hidden="true" />
+    </button>
   );
 }

@@ -11,7 +11,7 @@ Use this playbook when the owner asks to view, add, complete, or remove personal
 - Call `list_tasks(status="all"|"open"|"completed"|"scheduled", limit=20)` to inspect both the owner's personal tasks/reminders and active scheduled pod runs. Always check `list_tasks(status="all")` before claiming no matching task or reminder exists to cancel or remove.
 - Call `create_task(title, due_at=..., notes=..., priority="low"|"normal"|"high")` to add a personal task or one-off reminder (such as a gift or birthday reminder) directly with an undoable receipt that syncs straight to **Tasks**. Resolve relative due dates with `get_current_time` first when needed.
 - Call `complete_task(task_id, completed=True|False)` to mark an existing task complete or reopen it reversibly.
-- Never remove a task silently. Call confirmation-gated `propose_remove_task(task_id, reason=...)` to stage a removal confirmation card, and report that it awaits confirmation.
+- To remove a task the owner asked to remove, call `propose_remove_task(task_id, reason=...)` at once, without asking first. Its result says whether the app removes it as your reply finishes or shows a card. Never say it is removed before the app does.
 
 ## Feed Activity
 - Call `list_feed_activity(limit=20, domain=..., unread_only=False)` to summarize recent owner activity and unread alerts without guessing counts or fabricating entries.
