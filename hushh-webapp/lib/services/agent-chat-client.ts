@@ -5107,6 +5107,8 @@ export type AgentChatHistoryPageMeta = {
 
 export type AgentChatHistoryList = AgentChatMessage[] & {
   _pageMeta?: AgentChatHistoryPageMeta;
+  /** Cards the owner already finished with, from the encrypted chat. */
+  _answeredCards?: string[];
 };
 
 export async function getAgentChatHistory(input: {
@@ -5155,6 +5157,7 @@ export async function getAgentChatHistory(input: {
     oldest_cursor?: string | null;
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
+    answeredCards?: unknown;
   };
   // A pending turn may have no messages. Verify the envelope even then, and
   // reject a mixed page before filtering roles or caching any of its rows.
@@ -5265,6 +5268,11 @@ export async function getAgentChatHistory(input: {
     });
   Object.defineProperty(mapped, "_pageMeta", {
     value: pageMeta,
+    enumerable: false,
+  });
+  Object.defineProperty(mapped, "_answeredCards", {
+    value: Array.isArray(payload.answeredCards)
+      ? payload.answeredCards.filter((id): id is string => typeof id === "string") : [],
     enumerable: false,
   });
   return mapped;
