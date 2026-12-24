@@ -24,6 +24,9 @@ bar under the tabs, and no summary card repeats the counts above the rows.
   elsewhere they are in the sheet.
 - **History** is grouped into Today, This week (from Monday) and Earlier, in the
   reader's own time zone. An entry with no readable time is Earlier.
+- **Pagination** sits in normal flow as a grouped card beneath the list rows so
+  it never floats over a section card, and clears the floating bottom dock
+  through the scroll root's bottom padding.
 - **Sheets** carry the exact request ID and every recorded step. A Shared sheet
   lists only the steps of that access. A Shared row that groups several items
   expands first, because each item stays separately revocable.
