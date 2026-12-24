@@ -56,13 +56,13 @@ class _Day(BaseModel):
 
 
 class CalendarActivityRead(_Day):
-    mode: Literal["activity", "archive"]
+    mode: Literal["activity", "archive", "combined"]
     history_offset: int = Field(default=0, ge=0, le=1199)
 
 
 class MeetingLibraryRead(_Day):
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
-    mode: Literal["files", "overview", "history", "activity", "archive"] = "files"
+    mode: Literal["files", "overview", "history", "activity", "archive", "combined"] = "files"
     query: str = Field(default="", max_length=120)
     history_offset: int = Field(default=0, ge=0, le=1199)
 
@@ -188,28 +188,48 @@ async def _read_calendar_insights_now(
         await ensure_loaded()
         held = await read_login(calendar.connections.require_current)
         binding = await schedule._read_binding(owner)
-        if read.mode in {"activity", "archive"}:
-            from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
-
-            response = await read_activity(
-                CalendarInsightsService(schedule=schedule, account_id=read.account_id),
-                owner=owner,
-                day=read.date,
-                zone=read.time_zone,
-                mode="activity" if read.mode == "activity" else "archive",
-                offset=read.history_offset,
-                present=lambda event: activity_event(
-                    event,
-                    event_id=_key(
-                        owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
-                    ),
-                    calendar_id=_key(
-                        owner, held.account_subject, f"calendar:{event['calendar_id']}"
-                    ),
-                    private=True,
-                    owner=owner,
-                ),
+        if read.mode in {"activity", "archive", "combined"}:
+            from hushh_mcp.services.calendar_insights_activity import (
+                activity_event,
+                read_activity,
+                read_activity_combined,
             )
+
+            def _present_event(event: dict[str, Any]) -> dict[str, Any]:
+                return dict(
+                    activity_event(
+                        event,
+                        event_id=_key(
+                            owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
+                        ),
+                        calendar_id=_key(
+                            owner, held.account_subject, f"calendar:{event['calendar_id']}"
+                        ),
+                        private=True,
+                        owner=owner,
+                    )
+                )
+
+            svc = CalendarInsightsService(schedule=schedule, account_id=read.account_id)
+            if read.mode == "combined":
+                response = await read_activity_combined(
+                    svc,
+                    owner=owner,
+                    day=read.date,
+                    zone=read.time_zone,
+                    offset=read.history_offset,
+                    present=_present_event,
+                )
+            else:
+                response = await read_activity(
+                    svc,
+                    owner=owner,
+                    day=read.date,
+                    zone=read.time_zone,
+                    mode="activity" if read.mode == "activity" else "archive",
+                    offset=read.history_offset,
+                    present=_present_event,
+                )
         elif read.mode == "overview":
             response = await CalendarInsightsService(
                 schedule=schedule, account_id=read.account_id

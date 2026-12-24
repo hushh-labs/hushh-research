@@ -12,6 +12,12 @@ model makes by choosing a tool. The code below validates shape and authority
 owner binding) and REFUSES what fails; it never classifies text with a keyword
 or regex, and it never substitutes a different operation for the one asked.
 
+ONE CLAIM NEEDS A SOURCE. A fact saying that a meeting, email, request or share was
+carried out would reach every later chat, and Personal Wiki. It is queued only when the
+lines under review hold its receipt or the owner said so. Words alone never refuse a fact
+about the owner's own life. ``action_lifecycle.judged`` holds that rule for all of memory,
+and each refusal is counted in the turn's trace.
+
 NOTHING HERE WRITES. Each tool appends a validated proposal to a sink. The
 review pass applies the sink to the memory service afterwards, so a timeout
 mid-review leaves the log exactly as it was, and ``propose_pkm_fact`` never
@@ -20,9 +26,11 @@ touches PKM at all: it becomes a ``prompt`` directive the owner confirms.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from hushh_mcp.one_adk.action_lifecycle import Line, judged
 from hushh_mcp.services.pod_memory_service import (
     MEMORY_FACT_MAX_CHARS,
     MEMORY_REVIEW_MAX_OPS,
@@ -43,6 +51,10 @@ class MemoryReviewSink:
     forgets: list[str] = field(default_factory=list)
     pkm_proposals: list[dict[str, str]] = field(default_factory=list)
     refused: int = 0
+    # The lines under review: who wrote each, its text, and whether it has a receipt.
+    lines: Sequence[Line] = ()
+    # Queued facts that say an action happened and were shown to be true.
+    sourced: set[str] = field(default_factory=set)
 
     @property
     def op_count(self) -> int:
@@ -83,6 +95,17 @@ class MemoryReviewSink:
     def _cap_reached(self) -> bool:
         return bool(self.op_count >= MEMORY_REVIEW_MAX_OPS)
 
+    def _claims_action(self, text: str) -> dict[str, Any] | None:
+        verdict = judged(text, author=None, curated=True, lines=lambda _claim: self.lines)
+        if verdict == "sourced":
+            self.sourced.add(text)
+        if verdict != "unproven":
+            return None
+        from hushh_mcp.one_adk.agui_turn_timing import record_semantic_override  # noqa: PLC0415
+
+        record_semantic_override("memory_claim_not_written")
+        return self._refuse("action_claim_needs_receipt")
+
     @staticmethod
     def _clean_fact(fact: Any) -> str:
         return " ".join(str(fact or "").split()).strip()
@@ -93,6 +116,8 @@ class MemoryReviewSink:
             return self._refuse("empty_fact")
         if len(text) > MEMORY_FACT_MAX_CHARS:
             return self._refuse("fact_too_long")
+        if refusal := self._claims_action(text):
+            return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")
         self.remembers.append(text)
@@ -107,6 +132,8 @@ class MemoryReviewSink:
             return self._refuse("empty_fact")
         if len(text) > MEMORY_FACT_MAX_CHARS:
             return self._refuse("fact_too_long")
+        if refusal := self._claims_action(text):
+            return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")
         if any(old == existing for existing, _ in self.supersedes) or old in self.forgets:
@@ -134,6 +161,8 @@ class MemoryReviewSink:
             return self._refuse("empty_fact")
         if len(text) > MEMORY_FACT_MAX_CHARS:
             return self._refuse("fact_too_long")
+        if refusal := self._claims_action(text):
+            return refusal
         if self._cap_reached():
             return self._refuse("op_cap_reached")
         self.pkm_proposals.append({"domain": name, "fact": text})

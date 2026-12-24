@@ -1114,10 +1114,11 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
     if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
         quote = await _enrich_quote_with_company_facts(quote)
         remember_turn_quote_snapshot(symbol, quote)
+    has_live_price = isinstance(quote, dict) and _positive_float(quote.get("price")) is not None
     has_rated_screening = isinstance(screening, dict) and (
         bool(screening.get("is_investable")) or bool(screening.get("is_avoid"))
     )
-    if quote is None and not has_rated_screening:
+    if not has_live_price and not has_rated_screening:
         return {
             "status": "unavailable",
             "ticker": symbol,

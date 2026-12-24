@@ -1,0 +1,102 @@
+.place {
+  position: absolute;
+  left: 50%;
+  top: 72.8px;
+  z-index: 2;
+  width: 344px;
+  height: 344px;
+  translate: -50% 0;
+}
+
+.shadow {
+  position: absolute;
+  left: 50%;
+  top: 344.1px;
+  width: 184px;
+  height: 13px;
+  margin-left: -92px;
+  background: radial-gradient(
+    50% 50% at 50% 50%,
+    rgba(var(--cl-shade), 0.36) 0,
+    rgba(var(--cl-shade), 0.2) 45%,
+    rgba(var(--cl-shade), 0) 100%
+  );
+  animation: shadow 2.7s ease-in-out infinite alternate;
+}
+
+.float {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 99.2%;
+  animation: float 2.7s ease-in-out infinite alternate;
+}
+
+.key {
+  position: absolute;
+  left: 50%;
+  top: 289.1px;
+  width: 234px;
+  height: 58px;
+  margin-left: -117px;
+}
+
+.key svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.feet {
+  filter: blur(2.6px);
+}
+
+[data-device='desktop'] .place {
+  top: 94.6px;
+  width: 447.2px;
+  height: 447.2px;
+}
+
+[data-device='desktop'] .shadow {
+  top: 444.3px;
+  width: 240.8px;
+  margin-left: -120.4px;
+}
+
+[data-device='desktop'] .float {
+  transform-origin: 50% 98.7%;
+}
+
+[data-device='desktop'] .key {
+  top: 377.3px;
+  width: 300px;
+  height: 70px;
+  margin-left: -150px;
+}
+
+/* A slow tilt; the shadow gets smaller while the key is up. */
+@keyframes float {
+  from {
+    translate: 0 -2px;
+    rotate: -1.1deg;
+  }
+  to {
+    translate: 0 3px;
+    rotate: 1.1deg;
+  }
+}
+
+@keyframes shadow {
+  from {
+    scale: 0.94 1;
+    opacity: 0.75;
+  }
+  to {
+    scale: 1.02 1;
+    opacity: 1;
+  }
+}

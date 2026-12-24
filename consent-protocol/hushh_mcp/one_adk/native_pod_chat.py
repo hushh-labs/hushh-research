@@ -138,7 +138,7 @@ async def run_native_pod_chat(
         )
         # First-turn setup is timed phase by phase (#9744 rule 3). Each line carries only a
         # phase name and elapsed milliseconds, correlated by the edge request number.
-        started = time.monotonic()
+        opened = started = time.monotonic()
         app, memory, prepare_memory = await prepare()
         pod_phase("native_app_setup", started)
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
@@ -211,6 +211,8 @@ async def run_native_pod_chat(
                         artifact_service=artifact_service,
                     ) as runner,
                 ):
+                    # App, connectors, memory and session: all the owner waits for before One starts.
+                    timing.record_stage("turn_setup", (time.monotonic() - opened) * 1000)
                     try:
                         if (
                             turn.decision
