@@ -314,6 +314,20 @@ def test_bind_campaign_attribution_drops_unowned_referral_id_and_handles_empty_o
         one_referral_service, "get_db_connection", side_effect=lambda: _db(conn_unowned)
     ):
         assert one_referral_service.bind_campaign_attribution(
-            "user_new", referral_attribution_id=ATTRIBUTION_ID
-        ) == {"status": "empty"}
+            "user_new", utm_source="instagram", referral_attribution_id=ATTRIBUTION_ID
+        ) == {"status": "bound"}
+    assert [row["referral_attribution_id"] for row in inserts] == [None]
+
+
+def test_bind_campaign_attribution_skips_a_referral_without_its_own_signal():
+    conn, inserts = _campaign_harness(
+        profile_created_at=NOW - timedelta(minutes=1), owned_referral=True
+    )
+
+    with patch.object(one_referral_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        result = one_referral_service.bind_campaign_attribution(
+            "user_new", referral_attribution_id=ATTRIBUTION_ID, landing_route="/r/alice"
+        )
+
+    assert result == {"status": "empty"}
     assert inserts == []
