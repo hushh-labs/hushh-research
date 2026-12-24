@@ -7079,8 +7079,11 @@ def _reachability(
         return "on_screen", None
     if _is_journey_startable(entry):
         return "journey", None
-    for route in (entry.get("reachability") or {}).get("routes") or []:
-        navigation_action_id = _navigation_action_for_route(str(route))
+    # Chat ("/") also shows cards for actions that belong to another screen, so
+    # it is the escort only when no other declared screen can be opened.
+    routes = [str(route) for route in (entry.get("reachability") or {}).get("routes") or []]
+    for route in sorted(routes, key=lambda value: value == "/"):
+        navigation_action_id = _navigation_action_for_route(route)
         if navigation_action_id:
             return "navigate_first", navigation_action_id
     return "unreachable_from_here", None
