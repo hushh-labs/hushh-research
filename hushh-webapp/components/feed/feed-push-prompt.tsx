@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { IosPwaPushInstallSheet } from "@/components/feed/ios-pwa-push-install-sheet";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { SettingsRow } from "@/components/profile/settings-ui";
@@ -33,6 +34,15 @@ export type FeedPushPromptReason = "alarm" | "quiet" | "denied" | "reconnect" | 
 const BANNER_DISMISS_PREFIX = "hushh:one-notification-banner-dismissed:v1:";
 const PERMISSION_DIALOG_SEEN_PREFIX = "hushh:one-notification-permission-prompted:v1:";
 const PERMISSION_DIALOG_SETTLE_MS = 350;
+export const ONE_FIRST_REPLY_COMPLETED_EVENT = "hushh:one_first_reply_completed";
+
+function isUserActivelyTyping(): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  const tag = active.tagName?.toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || active.isContentEditable === true;
+}
 
 const UNSUPPORTED_DELIVERY_DETAILS = new Set([
   "native_test_notifications_skipped",
@@ -629,20 +639,45 @@ function OneAppNotificationBannerContent({
 
   const [dialogOpen, setDialogOpen] = useState(false);
 
+  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
+  const isCanonicalHomeChat = normalizedPath === ROUTES.HOME;
+
   useEffect(() => {
     if (!shouldOfferPermissionDialog) {
       setDialogOpen(false);
       return;
     }
-    const timer = window.setTimeout(() => {
+    const openWhenSafe = () => {
+      if (isCanonicalHomeChat && isUserActivelyTyping()) {
+        return false;
+      }
       setDialogOpen(true);
-    }, PERMISSION_DIALOG_SETTLE_MS);
+      return true;
+    };
+
+    const delayMs = PERMISSION_DIALOG_SETTLE_MS;
+    let retryTimer: number | null = null;
+    const timer = window.setTimeout(() => {
+      if (!openWhenSafe()) {
+        retryTimer = window.setTimeout(() => {
+          openWhenSafe();
+        }, 5_000);
+      }
+    }, delayMs);
+
+    const onFirstReply = () => {
+      if (isCanonicalHomeChat) {
+        openWhenSafe();
+      }
+    };
+    window.addEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     return () => {
       window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener(ONE_FIRST_REPLY_COMPLETED_EVENT, onFirstReply);
     };
-  }, [shouldOfferPermissionDialog]);
+  }, [shouldOfferPermissionDialog, isCanonicalHomeChat]);
 
-  const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
   const isLocationRoute =
     normalizedPath === ROUTES.ONE_LOCATION ||
     normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`);
@@ -666,8 +701,21 @@ function OneAppNotificationBannerContent({
     return true;
   });
 
-  if (!isSessionReady || !model) {
+  if (!isSessionReady) {
     return null;
+  }
+  if (!model) {
+    return bannerAllowed ? (
+      <div
+        className={cn(
+          "one-app-notification-banner mx-auto w-full px-[var(--page-inline-gutter-standard)] pt-1 pb-0.5",
+          maxWidthClassName,
+          className,
+        )}
+      >
+        <IosPwaPushInstallSheet userId={userId} />
+      </div>
+    ) : null;
   }
 
   // Keep the banner mounted in place during retries so tapping Retry updates

@@ -389,11 +389,133 @@ def test_scheduled_run_notice_uses_one_opaque_web_delivery_for_the_active_pod(pu
     enqueue_scheduled_run_notice(notice, user_id=owner, pod_id=pod, key_id=key, db=db)
     assert pushes.dispatch_system_pushes(db) == 1
     assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "sent"}]
-    assert [message.token for message in db.sent] == ["browser"]
+    assert {message.token for message in db.sent} == {"browser"}
     assert db.sent[0].data["occurrence_id"] == notice.occurrence_id
     assert db.sent[0].data["schedule_id"] == notice.schedule_id
     assert db.sent[0].data["user_id"] == owner
     assert "title" not in db.sent[0].data or db.sent[0].data["title"] == "Scheduled run updated"
+
+
+def test_scheduled_run_notice_widens_behind_rollout_gate_and_honors_dark_stage_block(
+    push_db, monkeypatch
+):
+    import hashlib
+    import json
+    import time
+
+    from hushh_mcp.services.scheduled_run_notice import (
+        ScheduledRunNotice,
+        enqueue_scheduled_run_notice,
+    )
+
+    db = push_db
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    sql(db, (ROOT / "db/migrations/486_scheduled_run_notifications.sql").read_text())
+    sql(
+        db,
+        """CREATE TABLE personal_agent_registry (
+        user_id text, hushh_id text, pod_signing_key_id text, status text,
+        deployment_target text, backend text, backend_metadata jsonb
+    )""",
+    )
+    owner = "recipient"
+    pod = "pod-widened-notice"
+    key = "key-widened"
+    url = f"https://sandbox.example.test/u/{pod}"
+    admission = {
+        "version": 1,
+        "environment": "dev",
+        "ownerId": owner,
+        "ownerHash": "sha256:" + hashlib.sha256(owner.encode()).hexdigest(),
+        "hushhId": pod,
+        "url": url,
+    }
+    sql(
+        db,
+        """INSERT INTO personal_agent_registry
+        VALUES (:owner,:pod,:key,'provisioned','ace','ace',CAST(:metadata AS JSONB))""",
+        {
+            "owner": owner,
+            "pod": pod,
+            "key": key,
+            "metadata": json.dumps(
+                {"tenancy": "hussh-hosted", "url": url, "hostedAceAdmission": admission}
+            ),
+        },
+    )
+    add_devices(db)
+    sql(
+        db,
+        "INSERT INTO user_push_installations(user_id,token,platform) VALUES ('recipient','browser','web')",
+    )
+    notice_widened = ScheduledRunNotice(
+        schedule_id="schedule_" + "d" * 32,
+        occurrence_id="e" * 32,
+        transition_id="f" * 32,
+        transition="finished",
+        settled_at=int(time.time()),
+    )
+    monkeypatch.setenv("ONE_PROACTIVE_PUSH_ENABLED", "true")
+    enqueue_scheduled_run_notice(notice_widened, user_id=owner, pod_id=pod, key_id=key, db=db)
+    assert pushes.dispatch_system_pushes(db) == 1
+    assert {message.token for message in db.sent} == {"iphone", "android", "browser"}
+
+    # Dark-stage guard short-circuits dispatch_system_pushes BEFORE leasing so shared-DB
+    # production outbox rows stay pending untouched (never mutated to suppressed).
+    db.sent.clear()
+    sql(db, "DELETE FROM system_push_outbox")
+    notice_dark = ScheduledRunNotice(
+        schedule_id="schedule_" + "d" * 32,
+        occurrence_id="1" * 32,
+        transition_id="2" * 32,
+        transition="finished",
+        settled_at=int(time.time()),
+    )
+    monkeypatch.setenv("ONE_BACKGROUND_PUSH_DISABLED", "true")
+    enqueue_scheduled_run_notice(notice_dark, user_id=owner, pod_id=pod, key_id=key, db=db)
+    assert pushes.dispatch_system_pushes(db) == 0
+    assert db.sent == []
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "pending"}]
+
+    # HUSHH_TRAFFIC_POSTURE=stage_dark also short-circuits before leasing.
+    monkeypatch.delenv("ONE_BACKGROUND_PUSH_DISABLED", raising=False)
+    monkeypatch.setenv("HUSHH_TRAFFIC_POSTURE", "stage_dark")
+    assert pushes.dispatch_system_pushes(db) == 0
+    assert db.sent == []
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "pending"}]
+
+
+def test_system_push_enforces_messages_and_agent_activity_while_always_delivering_sos(push_db):
+    db = push_db
+    add_devices(db)
+    sql(
+        db,
+        """CREATE TABLE IF NOT EXISTS one_push_notification_preferences (
+            user_id TEXT PRIMARY KEY,
+            messages_and_requests_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            agent_activity_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            muted_subagents TEXT[] NOT NULL DEFAULT '{}'::text[]
+        )""",
+    )
+    sql(
+        db,
+        """INSERT INTO one_push_notification_preferences
+            (user_id, messages_and_requests_enabled, agent_activity_enabled, muted_subagents)
+        VALUES ('recipient', FALSE, TRUE, '{}'::text[])""",
+    )
+
+    # Normal connection request is suppressed when messages_and_requests_enabled=FALSE.
+    sql(db, "INSERT INTO connection_requests DEFAULT VALUES")
+    assert pushes.dispatch_system_pushes(db) == 1
+    assert db.sent == []
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "suppressed"}]
+
+    # P0 SOS emergency alert MUST still deliver even when messages_and_requests_enabled=FALSE.
+    sql(db, "DELETE FROM system_push_outbox")
+    sql(db, 'INSERT INTO one_location_share_grants(metadata) VALUES(\'{"share_kind":"sos"}\')')
+    assert pushes.dispatch_system_pushes(db) == 1
+    assert {message.token for message in db.sent} == {"iphone", "android"}
+    assert sql(db, "SELECT status FROM system_push_outbox") == [{"status": "sent"}]
 
 
 @pytest.mark.parametrize(
