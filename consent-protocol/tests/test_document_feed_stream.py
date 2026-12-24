@@ -442,10 +442,12 @@ def test_each_owner_keeps_at_most_three_streams_and_the_oldest_yields():
 
 def test_a_full_worker_refuses_new_streams_with_retry_after():
     admission = StreamAdmission()
-    for index in range(3):
+    per_worker = stream.MAX_STREAMS_PER_WORKER
+    per_user = stream.MAX_STREAMS_PER_USER
+    for index in range(per_worker - per_user):
         assert admission.admit(f"user-{index}", 2, 840) is not None
-    owner = [admission.admit("owner", 1, 120) for _ in range(3)]
-    assert len(admission.active()) == 6
+    owner = [admission.admit("owner", 1, 120) for _ in range(per_user)]
+    assert len(admission.active()) == per_worker
 
     with pytest.raises(HTTPException) as exc:
         open_document_feed_stream("newcomer", CONNECTED, version=2, admission=admission)
@@ -458,11 +460,11 @@ def test_a_full_worker_refuses_new_streams_with_retry_after():
     # An owner at their own cap replaces their oldest stream even on a full worker.
     response = open_document_feed_stream("owner", CONNECTED, version=2, admission=admission)
     assert owner[0] is not None and owner[0].evicted
-    assert len(admission.active()) == 6
+    assert len(admission.active()) == per_worker
     owner[1].release()
-    assert len(admission.active()) == 5
+    assert len(admission.active()) == per_worker - 1
     owner[1].release()
-    assert len(admission.active()) == 5
+    assert len(admission.active()) == per_worker - 1
     assert response.headers["cache-control"] == "no-cache, no-store"
 
 

@@ -152,9 +152,18 @@ export function InvitationCard(props: InvitationCardProps) {
           type="button"
           className={styles.accept}
           disabled={busy || (reply === "checking" && !unchecked)}
+          aria-busy={reply === "checking" && !unchecked ? true : undefined}
+          title={reply === "checking" && !unchecked ? "Checking calendar availability..." : undefined}
           aria-haspopup="dialog"
           onClick={props.onAccept}
         >
+          {reply === "checking" && !unchecked ? (
+            <span
+              aria-hidden="true"
+              className="mr-1.5 inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent align-[-0.125em]"
+              data-testid="invitation-accept-loading"
+            />
+          ) : null}
           Accept
         </button>
       ) : null}
