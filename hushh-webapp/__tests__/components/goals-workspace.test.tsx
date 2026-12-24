@@ -461,6 +461,21 @@ describe("Goals workspace", () => {
     });
   });
 
+  it("shows a staged draft from chat history with its stages", () => {
+    const [card] = readActionCards([{
+      id: "00000000-0000-5000-8000-000000000002", tool: "propose_goal_plan",
+      payload: {
+        status: "proposal_ready", type: "goals.plan", title: "Buy a laptop", outcome: "Own a laptop", category: null,
+        steps: ["Compare models"], goal_kind: "buying",
+        stages: [{ name: "Pick", timing: "Week 1", steps: [{ title: "Compare models", owner: "one" }] }],
+      },
+    }]);
+    if (card?.kind !== "goal") throw new Error("Expected the goal draft");
+    render(<ChatGoalDraft plan={card.proposal} />);
+    expect(screen.getByText("Stage 1 - Pick (Week 1)")).toBeVisible();
+    expect(screen.getByText("Compare models")).toBeVisible();
+  });
+
   it("replies to one question and saves only the updated draft after explicit confirmation", async () => {
     const wire = {
       status: "proposal_ready", type: "goals.plan", title: "Prepare for the launch review",
