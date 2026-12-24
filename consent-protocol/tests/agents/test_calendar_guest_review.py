@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from google.genai import types
 
-from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
+from hushh_mcp.agents.calendar import guest_review, owner_answer, participant_intake, tools
 from hushh_mcp.one_adk import email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
-from tests.agents.calendar_participants import Reader
+from tests.agents.calendar_participants import Reader, ones_question, spoken
 
 PENDING = "hussh:pending_calendar_proposal"
 CARD = "hussh:pending_directive:calendar"
@@ -38,6 +38,7 @@ class Chat:
         self.reader = Reader()
         monkeypatch.setattr(participant_intake, "_ask", self.reader)
         self.events: list = []
+        self.result = None
         self.state = {
             "hussh:user_id": "owner",
             "hussh:conversation_id": "chat",
@@ -74,6 +75,12 @@ class Chat:
         monkeypatch.setattr(email_draft_recipients, "_active_connections", lambda _o: self.rows)
 
     def context(self, text):
+        # One asked what the last call told it to, unless the test says what it said instead.
+        last = f"turn-{self.turn}"
+        if question := ones_question(self.result):
+            if not any(e.author != "user" and e.invocation_id == last for e in self.events):
+                self.events.append(spoken(question, last))
+        self.result = None
         self.turn += 1
         content = types.Content(role="user", parts=[types.Part(text=text)])
         invocation = f"turn-{self.turn}"
@@ -96,13 +103,14 @@ class Chat:
         return await self.call(self.context(text), hour=hour, title=title, **args)
 
     async def call(self, context, *, hour=17, title="Planning", **args):
-        return await tools.propose_calendar_event(
+        self.result = await tools.propose_calendar_event(
             context,
             title=title,
             start_at=f"2099-11-06T{hour:02d}:00:00Z",
             end_at=f"2099-11-06T{hour:02d}:30:00Z",
             **args,
         )
+        return self.result
 
     def invited(self):
         return sorted(self.service.propose.await_args.kwargs["payload"]["attendees"])
@@ -328,3 +336,92 @@ async def test_parallel_calls_share_one_roster(chat):
     results = await asyncio.gather(*(chat.call(context, attendee_names=names) for _ in range(3)))
     assert {result["status"] for result in results} == {"input_required"}
     assert len(guest_review.stored_rosters(chat.state.get)["create"]["guests"]) == 3
+
+
+async def test_guests_are_looked_up_while_the_request_is_read_within_the_same_limits(
+    chat, monkeypatch
+):
+    """The two waits overlap, and starting sooner never searches for anyone else."""
+    from hushh_mcp.one_adk import person_lookup
+
+    searched: list[str] = []
+    looking = asyncio.Event()
+    read = chat.reader
+
+    async def directory(_owner, name, _chat=""):
+        searched.append(name)
+        looking.set()
+        return person_lookup._Directory("observed", ())
+
+    async def ask(*args, **kwargs):
+        # Finishes only once the lookup has started, so a serial order would time out.
+        await asyncio.wait_for(looking.wait(), 2)
+        return await read(*args, **kwargs)
+
+    monkeypatch.setattr(person_lookup, "_directory", directory)
+    monkeypatch.setattr(participant_intake, "_ask", ask)
+    asked = await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew", "Zed Invented"])
+    assert asked["status"] == "input_required"
+    # Each person once. A name only One produced is never searched.
+    assert [name.casefold() for name in searched] == ["drew"]
+
+
+async def test_an_early_lookup_keeps_to_my_connections_when_asked(chat, monkeypatch):
+    from hushh_mcp.one_adk import person_lookup
+
+    directory = AsyncMock()
+    monkeypatch.setattr(person_lookup, "_directory", directory)
+    text = "meet Ari and Drew, only my connections"
+    chat.reader.people[text] = ["Ari", "Drew"]
+    asked = await chat.say(text, attendee_names=["Ari", "Drew"])
+    assert asked["status"] == "input_required"
+    directory.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("text", "only_time"),
+    [
+        ("make it 6", True),
+        ("only change time to 6", True),
+        ("Move it to 6:30 pm tomorrow instead please", True),
+        ("6 baje kar do", True),
+        ("ok 45 min", True),
+        # One word about anything else, and the whole message is read.
+        ("make it 6 with Cy", False),
+        ("make it 6 and add cy", False),
+        ("make it 6, not Ari", False),
+        ("no keep everyone", False),
+        ("giri ko hata do", False),
+        ("make it 6 just me", False),
+        ("yes, 6", False),
+        ("move it to may 6", False),
+        ("make it", False),
+        ("", False),
+    ],
+)
+def test_only_words_about_time_count_as_a_new_time(text, only_time):
+    assert owner_answer.only_sets_time(text) is only_time
+
+
+async def test_a_new_time_keeps_everyone_without_reading_the_guests_again(monkeypatch):
+    rows = [*ROWS, {"displayName": "Kal Moss", "email": "kal@example.com"}]
+    chat = Chat(monkeypatch, rows)
+    await chat.say("meet Ari and Cy", attendee_names=["Ari", "Cy"])
+    read = len(chat.reader.requests)
+    for text in ("make it 6", "6:30 pm instead"):
+        assert (await chat.say(text, hour=18))["status"] == "confirmation_required"
+        assert chat.invited() == ["ari@example.com", "cy@example.com"]
+    assert len(chat.reader.requests) == read
+    # A guest One adds by itself is still refused when the owner only changed the time.
+    added = await chat.say("make it 7", hour=19, attendee_names=["Kit"])
+    assert added["status"] != "confirmation_required"
+    # "kal" is tomorrow in Hindi, and here it is also someone the owner knows.
+    await chat.say("make it 6 kal", hour=18)
+    assert len(chat.reader.requests) > read
+
+
+async def test_a_number_that_could_be_a_choice_is_read(chat):
+    await chat.say("meet Bo", attendee_names=["Bo"])
+    read = len(chat.reader.requests)
+    await chat.say("make it 2", hour=14)
+    assert len(chat.reader.requests) == read + 1
