@@ -26,8 +26,11 @@ joined = pytest.mark.skipif(
     not hasattr(batches._Run, "read_together"), reason="needs the one-request read"
 )
 
-# Noon UTC, so a few hours either way stays inside one day.
-NOON = datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp()
+# Noon UTC, so a few hours either way stays inside one day. Taken from the mailbox's own clock:
+# its mail is dated from now, and against a fixed day the order of events flips a day later.
+_TODAY = datetime.fromtimestamp(_NOW, timezone.utc).replace(hour=12, minute=0, second=0)
+NOON = _TODAY.replace(microsecond=0).timestamp()
+DAY = _TODAY.date().isoformat()
 GAP = policy.GROUP_GAP_SECONDS
 
 
@@ -89,12 +92,12 @@ def test_an_automatic_read_waits(over, reason, next_at):
 
 def test_five_a_utc_day_across_mailboxes_and_read_now_is_outside_the_count():
     midnight = (NOON // 86400 + 1) * 86400
-    full = dict(record={"day": "2026-12-23", "auto": 3}, others=[{"day": "2026-12-23", "auto": 2}])
+    full = dict(record={"day": DAY, "auto": 3}, others=[{"day": DAY, "auto": 2}])
     decision = _may(**full)
     assert (decision.reason, decision.next_at) == ("daily_limit", midnight)
     assert _may(**full, read_now=True).run
     assert _may(**full, now=midnight).run  # A new day.
-    record = policy.claimed({"day": "2026-12-23", "auto": 5}, now=NOON, read_now=True)
+    record = policy.claimed({"day": DAY, "auto": 5}, now=NOON, read_now=True)
     assert record["auto"] == 5 and record["busy"] > NOON
 
 
@@ -103,7 +106,7 @@ def test_the_lock_outlasts_the_slowest_read():
 
 
 def test_a_read_that_asked_nothing_costs_nothing():
-    before = {"day": "2026-12-23", "auto": 1, "last": NOON - GAP}
+    before = {"day": DAY, "auto": 1, "last": NOON - GAP}
     claimed = policy.claimed(before, now=NOON, read_now=False)
     assert policy.released(claimed, before, now=NOON, asked=False, failed=False) == before
     failed = policy.released(claimed, before, now=NOON, asked=True, failed=True)
