@@ -418,7 +418,13 @@ function AttentionRow({ item, actions, open, onOpenItem, onResolved, feedback, b
         </DropdownMenuContent>
       </DropdownMenu> : null}
     </div>
-    {inlineButtons.length > 0 ? <AttentionInlineActions buttons={inlineButtons} onResolved={onResolved} /> : null}
+    {inlineButtons.length > 0 ? (
+      <AttentionInlineActions
+        key={`${item.material_version}:${item.children.map(child => child.operation_key).sort().join(",")}`}
+        buttons={inlineButtons}
+        onResolved={onResolved}
+      />
+    ) : null}
   </div>;
 }
 
@@ -461,11 +467,13 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const caseIdRef = useRef(caseId);
   const getTokenRef = useRef(getToken);
   const isCurrentRef = useRef(isCurrent);
+  const viewRef = useRef<AttentionView>(view);
   onDisabledRef.current = onDisabled;
   onCaseCloseRef.current = onCaseClose;
   caseIdRef.current = caseId;
   getTokenRef.current = getToken;
   isCurrentRef.current = isCurrent;
+  viewRef.current = view;
   prefsRef.current = prefs;
   const retirePage = useCallback(() => { pageGeneration.current++; }, []);
   const retireDetail = useCallback(() => { detailGeneration.current++; }, []);
@@ -518,14 +526,17 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       if (current()) setLoading(false);
     }
   }, [view, selectLegacy]);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   const baseCap = Math.min(FEED_ATTENTION_MAX_LIMIT, page?.config?.act_today_cap ?? 5);
   const expandedLimit = useCallback((): number | undefined => {
     const clamped = Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudgetRef.current);
     return clamped > baseCap ? clamped : undefined;
   }, [baseCap]);
-  const handleResolved = useCallback(() => {
-    void refresh(null, expandedLimit());
-  }, [expandedLimit, refresh]);
+  const handleResolved = useCallback((originView: AttentionView) => {
+    if (originView !== viewRef.current) return;
+    void refreshRef.current(null, expandedLimit());
+  }, [expandedLimit]);
   useEffect(() => {
     if (!active) return;
     let retired = false;
@@ -604,7 +615,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const visibleItems = useMemo(() => page?.items ?? [], [page?.items]);
   const pendingVisible = useMemo(() => {
     if (view !== "for_you") return pending;
-    const budget = Math.max(baseCap, Math.min(FEED_ATTENTION_MAX_LIMIT, totalBudget));
+    const budget = Math.max(baseCap, totalBudget);
     const usedSlots = (page?.live?.length ?? 0) + visibleItems.length;
     const allowance = Math.max(0, budget - usedSlots);
     return pending.slice(0, allowance);
@@ -615,7 +626,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const handleShowMore = useCallback(async () => {
     if (loadingMore) return;
     const currentTotal = (page?.live?.length ?? 0) + visibleItems.length + pendingVisible.length;
-    const nextBudget = Math.min(FEED_ATTENTION_MAX_LIMIT, Math.max(baseCap, currentTotal) + 1);
+    const nextBudget = Math.max(baseCap, currentTotal) + 1;
     if (page?.next_cursor) {
       const ok = await refresh(page.next_cursor, 1);
       if (ok && isCurrentRef.current()) {
@@ -754,10 +765,10 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {page?.live?.length ? <div className="space-y-1.5" data-testid="feed-attention-live">
       <p className="px-1 text-xs font-semibold text-[color:var(--app-destructive)]">Active emergency</p>
       <SettingsGroup separatorInset>{page.live.map(item =>
-        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={handleResolved} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
+        <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
     {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
-      <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={handleResolved} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
+      <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} onOpenItem={onOpen} onResolved={() => handleResolved(view)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
     {view === "for_you" && pendingVisible.length ? <SettingsGroup separatorInset>{pendingVisible.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
     {view === "digest" && page?.seller_digest ? <div className="rounded-xl border border-border/60 bg-[color:var(--app-card-surface-default-solid)] px-3.5 py-2.5 text-xs text-muted-foreground" data-testid="feed-attention-seller-digest">
       {page.seller_digest.subscriber_count === 1 ? "1 person" : `${page.seller_digest.subscriber_count} people`} accessed {page.seller_digest.scopes.map(feedScopeLabel).join(", ") || "your shared info"} this week · <span className="font-medium text-foreground">{formatUsd(page.seller_digest.earned_cents)} earned</span>

@@ -654,3 +654,180 @@ it("keeps 15-second auto-refresh polling active after tapping Show more and pres
     vi.useRealTimers();
   }
 });
+
+it("resets armed confirmation when a shared Feed case replaces request A with request B (A -> B)", async () => {
+  const runA = vi.fn().mockResolvedValue("settled");
+  const runB = vi.fn().mockResolvedValue("settled");
+  const sharedCaseId = "c".repeat(64);
+  const caseWithA = {
+    id: sharedCaseId, material_version: "1".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: "Wants to connect", child_count: 1,
+    needs_you: true, at: "2026-12-24T09:00:00Z",
+    children: [{ source_id: "req-a", operation_key: "connection-request:req-a", state: "pending" }],
+  };
+  const caseWithB = {
+    id: sharedCaseId, material_version: "2".repeat(64), intent: "review_connections",
+    agent: "connections", state: "pending", why: "Wants to connect", child_count: 1,
+    needs_you: true, at: "2026-12-24T09:01:00Z",
+    children: [{ source_id: "req-b", operation_key: "connection-request:req-b", state: "pending" }],
+  };
+  const actionA: FeedActionable = {
+    id: "connection:req-a", operationKey: "connection-request:req-a", title: "Alice",
+    description: "Wants to connect", icon: () => null, iconTone: "capability", sortAt: 2,
+    actions: [{ key: "confirm", label: "Confirm", tone: "primary", run: runA }],
+  };
+  const actionB: FeedActionable = {
+    id: "connection:req-b", operationKey: "connection-request:req-b", title: "Bob",
+    description: "Wants to connect", icon: () => null, iconTone: "capability", sortAt: 1,
+    actions: [{ key: "confirm", label: "Confirm", tone: "primary", run: runB }],
+  };
+  mocks.attentionPage
+    .mockResolvedValueOnce({
+      items: [caseWithA], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: ["connection-request:req-a"],
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: [caseWithB], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: ["connection-request:req-b"],
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    })
+    .mockResolvedValueOnce({
+      items: [], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: [],
+      view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[actionA, actionB]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  // Arm Confirm on Alice (request A) — does not execute yet.
+  expect(await screen.findByText("Alice")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+  expect(runA).not.toHaveBeenCalled();
+
+  // Refresh replaces A with B under the exact same shared case ID.
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("hushh:feed-state-changed", { detail: { reason: "action" } }));
+  });
+  expect(await screen.findByText("Bob")).toBeInTheDocument();
+
+  // First tap on B must arm B only (neither A nor B runs); second tap runs B once.
+  const bobConfirm = screen.getByRole("button", { name: /Confirm/i });
+  expect(bobConfirm).toHaveTextContent("Confirm");
+  fireEvent.click(bobConfirm);
+  expect(runA).not.toHaveBeenCalled();
+  expect(runB).not.toHaveBeenCalled();
+
+  fireEvent.click(bobConfirm);
+  await waitFor(() => expect(runB).toHaveBeenCalledTimes(1));
+  expect(runA).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it("does not overwrite Following when an in-flight For you action settles after switching tabs", async () => {
+  let resolveForYouAction!: (outcome: "settled") => void;
+  const slowAction = vi.fn().mockImplementation(
+    () => new Promise<"settled">(resolve => { resolveForYouAction = resolve; }),
+  );
+  const forYouCard = {
+    id: "7".repeat(64), material_version: "a".repeat(64), intent: "information_request",
+    agent: "drive", state: "pending", why: "Pending in For you", child_count: 1,
+    needs_you: true, at: "2026-12-24T09:00:00Z",
+    children: [{ source_id: "r1", operation_key: "document:r1", state: "pending" }],
+  };
+  const followingCard = {
+    id: "8".repeat(64), material_version: "b".repeat(64), intent: "connect",
+    agent: "connections", state: "accepted", why: "Favourite update in Following", child_count: 1,
+    needs_you: false, at: "2026-12-24T09:02:00Z", children: [],
+  };
+  const actions: FeedActionable[] = [{
+    id: "doc:r1", operationKey: "document:r1", title: "Slow request",
+    description: "", icon: () => null, iconTone: "capability", sortAt: 1,
+    actions: [{ key: "approve", label: "Approve", tone: "primary", run: slowAction }],
+  }];
+  mocks.attentionPage.mockImplementation(async (_scope: unknown, requestedView: string) => {
+    if (requestedView === "following") {
+      return {
+        items: [followingCard], live: [], next_cursor: null, remaining_count: 0,
+        covered_operation_keys: [], view: "following", config: { snooze_days: 30, act_today_cap: 5 },
+      };
+    }
+    return {
+      items: [forYouCard], live: [], next_cursor: null, remaining_count: 0,
+      covered_operation_keys: ["document:r1"], view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+    };
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={actions} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  expect(await screen.findByText("Slow request")).toBeInTheDocument();
+
+  // Start the action in For you, then switch to Following before it settles.
+  const approveBtn = screen.getByRole("button", { name: /Approve/i });
+  fireEvent.click(approveBtn);
+  fireEvent.click(approveBtn);
+  await waitFor(() => expect(slowAction).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Following" }));
+  expect(await screen.findByText("Favourite update in Following")).toBeInTheDocument();
+  const callsBeforeSettle = mocks.attentionPage.mock.calls.length;
+
+  await act(async () => {
+    resolveForYouAction("settled");
+  });
+  // Late settlement from retired For you view must NOT fetch for_you or overwrite Following.
+  expect(mocks.attentionPage).toHaveBeenCalledTimes(callsBeforeSettle);
+  expect(screen.getByText("Favourite update in Following")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Following" })).toHaveAttribute("aria-pressed", "true");
+  view.unmount();
+});
+
+it("reveals an unmatched local request via Show more even when 50 server cards are already visible", async () => {
+  const fiftyCards = Array.from({ length: 50 }, (_, i) => ({
+    id: String(i + 1).padStart(64, "0"),
+    material_version: "a".repeat(64),
+    intent: "information_request",
+    agent: "drive",
+    state: "pending",
+    why: `Server card ${i + 1}`,
+    child_count: 1,
+    needs_you: true,
+    at: "2026-12-24T09:00:00Z",
+    children: [{ source_id: `s-${i + 1}`, operation_key: `op:s-${i + 1}`, state: "pending" }],
+  }));
+  const localPending: FeedActionable = {
+    id: "local-only-51",
+    operationKey: "op:local-51",
+    title: "Local unmatched request #51",
+    description: "",
+    icon: () => null,
+    iconTone: "capability",
+    sortAt: 1,
+    actions: [],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: fiftyCards, live: [], next_cursor: null, remaining_count: 0,
+    covered_operation_keys: fiftyCards.map(c => c.children[0]!.operation_key),
+    view: "for_you", config: { snooze_days: 30, act_today_cap: 5 },
+  });
+
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[localPending]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+
+  expect(await screen.findByText("Server card 50")).toBeInTheDocument();
+  expect(screen.queryByText("Local unmatched request #51")).not.toBeInTheDocument();
+  const showMore = screen.getByTestId("feed-attention-show-more");
+  expect(showMore).toHaveTextContent("Show more (1 remaining)");
+
+  fireEvent.click(showMore);
+  expect(await screen.findByText("Local unmatched request #51")).toBeInTheDocument();
+  expect(screen.queryByTestId("feed-attention-show-more")).not.toBeInTheDocument();
+  view.unmount();
+});
