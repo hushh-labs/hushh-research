@@ -6,7 +6,14 @@ import type { NextRequest } from "next/server";
 import { absoluteUrl, PUBLIC_CANONICAL_PATHS, isIndexablePath, isProductionIndexing } from "./lib/seo/site";
 import { isOneProductionAlias, ONE_PRODUCTION_ORIGIN } from "./lib/one/app-origin";
 import { applyWebSecurityHeaders } from "./lib/security/headers";
-import { ROUTES, isPublicRoute } from "./lib/navigation/routes";
+import { ROUTES, isAnalyticsExemptRoute, isPublicRoute } from "./lib/navigation/routes";
+import {
+  DEFAULT_PENDING_ATTRIBUTION_TTL_MS,
+  PENDING_ATTRIBUTION_COOKIE_NAME,
+  PENDING_ATTRIBUTION_QUERY_PARAM,
+  resolveSharedAttributionCookieDomain,
+  sanitizePendingAttributionId,
+} from "./lib/referral/pending-attribution";
 import { resolveProfileRouteState } from "./lib/navigation/profile-routes";
 import { commerceReturnAttempt } from "./lib/services/scope-commerce-return";
 import {
@@ -259,6 +266,28 @@ function routeRequest(request: NextRequest) {
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
   const response = canonicalEntry(request) ?? routeRequest(request);
+  const incomingPath = request.nextUrl.pathname;
+  if (!incomingPath.startsWith(API_PREFIX) && !isAnalyticsExemptRoute(incomingPath)) {
+    const attId = sanitizePendingAttributionId(
+      request.nextUrl.searchParams.get(PENDING_ATTRIBUTION_QUERY_PARAM),
+    );
+    if (attId) {
+      const ttlMs = DEFAULT_PENDING_ATTRIBUTION_TTL_MS;
+      const domain = resolveSharedAttributionCookieDomain(
+        request.headers.get("x-forwarded-host") ||
+          request.headers.get("host") ||
+          request.nextUrl.hostname,
+      );
+      response.cookies.set(PENDING_ATTRIBUTION_COOKIE_NAME, `${attId}|${Date.now() + ttlMs}`, {
+        httpOnly: false,
+        sameSite: "lax",
+        secure: request.nextUrl.protocol === "https:",
+        maxAge: Math.floor(ttlMs / 1000),
+        path: "/",
+        ...(domain ? { domain } : {}),
+      });
+    }
+  }
   applyWebSecurityHeaders(request, response);
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {

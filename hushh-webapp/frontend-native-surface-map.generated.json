@@ -813,7 +813,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/c/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Wallet QR codes open a public card for any scanner, including people without the app. The browser resolves the card token and its expiry or revocation."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -1381,7 +1385,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/email/unsubscribe/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Email recipients can unsubscribe without signing in or installing the app. Native deep-link handling explicitly leaves this token in the browser."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -5935,7 +5943,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/invite/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Both native shells translate the shared invite URL to /circle/join?invite=<token>. The native-required /circle/join surface owns review and acceptance."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6093,7 +6105,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/request/[token]",
+        "classification": "excluded-compatibility-redirect",
+        "reason": "Older shared links forward the token to /one/location/view/[token]. The web proxy and static export forwarder preserve the same recipient destination."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -6142,7 +6158,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/location/view/[token]",
+        "classification": "excluded-web-only",
+        "reason": "Recipients open a shared location link in the browser without joining a circle or installing the app. The public token grants access to that view only."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -11324,7 +11344,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/products/hushh-tech/launch",
+        "classification": "excluded-web-only",
+        "reason": "The external product starts a browser sign-in handoff. Its same-origin Research web proxy issues a single-use code for the validated HTTPS callback."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -11422,7 +11446,11 @@
           "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/r/[slug]",
+        "classification": "excluded-web-only",
+        "reason": "A public referral link introduces One before sign-in or app installation. The browser resolves the slug and carries only an opaque attribution handle through sign-in."
+      },
       "shell": {
         "app_page_shell": false,
         "page_header": false,
@@ -12674,5 +12702,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "44e57e4c8ec3d407f4c467d24686aabf211022e7de1fea8967bb3f46a4043f36"
+  "content_sha256": "f1924ab59ce4e2db5c4cb0708a51b35c13404cb1566ae1753a0a17425a5fbd4c"
 }
