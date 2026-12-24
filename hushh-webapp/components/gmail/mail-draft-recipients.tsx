@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
@@ -11,7 +11,7 @@ const MAX_EXTRA = 20;
 const email = z.string().email();
 
 /** Typed addresses, once each, in the order given. `problem` names the first that is not an address. */
-function parseAddresses(text: string): { addresses: string[]; problem: string } {
+export function parseAddresses(text: string): { addresses: string[]; problem: string } {
   const found: string[] = [];
   for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
     if (!email.safeParse(part).success) return { addresses: [], problem: `“${part.slice(0, 60)}” is not an email address.` };
@@ -30,15 +30,19 @@ export function MailDraftRecipients({
   draft,
   replyAllCc,
   onChange,
+  onUnfinished,
   children,
 }: {
   draft: Draft;
   /** The others on the email, as the mailbox reads them. Empty when the email had no one else. */
   replyAllCc: string[];
   onChange: (next: Draft) => void;
+  /** True while an address is typed but not added yet, so nothing is sent without it. */
+  onUnfinished?: (unfinished: boolean) => void;
   /** The To and From lines. The compact Cc Bcc control sits at their top right. */
   children?: ReactNode;
 }) {
+  const id = useId();
   const [revealed, setRevealed] = useState(false);
   const firstField = useRef<HTMLInputElement>(null);
   const [cc, setCc] = useState("");
@@ -48,6 +52,8 @@ export function MailDraftRecipients({
   const total = current.cc.length + current.bcc.length;
   // Cc and Bcc stay out of the way until asked for; people already chosen are never hidden.
   const open = revealed || total > 0 || draft.replyAll === true;
+  const unfinished = Boolean(cc.trim() || bcc.trim());
+  useEffect(() => { onUnfinished?.(unfinished); }, [unfinished, onUnfinished]);
   useEffect(() => { if (revealed) firstField.current?.focus(); }, [revealed]);
 
   function commit(kind: "cc" | "bcc", text: string, clear: () => void) {
@@ -56,9 +62,9 @@ export function MailDraftRecipients({
     if (parsed.problem) return setProblem(parsed.problem);
     const other = kind === "cc" ? current.bcc : current.cc;
     const added = parsed.addresses.filter(
-      (address) => address !== draft.to.toLowerCase() && !current[kind].includes(address) && !other.includes(address),
+      (address) => !draft.to.toLowerCase().split(/,\s*/).includes(address) && !current[kind].includes(address) && !other.includes(address),
     );
-    if (total + added.length > MAX_EXTRA) return setProblem(`A reply can add at most ${MAX_EXTRA} more people.`);
+    if (total + added.length > MAX_EXTRA) return setProblem(`You can add at most ${MAX_EXTRA} more people.`);
     setProblem("");
     clear();
     if (added.length) onChange({ ...draft, [kind]: [...current[kind], ...added] });
@@ -79,13 +85,13 @@ export function MailDraftRecipients({
       <div className={styles.head}>
         {children}
         {!open && (
-          <button type="button" className={styles.reveal} aria-expanded={false} aria-controls="draft-cc-bcc" onClick={() => setRevealed(true)}>
+          <button type="button" className={styles.reveal} aria-expanded={false} aria-controls={`${id}-extra`} onClick={() => setRevealed(true)}>
             Cc Bcc
           </button>
         )}
       </div>
       {open && (
-        <div id="draft-cc-bcc" className={styles.panel}>
+        <div id={`${id}-extra`} className={styles.panel}>
           {replyAllCc.length > 0 && (
             <label className={styles.toggle}>
               <input type="checkbox" checked={draft.replyAll === true} onChange={(event) => toggleReplyAll(event.target.checked)} />
@@ -97,7 +103,7 @@ export function MailDraftRecipients({
           )}
           {(["cc", "bcc"] as const).map((kind) => (
             <div key={kind} className={styles.row}>
-              <label className={styles.label} htmlFor={`draft-${kind}`}>{kind === "cc" ? "Cc" : "Bcc"}</label>
+              <label className={styles.label} htmlFor={`${id}-${kind}`}>{kind === "cc" ? "Cc" : "Bcc"}</label>
               {current[kind].length > 0 && (
                 <ul className={styles.chips} aria-label={kind === "cc" ? "Cc recipients" : "Bcc recipients"}>
                   {current[kind].map((address) => (
@@ -109,13 +115,12 @@ export function MailDraftRecipients({
                 </ul>
               )}
               <input
-                id={`draft-${kind}`}
+                id={`${id}-${kind}`}
                 ref={kind === "cc" ? firstField : undefined}
                 className={styles.input}
                 type="text"
                 inputMode="email"
                 autoComplete="off"
-                placeholder={kind === "cc" ? "Add Cc" : "Add Bcc"}
                 aria-label={kind === "cc" ? "Add Cc" : "Add Bcc"}
                 value={kind === "cc" ? cc : bcc}
                 onChange={(event) => (kind === "cc" ? setCc : setBcc)(event.target.value)}

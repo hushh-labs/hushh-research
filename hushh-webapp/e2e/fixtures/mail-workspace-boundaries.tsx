@@ -7,6 +7,7 @@ export const useRouter = () => router;
 const user = { uid: 'synthetic-owner', displayName: 'Alex Morgan', email: 'alex@example.com', getIdToken: async () => 'synthetic-id-token' };
 export const useAuth = () => ({ user, userId: user.uid, loading: document.documentElement.dataset.workspace === 'callback-loading' || document.documentElement.dataset.workspace === 'callback-cloud-loading', isAuthenticated: true });
 export const useRequireAuth = useAuth;
+export const useOneDisplayName = () => 'One';
 const vault = { vaultKey: '12'.repeat(32), vaultOwnerToken: 'synthetic-owner-token', isVaultUnlocked: true };
 export const VaultContext = createContext(vault);
 export const useVault = () => vault;

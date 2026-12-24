@@ -1,0 +1,77 @@
+/* One conversation: its subject once, then each email on a thin rail beneath it, like Track a conversation. */
+.thread {
+  --mail-link: color-mix(in srgb, var(--app-accent) 77%, var(--app-label, currentColor));
+  min-width: 0;
+  font-size: var(--one-type-caption-size);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  /* The view keeps the opened email in place itself; the browser must not do it a second time. */
+  overflow-anchor: none;
+}
+.thread p { margin: 0; }
+.title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 6px; }
+/* The app's foundation heading sizes are important in this same layer. */
+@layer base {
+  .thread.thread h2 {
+    margin: 0;
+    min-width: 0;
+    font-size: var(--one-type-title-size) !important;
+    font-weight: 600 !important;
+    line-height: 22px !important;
+  }
+}
+.count, .date, .quiet, .preview { color: var(--app-secondary-label); }
+.count, .date { flex: none; font-variant-numeric: tabular-nums; }
+.rail, .only { margin: 0; padding: 0; list-style: none; }
+.rail { margin-left: 3px; padding-left: 12px; border-left: 2px solid var(--app-card-border-standard); }
+.row {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+button.row { cursor: pointer; }
+.head { display: block; flex: 1; min-width: 0; }
+.byline { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sender { min-width: 0; font-size: var(--one-type-label-size); font-weight: 600; }
+.preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marked { display: block; font-weight: 550; }
+.row svg { flex: none; margin-top: 2px; color: var(--app-secondary-label); }
+.row[aria-expanded="true"] svg { transform: rotate(180deg); }
+.message { display: grid; justify-items: start; gap: 10px; padding-bottom: 16px; }
+.message > * { min-width: 0; max-width: 100%; }
+.renamed { font-weight: 600; }
+.words, .quoted { white-space: pre-wrap; }
+/* White in both themes, because senders choose their colours for white paper. */
+.page {
+  width: 100%;
+  height: 160px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius-inner);
+  background: #fff; /* ui-ok: the sender's paper */
+  color-scheme: light;
+}
+.quoted { padding-left: 12px; border-left: 2px solid var(--app-card-border-standard); color: var(--app-secondary-label); }
+.waiting { display: grid; width: 100%; min-height: 96px; align-content: start; gap: 12px; padding-block: 8px; }
+.fold, .link, .file, .reply { min-height: 44px; font: inherit; font-weight: 550; color: var(--mail-link); text-align: start; cursor: pointer; }
+.fold, .link { padding: 0; border: 0; background: transparent; }
+.file, .reply {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: var(--mail-radius-button, 9999px); /* ui-ok: the shared pill, named in mail-workspace.module.css */
+  background: transparent;
+}
+.file svg, .reply svg { flex: none; }
+.file:disabled { opacity: 0.55; cursor: default; }
+.thread button:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.thread button:active { opacity: 0.7; }

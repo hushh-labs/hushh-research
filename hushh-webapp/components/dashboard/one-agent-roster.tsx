@@ -775,6 +775,8 @@ export function useOneAgentRosterModel({
       };
     }
     if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
+    // The number is the one Mail shows on its own header. Follow-ups are already in hand and have their own
+    // count there, so they are named, and only when nothing needs the owner.
     const openFollowups = privateMail.mailItems.filter(
       (item) =>
         item.mailFollowup &&
@@ -793,13 +795,14 @@ export function useOneAgentRosterModel({
         (sum, account) => sum + (privateMail.attentionCounts[account.accountId] ?? 0),
         0,
       );
-      const total = overviewCount + openFollowups;
-      return { value: String(total), label: total === 1 ? "action" : "actions" };
+      if (overviewCount > 0 || openFollowups === 0) {
+        return { value: String(overviewCount), label: overviewCount === 1 ? "action" : "actions" };
+      }
     }
     if (openFollowups > 0) {
       return {
         value: String(openFollowups),
-        label: openFollowups === 1 ? "action" : "actions",
+        label: openFollowups === 1 ? "follow-up" : "follow-ups",
       };
     }
     if (privateMail.briefUpdating) {

@@ -22,6 +22,9 @@ export const MAIL_OVERVIEW_ROW_CAP = 25;
 export const MAIL_OVERVIEW_INITIAL_ROWS = 5;
 export const MAIL_SEARCH_QUERY_MAX = 512;
 
+/** What the private agent answers when the owner's AI key has no credit left. */
+export const AI_CREDIT_EXHAUSTED = "AI_CREDIT_EXHAUSTED";
+
 export type MailOverviewReason =
   | "auth_missing"
   | "connect_required"
@@ -44,6 +47,8 @@ export type MailOverviewReason =
   | "brief_unavailable"
   /** A brief for this owner is already being prepared. */
   | "brief_busy"
+  /** The owner's AI key has no credit left. Asking again cannot help until there is some. */
+  | "no_credit"
   | "network"
   | "aborted"
   | "unknown";
@@ -183,6 +188,8 @@ export function mailOverviewReason(
       return "brief_unavailable";
     case "BRIEF_BUSY":
       return "brief_busy";
+    case AI_CREDIT_EXHAUSTED:
+      return "no_credit";
     case "CONNECTION_CHANGED":
     case "RETRYABLE":
     case "REPLY_SOURCE_RETRYABLE":
