@@ -1433,3 +1433,39 @@ def test_a_caller_chosen_id_never_reaches_a_log_even_shortened(raw):
     # An id too long to be one is dropped whole, not cut to a readable start.
     assert agui_turn_timing._sanitize_correlation_id("ada.private." * 8) == "-"
     assert agui_turn_timing.opaque_correlation_id("") == "-"
+
+
+async def test_every_step_and_stage_of_a_turn_is_timed_without_any_words(caplog):
+    """A slow turn has to show which step was slow, and nothing the owner said."""
+    private = "Menasri Vale menasri@example.com"
+    caplog.set_level("INFO", logger=agui_turn_timing.logger.name)
+    plugin = agui_turn_timing.ToolOutcomeTelemetryPlugin()
+    tool = SimpleNamespace(name="propose_calendar_event")
+    context = SimpleNamespace(invocation_id="i", function_call_id="c")
+    with agui_turn_timing.native_turn_timing("run987654321") as timing:
+        timing.begin_model_call(SimpleNamespace())
+        # The first chunk is not the end of a streamed step.
+        timing.finish_model_call(SimpleNamespace(partial=True))
+        assert timing.model_steps_ms == []
+        timing.finish_model_call(SimpleNamespace(partial=False))
+        await plugin.before_tool_callback(tool=tool, tool_args={}, tool_context=context)
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage("people_reading"):
+            pass
+        with agui_turn_timing.turn_stage(private):
+            pass
+        await plugin.after_tool_callback(
+            tool=tool, tool_args={"name": private}, tool_context=context, result={"status": "ok"}
+        )
+        timing.begin_model_call(SimpleNamespace())
+        timing.finish_model_call(SimpleNamespace(partial=False))
+    line = next(r.getMessage() for r in caplog.records if LINE_PREFIX in r.getMessage())
+    assert re.search(r"model_steps_ms=\d+,\d+ tool_steps_ms=propose_calendar_event:\d+", line)
+    assert re.search(r"stages_ms=people_reading:\d+/2 semantic_overrides=none$", line)
+    assert "Menasri" not in line and "example.com" not in line
+
+
+def test_a_stage_outside_a_turn_is_harmless():
+    with agui_turn_timing.turn_stage("scope_check"):
+        pass
