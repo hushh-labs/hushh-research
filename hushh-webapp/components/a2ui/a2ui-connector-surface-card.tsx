@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { isChatCardAnswered, markChatCardAnswered } from "@/lib/agent/chat-card-ledger";
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import {
   getAuthSessionGeneration,
@@ -263,12 +264,15 @@ export function isConnectorStatusSurface(surface: A2uiSurface): boolean {
 }
 
 export function A2uiConnectorSurfaceCard({
+  cardId = null,
   node,
   surface,
   pendingIntent,
   onTriggerAction,
   onCancelPendingAction,
 }: {
+  /** The server's own id for this card, so a finished connection is still known after a reload. */
+  cardId?: string | null;
   node: Extract<A2uiComponent, { component: "SurfaceCard" }>;
   surface: A2uiSurface;
   pendingIntent?: string | null;
@@ -310,6 +314,10 @@ export function A2uiConnectorSurfaceCard({
   const hasReauth = accounts.some(a => a.status === "needs_reauth");
   const hasReadGap = accounts.some(a => a.status === "other");
   const hostedAccount = accounts.some(a => a.hosted);
+  const ownerId = snapshotValidatedAuthSessionPrincipal()?.ownerId ?? null;
+  // A grant notice lasts only until the next check. The saved mark keeps this card
+  // settled after a renewal or a reload, while the live accounts still decide.
+  const granted = Boolean(result?.grantChanged) || Boolean(cardId && isChatCardAnswered(ownerId, cardId));
   // The grant list describes permissions. It cannot overturn a failed chat read.
   const effectiveStatus = (() => {
     if (!isGoogle) {
@@ -321,22 +329,26 @@ export function A2uiConnectorSurfaceCard({
     if (!result.accounts) return "unavailable";
     if (provider === "calendar" && rawStatus === "unavailable") return "unverified";
     if (accounts.length === 0) return "connect_required";
-    if (hasReauth || (backendNeedsReconnect && !result.grantChanged)) return "needs_reauth";
+    if (hasReauth || (backendNeedsReconnect && !granted)) return "needs_reauth";
     if (hasReadGap) return "unverified";
     if (provider === "calendar") {
       // The surface has no target account ID. Never infer a scheduling grant
       // for one account from another account's permissions.
       const permissionCard = rawStatus === "permission_required" || rawStatus === "read_only";
-      if (permissionCard || rawStatus === "connected" || result.grantChanged) {
+      if (permissionCard || rawStatus === "connected" || granted) {
         if (accounts.every(a => !a.canManage)) return "read_only";
         // Historical permission cards survive reloads. A new account check
         // establishes current access independently of any in-tab notification.
         if (permissionCard) return accounts.every(a => a.canManage) ? "connected" : "unverified";
       }
     }
-    if (rawStatus !== "connected" && !result.grantChanged) return "unverified";
+    if (rawStatus !== "connected" && !granted) return "unverified";
     return "connected";
   })();
+  const settledHere = Boolean(result?.grantChanged) && effectiveStatus === "connected";
+  useEffect(() => {
+    if (settledHere) markChatCardAnswered(ownerId, cardId);
+  }, [cardId, ownerId, settledHere]);
 
   const isSigningIn = Boolean(
     pendingIntent &&
