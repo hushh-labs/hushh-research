@@ -29,10 +29,10 @@ RUN export JAVA_HOME="$PWD/hostedtoolcache/Java_Temurin-Hotspot_jdk/21/x64" && \
     sdk="$PWD/android-sdk" && \
     curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o /tmp/tools.zip && \
     echo '47e61d3bb57b5e907a74f225a767a767a8b4d7a5  /tmp/tools.zip' | sha1sum -c - && \
-    unzip -q /tmp/tools.zip -d "$sdk/cmdline-tools" && rm /tmp/tools.zip && \
+    mkdir -p "$sdk/cmdline-tools" && unzip -q /tmp/tools.zip -d "$sdk/cmdline-tools" && rm /tmp/tools.zip && \
     mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest" && \
     manager="$sdk/cmdline-tools/latest/bin/sdkmanager" && \
-    printf 'y\n%.0s' {1..100} | "$manager" --sdk_root="$sdk" --licenses >/dev/null && \
+    { printf 'y\n%.0s' {1..100} || true; } | "$manager" --sdk_root="$sdk" --licenses >/dev/null && \
     "$manager" --sdk_root="$sdk" platform-tools 'platforms;android-36' 'build-tools;36.0.0'
 
 # Let the project's wrapper compute its own cache key. Verify both published
