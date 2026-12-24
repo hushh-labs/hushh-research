@@ -452,7 +452,6 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
   const totalBudgetRef = useRef(5);
-  const paginatedRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const prefsRef = useRef<AttentionPreferences | null>(null);
   const prefsQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -478,7 +477,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
   const selectLegacy = useCallback(() => {
     pageGeneration.current++; detailGeneration.current++;
-    paginatedRef.current = false; loadingMoreRef.current = false;
+    loadingMoreRef.current = false;
     setPage(null); setDetail(null); setPrefsOpen(false); setFailed(false); setDetailFailed(false); setSeenFailed(false); setLoadingMore(false);
     onDisabledRef.current();
     if (caseIdRef.current) onCaseCloseRef.current?.();
@@ -503,7 +502,6 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
         clampedLimit,
       );
       if (!current()) return false;
-      paginatedRef.current = Boolean(cursor);
       setPage(previous => cursor && previous?.view === view ? { ...next, items: [...previous.items, ...next.items] } : next);
       setFailed(false);
       return true;
@@ -531,7 +529,6 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   useEffect(() => {
     if (!active) return;
     let retired = false;
-    paginatedRef.current = false;
     totalBudgetRef.current = 5;
     setTotalBudget(5);
     const reload = () => {
@@ -543,7 +540,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     const onPoll = () => {
       if (retired) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (paginatedRef.current) return;
+      if (loadingMoreRef.current) return;
       reload();
     };
     const onFeedStateChanged = (event: Event) => {
