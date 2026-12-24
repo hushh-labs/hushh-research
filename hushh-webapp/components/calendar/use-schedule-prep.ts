@@ -13,7 +13,17 @@ const HISTORY_DAYS = 14;
 const MAX_PREP = 2;
 const PREP_RANGE_CACHE_PREFIX = "calendar_prep_range_";
 const PREP_RANGE_TTL_MS = 60_000;
-const prepRangeFlights = new Map<string, Promise<CalendarBoardRange>>();
+type PrepRangeFlight = {
+  promise: Promise<CalendarBoardRange>;
+  controller: AbortController;
+  subscribers: number;
+};
+const prepRangeFlights = new Map<string, PrepRangeFlight>();
+
+export function resetPrepRangeFlightsForTest(): void {
+  for (const flight of prepRangeFlights.values()) flight.controller.abort();
+  prepRangeFlights.clear();
+}
 
 /** The next upcoming meetings of recurring series: the only kind that has an earlier occurrence to prepare from. */
 export function prepCandidates(events: CalendarEventSummary[], now: number): CalendarEventSummary[] {
@@ -44,6 +54,14 @@ export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToke
     const controller = new AbortController();
     const owner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !controller.signal.aborted && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
+    let joinedFlight: PrepRangeFlight | null = null;
+    const leaveFlight = () => {
+      if (!joinedFlight) return;
+      const flight = joinedFlight;
+      joinedFlight = null;
+      flight.subscribers = Math.max(0, flight.subscribers - 1);
+      if (flight.subscribers === 0) flight.controller.abort();
+    };
     void (async () => {
       try {
         const firebaseIdToken = await token.current();
@@ -57,21 +75,31 @@ export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToke
         if (cached?.isFresh) {
           range = cached.data;
         } else {
-          let inflight = prepRangeFlights.get(cacheKey);
-          if (!inflight) {
-            inflight = readScheduleRange({
+          let flight = prepRangeFlights.get(cacheKey);
+          if (!flight || flight.controller.signal.aborted) {
+            const sharedController = new AbortController();
+            const isSharedCurrent = () => !sharedController.signal.aborted && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
+            const nextFlight: PrepRangeFlight = {
+              controller: sharedController,
+              subscribers: 0,
+              promise: Promise.resolve({} as CalendarBoardRange),
+            };
+            nextFlight.promise = readScheduleRange({
               firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone,
               accounts: [{ account_id: accountId, google_email: first.account_email ?? null, connected: true }],
-              signal: controller.signal, isEffectCurrent: isCurrent,
+              signal: sharedController.signal, isEffectCurrent: isSharedCurrent,
             }).then(result => {
               if (result.complete) CacheService.getInstance().set(cacheKey, result, PREP_RANGE_TTL_MS);
               return result;
             }).finally(() => {
-              if (prepRangeFlights.get(cacheKey) === inflight) prepRangeFlights.delete(cacheKey);
+              if (prepRangeFlights.get(cacheKey) === nextFlight) prepRangeFlights.delete(cacheKey);
             });
-            prepRangeFlights.set(cacheKey, inflight);
+            prepRangeFlights.set(cacheKey, nextFlight);
+            flight = nextFlight;
           }
-          range = await inflight;
+          flight.subscribers += 1;
+          joinedFlight = flight;
+          range = await flight.promise;
         }
         const past = range.accounts.flatMap(account => account.events);
         const sources = held.current.flatMap(meeting => {
@@ -82,8 +110,12 @@ export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToke
         });
         if (isCurrent()) setFound({ key, sources });
       } catch { if (isCurrent()) setFound({ key, sources: [] }); }
+      finally { leaveFlight(); }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      leaveFlight();
+    };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return found.key === key ? { sources: found.sources, settled: true } : { sources: NO_SOURCES, settled: !key };
 }

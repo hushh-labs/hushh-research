@@ -103,6 +103,8 @@ export function CalendarInsightsActivity({
     if (!active && !initialFiles) setShowFiles(null);
   }, [active, initialFiles]);
   const [reload, setReload] = useState(0);
+  const lastReloadRef = useRef(reload);
+  const lastRevisionRef = useRef(revision);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mailRefresh, setMailRefresh] = useState(0);
   const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; checking?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
@@ -136,7 +138,9 @@ export function CalendarInsightsActivity({
     const isCurrent = () => !controller.signal.aborted && current.current === identity &&
       isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const inFlight = new Set<string>();
-    const forceRefresh = reload > 0;
+    const forceRefresh = reload !== lastReloadRef.current || revision !== lastRevisionRef.current;
+    lastReloadRef.current = reload;
+    lastRevisionRef.current = revision;
     async function load(account: Account, mode: ReadMode, retriesLeft: number = QUIET_RETRY_DELAYS_MS.length, force = forceRefresh) {
       const accountId = account.account_id;
       const key = JSON.stringify([accountId, mode]);
@@ -235,7 +239,7 @@ export function CalendarInsightsActivity({
     };
     for (const account of inputs.current.accountList) retryRead.current(account, readModes);
     return () => { retryRead.current = null; controller.abort(); };
-  }, [epoch, identity, reload, today, zone]);
+  }, [epoch, identity, reload, revision, today, zone]);
 
   useEffect(() => CacheService.getInstance().subscribe(event => {
     if (event.type === "set" && event.key === calendarRefreshKey(userId)) setReload(value => value + 1);

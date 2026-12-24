@@ -401,4 +401,163 @@ describe("Calendar Milestone 1 regressions", () => {
     });
     view.unmount();
   });
+
+  it("keeps shared prepRangeFlights alive when the first subscriber unmounts mid-flight", async () => {
+    const scheduleReads = await import("@/lib/calendar/calendar-schedule-reads");
+    const { usePrepSourcesState, resetPrepRangeFlightsForTest } = await import("@/components/calendar/use-schedule-prep");
+    resetPrepRangeFlightsForTest();
+
+    let resolveRange!: (value: unknown) => void;
+    let capturedSignal: AbortSignal | undefined;
+    const rangeSpy = vi.spyOn(scheduleReads, "readScheduleRange").mockImplementation((params) => {
+      capturedSignal = params.signal;
+      return new Promise((resolve) => { resolveRange = resolve; }) as never;
+    });
+
+    const candidate = {
+      id: "evt-2",
+      calendar_id: "primary",
+      account_id: "default",
+      account_email: "me@example.test",
+      title: "Weekly Sync",
+      recurring_event_id: "series-1",
+      start: { dateTime: "2026-10-14T15:00:00Z" },
+      end: { dateTime: "2026-10-14T15:30:00Z" },
+      response_status: "accepted",
+    } as never;
+
+    function Probe({ label }: { label: string }) {
+      const state = usePrepSourcesState({
+        enabled: true,
+        date: "2026-10-14",
+        zone: "UTC",
+        candidates: [candidate],
+        getIdToken: async () => "token",
+      });
+      return <div data-testid={label} data-settled={String(state.settled)} data-count={String(state.sources.length)} />;
+    }
+
+    const first = render(<Probe label="first" />);
+    const second = render(<Probe label="second" />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(rangeSpy).toHaveBeenCalledTimes(1);
+
+    // Caller 1 unmounts mid-flight; shared fetch must stay active for caller 2.
+    first.unmount();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    resolveRange({
+      complete: true,
+      accounts: [{
+        account_id: "default",
+        events: [{
+          id: "evt-1",
+          calendar_id: "primary",
+          account_id: "default",
+          account_email: "me@example.test",
+          title: "Weekly Sync",
+          recurring_event_id: "series-1",
+          start: { dateTime: "2026-10-07T15:00:00Z" },
+          end: { dateTime: "2026-10-07T15:30:00Z" },
+          response_status: "accepted",
+        }],
+      }],
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const node = second.getByTestId("second");
+    expect(node.getAttribute("data-settled")).toBe("true");
+    expect(node.getAttribute("data-count")).toBe("1");
+    second.unmount();
+    rangeSpy.mockRestore();
+  });
+
+  it("notifies on background sync changes after remount instead of silently adopting a new baseline", async () => {
+    const { runCalendarSync, resetCalendarSyncFeed, SYNC_MIN_INTERVAL_MS } = await import("@/lib/calendar/calendar-sync-feed");
+    resetCalendarSyncFeed();
+    let clock = 10_000;
+    const onChanged = vi.fn();
+    const sync = vi.fn()
+      .mockResolvedValueOnce({ change_seq: 10, sync: { state: "ok" } })
+      .mockResolvedValueOnce({ change_seq: 14, sync: { state: "ok" } });
+
+    const first = await runCalendarSync({
+      userId: "owner-1",
+      accountId: "default",
+      getIdToken: async () => "token",
+      onChanged,
+      now: () => clock,
+      sync: sync as never,
+    });
+    expect(first).toBe("baseline");
+    expect(onChanged).not.toHaveBeenCalled();
+
+    clock += SYNC_MIN_INTERVAL_MS + 1_000;
+    const second = await runCalendarSync({
+      userId: "owner-1",
+      accountId: "default",
+      getIdToken: async () => "token",
+      onChanged,
+      now: () => clock,
+      sync: sync as never,
+    });
+    expect(second).toBe("changed");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    resetCalendarSyncFeed();
+  });
+
+  it("bypasses the 60s Insights cache when revision increments on explicit header Refresh", async () => {
+    const { CalendarInsightsActivity } = await import("@/components/calendar/calendar-insights-activity");
+    const page = {
+      account_id: "default",
+      events: [],
+      complete: true,
+      memory_complete: true,
+      next_offset: null,
+    };
+    mocks.readCalendarActivityCombined.mockResolvedValue({ activity: page, history: page });
+
+    const accounts = [{
+      account_id: "default",
+      google_email: "me@example.test",
+      connected: true,
+      access_level: "manage" as const,
+      status: "connected" as const,
+      grant_generation: 1,
+      provider_subject_sha256: "subj",
+    }];
+
+    const view = render(
+      <CalendarInsightsActivity
+        userId="owner-1"
+        accounts={accounts}
+        scope="all"
+        today="2026-10-14"
+        zone="UTC"
+        now={Date.parse("2026-10-14T12:00:00Z")}
+        revision={0}
+        getIdToken={async () => "token"}
+        privateOwner={true}
+      />,
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.readCalendarActivityCombined).toHaveBeenCalledTimes(1);
+
+    // Explicit header Refresh increments revision and must bypass the 60s cache.
+    view.rerender(
+      <CalendarInsightsActivity
+        userId="owner-1"
+        accounts={accounts}
+        scope="all"
+        today="2026-10-14"
+        zone="UTC"
+        now={Date.parse("2026-10-14T12:00:00Z")}
+        revision={1}
+        getIdToken={async () => "token"}
+        privateOwner={true}
+      />,
+    );
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(mocks.readCalendarActivityCombined).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
 });
