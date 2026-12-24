@@ -1,5 +1,6 @@
 "use client";
 
+import { afterFrame } from "@/lib/perf/idle-scheduler";
 import {
   getAgentChatHistory,
   listAgentChatConversations,
@@ -99,6 +100,7 @@ if (typeof window !== "undefined") {
     const staleOwners = new Set([
       ...entriesByUser.keys(),
       ...warmupsByUser.keys(),
+      ...hydrationsByUser.keys(),
     ]);
     for (const userId of staleOwners) {
       if (userId !== owner.userId) {
@@ -120,7 +122,10 @@ function assertCurrentGeneration(userId: string, generation: string): void {
 }
 
 function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatHistorySnapshot {
-  const latestConversationId = entry.conversations[0]?.id || null;
+  const latestConversationId =
+    entry.conversations.find((item) => item?.is_main_chat === true)?.id ??
+    entry.conversations[0]?.id ??
+    null;
   return {
     ownerId: userId,
     cacheGeneration: generationFor(userId),
@@ -200,11 +205,17 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
   if (inFlight) return inFlight;
 
   const generation = generationFor(input.userId);
-  const task = readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
-    ownerId: input.userId,
-    vaultKey: input.vaultKey,
-    namespace: CHAT_HISTORY_IDB_NAMESPACE,
-  })
+  // Reserve the flight immediately, but let the unlock surface paint before
+  // opening storage or deriving keys. A lock during that frame cancels the read.
+  const task = new Promise<void>(afterFrame)
+    .then(() => {
+      if (generationFor(input.userId) !== generation) return null;
+      return readEncryptedOwnerUiRecord<PersistedAgentChatHistoryEntry>({
+        ownerId: input.userId,
+        vaultKey: input.vaultKey,
+        namespace: CHAT_HISTORY_IDB_NAMESPACE,
+      });
+    })
     .then((stored) => {
       if (generationFor(input.userId) !== generation) {
         return peekAgentChatHistoryCache(input.userId);
@@ -388,6 +399,13 @@ export function evictInMemoryAgentChatHistoryForTests(userId?: string): void {
   hydrationsByUser.clear();
 }
 
+/** Join an existing owner list read without scheduling a refresh. */
+export function pendingAgentChatHistoryWarmup(
+  userId: string,
+): Promise<AgentChatHistorySnapshot> | undefined {
+  return warmupsByUser.get(userId)?.promise;
+}
+
 export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<AgentChatHistorySnapshot> {
   const existing = warmupsByUser.get(input.userId);
   if (existing) {
@@ -419,15 +437,25 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
   // Synchronous forced callers share a batch. After dispatch, a mutation
   // needs a newer list. Keep just one trailing read and never publish its
   // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  let dispatched = false;
   let batching = !!input.force;
   if (batching) queueMicrotask(() => { batching = false; });
   let pending: HistoryWarmupInput | undefined;
   const refresh = (next: HistoryWarmupInput) => {
-    if (!batching) pending = next;
+    if (!dispatched) input = next;
+    else if (!batching) pending = next;
   };
 
   const run = async () => {
     try {
+      // A stale device snapshot triggers a forced workspace revalidation.
+      // Let it join this warmup before dispatch instead of queuing a second GET.
+      if (!input.force) {
+        await hydrationPromise;
+        await new Promise<void>(afterFrame);
+        assertCurrentGeneration(input.userId, generation);
+      }
+      dispatched = true;
       let conversations: AgentChatConversationList;
       for (;;) {
         try {
@@ -477,21 +505,19 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
       // Prefetch at most the single primary conversation on cold cache only.
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
-      const primaryConversation =
-        conversations.find((item) => item?.is_main_chat === true) ??
-        conversations[0];
-      if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
+      const result = snapshot(next, input.userId);
+      if (result.latestConversationId && !messagesByConversation.has(result.latestConversationId)) {
         // The list is usable as soon as it arrives. Slow transcripts must not
         // hold the entire sidebar in its loading state.
         void loadAgentChatConversationHistory({
           userId: input.userId,
-          conversationId: primaryConversation.id,
+          conversationId: result.latestConversationId,
           vaultOwnerToken: input.vaultOwnerToken,
           vaultKey: input.vaultKey,
           force: false,
         }).catch(() => undefined);
       }
-      return snapshot(next, input.userId);
+      return result;
     } catch (error) {
       trackWarmupCompleted({
         result: "error",
@@ -598,12 +624,21 @@ export async function loadAgentChatConversationHistory(input: {
   const hydration = !entry && canSealOwnerUiCache(input.vaultKey)
     ? hydrateAgentChatHistoryFromEncryptedCache(input).catch(() => null)
     : null;
-  const request = getAgentChatHistory({
+  const fetchPage = () => getAgentChatHistory({
     conversationId: input.conversationId,
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
     limit: MESSAGE_LIMIT,
-  })
+  });
+  // A switch sets the opening placeholder immediately. Give it a paint
+  // before starting cold work. List prefetch and warm reads already yielded.
+  const page = input.force && !cached
+    ? new Promise<void>(afterFrame).then(() => {
+        assertCurrentGeneration(input.userId, generation);
+        return fetchPage();
+      })
+    : fetchPage();
+  const request = page
     .then(async (messages: AgentChatHistoryList) => {
       if (hydration) await hydration;
       assertCurrentGeneration(input.userId, generation);

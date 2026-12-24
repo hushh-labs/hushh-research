@@ -17,6 +17,17 @@ import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-c
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import { useChatMemory } from "@/lib/agent/use-chat-memory";
+import { MemoryRemovalLines } from "@/components/agent/agent-memory-capture-status";
+import {
+  isMemoryRemovalRunning,
+  memoryRemovalForAgent,
+  memoryRemovalPlace,
+  sayMemoryRemovalsInChat,
+  subscribeMemoryRemovalRunning,
+  toastMemoryRemoval,
+  type MemoryRemovalNote,
+  type MemoryRemovalSpot,
+} from "@/lib/agent/memory-removal-receipt";
 import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
@@ -629,6 +640,7 @@ import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import {
   RECEIPT_PRIVATE_SESSION_TTL_MS,
   TURN_DETACHED_STOPPED_TEXT,
+  stoppedReplyText,
   TURN_STOPPED_TEXT,
   isReceiptPrivateVisible,
   redactReceiptAnswer,
@@ -687,7 +699,6 @@ import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context"
 import {
   useOneConversationSession,
   useOneComposerDraft,
-  hasRetainedNewChat,
   type GmailInformationRequestHandoff,
 } from "@/lib/agent/one-conversation-session";
 import { dedupeAdjacentAgentMessages } from "@/lib/agent/agent-chat-turn-safety";
@@ -746,6 +757,7 @@ import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import {
   DRIVE_CHAT_RECOVERY_RETURN_EVENT,
   clearDriveChatRecovery,
+  hasPendingDriveChatRecovery,
   registerChatConnectorRecoveryHost,
   saveDriveChatRecovery,
   takeDriveChatRecovery,
@@ -848,7 +860,7 @@ import {
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
 import { ChatOpeningPlaceholder } from "@/components/agent/chat-opening-placeholder";
-import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   ChatTranscriptRowErrorBoundary,
@@ -1282,7 +1294,16 @@ const HEADER_COMPACTION_TRAVEL_PX = 96;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
 const HEADER_SETTLE_IDLE_MS = 140;
-const HEADER_SETTLE_TRANSITION_MS = 240;
+// Outlasts the 270 ms route-pop spring in globals.css, so it is never cut short.
+const HEADER_SETTLE_TRANSITION_MS = 290;
+
+// One and Puppy One sit side by side, so opening Puppy One travels like a route
+// push and coming back like a pop. Both layers read the same entry, which keeps
+// the outgoing and incoming halves of one switch on the same spring.
+const AGENT_SURFACE_MOTION: Record<AgentChatSurface, string> = {
+  puppy: "[transition:transform_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease),opacity_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease),visibility_var(--morphy-spring-route-push-duration)_var(--morphy-spring-route-push-ease)]",
+  one: "[transition:transform_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease),opacity_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease),visibility_var(--morphy-spring-route-pop-duration)_var(--morphy-spring-route-pop-ease)]",
+};
 
 function clampHeaderCompaction(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -1861,6 +1882,10 @@ function matchConnectDirectoryEntries<T extends { displayName?: string | null }>
     .map((entry) => entry.row);
 }
 
+function isMissingChat(error: unknown): boolean {
+  return error instanceof Error && "status" in error && error.status === 404;
+}
+
 export function AgentChatWorkspace({
   className,
   retainedCanonicalRoot = false,
@@ -1952,15 +1977,13 @@ export function AgentChatWorkspace({
     isVaultUnlocked && applicationOwnerId
       ? selectedInAppChat(applicationOwnerId)
       : null;
-  const resumeNewChat = isCanonicalChatRoute && isVaultUnlocked && !!applicationOwnerId &&
-    !initialSelectedId && hasRetainedNewChat(applicationOwnerId);
   const initialSelectedConversationId = initialActiveSession
     ? initialActiveSession.conversationId
     : initialHistorySnapshot &&
         initialSelectedId &&
         initialHistorySnapshot.conversations.some((item) => item.id === initialSelectedId)
       ? initialSelectedId
-      : resumeNewChat ? null : initialPinnedOneConversationId;
+      : initialPinnedOneConversationId;
   const emailScopeRef = useRef({ ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch });
   if (emailScopeRef.current.ownerId !== renderedWorkspaceOwnerId || emailScopeRef.current.epoch !== vaultSessionEpoch) {
     emailScopeRef.current = { ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch };
@@ -2329,7 +2352,7 @@ export function AgentChatWorkspace({
   const [pendingMainChatId, setPendingMainChatId] = useState<string | null>(null);
   const [isOneStreamDraft, setIsOneStreamDraft] = useState<boolean>(
     () =>
-      (!initialSelectedConversationId && !resumeNewChat) ||
+      !initialSelectedConversationId ||
       (initialPinnedOneConversationId !== null &&
         initialSelectedConversationId === initialPinnedOneConversationId),
   );
@@ -2557,6 +2580,11 @@ export function AgentChatWorkspace({
     );
   }, []);
   const [recoveryCheckedForUid, setRecoveryCheckedForUid] = useState<string | null>(null);
+  const driveRecoveryFlight = useRef<{
+    ownerUid: string;
+    epoch: number;
+    promise: ReturnType<typeof takeDriveChatRecovery>;
+  } | null>(null);
   const pendingDriveRecoveryRef = useRef<{
     ownerUid: string;
     state: Awaited<ReturnType<typeof takeDriveChatRecovery>>;
@@ -2571,6 +2599,7 @@ export function AgentChatWorkspace({
   };
   useEffect(() => {
     if (!applicationOwnerId || !vaultKey) {
+      driveRecoveryFlight.current = null;
       pendingDriveRecoveryRef.current = null;
       setRecoveryCheckedForUid(null);
     }
@@ -3134,6 +3163,42 @@ export function AgentChatWorkspace({
     userId: applicationOwnerId, vaultKey, vaultEpoch: vaultSessionEpoch,
     getToken: getVaultOwnerToken, vaultOwnerToken, conversationId, messages,
   });
+  const memoryRemovalNotes = useRef<MemoryRemovalNote[]>([]);
+  const [memoryRemovalCount, setMemoryRemovalCount] = useState(0);
+  // Kept out of `messages`: code that looks for One's last reply must never find one of these.
+  const [shownMemoryRemovals, setShownMemoryRemovals] = useState<Array<MemoryRemovalNote & { id: string } & MemoryRemovalSpot>>([]);
+  const visibleMessagesRef = useRef<AgentMessage[]>([]);
+  useEffect(() => {
+    const waiting = memoryRemovalNotes.current;
+    const stop = sayMemoryRemovalsInChat((note) => {
+      if (note.conversationId !== conversationIdRef.current) return false;
+      waiting.push(note);
+      setMemoryRemovalCount((count) => count + 1);
+      return true;
+    });
+    return () => { stop(); for (const note of waiting.splice(0)) void toastMemoryRemoval(note); };
+  }, []);
+  // Shown under One's reply, never in the middle of it.
+  useEffect(() => {
+    if (isStreaming || isLoadingHistory) return;
+    // Everything said so far, so the line keeps its place when the reply it followed is deleted
+    // or written again. A history reload keeps only the second id.
+    const ids = (list: AgentMessage[]) => new Set(list.flatMap((message) => [message.id, message.serverMessageId]));
+    const visible = visibleMessagesRef.current;
+    const spot: MemoryRemovalSpot = { after: ids(messagesRef.current), last: ids(visible.slice(-1)) };
+    const asked = messagesRef.current.findLast((message) => message.role === "user" && !isHiddenContinuationMessage(message));
+    const shown = memoryRemovalNotes.current.splice(0).filter((note) => {
+      if (note.conversationId === conversationId) return note.isCurrent();
+      void toastMemoryRemoval(note);
+      return false;
+    }).map((note) => ({ ...note, ...spot, id: crypto.randomUUID(),
+      text: note.request === asked?.text?.trim() ? note.textRightAfter : note.text }));
+    setShownMemoryRemovals((current) => current.length || shown.length
+      ? [...current.filter((note) => note.conversationId === conversationId)
+        // Lost in a history reload: keep it at the end as it is now, not under every later reply.
+        .map((note) => memoryRemovalPlace(note, visible) ? note : { ...note, ...spot }), ...shown]
+      : current);
+  }, [conversationId, isLoadingHistory, isStreaming, memoryRemovalCount]);
   // The prompt the queue is running now: dequeued, its turn not yet ended.
   const runningPromptIdRef = useRef<string | null>(null);
   const operationQueueRef = useRef(
@@ -3158,6 +3223,7 @@ export function AgentChatWorkspace({
   const stopActiveTurnRef = useRef<ActiveAgentTurnSession["stop"]>(initialActiveSession?.stop ?? null);
   const calendarActionIdsRef = useRef<Set<string>>(new Set());
   const queuedMeetingRef = useRef<MeetingSelection | undefined>(undefined);
+  const meetingContextRead = useRef<AbortController | null>(null);
   const handoffPromptSubmitRef = useRef<
     ((prompt: string, meeting?: MeetingSelection, timeZoneOverride?: string) => Promise<void>) | null
   >(null);
@@ -3298,7 +3364,11 @@ export function AgentChatWorkspace({
     : Boolean(commandPresentation?.active) || commandPresentation?.view.phase === "result");
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
-  const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
+  const isRemovingMemory = useSyncExternalStore(
+    subscribeMemoryRemovalRunning, () => isMemoryRemovalRunning(conversationId), () => false,
+  );
+  const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0 || isRemovingMemory;
+  const memoryStatusText = isRemovingMemory ? "Updating memory…" : isVisiblePkmMemoryWorking ? "Saving to Memory" : null;
   const appOpening = useAppOpening(
     isChatLoading || isStreaming || voiceActive || chatWake.isChecking ||
       chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "awake" ||
@@ -3763,7 +3833,10 @@ export function AgentChatWorkspace({
   // full agent, otherwise it runs the pre-vault informational tier. Voice and
   // vault-backed tools stay gated separately by hasChatAccess.
   const recoveryInspectionPending = Boolean(
-    applicationOwnerId && vaultKey && vaultOwnerToken && recoveryCheckedForUid !== applicationOwnerId,
+    applicationOwnerId && vaultKey && vaultOwnerToken && recoveryCheckedForUid !== applicationOwnerId &&
+    (pendingDriveRecoveryRef.current?.ownerUid === applicationOwnerId ||
+     driveRecoveryFlight.current?.ownerUid === applicationOwnerId ||
+     hasPendingDriveChatRecovery(applicationOwnerId)),
   );
   const {
     pendingAttachments: pendingMediaAttachments,
@@ -4015,7 +4088,7 @@ export function AgentChatWorkspace({
     if (isWritingResponse) return "Writing…";
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
-    if (isVisiblePkmMemoryWorking) return "Saving to Memory";
+    if (memoryStatusText) return memoryStatusText;
     if (finishingResponse) return "Finishing…";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${wakeStatus} · ${queuedPrompts.length} queued`;
@@ -4044,7 +4117,7 @@ export function AgentChatWorkspace({
     finishingResponse,
     isAgentWaking,
     chatWake.isChecking,
-    isVisiblePkmMemoryWorking,
+    memoryStatusText,
     emailDraftOpen,
     isPuppySurface,
     isToolWorking,
@@ -4627,6 +4700,7 @@ export function AgentChatWorkspace({
               activeSession.conversationId === selectedId &&
               activeSession.messages.length > 0)),
       );
+      let transcriptPending = false;
       if (!activeOwnsTranscript) {
         const hasValidSelected =
           Boolean(selectedId) &&
@@ -4644,6 +4718,7 @@ export function AgentChatWorkspace({
             ? snap.latestMessages
             : (peekAgentChatConversationMessages(ownerId, targetConversationId) ?? [])
           : [];
+        transcriptPending = Boolean(targetConversationId && !targetCachedMessages.length);
         if (targetConversationId && targetCachedMessages.length > 0) {
           const restored = storedMessagesToAgentMessages(targetCachedMessages).map(
             (message) => ({
@@ -4671,8 +4746,8 @@ export function AgentChatWorkspace({
           );
         }
       }
-      setHistoryReadyForSlot(true);
-      setIsLoadingHistory(false);
+      setHistoryReadyForSlot(!transcriptPending);
+      setIsLoadingHistory(transcriptPending);
       return true;
     },
     [restoreHistoryConversation],
@@ -4891,6 +4966,7 @@ export function AgentChatWorkspace({
     setIsOneStreamDraft(keepOneStreamDraft);
     updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
+    setSlotHistoryFailed(false);
     setIsChatLoading(false);
     setIsStreaming(false);
     setStoppableTurn(false);
@@ -5853,10 +5929,30 @@ export function AgentChatWorkspace({
     await exportPrivateDriveMarkdown(markdown, `drive-notes-${new Date().toISOString().slice(0, 10)}.md`);
   };
 
+  // Handoffs belong to the rolling stream. Let the owner-bound history load
+  // finish before submitting or appending anything to the transcript.
+  const mainHandoff = handoff?.reason === "user_requested" &&
+    Boolean(handoff.gmailInformationRequest || handoff.mailCompose ||
+      handoff.emailDraftInstruction?.trim() || handoff.transcript?.trim()) &&
+    !handoff.calendarSlot && !handoff.calendarInvitation && !handoff.calendarRequest && !handoff.calendarAttendance;
+  const mainReady = historyReadyForSlot && !isLoadingHistory && !historyInteractionDisabled &&
+    composerDraft.ready && conversationId === conversationIdRef.current &&
+    (pinnedOneConversationId ? conversationId === pinnedOneConversationId : !conversationId && isOneStreamDraft);
+  const [pendingFeedTurn, setPendingFeedTurn] = useState<{
+    itemId: string; ownerId: string; epoch: number;
+  } | null>(null);
+  const feedTurn = pendingFeedTurn?.ownerId === applicationOwnerId &&
+    pendingFeedTurn?.epoch === vaultSessionEpoch ? pendingFeedTurn : null;
+
   useEffect(() => {
     if (!handoff || consumedHandoffIdRef.current === handoff.id) return;
     // Calendar continues the selected chat after its history is restored.
-    // Other handoff owners retain their existing new-chat behavior.
+    if (mainHandoff && hasChatAccess) {
+      // A new handoff supersedes any outstanding private meeting read. Retire
+      // just that read, without clearing the rolling transcript or its reviews.
+      meetingContextRead.current?.abort();
+      if (!mainReady) return;
+    }
     if (handoff.calendarSlot || handoff.calendarInvitation || handoff.calendarRequest || handoff.calendarAttendance) {
       if ((handoff.calendarSlot || handoff.calendarInvitation || handoff.calendarRequest || handoff.calendarAttendance)?.ownerId !== applicationOwnerId) { consumeHandoff(handoff.id); return; }
       if (!composerDraft.ready || conversationId !== conversationIdRef.current || !hasChatAccess || isChatLoading || isLoadingHistory || (!conversationIdRef.current && (!historyReadyForSlot || recoveryCheckedForUid !== applicationOwnerId))) return;
@@ -5955,9 +6051,7 @@ export function AgentChatWorkspace({
         else router.push(ROUTES.LOGIN);
         return;
       }
-      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
-      handleCreateNewChat();
-      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+      historyRestoreEpochRef.current += 1;
       setGmailKycReplyRequest(gmailInformationRequest);
       setGmailKycEmailDraftWorkflowId(gmailInformationRequest.workflow_id);
       // This is an ordinary One turn. The browser forwards only the opaque
@@ -5985,9 +6079,7 @@ export function AgentChatWorkspace({
         consumeHandoff(handoff.id);
         return;
       }
-      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
-      handleCreateNewChat();
-      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+      historyRestoreEpochRef.current += 1;
       // Straight into the existing reviewed card. Nothing here can send.
       setGmailKycReplyRequest(null);
       setGmailKycEmailDraftWorkflowId(null);
@@ -6010,17 +6102,13 @@ export function AgentChatWorkspace({
         else router.push(ROUTES.LOGIN);
         return;
       }
-      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
-      handleCreateNewChat();
-      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+      historyRestoreEpochRef.current += 1;
       setQueuedHandoffPrompt({ text: emailDraftInstruction });
       consumeHandoff(handoff.id);
       return;
     }
     if (handoff.reason === "user_requested" && transcript) {
-      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
-      handleCreateNewChat();
-      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
+      historyRestoreEpochRef.current += 1;
       setQueuedHandoffPrompt({ text: transcript });
       consumeHandoff(handoff.id);
       return;
@@ -6084,7 +6172,8 @@ export function AgentChatWorkspace({
     conversationId,
     isChatLoading,
     recoveryCheckedForUid,
-    handleCreateNewChat,
+    mainHandoff,
+    mainReady,
     hasChatAccess,
     mailReplyBindings,
     router,
@@ -6845,7 +6934,7 @@ export function AgentChatWorkspace({
       !hasChatAccess ||
       !applicationOwnerId ||
       !vaultOwnerToken ||
-      recoveryCheckedForUid !== applicationOwnerId
+      recoveryInspectionPending
     ) return;
     const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;
     if (skipInitialHistoryLoadRef.current) {
@@ -6903,9 +6992,8 @@ export function AgentChatWorkspace({
         // turns before the server thread exists); never overwrite it.
         return;
       }
-      // A selected thread from this tab (or an explicit reload + unlock) may not
-      // be in a stale device cache or first focused page yet; load it directly
-      // and let the 404 guard below clear selection if it no longer exists.
+      // A deliberate selection may not be in the first page yet. Only an
+      // authoritative 404 invalidates the pointer, never the owner's cache.
       const hasValidSelected =
         Boolean(selectedId) &&
         (!refresh ||
@@ -6913,7 +7001,7 @@ export function AgentChatWorkspace({
           isAgentTurnWatched(applicationOwnerId, selectedId!) ||
           selectedId === conversationIdRef.current);
       const canonicalMainId = snapshotMainId ?? pendingMainChatIdRef.current;
-      const targetConversationId = hasValidSelected
+      let targetConversationId = hasValidSelected
         ? selectedId!
         : isOneStreamDraftRef.current
           ? canonicalMainId
@@ -6932,30 +7020,28 @@ export function AgentChatWorkspace({
         setIsLoadingHistory(true);
       }
       const reattaching = isAgentTurnWatched(applicationOwnerId, targetConversationId);
-      const loadSelected = () => loadAgentChatConversationHistory({
-        userId: applicationOwnerId, conversationId: targetConversationId, vaultOwnerToken, vaultKey: vaultKeyRef.current ?? "",
+      const loadSelected = (id: string) => loadAgentChatConversationHistory({
+        userId: applicationOwnerId, conversationId: id, vaultOwnerToken, vaultKey: vaultKeyRef.current ?? "",
         force: refresh,
       });
       let stored: Awaited<ReturnType<typeof loadSelected>>;
       try {
         stored = !refresh && targetConversationId === snapshot.latestConversationId && snapshot.latestMessages.length > 0
           ? snapshot.latestMessages
-          : await loadSelected();
+          : await loadSelected(targetConversationId);
         if (!canRestoreTranscript()) return;
         // It may have settled while that read was in flight; read the answer.
-        if (refresh && reattaching && !isAgentTurnWatched(applicationOwnerId, targetConversationId)) stored = await loadSelected();
+        if (refresh && reattaching && !isAgentTurnWatched(applicationOwnerId, targetConversationId)) stored = await loadSelected(targetConversationId);
       } catch (error) {
         if (!canRestoreTranscript()) return;
-        if (error instanceof Error && (error as { status?: number }).status === 404) {
-          clearInAppChatSelection(applicationOwnerId);
-          clearAgentChatHistoryCache(applicationOwnerId, { includeDevice: true });
-          updateConversationId(null, false);
-          setMessages((existing) =>
-            mergePendingConsentMessages([createGreetingMessage()], existing),
-          );
-          return;
-        }
-        throw error;
+        if (!isMissingChat(error) || selectedId !== targetConversationId ||
+            selectedInAppChat(applicationOwnerId) !== selectedId) throw error;
+        clearInAppChatSelection(applicationOwnerId);
+        if (!canonicalMainId || canonicalMainId === targetConversationId) throw error;
+        targetConversationId = canonicalMainId;
+        isOneStreamDraftRef.current = true;
+        setIsOneStreamDraft(true);
+        stored = await loadSelected(canonicalMainId);
       }
       if (!canRestoreTranscript()) return;
       const restored = storedMessagesToAgentMessages(stored).map((message) => ({
@@ -7018,9 +7104,7 @@ export function AgentChatWorkspace({
       }
       historyLoadKeyRef.current = loadKey;
       if (!restoreCurrent()) return;
-      if (cached) {
-        setIsLoadingHistory(false);
-      }
+      if (!cached) setIsLoadingHistory(true);
       setSlotHistoryFailed(false);
       let retainedCache = false;
       try {
@@ -7033,9 +7117,6 @@ export function AgentChatWorkspace({
               })
             : null);
         if (!restoreCurrent()) return;
-        if (!effectiveCached) {
-          setIsLoadingHistory(true);
-        }
         if (effectiveCached) {
           const currentSelectedId = selectedInAppChat(applicationOwnerId);
           const selectedMissingFromCache = Boolean(
@@ -7081,22 +7162,19 @@ export function AgentChatWorkspace({
     };
 
     setRestoringHistoryList(true);
-    // History is never on the workspace's critical render path; schedule
-    // immediately so warm and cold sessions hydrate without artificial delay.
-    const timeoutId = window.setTimeout(
-      () => {
-        void loadRecentConversation().finally(() => {
-          if (!cancelled) setRestoringHistoryList(false);
-        });
-      },
-      0,
-    );
+    // The history service coalesces the vault warmup and encrypted read.
+    // Start in this effect, without a timer or an unrelated OAuth round trip.
+    let settled = false;
+    void loadRecentConversation().finally(() => {
+      settled = true;
+      if (!cancelled) setRestoringHistoryList(false);
+    });
     return () => {
       cancelled = true;
-      window.clearTimeout(timeoutId);
+      if (!settled && historyLoadKeyRef.current === loadKey) historyLoadKeyRef.current = null;
       setRestoringHistoryList(false);
     };
-  }, [hasChatAccess, recoveryCheckedForUid, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
+  }, [hasChatAccess, recoveryInspectionPending, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultKey, vaultOwnerToken]);
 
   // A restored connector step carries only its opaque id. Label it with the
   // owner's own connector name from the vault, as the live row did; the
@@ -7153,15 +7231,31 @@ export function AgentChatWorkspace({
         });
       } catch (error) {
         if (source !== "restore") throw error;
-        if (error instanceof Error && (error as { status?: number }).status === 404) {
-          if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
+        if (!isMissingChat(error)) throw error;
+        if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
+        if (selectedInAppChat(applicationOwnerId) === nextConversationId) {
           clearInAppChatSelection(applicationOwnerId);
-          clearAgentChatHistoryCache(applicationOwnerId, { includeDevice: true });
-          updateConversationId(null);
-          setMessages([createGreetingMessage()]);
-          return;
         }
-        throw error;
+        // A Drive return may precede both encrypted hydration and the first list.
+        let mainId = pinnedOneConversationIdRef.current ??
+          peekAgentChatHistoryCache(applicationOwnerId)?.conversations.find(isPinnedOneStreamConversation)?.id;
+        if (!mainId) {
+          const list = await warmAgentChatHistoryCache({
+            userId: applicationOwnerId, vaultOwnerToken: token,
+            vaultKey: vaultKeyRef.current ?? "", force: true,
+          });
+          if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch) ||
+              !isAgentChatHistorySnapshotCurrent(applicationOwnerId, list)) return;
+          setConversations(list.conversations);
+          setTotalFocusedConversationsCount(list.totalFocusedCount ?? null);
+          mainId = list.conversations.find(isPinnedOneStreamConversation)?.id;
+        }
+        if (!mainId || mainId === nextConversationId) throw error;
+        nextConversationId = mainId;
+        history = await loadAgentChatConversationHistory({
+          userId: applicationOwnerId, conversationId: mainId, vaultOwnerToken: token,
+          vaultKey: vaultKeyRef.current ?? "",
+        });
       }
       if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
       const rawRestored = storedMessagesToAgentMessages(history);
@@ -7232,15 +7326,32 @@ export function AgentChatWorkspace({
       !vaultOwnerToken ||
       recoveryCheckedForUid === applicationOwnerId
     ) return;
-    let cancelled = false;
     const ownerUid = applicationOwnerId;
+    if (!recoveryInspectionPending) {
+      setRecoveryCheckedForUid(ownerUid);
+      return;
+    }
+    let cancelled = false;
     void (async () => {
+      // Taking the return consumes its marker before decryption. Effect replays
+      // must join the same owner/epoch flight instead of losing the return.
       const existing = pendingDriveRecoveryRef.current;
-      const state = existing?.ownerUid === ownerUid
-        ? existing.state
-        : await takeDriveChatRecovery({ ownerUserId: ownerUid, vaultKey });
+      let state = existing?.ownerUid === ownerUid ? existing.state : null;
+      if (!state) {
+        let flight = driveRecoveryFlight.current;
+        if (flight?.ownerUid !== ownerUid || flight.epoch !== vaultSessionEpoch) {
+          flight = { ownerUid, epoch: vaultSessionEpoch,
+            promise: takeDriveChatRecovery({ ownerUserId: ownerUid, vaultKey }) };
+          driveRecoveryFlight.current = flight;
+        }
+        try {
+          state = await flight.promise;
+        } finally {
+          if (!cancelled && driveRecoveryFlight.current === flight) driveRecoveryFlight.current = null;
+        }
+      }
+      if (cancelled || !isVaultSessionEpochCurrent(vaultSessionEpoch)) return;
       if (state) pendingDriveRecoveryRef.current = { ownerUid, state };
-      if (cancelled) return;
       if (state) {
         const mayRestore = () => !cancelled &&
           currentDraftRef.current.input === "" &&
@@ -7313,6 +7424,7 @@ export function AgentChatWorkspace({
     return () => { cancelled = true; };
   }, [
     recoveryCheckedForUid,
+    recoveryInspectionPending,
     isCanonicalChatRoute,
     vaultSessionEpoch,
     getVaultOwnerToken,
@@ -7475,7 +7587,7 @@ export function AgentChatWorkspace({
   );
 
   const handleSelectConversation = useCallback(
-    async (nextConversationId: string) => {
+    async (nextConversationId: string, source: "switch" | "pinned-main" = "switch") => {
       if (nextConversationId === openingConversationId || historyInteractionDisabled) return;
       if (nextConversationId === conversationId) {
         // Back to the chat that never left: drop the one that was opening.
@@ -7491,7 +7603,7 @@ export function AgentChatWorkspace({
         toast.error("Vault access expired. Unlock again to continue.");
         return;
       }
-      void chatMemory.trigger("switch").catch(() => undefined);
+      if (source === "switch") void chatMemory.trigger("switch").catch(() => undefined);
       pendingChatKeyRetryRef.current = null;
       chatSessionRef.current.start();
       const chatEpoch = chatSessionRef.current.value;
@@ -7501,7 +7613,12 @@ export function AgentChatWorkspace({
       setIsLoadingHistory(true);
       if (applicationOwnerId) setOpeningChat({ id: nextConversationId, ownerId: applicationOwnerId, chatEpoch });
       try {
-        await restoreConversationMessages(nextConversationId, token, () => true, false, "switch");
+        await restoreConversationMessages(nextConversationId, token, () => true, false, source);
+        if (source === "pinned-main" && chatSessionRef.current.isCurrent(chatEpoch)) {
+          isOneStreamDraftRef.current = true;
+          setIsOneStreamDraft(true);
+          if (applicationOwnerId) clearInAppChatSelection(applicationOwnerId);
+        }
       } catch {
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
@@ -7522,6 +7639,59 @@ export function AgentChatWorkspace({
       restoreConversationMessages,
     ],
   );
+
+  // A retained tab does not remount on navigation. A deliberate selection
+  // delivered while away (for example a notification) still owns its target.
+  // Non-retained roots also release the view selection on unmount. An open
+  // requested for a different destination while leaving remains intact.
+  useEffect(() => {
+    if (!isCanonicalChatRoute || !applicationOwnerId) return;
+    return () => {
+      const displayed = conversationIdRef.current;
+      if (displayed && selectedInAppChat(applicationOwnerId) === displayed) {
+        clearInAppChatSelection(applicationOwnerId);
+      }
+    };
+  }, [applicationOwnerId, isCanonicalChatRoute]);
+  const wasHome = useRef(isCanonicalChatActive);
+  const returningToMain = useRef(false);
+  const openingMainFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (wasHome.current && !isCanonicalChatActive && applicationOwnerId) {
+      if (selectedInAppChat(applicationOwnerId) === conversationIdRef.current) {
+        clearInAppChatSelection(applicationOwnerId);
+      }
+      returningToMain.current = true;
+      openingMainFor.current = null;
+    }
+    wasHome.current = isCanonicalChatActive;
+  }, [isCanonicalChatActive, applicationOwnerId]);
+
+  useEffect(() => {
+    if (!isCanonicalChatActive || !applicationOwnerId || !hasChatAccess || !historyReadyForSlot ||
+        isLoadingHistory || historyInteractionDisabled || openingConversationId) return;
+    const request = mainHandoff ? handoff?.id : feedTurn?.itemId;
+    if (!request && !returningToMain.current) return;
+    const selected = selectedInAppChat(applicationOwnerId);
+    returningToMain.current = false;
+    if (!request && selected && selected !== conversationIdRef.current) return;
+    if (mainReady) {
+      openingMainFor.current = null;
+      return;
+    }
+    // A failed read remains retryable through the ordinary history action.
+    if (request && openingMainFor.current === request) return;
+    openingMainFor.current = request ?? null;
+    if (pinnedOneConversationId) {
+      if (conversationIdRef.current !== pinnedOneConversationId) {
+        void handleSelectConversation(pinnedOneConversationId, "pinned-main");
+      }
+    } else if (conversationIdRef.current || !isOneStreamDraftRef.current) {
+      handleCreateNewChat({ oneStreamDraft: true, triggerMemory: false });
+    }
+  }, [applicationOwnerId, feedTurn, handleCreateNewChat, handleSelectConversation, handoff?.id,
+    hasChatAccess, historyInteractionDisabled, historyReadyForSlot, isCanonicalChatActive,
+    isLoadingHistory, mainHandoff, mainReady, openingConversationId, pinnedOneConversationId]);
 
   // Location returns only a reviewable request to its original Chat.
   const setupReturnRead = useRef<{ id: string; owner: string; epoch: number; chatEpoch: number; value: ReturnType<typeof consumeLocationChatSetup> } | null>(null);
@@ -9091,6 +9261,7 @@ export function AgentChatWorkspace({
       const meetingConversation = conversationIdRef.current;
       const meetingOwner = applicationOwnerId;
       const controller = new AbortController();
+      meetingContextRead.current = controller;
       pkmAbortControllersRef.current.add(controller);
       const isCurrent = () => !controller.signal.aborted &&
         isVaultSessionEpochCurrent(meetingEpoch) &&
@@ -9111,6 +9282,7 @@ export function AgentChatWorkspace({
         appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "error", renderAsPlainAssistantMessage: true });
         return;
       } finally {
+        if (meetingContextRead.current === controller) meetingContextRead.current = null;
         pkmAbortControllersRef.current.delete(controller);
       }
     }
@@ -11224,7 +11396,7 @@ export function AgentChatWorkspace({
         const outcome = stopPromise
           ? await Promise.race([
               stopPromise,
-              new Promise<{ stopped: false; waiting: string[] }>((resolve) =>
+              new Promise<Awaited<ReturnType<LiveTurnQueue["stop"]>>>((resolve) =>
                 window.setTimeout(
                   () => resolve({ stopped: false, waiting: [] }),
                   STOP_CONFIRMATION_TIMEOUT_MS,
@@ -11251,7 +11423,9 @@ export function AgentChatWorkspace({
                   stopUnconfirmed: false,
                   errorNotice: undefined,
                   status: "done",
-                  text: retainedText || (replacingReply ? "" : TURN_STOPPED_TEXT),
+                  text: replacingReply && !late.stepMayHaveFinished
+                    ? retainedText
+                    : stoppedReplyText(retainedText, late.stepMayHaveFinished),
                   streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
                 };
               });
@@ -11262,7 +11436,10 @@ export function AgentChatWorkspace({
           if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
             setQueuedPlacement(outcome.waiting, "waiting");
           }
-          if (replacingReply && confirmedStopped) removeReplacedPlaceholder();
+          // A step that may have gone through is said even when the reply is replaced.
+          if (replacingReply && confirmedStopped && !outcome?.stepMayHaveFinished) {
+            removeReplacedPlaceholder();
+          }
           updateMessage(assistantMessageId, (message) => {
             const settled = {
               ...message,
@@ -11278,7 +11455,13 @@ export function AgentChatWorkspace({
                 stopUnconfirmed: true,
               };
             }
-            return { ...settled, text: message.text || (replacingReply ? "" : TURN_STOPPED_TEXT), status: "done" };
+            return {
+              ...settled,
+              text: replacingReply && !outcome?.stepMayHaveFinished
+                ? message.text
+                : stoppedReplyText(message.text, outcome?.stepMayHaveFinished),
+              status: "done",
+            };
           });
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
@@ -11318,7 +11501,8 @@ export function AgentChatWorkspace({
         loadConnectorConfigurations,
         // Receipt, Soul.md (or the memory-unavailable status), today's activity, then the Live Mirror block, last.
         pkmContext: composeAgentPkmContext({
-          receipt: latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+          receipt: [latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
+            memoryRemovalForAgent(turnConversationId)].filter(Boolean).join("\n\n"),
           memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
           // v2 owners: raw unsaved turns from other chats are not injected; the
           // single memory.md is the only long-term memory a fresh chat reads.
@@ -12618,7 +12802,7 @@ export function AgentChatWorkspace({
         userId,
         message,
         ...(extra.consentContinuation ? { consentContinuation: extra.consentContinuation } : {}),
-        ...(extra.feedAttention ? { feedAttention: extra.feedAttention } : {}),
+        ...(extra.feedAttention ? { feedAttention: extra.feedAttention, mainChat: true } : {}),
         pkmContext: memory.text || undefined,
         ...(extra.communicationPreferences ? { communicationPreferences: extra.communicationPreferences } : {}),
         ...(extra.emailMemoryCommit ? { emailMemoryCommit: extra.emailMemoryCommit } : {}),
@@ -14190,47 +14374,60 @@ export function AgentChatWorkspace({
     return true;
   };
 
-  // "One has something for you": a fresh chat, the fixed status chip, then One
-  // writes its message about that one update, grounded in it and in memory.
+  // Keep the update scoped to this unlocked owner while Main opens.
   useFeedAttentionTurn({
     ownerId: applicationOwnerId ?? null,
-    ready: hasChatAccess && Boolean(vaultKey),
+    ready: isCanonicalChatActive && hasChatAccess && Boolean(vaultKey),
     start: (itemId) => {
-      // Same as a handoff: One is speaking, never behind the on-device Puppy
-      // header, and the first history load must not replace this chat.
+      if (!applicationOwnerId) return;
       setAgentSurface("one");
-      const shouldSkipInitialHistoryLoad = historyLoadKeyRef.current === null;
-      handleCreateNewChat();
-      skipInitialHistoryLoadRef.current = shouldSkipInitialHistoryLoad;
-      appendMessage({
-        id: `msg-${crypto.randomUUID()}-feed-attention`,
-        role: "user",
-        text: FEED_ATTENTION_LABEL,
-        ...stampNow(),
-        status: "done",
-        kind: "selection",
-      });
-      enqueueWorkspaceOperation({
-        id: `feed-attention-${itemId}`,
-        run: async () => {
-          const chatEpoch = chatSessionRef.current.value;
-          const userId = applicationOwnerId;
-          const token = getVaultOwnerToken();
-          const key = vaultKeyRef.current;
-          const memory = userId && token && key
-            ? await loadAgentPkmContext({ userId, vaultOwnerToken: token, vaultKey: key, message: FEED_ATTENTION_LABEL, markdownOnly: true })
-              .catch(() => EMPTY_PKM_CONTEXT)
-            : EMPTY_PKM_CONTEXT;
-          if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-          await sendFollowUpTurn(FEED_ATTENTION_LABEL, {
-            feedAttention: { itemId },
-            pkmContext: memory.text || undefined,
-            communicationPreferences: memory.communicationPreferences,
-          });
-        },
-      });
+      meetingContextRead.current?.abort();
+      setPendingFeedTurn({ itemId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
     },
   });
+  const startedFeedTurn = useRef<typeof feedTurn>(null);
+  const feedTurnRunnerRef = useRef({ enqueueWorkspaceOperation, sendFollowUpTurn });
+  feedTurnRunnerRef.current = { enqueueWorkspaceOperation, sendFollowUpTurn };
+  useEffect(() => {
+    if (!feedTurn) {
+      startedFeedTurn.current = null;
+      if (pendingFeedTurn) setPendingFeedTurn(null);
+      return;
+    }
+    if (!isCanonicalChatActive || !mainReady || startedFeedTurn.current === feedTurn) return;
+    startedFeedTurn.current = feedTurn;
+    setPendingFeedTurn(null);
+    const { itemId } = feedTurn;
+    historyRestoreEpochRef.current += 1;
+    appendMessage({
+      id: `msg-${crypto.randomUUID()}-feed-attention`,
+      role: "user",
+      text: FEED_ATTENTION_LABEL,
+      ...stampNow(),
+      status: "done",
+      kind: "selection",
+    });
+    feedTurnRunnerRef.current.enqueueWorkspaceOperation({
+      id: `feed-attention-${itemId}`,
+      run: async () => {
+        const chatEpoch = chatSessionRef.current.value;
+        const userId = applicationOwnerId;
+        const token = getVaultOwnerToken();
+        const key = vaultKeyRef.current;
+        const memory = userId && token && key
+          ? await loadAgentPkmContext({ userId, vaultOwnerToken: token, vaultKey: key, message: FEED_ATTENTION_LABEL, markdownOnly: true })
+            .catch(() => EMPTY_PKM_CONTEXT)
+          : EMPTY_PKM_CONTEXT;
+        if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+        await feedTurnRunnerRef.current.sendFollowUpTurn(FEED_ATTENTION_LABEL, {
+          feedAttention: { itemId },
+          pkmContext: memory.text || undefined,
+          communicationPreferences: memory.communicationPreferences,
+        });
+      },
+    });
+  }, [applicationOwnerId, feedTurn, pendingFeedTurn, isCanonicalChatActive, mainReady, getVaultOwnerToken,
+    appendMessage]);
 
   const enqueueDelegateResult = (result: DelegateResult) => {
     enqueueWorkspaceOperation({
@@ -14828,8 +15025,11 @@ export function AgentChatWorkspace({
   const hasStartedConversation = messages.some(
     (message) => message.id !== "agent-greeting",
   );
+  const calendarRestorePending = Boolean(applicationOwnerId &&
+    (handoff?.calendarSlot || handoff?.calendarInvitation || handoff?.calendarRequest || handoff?.calendarAttendance)?.ownerId === applicationOwnerId);
   // After unlock the welcome waits for history; the space must not stay blank.
-  const waitingForHistory = hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed;
+  const waitingForHistory = hasChatAccess && isVaultUnlocked && !isPuppySurface &&
+    (!historyReadyForSlot || isLoadingHistory) && !slotHistoryFailed;
   const sidebarHistoryLoading = !isPuppySurface &&
     (isLoadingHistory || waitingForHistory || restoringHistoryList || refreshingHistoryList);
   const restoringFirstChat = waitingForHistory && !hasStartedConversation && !voiceActive &&
@@ -14950,7 +15150,19 @@ export function AgentChatWorkspace({
     ),
     liveNativeVisual,
   );
+  visibleMessagesRef.current = visibleMessages;
   const visibleMessageIds = visibleMessages.map((message) => message.id);
+  /** The lines under this message, or at the end (null). */
+  const memoryRemovalsAfter = (messageId: string | null) => shownMemoryRemovals
+    .filter((note) => note.conversationId === conversationId && memoryRemovalPlace(note, visibleMessages) === messageId);
+  /** One's words carry the line. An error, a card or the owner's own message cannot. */
+  const carriesMemoryRemovals = (message: AgentMessage) => message.role === "assistant" && message.status !== "error" &&
+    message.kind !== "selection" && !message.locationChatText && !redactedAnswerIds.has(message.id) &&
+    Boolean(message.text?.trim());
+  const renderMemoryRemovals = (messageId: string | null) => {
+    const lines = memoryRemovalsAfter(messageId);
+    return lines.length ? <OneChatBubble tone="assistant"><MemoryRemovalLines lines={lines} /></OneChatBubble> : null;
+  };
   const legacyLocationReviewAction = locationChatReviewEnabled && pendingSpecialistDirective
     ? locationReviewActionForLegacyDirective(pendingSpecialistDirective) : null;
   const latestLocationProposalMessageId = visibleMessages.findLast((message) => message.locationChatProposal)?.id;
@@ -17752,7 +17964,7 @@ export function AgentChatWorkspace({
                     setIsOneProfileOpen(true);
                   }
                 }}
-                className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] duration-150 hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="min-w-0 cursor-pointer select-none touch-manipulation transition-[background-color,border-color,box-shadow,opacity] hover:border-[color:var(--app-accent)]/35 active:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
               <div data-profile-role="label" className="truncate text-base font-semibold leading-5 text-foreground">
                   {isPuppySurface ? "Puppy One" : oneDisplayName}
@@ -17762,7 +17974,7 @@ export function AgentChatWorkspace({
                   activeToolCalls: headerToolCalls,
                   statusText,
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
-                  icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
+                  icon={headerTool?.icon ?? (memoryStatusText && statusText === memoryStatusText ? "memory" : undefined)}
                   id={agentHeaderStatusId} />
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
@@ -18043,7 +18255,8 @@ export function AgentChatWorkspace({
                 aria-hidden={!isPuppySurface || undefined}
                 inert={isHistoryDrawerOpen || !isPuppySurface}
                 className={cn(
-                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                  "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
+                  AGENT_SURFACE_MOTION[agentSurface],
                   isPuppySurface
                     ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                     : "z-0 translate-x-3 opacity-0 invisible pointer-events-none",
@@ -18114,7 +18327,8 @@ export function AgentChatWorkspace({
               data-one-transcript-viewport="true"
               aria-hidden={isPuppySurface || undefined}
               className={cn(
-                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] transition-[transform,opacity,visibility] duration-[var(--motion-stack-duration,220ms)] ease-[var(--motion-stack-ease,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
+                "absolute inset-0 flex min-h-0 flex-col overflow-hidden transform-gpu [backface-visibility:hidden] [contain:layout_style_paint] motion-reduce:transition-none",
+                AGENT_SURFACE_MOTION[agentSurface],
                 !isPuppySurface
                   ? "z-[1] translate-x-0 opacity-100 visible pointer-events-auto"
                   : "z-0 -translate-x-3 opacity-0 invisible pointer-events-none",
@@ -18305,7 +18519,7 @@ export function AgentChatWorkspace({
                   {renderChatOnboarding({ kind: "top" })}
                 </ChatAuxiliarySectionErrorBoundary>
               ) : !hasStartedConversation && !voiceActive ? (
-                !waitingForHistory ? (
+                !waitingForHistory && (!slotHistoryFailed || isPuppySurface) ? (
                   <>
                     {isPuppySurface ? renderChatWelcome(null) : (
                       <ChatAuxiliarySectionErrorBoundary section="mail-attention" resetKey={applicationOwnerId}>
@@ -18516,6 +18730,7 @@ export function AgentChatWorkspace({
                         });
                       }}
                       driveMemoryReview={renderDriveMemoryReview(message)}
+                      memoryRemovals={carriesMemoryRemovals(message) ? memoryRemovalsAfter(message.id) : undefined}
                       onResendAttachment={
                         message.role === "user" && message.attachments?.length && !message.calendarMeeting && !message.attachments.some(item => item.name === "Meeting sources.txt")
                           ? (index, editedText) => resendTextAttachment(message, index, editedText)
@@ -19098,16 +19313,20 @@ export function AgentChatWorkspace({
                   {scheduleIsAnchored && scheduleReview?.assistantId === message.id
                     ? renderScheduleReview()
                     : null}
+                  {carriesMemoryRemovals(message) ? null : renderMemoryRemovals(message.id)}
                 </ChatTranscriptRowErrorBoundary>
                 );
               })}
+              {renderMemoryRemovals(null)}
               <ChatAuxiliarySectionErrorBoundary
                 section="post-transcript-panels"
                 resetKey={`${applicationOwnerId ?? "anon"}:${conversationId ?? "draft"}`}
               >
               {renderChatOnboarding({ kind: "end", visibleMessageIds })}
-              {(handoff?.calendarSlot || handoff?.calendarInvitation || handoff?.calendarRequest || handoff?.calendarAttendance)?.ownerId === applicationOwnerId && slotHistoryFailed ? <div role="alert" className="space-y-2 text-sm">
-                <p>Your conversation could not be restored. Your Calendar selection is retained.</p>
+              {slotHistoryFailed && !isPuppySurface && (!hasStartedConversation || calendarRestorePending) ? <div role="alert" className="space-y-2 text-sm">
+                <p>{calendarRestorePending
+                  ? "Your conversation could not be restored. Your Calendar selection is retained."
+                  : "Your conversation could not be restored."}</p>
                 <Button variant="secondary" disabled={isLoadingHistory} onClick={() => setSlotHistoryRetry(value => value + 1)}>Retry conversation</Button>
               </div> : null}
 

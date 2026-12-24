@@ -1,10 +1,7 @@
 "use client";
 
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-
+import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { cn } from "@/lib/utils";
-import { ChatMarkdownLink } from "@/components/agent/chat-markdown-link";
 import { SelectionChip } from "@/components/agent/selection-chip";
 import type { ChatMessage } from "./use-location-chat";
 import { BotAvatar, StateChangedNote, TypingIndicator } from "./location-chat-atoms";
@@ -20,7 +17,7 @@ export function ChatMessageList(props: {
       data-testid="location-chat-log"
       role="log"
       aria-live="polite"
-      className="flex flex-col gap-3"
+      className="flex min-w-0 flex-col gap-3"
     >
       {messages.map((message) =>
         message.role === "user" ? (
@@ -28,7 +25,7 @@ export function ChatMessageList(props: {
             <SelectionChip key={message.id} label={message.text} />
           ) : (
             <div key={message.id} className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground">
+              <div className="max-w-[85%] [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground">
                 {message.text}
               </div>
             </div>
@@ -37,24 +34,14 @@ export function ChatMessageList(props: {
           <div key={message.id} className="flex items-start gap-2">
             <BotAvatar size={28} />
             <div className="min-w-0 max-w-[85%]">
-              <div
+              <AgentMarkdown
+                text={message.text}
+                isStreaming={false}
                 className={cn(
                   "rounded-2xl rounded-tl-md bg-[color:var(--app-card-surface-compact)] px-3.5 py-2 text-sm text-foreground",
-                  "[&_p]:m-0 [&_p+p]:mt-2 [&_ul]:my-1 [&_ul]:pl-4 [&_li]:list-disc",
                   message.errored && "text-muted-foreground",
                 )}
-              >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    a: ({ children, href }) => (
-                      <ChatMarkdownLink href={href}>{children}</ChatMarkdownLink>
-                    ),
-                  }}
-                >
-                  {message.text}
-                </ReactMarkdown>
-              </div>
+              />
               {message.stateChanged ? <StateChangedNote /> : null}
               {message.errored ? (
                 <button

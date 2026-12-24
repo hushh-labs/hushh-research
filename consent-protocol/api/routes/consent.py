@@ -1337,19 +1337,6 @@ async def get_consent_center_list(
     )
 
 
-@router.post("/history/clear-system-logs")
-async def clear_consent_history_system_logs(
-    firebase_uid: str = Depends(require_firebase_auth),
-):
-    """Delete legacy routine personal_agent POD_ACCESS_ALLOWED noise from owner history.
-
-    Preserves all real consent grants, denials, revocations, fail-closed denials,
-    and the immutable consent_audit_receipts chain.
-    """
-    result = await ConsentDBService().clear_system_pod_access_logs(firebase_uid)
-    return result
-
-
 @router.get("/requests/outgoing")
 async def get_outgoing_requests(firebase_uid: str = Depends(require_firebase_auth)):
     service = ConsentCenterService()
