@@ -172,8 +172,11 @@ def _deliver(user_id: str, message: Dict[str, Any]) -> None:
                     loop.run_in_executor(
                         None, lambda: send_referral_activity_push(user_id, reason=reason)
                     )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "referral_listener.push_dispatch_skipped error_type=%s",
+                    type(exc).__name__,
+                )
     else:
         _broadcast(message)
 

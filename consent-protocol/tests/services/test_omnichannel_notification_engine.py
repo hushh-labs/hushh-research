@@ -456,3 +456,145 @@ def test_send_user_data_push_falls_back_to_send_when_send_each_raises(monkeypatc
     assert send_each.call_count == 1
     assert send_single.call_count == 2
     assert delivered_tokens == ["tok-ios-1", "tok-ios-2"]
+
+
+def test_advisor_billing_offer_dispatches_push_after_commit_and_skips_on_rollback(monkeypatch):
+    from contextlib import contextmanager
+
+    from hushh_mcp.services import advisor_review_billing as billing_mod
+
+    events: list[str] = []
+    push_calls: list[tuple[str, dict[str, str]]] = []
+    should_fail_commit = {"flag": False}
+
+    class _FakeConn:
+        def execute(self, *_args, **_kwargs):
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None))
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            events.append("tx_enter")
+            try:
+                yield _FakeConn()
+                if should_fail_commit["flag"]:
+                    raise RuntimeError("simulated commit failure")
+                events.append("tx_commit")
+            except Exception:
+                events.append("tx_rollback")
+                raise
+
+    fake_db = SimpleNamespace(engine=_FakeEngine())
+    fake_provider = SimpleNamespace(
+        Account=SimpleNamespace(
+            retrieve=lambda account, api_key: {
+                "id": account,
+                "details_submitted": True,
+                "payouts_enabled": True,
+                "capabilities": {"transfers": "active"},
+            }
+        )
+    )
+    review_row = {
+        "id": "rev-1",
+        "owner_user_id": "owner-1",
+        "advisor_user_id": "advisor-1",
+        "plan_revision": 1,
+    }
+    monkeypatch.setattr(billing_mod, "test_config", lambda: ("stub-api-key", "stub-webhook-key"))
+    monkeypatch.setattr(billing_mod, "lock_review", lambda *_a, **_kw: review_row)
+    monkeypatch.setattr(billing_mod, "require_accepted", lambda *_a, **_kw: None)
+    monkeypatch.setattr(billing_mod, "payee", lambda *_a, **_kw: "acct_123")
+    monkeypatch.setattr(billing_mod, "one", lambda *_a, **_kw: None)
+    monkeypatch.setattr(billing_mod, "load_payment", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        "hushh_mcp.services.push_notifications.send_advisor_review_push",
+        lambda user_id, **kw: events.append("push_sent") or push_calls.append((user_id, kw)) or 1,
+    )
+
+    body = SimpleNamespace(model_dump=lambda: {"amountCents": 5000, "interval": "one_time"})
+    service = billing_mod.AdvisorBillingService(db=fake_db, provider=fake_provider)
+    assert service.offer("advisor-1", "rev-1", body) == {"offered": True}
+    assert events == ["tx_enter", "tx_commit", "push_sent"]
+    assert push_calls == [("owner-1", {"review_id": "rev-1", "role": "owner"})]
+
+    # Negative control: rollback must not send a push notification.
+    events.clear()
+    push_calls.clear()
+    should_fail_commit["flag"] = True
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        service.offer("advisor-1", "rev-1", body)
+    assert events == ["tx_enter", "tx_rollback"]
+    assert push_calls == []
+
+
+def test_advisor_meeting_propose_time_dispatches_push_after_commit_and_skips_on_rollback(
+    monkeypatch,
+):
+    from contextlib import contextmanager
+    from datetime import timedelta
+
+    from hushh_mcp.services import advisor_review_meetings as meetings_mod
+
+    events: list[str] = []
+    push_calls: list[tuple[str, dict[str, str]]] = []
+    should_fail_commit = {"flag": False}
+
+    class _FakeConn:
+        def execute(self, *_args, **_kwargs):
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None))
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            events.append("tx_enter")
+            try:
+                yield _FakeConn()
+                if should_fail_commit["flag"]:
+                    raise RuntimeError("simulated meeting commit failure")
+                events.append("tx_commit")
+            except Exception:
+                events.append("tx_rollback")
+                raise
+
+    fake_db = SimpleNamespace(engine=_FakeEngine())
+    review_row = {
+        "id": "rev-2",
+        "owner_user_id": "owner-2",
+        "advisor_user_id": "advisor-2",
+    }
+    monkeypatch.setattr(meetings_mod, "lock_review", lambda *_a, **_kw: review_row)
+    monkeypatch.setattr(meetings_mod, "require_accepted", lambda *_a, **_kw: None)
+    monkeypatch.setattr(meetings_mod, "meeting_parts", lambda *_a, **_kw: ({}, []))
+    monkeypatch.setattr(meetings_mod, "write_meeting", lambda *_a, **_kw: None)
+    monkeypatch.setattr(meetings_mod, "public_meeting", lambda value: {"id": value["id"]})
+    monkeypatch.setattr(
+        "hushh_mcp.services.push_notifications.send_advisor_review_push",
+        lambda user_id, **kw: events.append("push_sent") or push_calls.append((user_id, kw)) or 1,
+    )
+
+    start_at = datetime.now(timezone.utc) + timedelta(hours=3)
+    end_at = start_at + timedelta(minutes=30)
+    body = SimpleNamespace(
+        startAt=start_at,
+        endAt=end_at,
+        model_fields_set=set(),
+        model_dump=lambda **_kw: {
+            "startAt": start_at.isoformat(),
+            "endAt": end_at.isoformat(),
+        },
+    )
+    service = meetings_mod.AdvisorMeetingService(db=fake_db, calendar=SimpleNamespace())
+    result = service.propose_time("owner-2", "rev-2", body)
+    assert "id" in result
+    assert events == ["tx_enter", "tx_commit", "push_sent"]
+    assert push_calls == [("advisor-2", {"review_id": "rev-2", "role": "advisor"})]
+
+    # Negative control: rollback must not send a push notification.
+    events.clear()
+    push_calls.clear()
+    should_fail_commit["flag"] = True
+    with pytest.raises(RuntimeError, match="simulated meeting commit failure"):
+        service.propose_time("owner-2", "rev-2", body)
+    assert events == ["tx_enter", "tx_rollback"]
+    assert push_calls == []

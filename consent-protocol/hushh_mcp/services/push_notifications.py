@@ -261,8 +261,8 @@ def send_user_data_push(
                     platform=ledger_platform,
                     dedup_key=(data or {}).get("dedup_key") or notification_tag,
                 )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as ledger_exc:  # noqa: BLE001
+                logger.debug("push.ledger_write_skipped error_type=%s", type(ledger_exc).__name__)
         return sent
     except Exception as exc:  # noqa: BLE001
         logger.warning("push.notify_skipped type=%s error=%s", notification_type, exc)
