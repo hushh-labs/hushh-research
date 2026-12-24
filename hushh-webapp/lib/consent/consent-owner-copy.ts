@@ -259,8 +259,8 @@ export function consentRequestHeadline(input: {
 
 /**
  * The empty message for one Consent list. Every list is read with the same
- * search words, so a list with no match says so and names the words; the
- * "nothing yet" sentence appears only when nothing exists at all.
+ * search words, so a list with no match says so and names the words. History
+ * never says that nothing happened: the owner may have cleared it.
  */
 export function consentListEmptyMessage(params: {
   surface: "requests" | "active" | "history" | "connections";
@@ -285,7 +285,7 @@ export function consentListEmptyMessage(params: {
     case "active":
       return "No one currently has active access.";
     case "history":
-      return "No consent activity has been recorded yet.";
+      return "No history to show.";
     default:
       return "No connections are available yet.";
   }

@@ -431,7 +431,7 @@ def _release_git_fixture(tmp_path: Path, monkeypatch):
     return git, write
 
 
-def test_dark_stage_502_requires_exact_raw_delta_and_reviewed_pin(
+def test_dark_stage_503_requires_exact_raw_delta_and_reviewed_pin(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     decision = _fence_decision_module()
@@ -441,20 +441,20 @@ def test_dark_stage_502_requires_exact_raw_delta_and_reviewed_pin(
     git("add", ".")
     git("commit", "-qm", "serving")
     base = git("rev-parse", "HEAD")
-    monkeypatch.setattr(decision, "DARK_STAGE_502_BASE", base)
-    files = sorted(decision.DARK_STAGE_502_FILES)
-    assert len(files) == 21
+    monkeypatch.setattr(decision, "DARK_STAGE_503_BASE", base)
+    files = sorted(decision.DARK_STAGE_503_FILES)
+    assert len(files) == 23
     for path in files:
         write(path, path.encode())
     git("add", ".")
     git("commit", "-qm", "frozen train")
     target = git("rev-parse", "HEAD")
-    assert decision.dark_stage_502_digest(target, target) is None
-    assert decision.dark_stage_502_digest(base, target[:10]) is None
+    assert decision.dark_stage_503_digest(target, target) is None
+    assert decision.dark_stage_503_digest(base, target[:10]) is None
     pin = hashlib.sha256(
         b"".join(f"{p}\0{hashlib.sha256(p.encode()).hexdigest()}\n".encode() for p in files)
     ).hexdigest()
-    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-502-digest", target])
+    monkeypatch.setattr(sys, "argv", ["decision", "--print-dark-stage-503-digest", target])
     decision.main()
     assert capsys.readouterr().out == pin + "\n"
     v201 = [{"metadata": {"labels": {"account-deletion-contract": "v201"}}}]
@@ -475,12 +475,12 @@ def test_dark_stage_502_requires_exact_raw_delta_and_reviewed_pin(
     monkeypatch.setenv("PHONE_DEPLOY_PHASE", "standard")
     monkeypatch.setenv("HELD_REVIEW", "")
     monkeypatch.setenv("DARK_DISPATCH_INPUTS", json.dumps(inputs))
-    eligible = decision.eligible_for_dark_stage_502
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_502_SHA256", "")
+    eligible = decision.eligible_for_dark_stage_503
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", "")
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_502_SHA256", "0" * 64)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", "0" * 64)
     assert not eligible(v201, base, target)
-    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_502_SHA256", pin)
+    monkeypatch.setattr(decision, "REVIEWED_DARK_STAGE_503_SHA256", pin)
     revisions = tmp_path / "revisions.json"
     revisions.write_text(json.dumps(v201))
     output = tmp_path / "output"
@@ -497,7 +497,7 @@ def test_dark_stage_502_requires_exact_raw_delta_and_reviewed_pin(
     ]
     monkeypatch.setattr(sys, "argv", argv)
     decision.main()
-    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-502"])
+    monkeypatch.setattr(sys, "argv", [*argv, "--dark-stage-503"])
     decision.main()
     assert capsys.readouterr().out.splitlines() == ["fence_required", "unfenced_candidate"]
     assert output.read_text().splitlines() == [
@@ -524,18 +524,18 @@ def test_dark_stage_502_requires_exact_raw_delta_and_reviewed_pin(
     authority = "consent-protocol/db/migration_authority.py"
     git("update-index", "--chmod=+x", authority)
     git("commit", "-qm", "changed mode")
-    assert decision.dark_stage_502_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_503_digest(base, git("rev-parse", "HEAD")) is None
     git("update-index", "--chmod=-x", authority)
     write(decision.MIGRATION_MANIFEST, b"unexpected change")
     git("add", decision.MIGRATION_MANIFEST)
     git("commit", "-qm", "manifest drift")
     drift = git("rev-parse", "HEAD")
-    assert decision.dark_stage_502_digest(base, drift) not in (pin, None)
+    assert decision.dark_stage_503_digest(base, drift) not in (pin, None)
     git("restore", "--source", target, "--staged", "--worktree", decision.MIGRATION_MANIFEST)
     write(decision.READ_ONLY_VERIFIER, (ROOT / decision.READ_ONLY_VERIFIER).read_bytes())
     git("add", decision.READ_ONLY_VERIFIER)
     git("commit", "-qm", "normally exempt verifier")
-    assert decision.dark_stage_502_digest(base, git("rev-parse", "HEAD")) is None
+    assert decision.dark_stage_503_digest(base, git("rev-parse", "HEAD")) is None
 
 
 def test_reviewed_circle_migration_does_not_pause_deletion(tmp_path: Path, monkeypatch) -> None:

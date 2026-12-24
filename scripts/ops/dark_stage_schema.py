@@ -25,7 +25,8 @@ TAIL = [
     "498_calendar_followup_same_subject_mail.sql",
     "500_one_signup_campaign_attributions.sql",
     "501_one_signup_campaign_attributions_erasure_safe.sql",
-    "502_gmail_request_monitor_expand.sql",
+    "502_consent_history_cleared_at.sql",
+    "503_gmail_request_monitor_expand.sql",
 ]
 FUNCTIONS = ("reset_gmail_request_monitor", "invalidate_gmail_request_monitor")
 
@@ -41,11 +42,12 @@ def dark_view(
     if (
         c["contract_name"] != "prod_core_schema"
         or c["migration_version_policy"] != "exact"
-        or c["expected_migration_version"] != 502
-        or c["expected_schema_head"] != 502
+        or c["expected_migration_version"] != 503
+        or c["expected_schema_head"] != 503
         or base[-len(TAIL) :] != TAIL
         or hashlib.sha256("\n".join(base[: -len(TAIL)]).encode()).hexdigest()
         != "0ce8ce22cad5a7e0766340f992a780cabf160ae16426a6629530b996809915a6"
+        or "consent_history_cleared_at" not in c["required_tables"]["actor_profiles"]
         or not {"monitor_mail_generation", "monitor_subject_sha256"}.issubset(
             c["required_tables"]["gmail_personal_information_request_preferences"]
         )
@@ -60,7 +62,7 @@ def dark_view(
             for name in TAIL
         )
     ):
-        raise ValueError("unexpected canonical 502 release contract")
+        raise ValueError("unexpected canonical 503 release contract")
     base.remove(STRICT)
     iam.remove(STRICT)
     overlay.insert(-1, STRICT)
@@ -136,7 +138,7 @@ async def verify_expansion(conn: asyncpg.Connection) -> None:
         ),
     }
     if {tuple(row) for row in rows} != expected:
-        raise ValueError("incompatible 502 Gmail column definitions")
+        raise ValueError("incompatible 503 Gmail column definitions")
     clean = await conn.fetchval("""
         SELECT NOT EXISTS (SELECT FROM pg_constraint
             WHERE conrelid = 'public.gmail_personal_information_request_preferences'::regclass
@@ -154,7 +156,7 @@ async def verify_expansion(conn: asyncpg.Connection) -> None:
 async def verify_preparation(
     conn: asyncpg.Connection, db: Path, target_sha: str
 ) -> None:
-    """Require the separate preparer's six applied entries, including the 501 erasure repair."""
+    """Require the separate preparer's seven applied entries, including 501 erasure repair and 502 history clear."""
     if not re.fullmatch(r"[0-9a-f]{40}", target_sha):
         raise ValueError("missing preparation source")
     expected = {
@@ -173,9 +175,9 @@ async def verify_preparation(
         """
         SELECT migration_id, filename, checksum_sha256, status, applied_at IS NOT NULL, deploy_sha
         FROM public.schema_migrations
-        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-2])_'
+        WHERE migration_id = ANY($1::text[]) OR filename ~ '^(491|49[5-9]|50[0-3])_'
     """,
-        ["491", *(str(n) for n in range(495, 503))],
+        ["491", *(str(n) for n in range(495, 504))],
     )
     if {tuple(row) for row in rows} != expected:
         raise ValueError("missing or incompatible dark preparation ledger")

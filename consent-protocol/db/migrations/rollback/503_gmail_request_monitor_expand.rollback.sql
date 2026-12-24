@@ -2,6 +2,6 @@
 -- SPDX-FileCopyrightText: 2026 Hussh
 DO $retain$
 BEGIN
-  RAISE EXCEPTION '502 shares columns with 497. Retain columns on application rollback.';
+  RAISE EXCEPTION '503 shares columns with 497. Retain columns on application rollback.';
 END;
 $retain$;
