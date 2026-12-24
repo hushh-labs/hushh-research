@@ -125,6 +125,61 @@ def _duration_phrase(duration_hours: float | None, duration_mode: str | None) ->
     return f"for {label}" if label else ""
 
 
+def _outlasting_share_fact(
+    owner_grants: list[dict[str, Any]],
+    *,
+    grant: dict[str, Any],
+    who: str,
+    now: datetime | None = None,
+) -> str:
+    """Name a live share to the same person that outlasts the one just created.
+
+    Count is per person, time is per exposure. An SOS share lives in its own
+    lane, so approving a 1-hour request leaves an 8-hour SOS share to that person
+    running; quoting only the new share would under-claim how long the owner is
+    visible. Returns ``""`` when nothing else keeps them visible for longer.
+    """
+    recipient_id = str(grant.get("recipientUserId") or "")
+    approved_end = _parse_iso(grant.get("expiresAt"))
+    if not recipient_id or approved_end is None:
+        return ""
+    now = now or datetime.now(timezone.utc)
+    longest: dict[str, Any] | None = None
+    longest_end: datetime | None = None
+    for row in owner_grants:
+        if not isinstance(row, dict) or str(row.get("status") or "") != "active":
+            continue
+        if str(row.get("id") or "") == str(grant.get("id") or ""):
+            continue
+        if str(row.get("recipientUserId") or "") != recipient_id:
+            continue
+        # A one-time pin is a place, not live visibility.
+        if row.get("shareKind") == "pin" or str(row.get("shareMode") or "") == "static_pin":
+            continue
+        starts_at = _parse_iso(row.get("startsAt"))
+        if starts_at is not None and starts_at > now:
+            continue
+        if row.get("durationMode") == UNTIL_STOPPED_LOCATION_SHARE_DURATION_MODE:
+            longest, longest_end = row, None
+            break
+        ends_at = _parse_iso(row.get("expiresAt"))
+        if ends_at is None or ends_at <= approved_end:
+            continue
+        if longest_end is None or ends_at > longest_end:
+            longest, longest_end = row, ends_at
+    if longest is None:
+        return ""
+    if longest_end is None:
+        tail = "until you stop it"
+    else:
+        remaining = _remaining_label(longest.get("expiresAt"), now=now)
+        if not remaining:
+            return ""
+        tail = f"for {remaining}"
+    source = "Your SOS share" if longest.get("shareKind") == "sos" else "Another live share"
+    return f"{source} still lets {who} see you {tail}."
+
+
 def _name_for(ctx: ToolContext, user_id: Any, *, service_name: Any = None) -> str | None:
     """A display name from the service result, else from the confirmed entities."""
     label = str(service_name or "").strip()
@@ -514,6 +569,16 @@ async def respond_request(ctx: ToolContext, args: RespondRequestInput) -> ToolRe
             if phrase
             else f"Approved. Share created for {who}; sending your position now."
         ]
+        if grant.get("durationMode") != UNTIL_STOPPED_LOCATION_SHARE_DURATION_MODE:
+            try:
+                owner_grants = await _run(
+                    service.list_active_owner_grants, owner_user_id=ctx.user_id
+                )
+            except Exception:  # noqa: BLE001 - the approval already committed; report it as done
+                owner_grants = None
+            outlasting = _outlasting_share_fact(list(owner_grants or []), grant=grant, who=who)
+            if outlasting:
+                facts.append(outlasting)
         return RespondRequestResult(
             status="approved",
             needs="client_step",
