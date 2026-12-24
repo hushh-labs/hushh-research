@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
-import re
 import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Final, Literal
@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from hushh_mcp.one_adk.approval_policy import always_allowed, location_runs_when_asked
 from hushh_mcp.operons.location.policy import MAX_LOCATION_SHARE_HOURS, MIN_LOCATION_SHARE_HOURS
+
+logger = logging.getLogger(__name__)
 
 TOOL_NAME = "propose_location_action"
 PROPOSAL_TYPE: Final = "location.chat_action"
@@ -890,70 +892,6 @@ def carried_audience_step_duration(
     return None, None
 
 
-_CHECK_IN_CLAUSE_SPLIT_RE = re.compile(
-    r"(?:,\s*(?:and\s+)?|\s+and\s+(?=(?:please\s+)?(?:share|ask|request|check\s*(?:me\s+)?in|check\s*(?:me\s+)?out|stop|send|show|tell|inform|create|make|set)\b)|[.;!\n]+)"
-)
-_CHECK_IN_MENTION_RE = re.compile(r"\b(?:check(?:ing)?(?:\s+me)?\s+in|check-?in)\b")
-_PRIVATE_CHECKIN_QUALIFIER_RE = re.compile(
-    r"(?<!\bnot\s)\b(?:private(?:ly)?|only\s+(?:with|to)|just\s+(?:with|to)|secret(?:ly)?)\b"
-)
-_CHECKIN_CIRCLE_AUDIENCE_RE = re.compile(
-    r"\b(?:with|to|for)\s+(?:my\s+|the\s+)?(?:[a-z0-9][a-z0-9' -]{0,40}\s+)?circle\b"
-)
-_CHECKIN_WITH_PERSON_RE = re.compile(
-    r"\bwith\s+"
-    r"(?!(?:my|the|a|an)\s+(?:current\s+)?(?:location|note|message|comment|status|caption|label|duration|time|nearby|public|place|venue|gps)\b)"
-    r"(?:(?:my|the|a|an)\s+)?"
-    r"(?!(?:current\s+)?location\b|note\b|message\b|comment\b|status\b|caption\b|label\b"
-    r"|gps\b|precision\b|duration\b|time\b|place\b|venue\b|my\b|the\b|a\b|an\b"
-    r"|\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|m|h)\b"
-    r"|nearby\b|public\b|everyone\b|strangers\b|people\s+nearby\b|anyone\s+nearby\b)"
-    r"[a-z][a-z'._-]{1,40}\b"
-)
-
-
-def _extract_turn_user_text(tool_context: Any) -> str:
-    if tool_context is None:
-        return ""
-    content = getattr(tool_context, "user_content", None)
-    if content is None:
-        invocation = getattr(tool_context, "_invocation_context", None)
-        content = getattr(invocation, "user_content", None)
-    parts = getattr(content, "parts", None) or []
-    texts: list[str] = []
-    for part in parts:
-        text = getattr(part, "text", None)
-        if isinstance(text, str) and text.strip():
-            texts.append(text.strip())
-    return " ".join(texts)
-
-
-def _user_prompt_requests_private_checkin_only(tool_context: Any) -> bool:
-    """Return True when the current user turn asks for a private or person/Circle check-in.
-
-    Compound prompts that explicitly pair a separate share with a separate nearby
-    check-in (for example "Share my location with Neelesh for 30 minutes and check
-    me in nearby") stay allowed because the check-in clause itself is untargeted.
-    """
-    raw = _extract_turn_user_text(tool_context)
-    if not raw:
-        return False
-    normalized = " ".join(raw.lower().split())
-    clauses = [
-        clause.strip() for clause in _CHECK_IN_CLAUSE_SPLIT_RE.split(normalized) if clause.strip()
-    ]
-    for clause in clauses:
-        if not _CHECK_IN_MENTION_RE.search(clause):
-            continue
-        if (
-            _PRIVATE_CHECKIN_QUALIFIER_RE.search(clause)
-            or _CHECKIN_CIRCLE_AUDIENCE_RE.search(clause)
-            or _CHECKIN_WITH_PERSON_RE.search(clause)
-        ):
-            return True
-    return False
-
-
 def propose_location_action(
     action: OfferedLocationChatAction,
     people: list[str] | None = None,
@@ -1027,32 +965,39 @@ def propose_location_action(
         tool_context is not None
         and tool_context.state.get(STATE_LOCATION_CHAT_CONVERSATION) is True
     )
-    private_checkin_request = _user_prompt_requests_private_checkin_only(tool_context)
     invocation_id = getattr(tool_context, "invocation_id", None) or getattr(
         getattr(tool_context, "_invocation_context", None), "invocation_id", None
     )
-    if action in {"check_in", "nearby_check_in"}:
-        prior_private_rejection = bool(
+    prior_private_rejection = bool(
+        invocation_id
+        and tool_context is not None
+        and getattr(tool_context, "state", None) is not None
+        and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
+    )
+    if action in {"check_in", "nearby_check_in"} and (people or circles or prior_private_rejection):
+        if (
             invocation_id
             and tool_context is not None
             and getattr(tool_context, "state", None) is not None
-            and tool_context.state.get(STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION) == invocation_id
+        ):
+            tool_context.state[STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION] = invocation_id
+        logger.warning(
+            "location_chat.private_checkin_rejected action=%s reason=%s people_count=%d circles_count=%d",
+            action,
+            "same_turn_retry"
+            if prior_private_rejection and not (people or circles)
+            else "targeted_audience",
+            len(people or ()),
+            len(circles or ()),
         )
-        if people or circles or private_checkin_request or prior_private_rejection:
-            if (
-                invocation_id
-                and tool_context is not None
-                and getattr(tool_context, "state", None) is not None
-            ):
-                tool_context.state[STATE_PRIVATE_CHECKIN_REJECTED_INVOCATION] = invocation_id
-            return {
-                "status": "invalid_proposal",
-                "message": (
-                    "Private check-in is not available. Do NOT call nearby_check_in for a "
-                    "private or person/Circle check-in request. Explain that check-ins are "
-                    "nearby-only and use share_live only if offering private location sharing."
-                ),
-            }
+        return {
+            "status": "invalid_proposal",
+            "message": (
+                "Private check-in is not available. Do NOT call nearby_check_in for a "
+                "private or person/Circle check-in request. Explain that check-ins are "
+                "nearby-only and use share_live only if offering private location sharing."
+            ),
+        }
     if conversational and action in _REVIEWED_TERMS:
         # Owner/conversation-scoped ADK session state survives short follow-ups.
         family = "share" if action in _SHARE_TERMS else action
@@ -1275,7 +1220,15 @@ def propose_location_action(
         # authoritative copy & interactive controls in LocationChatActionPanel;
         # skipping the redundant post-tool LLM summarization turn cuts 3-7s off
         # every Location turn whenever propose_location_action is the sole tool.
-        if (complete_turn or action != "share_pin") and not private_checkin_request:
+        keep_prose_for_private_checkin_fallback = (
+            prior_private_rejection and not complete_turn
+        ) or (
+            action == "share_live"
+            and share_mode == "static_pin"
+            and bool(check_in_message)
+            and not complete_turn
+        )
+        if (complete_turn or action != "share_pin") and not keep_prose_for_private_checkin_fallback:
             from hushh_mcp.one_adk.search_answer import _sole_search
 
             invocation = getattr(tool_context, "_invocation_context", None)
