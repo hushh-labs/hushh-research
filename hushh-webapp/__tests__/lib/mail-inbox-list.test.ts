@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { MailInboxList } from "@/lib/mail/mail-inbox-list";
 import type { MailInboxPage, MailInboxRow } from "@/lib/mail/mail-inbox-model";
-import { MailInboxService } from "@/lib/services/mail-inbox-service";
+import { MailInboxService, MailPageExpiredError } from "@/lib/services/mail-inbox-service";
 
 const work = { account: "work", connection: "grant-work", address: "work@example.test" };
 const home = { account: "home", connection: "grant-home", address: "home@example.test" };
@@ -81,4 +81,66 @@ it("finds nothing new when nothing changed", async () => {
   await list.check();
   clearInterval(timer);
   expect(list.snapshot().waiting).toBe(0);
+});
+
+it("goes on from what was read in another mix, and starts only the mailbox that joined", async () => {
+  const { page, release } = serve();
+  const timer = setInterval(release, 1);
+  const one = new MailInboxList([work], { folder: "inbox" });
+  await one.load();
+  page.mockClear();
+  const both = new MailInboxList([work, home], { folder: "inbox" }, undefined, one.read());
+  // On screen before anything is read.
+  expect(names(both)).toEqual(names(one));
+  await both.load();
+  // Reading ahead may go on from where it was, never from the start.
+  expect(page.mock.calls.filter(([box, { cursor }]) => box === work && !cursor)).toEqual([]);
+  const merged = [...boxes.work!, ...boxes.home!].sort((a, b) => b.received_at!.localeCompare(a.received_at!)).map((row) => row.subject);
+  expect(names(both)).toEqual(merged.slice(0, 50));
+  await both.next();
+  expect(names(both, 1)).toEqual(merged.slice(50, 100));
+  // Back to one of them, with whole pages and no repeats.
+  const alone = new MailInboxList([home], { folder: "inbox" }, undefined, both.read());
+  await alone.load();
+  await alone.next();
+  clearInterval(timer);
+  expect([...names(alone), ...names(alone, 1)]).toEqual(boxes.home!.map((row) => row.subject));
+});
+
+it("does not ask an empty mailbox again when another joins", async () => {
+  const { page } = serve();
+  page.mockImplementation(async (box) => ({ items: box === work ? [] : boxes.home!.slice(0, 3), next_cursor: null, total: 3 }));
+  const one = new MailInboxList([work], { folder: "inbox" });
+  await one.load();
+  page.mockClear();
+  const both = new MailInboxList([work, home], { folder: "inbox" }, undefined, one.read());
+  await both.load();
+  expect(page.mock.calls.map(([box]) => box)).toEqual([home]);
+  expect(names(both)).toHaveLength(3);
+});
+
+it("reads it all again when the place it went on from has lapsed", async () => {
+  const { page } = serve();
+  page.mockImplementation(async (box, { cursor }) => {
+    if (cursor) throw new MailPageExpiredError("old");
+    return { items: boxes[box.account]!.slice(0, 5), next_cursor: box === work ? "5" : null, total: 5 };
+  });
+  const one = new MailInboxList([work], { folder: "inbox" });
+  await one.load();
+  const both = new MailInboxList([work, home], { folder: "inbox" }, undefined, one.read());
+  await both.load();
+  expect(page.mock.calls.filter(([box, { cursor }]) => box === work && !cursor)).toHaveLength(2);
+});
+
+it("never passes old rows off as newly read after a check, so an archived one stays away", async () => {
+  const { release } = serve();
+  const timer = setInterval(release, 1);
+  const list = new MailInboxList([work], { folder: "inbox" });
+  await list.load();
+  const { at } = list.read()[0]!;
+  vi.spyOn(Date, "now").mockReturnValue(at + 200_000);
+  await list.check();
+  clearInterval(timer);
+  expect(list.snapshot().checkedAt).toBe(at + 200_000);
+  expect(list.read()[0]!.at).toBe(at);
 });

@@ -15,8 +15,9 @@
  * there is room. Where the browser cannot blur, the veil is solid enough to read.
  */
 .accountMenu[data-slot="dropdown-menu-content"] {
-  width: min(340px, calc(100vw - 32px));
-  padding: 8px;
+  /* Narrow enough that a phone keeps room beside it to tap the menu away. */
+  width: min(288px, calc(100vw - 32px));
+  padding: 6px;
   border: 0.5px solid rgb(255 255 255 / 0.7);
   border-radius: var(--mail-radius);
   color: var(--foreground);
@@ -101,14 +102,16 @@
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.5);
 }
 :global(.dark) .accountMenu .count { background: rgb(255 255 255 / 0.16); }
-.menuRule { margin: 6px 8px; background: rgb(60 60 67 / 0.16); }
+.menuRule { margin: 4px 8px; background: rgb(60 60 67 / 0.16); }
 :global(.dark) .menuRule { background: rgb(255 255 255 / 0.14); }
-.accountRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.accountRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .accountEmail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.mailboxRow { min-height: 52px; }
 .mailboxName { display: grid; flex: 1; min-width: 0; }
-.mailboxName > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mailboxName > span { font-weight: 500; line-height: 20px; }
+.address { display: flex; min-width: 0; font-weight: 500; line-height: 18px; }
+.address > span { overflow: hidden; min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name gives way first, down to its start. A short one is never cut. */
+.address > span:first-child:not(:last-child) { flex-shrink: 0; }
+.address > span[data-long]:first-child { min-width: 4.5em; flex-shrink: 1000000; }
 .mailboxName small { color: var(--app-secondary-label); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .accountMeta { display: inline-flex; flex: none; align-items: center; gap: 10px; }
 /* A mailbox that needs Google sign-in again: a quiet amber dot, never a word. */

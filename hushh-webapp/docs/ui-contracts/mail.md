@@ -42,7 +42,8 @@ The page starts 12px below the tabs, so the banner is never cut off; `mail-inbox
   Under the lists it has a switch for each mailbox, with several, and **Compact view**.
 - With several mailboxes, Overview and Follow-ups name the one on screen in a small line under
   their heading (**All mailboxes**, **2 mailboxes** or an address). It opens the same switches. Any mix can be
-  on and one always is. Mail follows when the menu closes. The Inbox's menu button is blue while one is off.
+  on and one always is. Mail follows each switch at once and the menu stays open. What was already read
+  is not asked for again. A long address is shortened before the @. The Inbox's menu button is blue while one is off.
 - A tab never has a second row of tabs under it. The list menu offers **Snoozed**
   with its count while something is. Sent has
   **Any time**, **Has attachment** and **To**. Drafts has the first two. Results have
@@ -515,7 +516,7 @@ With two or more readable mailboxes, Mail opens as **All mailboxes** unless the 
 
 | Rendered control/content | Effect and every branch |
 | --- | --- |
-| Mailbox menu | A switch for each mailbox, with what needs the owner, or in the Inbox what is unread. Any mix can be on; the last one on cannot be switched off. Mail shows the mix once the menu closes. The choice is remembered per owner on the device. With every one on, a mailbox connected later is shown too. |
+| Mailbox menu | A switch for each mailbox, with what needs the owner, or in the Inbox what is unread. Any mix can be on; the last one on cannot be switched off. Mail shows the mix at once, and the menu stays open. A mailbox already read costs no Gmail read; while a new one is read, what is on screen stays. The choice is remembered per owner on the device. With every one on, a mailbox connected later is shown too. |
 | Needs your attention, Reminders, Recent updates | Every readable mailbox's items in one list, in the order one mailbox uses (how much it matters, what is due, the owner's star, newest). The attention card face gives the sender its own line. Open the card to see its full source address under **Mailbox**. The card's controls also announce that address to assistive technology. Updates and reminders keep a visible mailbox line. The same email in two mailboxes is two items. |
 | Mailbox status | Only a mailbox that **Could not check** is named, with **Try again**. It never hides or delays the others. Choosing it opens that mailbox alone. |
 | First scan | Each newly connected mailbox starts at seven days. A mailbox with a saved range keeps it, including through reauthorization. |

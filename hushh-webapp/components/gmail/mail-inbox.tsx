@@ -9,7 +9,7 @@ import { filterNames, filtersInAddress, isFiltered, mailListFilters, putFiltersI
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { MailInboxChanges, type ChangeOutcome } from "@/lib/mail/mail-inbox-changes";
 import { changeCopy, changeFailureCopy, rangeCopy, sectionCopy } from "@/lib/mail/mail-inbox-copy";
-import { MailInboxList, type InboxItem } from "@/lib/mail/mail-inbox-list";
+import { MailInboxList, type InboxItem, type KnownMail } from "@/lib/mail/mail-inbox-list";
 import { inInbox, mailList, mailSection, placeLabel, type MailSection, type MailPlace } from "@/lib/mail/mail-inbox-sections";
 import type { ReceiptAnswerStore } from "@/lib/mail/mail-receipt-answers";
 import { inboxSource, savedSnoozes, snoozeKey, type Snoozed } from "@/lib/mail/mail-snooze-model";
@@ -46,6 +46,8 @@ const FRESH_MS = 2 * 60_000;
 export type MailInboxProps = {
   /** Every mailbox listed here. More than one is All Mail: merged by date, each row naming its own. */
   boxes: readonly FollowupMailbox[];
+  /** Every mailbox One can read, switched on or not. */
+  connected?: readonly FollowupMailbox[];
   /** Where the owner is in Mail. Overview and Follow-ups are drawn beside this. */
   section?: MailPlace;
   onSection?: (place: MailPlace, leave?: LeaveMailPlace) => void;
@@ -73,39 +75,51 @@ const KINDS: Partial<Record<MailPlace, MailRowKind>> = { sent: "sent", drafts: "
 /** A changed grant or a locked vault drops every email held here, and every change laid over them. */
 export function MailInbox(props: MailInboxProps) {
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
-  // Another mailbox is another list, but the same search and the unread counts already known.
-  const [kept] = useState(() => new Map<number, Kept>());
-  return <ScopedInbox kept={kept} epoch={epoch} key={JSON.stringify([epoch, props.boxes.map((box) => [box.account, box.connection, box.address])])} {...props} />;
+  return <ScopedInbox key={JSON.stringify([epoch, grantsOf(props.connected ?? props.boxes)])} {...props} />;
 }
 
-type Kept = { search: MailSearch | null; unread: MailboxUnread };
+const grantsOf = (boxes: readonly FollowupMailbox[]) => JSON.stringify(boxes.map((box) => [box.account, box.connection, box.address]));
+type ReadMail = (items: readonly InboxItem[], startedAt: number) => void;
 
-function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps & { kept: Map<number, Kept>; epoch: number }) {
-  // The key above starts this over whenever a mailbox changes.
-  const [boxes] = useState(given);
+/** Each section's own list, and its filtered one, so going back to it shows it as it was. */
+function listsOf(boxes: readonly FollowupMailbox[], read: ReadMail, known = new Map<string, KnownMail>()) {
+  const lists = new Map<string, MailInboxList>();
+  const keyOf = (name: MailSection, filters: MailFilters) => (isFiltered(filters) ? `${name} ${JSON.stringify(filters)}` : name);
+  return Object.assign((name: MailSection, filters: MailFilters = {}) => {
+    const key = keyOf(name, filters);
+    let list = lists.get(key);
+    if (!list) lists.set(key, list = new MailInboxList(boxes, { ...mailSection(name)!.list!, filters }, read, known.get(key)));
+    return list;
+  }, {
+    stop: () => lists.forEach((list) => list.stop()),
+    /** What was read, for the same lists over another mix of mailboxes. */
+    known: () => new Map([...known, ...[...lists].map(([key, list]) => [key, list.read()] as const)]),
+    /** What was read of this section is out of date, so it is read when it is next opened. */
+    forget: (name: MailSection) => {
+      for (const key of [...known.keys(), ...lists.keys()]) {
+        if (key !== name && !key.startsWith(`${name} `)) continue;
+        lists.get(key)?.stop();
+        lists.delete(key);
+        known.delete(key);
+      }
+    },
+    /** Another filter was chosen. The whole section stays; the narrowed list it replaces does not. */
+    drop: (name: MailSection, filters: MailFilters) => {
+      const key = keyOf(name, filters);
+      if (key === name) return;
+      lists.get(key)?.stop();
+      lists.delete(key);
+    },
+  });
+}
+
+function ScopedInbox({ boxes: given, section = "inbox", onSection, onCompose, onDraft, draftsChanged = 0, onReply, onAllowChanges, tasks = NO_TASKS, onSnooze, answers }: MailInboxProps) {
   const [changes] = useState(() => new MailInboxChanges());
   const [people] = useState(() => new MailPeople());
   const [read] = useState(() => (items: readonly InboxItem[], startedAt: number) => { changes.settle(items, startedAt); people.add(items); });
-  // Each section keeps its own list, and its filtered one, so going back to it shows it as it was.
-  const [listOf] = useState(() => {
-    const lists = new Map<string, MailInboxList>();
-    const keyOf = (name: MailSection, filters: MailFilters) => (isFiltered(filters) ? `${name} ${JSON.stringify(filters)}` : name);
-    return Object.assign((name: MailSection, filters: MailFilters = {}) => {
-      const key = keyOf(name, filters);
-      let list = lists.get(key);
-      if (!list) lists.set(key, list = new MailInboxList(boxes, { ...mailSection(name)!.list!, filters }, read));
-      return list;
-    }, {
-      stop: () => lists.forEach((list) => list.stop()),
-      /** Another filter was chosen. The whole section stays; the narrowed list it replaces does not. */
-      drop: (name: MailSection, filters: MailFilters) => {
-        const key = keyOf(name, filters);
-        if (key === name) return;
-        lists.get(key)?.stop();
-        lists.delete(key);
-      },
-    });
-  });
+  // Switching a mailbox on or off is another mix of the same mail, so nothing already read is asked for again.
+  const [mix, setMix] = useState(() => ({ boxes: given, listOf: listsOf(given, read), found: null as { search: MailSearch; known: KnownMail } | null }));
+  const { boxes, listOf } = mix;
   const listed = mailList(section) ?? "inbox";
   /** Overview or Follow-ups is on screen, and none of the lists. */
   const elsewhere = !mailList(section);
@@ -115,8 +129,8 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
   const filters = (filterable && narrowed[filterable]) || NO_FILTERS;
   const inbox = listOf("inbox");
   // A search is another list over the same mail. The section stays as it was underneath it.
-  const [search, setSearch] = useState<MailSearch | null>(() => kept.get(epoch)?.search ?? null);
-  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read), [boxes, people, read, search]);
+  const [search, setSearch] = useState<MailSearch | null>(null);
+  const results = useMemo(() => search && new MailInboxList(boxes, { folder: "all", query: mailSearchQuery(search, people.match(search.text)), filters: search.filters }, read, mix.found?.search === search ? mix.found.known : []), [boxes, people, read, search, mix.found]);
   const [searching, setSearching] = useState(false);
   const own = useMemo(() => listOf(listed, filters), [listOf, listed, filters]);
   const list = results ?? own;
@@ -149,7 +163,8 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
     if (drafted.current === draftsChanged) return;
     drafted.current = draftsChanged;
     // The whole list, and the narrowed one when that is what is on screen.
-    for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
+    if (section !== "drafts" && !started.current.has(listOf("drafts"))) listOf.forget("drafts");
+    else for (const written of new Set([listOf("drafts"), ...(section === "drafts" ? [own] : [])])) {
       if (started.current.has(written)) void written.reload();
     }
     void results?.reload();
@@ -223,10 +238,17 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
     (account && item.box.account !== account ? sum : sum + Number(Boolean(changes.view(item)?.unread)) - Number(item.unread)), counted)));
   const unread = unreadNow(inboxState.unreadTotal);
   // Only the mailboxes listed are counted here. The others keep the number they had when they were.
-  const [known] = useState<MailboxUnread>(() => kept.get(epoch)?.unread ?? {});
+  const [known, setKnown] = useState<MailboxUnread>({});
   const unreadIn: Record<string, number | null | undefined> = { ...known };
   for (const { account } of boxes) unreadIn[account] = unreadNow(inboxState.unreadIn[account], account) ?? known[account];
-  useEffect(() => { kept.clear(); kept.set(epoch, { search, unread: unreadIn }); });
+  if (grantsOf(given) !== grantsOf(boxes)) {
+    setMix({ boxes: given, listOf: listsOf(given, read, listOf.known()), found: search && results && { search, known: results.read() } });
+    setKnown(unreadIn);
+    setOpened(null);
+    setChosen(null);
+    setSnoozing(null);
+    setBlocked(null);
+  }
   // A group change reaches the whole conversation, so a draft among the results would take its emails along.
   const pickable = rows.filter((item) => !item.draft);
   const picked = chosen ? pickable.filter((item) => chosen.has(item.source)) : [];
@@ -378,9 +400,6 @@ function ScopedInbox({ kept, epoch, boxes: given, section = "inbox", onSection, 
   };
   // The place already open is a way out of a choice or a search. For another one, the place to come back to is the list's, not the email's or the results' on screen now.
   const goTo = (next: MailPlace) => {
-    // Leaving a search in the same press as switching mailboxes must not bring it back.
-    const held = kept.get(epoch);
-    if (held) kept.set(epoch, { ...held, search: null });
     if (next !== section) return onSection?.(next, { place: search ? 0 : opened ? place.current.top : undefined });
     if (!search && !opened && !chosen) return;
     if (search && own.snapshot().status === "failed") void own.load();

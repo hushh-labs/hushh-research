@@ -398,14 +398,19 @@ for (const [width, theme] of [[320, "light"], [390, "dark"], [768, "light"], [12
     await mailMenu(page).click();
     const work = page.getByRole("menuitemcheckbox", { name: /neha@northwind\.example/ });
     await work.click();
-    // It stays open and at once shows what is on. The last one on cannot be switched off.
+    // The list behind changes at once and the menu stays open. The last one on cannot be switched off.
     await expect(work).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByRole("list", { name: "Conversations", includeHidden: true }).getByRole("listitem", { includeHidden: true })).toHaveCount(40);
+    // A phone keeps room beside the menu to tap it away.
+    const menu = (await page.getByRole("menu").boundingBox())!;
+    expect(menu.width).toBeLessThanOrEqual(288);
+    expect(menu.height).toBeLessThanOrEqual(400);
     const home = page.getByRole("menuitemcheckbox", { name: /neha\.home@example\.com/ });
     await home.click({ force: true });
     await expect(home).toHaveAttribute("aria-checked", "true");
     await page.screenshot({ path: testInfo.outputPath(`mailboxes-${width}-${theme}.png`) });
-    await page.keyboard.press("Escape");
-    await expect(list(page).getByRole("listitem")).toHaveCount(40);
+    await page.mouse.click(width - 8, menu.y + menu.height / 2);
+    await expect(page.getByRole("menu")).toHaveCount(0);
     const button = page.getByRole("button", { name: "Main, neha.home@example.com. Choose a list" });
     const at = (await button.boundingBox())!;
     expect([at.x, at.y, at.height]).toEqual([place!.x, place!.y, 44]);

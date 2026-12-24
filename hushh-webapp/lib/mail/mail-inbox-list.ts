@@ -35,12 +35,15 @@ export type InboxListState = {
   waiting: number;
 };
 
-type Stream = { box: FollowupMailbox; rows: InboxItem[]; cursor: string | null; started: boolean; total: number | null; unread: number | null; failed: boolean };
-type Reading = { streams: Stream[]; pages: InboxItem[][]; seen: Set<string>; startedAt: number };
+type Stream = { box: FollowupMailbox; rows: InboxItem[]; cursor: string | null; started: boolean; total: number | null; unread: number | null; failed: boolean; at: number };
+/** What a list has read of each mailbox, for the same list over another mix of them. */
+export type KnownMail = readonly Readonly<Stream>[];
+type Reading = { streams: Stream[]; pages: InboxItem[][]; seen: Set<string>; startedAt: number; /** Rows wait in a mailbox until a page takes them. */ merged: boolean };
 
 /** What fills a screen. The agent reads this many conversations at once, so they arrive together. */
 const FIRST_ROWS = 12;
 
+const sameBox = (a: FollowupMailbox, b: FollowupMailbox) => a.account === b.account && a.connection === b.connection;
 const newestFirst = (a: InboxItem, b: InboxItem) => (Date.parse(b.received_at ?? "") || 0) - (Date.parse(a.received_at ?? "") || 0);
 
 /**
@@ -52,6 +55,8 @@ export class MailInboxList {
   private reading: Reading;
   private newer: Reading | null = null;
   private ahead: Promise<boolean> | null = null;
+  /** The first read has mail to go on from. */
+  private seeded: boolean;
   private checking = false;
   private controller = new AbortController();
   private listeners = new Set<() => void>();
@@ -64,9 +69,23 @@ export class MailInboxList {
     private readonly input: { folder: MailFolder; query?: string; filters?: MailFilters },
     /** Told about the conversations each time some are put in the list, and when their read began. */
     private readonly onRead?: (items: readonly InboxItem[], startedAt: number) => void,
+    /** Mailboxes already read. They are shown at once, and only the others are asked for. */
+    private known: KnownMail = [],
   ) {
-    this.reading = this.fresh();
+    this.reading = this.fresh(known);
+    this.seeded = this.reading.streams.some((stream) => stream.started);
+    const rows = this.reading.streams.flatMap((stream) => stream.rows);
+    if (rows.length) this.state = { ...this.state, status: "ready", pages: [rows.sort(newestFirst).slice(0, MAIL_PAGE_SIZE)], checkedAt: this.reading.startedAt, filling: true };
   }
+
+  /** Everything read so far by mailbox, with the ones this list was given but does not show. */
+  readonly read = (): KnownMail => {
+    const { pages, streams } = this.reading;
+    const shown = pages.flat();
+    const mine = streams.filter((stream) => stream.started)
+      .map((stream) => ({ ...stream, failed: false, rows: [...shown.filter((item) => sameBox(item.box, stream.box)), ...stream.rows] }));
+    return [...mine, ...this.known.filter((stream) => !mine.some((other) => sameBox(other.box, stream.box)))];
+  };
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -75,15 +94,19 @@ export class MailInboxList {
   readonly snapshot = () => this.state;
 
   /** Reads the first page again and shows it from the top. */
-  readonly load = async () => {
+  readonly load = async (): Promise<void> => {
     this.stop();
     const { signal } = this.controller;
-    this.reading = this.fresh();
-    this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
+    // The first read goes on from what is known. A later one is the owner asking for all of it again.
+    const seeded = this.seeded && !this.reading.pages.length;
+    this.seeded = seeded;
+    if (!seeded) this.reading = this.fresh();
+    if (!seeded) this.set({ status: "loading", pages: [], page: 0, hasNext: false, total: null, unreadTotal: null, unreadIn: {}, checkedAt: null, filling: false, turning: false, turnFailed: false, unread: [], waiting: 0 });
     const { reading } = this;
     const current = () => !signal.aborted && reading === this.reading;
     try {
-      await this.pull(reading, signal, () => {
+      // What is on screen stays whole until the mailboxes that joined are among it.
+      await this.pull(reading, signal, seeded ? undefined : () => {
         if (current()) this.publish({ status: "ready", checkedAt: reading.startedAt, filling: this.more() });
       });
       if (!current()) return;
@@ -91,6 +114,10 @@ export class MailInboxList {
       this.readAhead();
     } catch (error) {
       if (!current()) return;
+      if (seeded) {
+        this.seeded = false;
+        return this.load();
+      }
       // What is shown stays, and Next goes on from where it ends.
       if (reading.pages.length) return this.publish({ filling: false });
       this.set({ status: error instanceof MailInboxNotAvailableError ? "outdated" : navigator.onLine === false ? "offline" : "failed" });
@@ -188,10 +215,15 @@ export class MailInboxList {
     this.readAhead();
   }
 
-  private fresh(): Reading {
+  private fresh(known: KnownMail = []): Reading {
+    const at = Date.now();
+    const streams = this.boxes.map((box): Stream => {
+      const before = known.find((stream) => sameBox(stream.box, box));
+      return before ? { ...before, rows: [...before.rows] } : { box, rows: [], cursor: null, started: false, total: null, unread: null, failed: false, at };
+    });
     return {
-      streams: this.boxes.map((box) => ({ box, rows: [], cursor: null, started: false, total: null, unread: null, failed: false })),
-      pages: [], seen: new Set(), startedAt: Date.now(),
+      streams, pages: [], seen: new Set(streams.flatMap((stream) => stream.rows.map((item) => item.source))),
+      startedAt: Math.min(at, ...streams.map((stream) => stream.at)), merged: streams.length > 1 || streams.some((stream) => stream.started),
     };
   }
 
@@ -252,7 +284,7 @@ export class MailInboxList {
 
   /** Puts up to `size` conversations on a new page, or under those of the last one. */
   private async take(reading: Reading, size: number, signal: AbortSignal, under = false): Promise<boolean> {
-    const merged = reading.streams.length > 1;
+    const { merged } = reading;
     // A merged page is right only when every mailbox has enough waiting to fill it, or has no more.
     const enough = merged ? size : 1;
     const behind = reading.streams.filter((stream) => !stream.failed && stream.rows.length < enough && (!stream.started || stream.cursor !== null));
