@@ -192,12 +192,12 @@ def _ios_spec() -> _Filter:
 def _ci_run_ui_test_names() -> list[str]:
     for step in _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check"):
         run = str(step.get("run") or "")
-        if "xcodebuild test" not in run:
+        if "xcodebuild test-without-building" not in run:
             continue
         names = ONLY_TESTING_RE.findall(run)
         assert names, "The xcodebuild step names no AppUITests test to run"
         return names
-    raise AssertionError("ios-native-check has no xcodebuild test step")
+    raise AssertionError("ios-native-check has no step that runs the built tests")
 
 
 def _swift_function_body(source: str, name: str) -> str:
@@ -458,22 +458,54 @@ def test_export_archive_round_trips_between_the_two_jobs(tmp_path) -> None:
     } == files
 
 
-def test_simulator_boots_after_package_resolution() -> None:
-    """Booting beside the cache restore and resolve slowed both several times over."""
+def test_simulator_boots_only_after_the_app_is_compiled() -> None:
+    """Booting beside package loading or the compile slowed both several times over."""
     steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
     order = [
         _step_index(steps, name)
         for name in (
             "Restore Swift binary downloads from main",
             "Resolve Swift package dependencies",
-            "Boot the iPhone Simulator in the background",
-            "Compile app and run native iOS unit tests",
+            "Select the iPhone Simulator",
+            "Compile the app and native iOS tests",
+            "Assert the built app actually ships its App Shortcuts",
+            "Boot the iPhone Simulator",
+            "Run native iOS tests",
         )
     ]
     assert order == sorted(order)
+    select, compile_app, shortcuts, boot, run_tests = (
+        str(steps[index]["run"]) for index in order[2:]
+    )
     assert [
         index for index, step in enumerate(steps) if "simctl" in str(step.get("run") or "")
-    ] == [order[2]]
+    ] == [order[2], order[5]]
+    assert "bootstatus" not in select and "bootstatus" in boot
+    # A background boot would overlap whatever step comes next.
+    assert "nohup" not in boot and not re.search(r"(?<!&)&\s*$", boot, re.M)
+
+    # The compile reuses the packages the resolve step fetched: same directories,
+    # pinned versions, no look at the remotes.
+    resolve = (ROOT / "scripts/ci/resolve-ios-packages.sh").read_text(encoding="utf-8")
+    for option in (
+        '-packageCachePath "${RUNNER_TEMP}/spm-cache"',
+        '-clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm"',
+    ):
+        assert option in resolve and option in compile_app
+    assert "xcodebuild build-for-testing" in compile_app
+    assert "-onlyUsePackageVersionsFromResolvedFile" in compile_app
+    assert "-skipPackageUpdates" in compile_app
+
+    # Opening the project again would load the package graph a third time.
+    assert "xcodebuild test-without-building" in run_tests
+    assert "-xctestrun" in run_tests and "-project" not in run_tests
+    assert "-only-testing:AppTests " in run_tests
+
+    # The halting App Intents error is build output, so the shortcut check must
+    # read the log the compile step writes.
+    build_log = "${RUNNER_TEMP}/xcodebuild-ios-build.log"
+    assert f'tee "{build_log}"' in compile_app
+    assert shortcuts.count(build_log) == 2 and "xcodebuild-ios-tests.log" not in shortcuts
 
 
 def test_editor_performance_stays_local_without_an_automatic_job() -> None:
