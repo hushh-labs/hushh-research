@@ -54,7 +54,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -796,6 +796,7 @@ def build_pod_memory_service(
             self._reviewed_through_seq = 0
             self._last_rebuild_seq = 0
             self._tombstone_seqs: list[int] = []
+            self._forgetting: set[asyncio.Task[Any]] = set()
             self._seq_by_id: dict[str, int] = {}
             self._raw_seqs: list[tuple[int, str]] = []
             self._provider_consent: Optional[bool] = provider_consent
@@ -921,6 +922,26 @@ def build_pod_memory_service(
             self._last_seq = max(self._last_seq, seq)
             return seq
 
+        async def _append_and_forget(
+            self, kind: str, payload: dict[str, Any], forget: Callable[[int], Any]
+        ) -> tuple[int, Any]:
+            """Log a removal and apply it here as one step a cancel cannot split.
+
+            In between, the log would say forgotten while this process still answers with it.
+            """
+
+            async def both() -> tuple[int, Any]:
+                seq = await self._append(kind, payload)
+                await self._require_open_log()
+                forgotten = forget(seq)
+                self._tombstone_seqs.append(seq)
+                return seq, forgotten
+
+            task = asyncio.create_task(both())
+            self._forgetting.add(task)
+            task.add_done_callback(self._forgetting.discard)
+            return await asyncio.shield(task)
+
         # -- schema 2: curation, correction, revocation, review --------------------
 
         def _consent_word(self) -> str:
@@ -1001,7 +1022,12 @@ def build_pod_memory_service(
             )
             if rec is None:
                 return None
-            seq = await self._append(
+
+            def replace_fact(seq: int) -> None:
+                store.apply_supersede(owner=hushh_id, old_memory_id=old_memory_id, new_record=rec)
+                self._seq_by_id[rec.memory_id] = seq
+
+            await self._append_and_forget(
                 MEMORY_KIND_SUPERSEDE,
                 {
                     "hushh_id": hushh_id,
@@ -1009,11 +1035,8 @@ def build_pod_memory_service(
                     "new": rec.as_payload(pod_key),
                     "recorded_at_ms": int(time.time() * 1000),
                 },
+                replace_fact,
             )
-            await self._require_open_log()
-            store.apply_supersede(owner=hushh_id, old_memory_id=old_memory_id, new_record=rec)
-            self._seq_by_id[rec.memory_id] = seq
-            self._tombstone_seqs.append(seq)
             return rec.memory_id
 
         async def revoke(
@@ -1033,7 +1056,7 @@ def build_pod_memory_service(
             unknown = [m for m in ids if m not in store._by_id]
             if unknown:
                 raise PodMemoryError("cannot revoke a memory this pod does not hold")
-            seq = await self._append(
+            _, revoked = await self._append_and_forget(
                 MEMORY_KIND_REVOKE,
                 {
                     "hushh_id": hushh_id,
@@ -1042,10 +1065,8 @@ def build_pod_memory_service(
                     "requested_by": str(requested_by or "owner")[:64],
                     "recorded_at_ms": int(time.time() * 1000),
                 },
+                lambda _seq: store.apply_revoke(owner=hushh_id, memory_ids=ids),
             )
-            await self._require_open_log()
-            revoked = store.apply_revoke(owner=hushh_id, memory_ids=ids)
-            self._tombstone_seqs.append(seq)
             logger.info("pod_memory.revoked count=%d reason=%s", revoked, reason_code)
             return revoked
 
@@ -1120,7 +1141,7 @@ def build_pod_memory_service(
             if reason_code not in allowed_reasons:
                 raise PodMemoryError("unknown revocation reason")
             digests = sorted(store.digests_for(revoked_text)) if revoked_text else []
-            seq = await self._append(
+            seq, _ = await self._append_and_forget(
                 MEMORY_KIND_WIKI_TOMBSTONE,
                 {
                     "hushh_id": hushh_id,
@@ -1131,10 +1152,10 @@ def build_pod_memory_service(
                     "token_digests": digests,
                     "recorded_at_ms": int(time.time() * 1000),
                 },
+                lambda _seq: store.apply_wiki_tombstone(
+                    owner=hushh_id, tombstone_id=tid[:64], token_digests=digests
+                ),
             )
-            await self._require_open_log()
-            store.apply_wiki_tombstone(owner=hushh_id, tombstone_id=tid[:64], token_digests=digests)
-            self._tombstone_seqs.append(seq)
             logger.info("pod_memory.wiki_tombstone reason=%s", reason_code)
             return seq
 

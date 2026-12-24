@@ -304,9 +304,7 @@ class PortfolioImportAgent(HushhAgent):
             # 6. Build result
             portfolio_data = self._build_portfolio_data(portfolio, kpis)
 
-            logger.info(
-                f"✅ Import complete: {len(portfolio.holdings)} holdings, ${portfolio.ending_value:,.2f}"
-            )
+            logger.info("Import complete: %d holdings", len(portfolio.holdings))
 
             return ImportResult(
                 success=True,

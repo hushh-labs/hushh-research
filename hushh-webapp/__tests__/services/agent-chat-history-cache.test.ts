@@ -29,6 +29,7 @@ import {
   loadOlderAgentChatConversationHistory,
   peekAgentChatConversationMessages,
   peekAgentChatHistoryCache,
+  pendingAgentChatHistoryWarmup,
   upsertAgentChatHistoryConversation,
   warmAgentChatHistoryCache,
   isAgentChatHistorySnapshotCurrent,
@@ -207,10 +208,11 @@ describe("agent chat history memory cache", () => {
 
   it("single-flights list warming and warms the latest history independently", async () => {
     const input = { userId: "user-1", vaultOwnerToken: "token" };
-    const [first, joined] = await Promise.all([
-      warmAgentChatHistoryCache(input),
-      warmAgentChatHistoryCache(input),
-    ]);
+    const warming = warmAgentChatHistoryCache(input);
+    expect(pendingAgentChatHistoryWarmup(input.userId)).toBe(warming);
+    expect(pendingAgentChatHistoryWarmup("other-owner")).toBeUndefined();
+    const [first, joined] = await Promise.all([warming, warmAgentChatHistoryCache(input)]);
+    expect(pendingAgentChatHistoryWarmup(input.userId)).toBeUndefined();
 
     expect(first.conversations).toEqual([conversation]);
     expect(joined).toEqual(first);
@@ -382,24 +384,46 @@ describe("agent chat history memory cache", () => {
     expect(peekAgentChatHistoryCache(input.userId)).toBeNull();
   });
 
-  it("prefetches only the canonical One main chat on cold load and avoids force-refresh history storms", async () => {
+  it("prefetches only Main and restores its transcript from RAM and encrypted storage ahead of a newer chat", async () => {
     const mainChat = { ...conversation, id: "conv-main", title: "Home", is_main_chat: true };
     const side1 = { ...conversation, id: "conv-side-1", title: "  oNe ", is_main_chat: false };
     const side2 = { ...conversation, id: "conv-side-2", title: "Tax planning" };
     mocks.list.mockResolvedValue([side1, mainChat, side2]);
-    mocks.history.mockResolvedValue(messages);
+    const mainMessages = [{ ...messages[0], conversation_id: mainChat.id }];
+    mocks.history.mockResolvedValue(mainMessages);
 
-    const input = { userId: "user-1", vaultOwnerToken: "token", vaultKey: "synthetic-key" };
-    await warmAgentChatHistoryCache(input);
+    const input = { userId: "user-main", vaultOwnerToken: "token", vaultKey: "ac".repeat(32) };
+    const cold = await warmAgentChatHistoryCache(input);
+    expect(cold.latestConversationId).toBe(mainChat.id);
     expect(mocks.history).toHaveBeenCalledTimes(1);
     expect(mocks.history).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: "conv-main" }),
     );
 
+    await loadAgentChatConversationHistory({ ...input, conversationId: mainChat.id });
     mocks.history.mockClear();
     await warmAgentChatHistoryCache({ ...input, force: true });
-    upsertAgentChatHistoryConversation({ ...input, conversationId: side1.id, messages: [] });
-    expect(peekAgentChatHistoryCache(input.userId)?.conversations[0].is_main_chat).toBe(false);
+    upsertAgentChatHistoryConversation({
+      ...input,
+      conversationId: side1.id,
+      messages: [{
+        id: "side-message",
+        conversation_id: side1.id,
+        role: "user",
+        status: "complete",
+        content: "Newer chat",
+      }],
+    });
+    const expected = { latestConversationId: mainChat.id, latestMessages: mainMessages };
+    const warm = await warmAgentChatHistoryCache(input);
+    expect(warm.conversations[0].id).toBe(side1.id);
+    expect(warm).toMatchObject(expected);
+
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(input.userId);
+    const restored = await hydrateAgentChatHistoryFromEncryptedCache(input);
+    expect(restored?.conversations[0].id).toBe(side1.id);
+    expect(restored).toMatchObject(expected);
     // Main chat is already cached; force-refreshing the sidebar list must not
     // fan out parallel GET /history calls across conversations.
     expect(mocks.history).not.toHaveBeenCalled();

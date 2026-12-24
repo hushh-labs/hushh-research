@@ -115,7 +115,8 @@ export function ChatMarkdownLink({
   const bare = isBareChatLink(textOf(children), url);
   const { copied, copy } = useCopyConfirmation(url);
 
-  if (kind === "unsafe") return <span>{children}</span>;
+  // A Mail action this reply can no longer run is words, not a link that does nothing.
+  if (kind === "unsafe" || (inAppPrompt && !onChatAction)) return <span>{children}</span>;
 
   const external = kind === "external";
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
