@@ -176,6 +176,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
 from hushh_mcp.one_adk.feed_attention import (
     block_tools_during_feed_attention,
 )
+from hushh_mcp.one_adk.file_offer import offer_file_download
 from hushh_mcp.one_adk.finance_chat_cards import (
     STATE_PORTFOLIO_SWITCH_ENABLED as STATE_PORTFOLIO_SWITCH_ENABLED,
 )
@@ -2794,6 +2795,7 @@ def _one_roster_tools(
         get_current_time,
         get_my_location,
         suggest_follow_ups,
+        offer_file_download,
         react_to_message,
     ]
     if pod_mode():
@@ -3101,7 +3103,7 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
     follow_ups = getattr(tool, "func", None) is suggest_follow_ups
-    reaction = getattr(tool, "func", None) is react_to_message
+    reaction = getattr(tool, "func", None) in (react_to_message, offer_file_download)
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
